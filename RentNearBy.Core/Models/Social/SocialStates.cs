@@ -210,6 +210,7 @@ public static class SocialLiveScopes
     public const string Posts = "posts";
     public const string Limits = "limits";
     public const string Profile = "profile";
+    public const string TripInvites = "tripInvites";
 }
 
 // SignalR events of the social chat (always to dm_{userId} groups).

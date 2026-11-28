@@ -74,6 +74,7 @@ public sealed class TripInviteService(
     public async Task<SharingResult<TripInviteResultDto>> InviteAsync(Guid tripId, Guid ownerId, IReadOnlyList<Guid> userIds, CancellationToken ct = default)
     {
         var ids = userIds.Distinct().ToArray();
+        IReadOnlyCollection<Guid> invitedNow = [];
         var result = await PgRetry.OnceAsync(db, async c =>
         {
             await using var tx = await db.Database.BeginTransactionAsync(c);
@@ -108,6 +109,7 @@ public sealed class TripInviteService(
                     BuddyPushCopy.TripInvite(w.Key, w.Value.MemberId, w.Value.Version, tripId, trip.OwnerName, trip.Title)).ToList(), c);
             }
             await tx.CommitAsync(c);
+            invitedNow = written.Keys.ToList();
 
             var dto = new TripInviteResultDto
             {
@@ -127,12 +129,15 @@ public sealed class TripInviteService(
             return SharingResult<TripInviteResultDto>.Success(dto);
         }, ct, logger);
         if (result.Ok && result.Value!.Results.Any(r => r.Outcome == InviteOutcomes.Invited)) notices.Wake();
+        if (invitedNow.Count > 0) await hints.SocialChangedAsync(SocialLiveScopes.TripInvites, invitedNow);
         return result;
     }
 
     // S3: idempotent; 200 also when no invite waits.
     public async Task<SharingResult<TripStatusDto>> CancelAsync(Guid tripId, Guid ownerId, Guid userId, CancellationToken ct = default)
-        => await PgRetry.OnceAsync(db, async c =>
+    {
+        var cancelled = false;
+        var result = await PgRetry.OnceAsync(db, async c =>
         {
             await using var tx = await db.Database.BeginTransactionAsync(c);
             var trip = await LockTripAsync(db, tripId, c);
@@ -140,8 +145,12 @@ public sealed class TripInviteService(
             var changed = await db.Database.ExecuteSqlRawAsync(CancelSql, [Id("trip", tripId), Id("user", userId)], c);
             if (changed > 0) await notices.DeleteAsync(NoticeKinds.TripInvite, tripId, [userId], c);
             await tx.CommitAsync(c);
+            cancelled = changed > 0;
             return SharingResult<TripStatusDto>.Success(new TripStatusDto { Status = TripMemberStatuses.Cancelled });
         }, ct, logger);
+        if (cancelled) await hints.SocialChangedAsync(SocialLiveScopes.TripInvites, [userId]);
+        return result;
+    }
 
     // S7.
     public async Task<SharingResult<TripInvitePreviewDto>> PreviewAsync(Guid memberId, Guid callerId, CancellationToken ct = default)
@@ -228,6 +237,7 @@ public sealed class TripInviteService(
             await afterCommit.FlushAsync();
             notices.Wake();
             await hints.TripViewChangedAsync(first.TripId, [owner, callerId]);
+            await hints.SocialChangedAsync(SocialLiveScopes.TripInvites, [callerId]);
             discover?.Invalidate(callerId, owner);
         }
         return result;
@@ -240,7 +250,8 @@ public sealed class TripInviteService(
         if (first is null || first.UserId != callerId) return EndedResult<TripStatusDto>(null);
         if (first.Status == TripMemberStatuses.Declined) return Declined();
 
-        return await PgRetry.OnceAsync(db, async c =>
+        var declined = false;
+        var result = await PgRetry.OnceAsync(db, async c =>
         {
             await using var tx = await db.Database.BeginTransactionAsync(c);
             await LockTripAsync(db, first.TripId, c);
@@ -253,8 +264,11 @@ public sealed class TripInviteService(
             }
             await notices.DeleteAsync(NoticeKinds.TripInvite, first.TripId, [callerId], c);
             await tx.CommitAsync(c);
+            declined = true;
             return Declined();
         }, ct, logger);
+        if (declined) await hints.SocialChangedAsync(SocialLiveScopes.TripInvites, [callerId]);
+        return result;
     }
 
     private static SharingResult<TripJoinedDto> Joined(Guid tripId)
