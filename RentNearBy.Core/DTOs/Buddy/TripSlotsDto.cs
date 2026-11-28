@@ -16,4 +16,6 @@ public class TripSlotTripDto
     public DateOnly? StartDate { get; set; }
     public DateOnly? EndDate { get; set; }
     public string? OwnerName { get; set; }
+    // Trip main city (Atlas key), for the city photo on the trip limit sheet.
+    public long CityKey { get; set; }
 }

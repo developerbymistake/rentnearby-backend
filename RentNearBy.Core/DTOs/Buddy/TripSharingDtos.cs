@@ -143,7 +143,7 @@ public class NotOnTripDataDto
 
 public class TripViewerDto
 {
-    // Social contract 2.5: joined by request before the start date; stay, taxi and money blocks are empty.
+    // Joined by a join request and stay or taxi not confirmed yet; each hidden block is null. Expenses always present.
     public bool DetailsLocked { get; set; }
 
     public Guid TripId { get; set; }
@@ -160,8 +160,8 @@ public class TripViewerDto
     public List<TravellerChipDto> FirstTravellers { get; set; } = [];
     public List<TripViewerLegDto> Legs { get; set; } = [];
     public List<TripViewerDayDto> Days { get; set; } = [];
-    public TripViewerStayDto Stay { get; set; } = new();
-    public TripViewerTaxiDto Taxi { get; set; } = new();
+    public TripViewerStayDto? Stay { get; set; } = new();
+    public TripViewerTaxiDto? Taxi { get; set; } = new();
     public int ProgressPercent { get; set; }
     public TripExpenseCardDto Expenses { get; set; } = new();
     public DateTime UpdatedAt { get; set; }
@@ -263,6 +263,9 @@ public class TripSharedItemDto
     public TripSharedMoneyDto Expenses { get; set; } = new();
     // Trip compaction: always present; LegCities then come from the kept summary.
     public bool Archived { get; set; }
+    // My Trips Joined card: joined members (owner not counted, the caller included) and the first three of them.
+    public int JoinedCount { get; set; }
+    public List<TravellerChipDto> JoinedPeople { get; set; } = [];
 }
 
 public class TripSharedMoneyDto

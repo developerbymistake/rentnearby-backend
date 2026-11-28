@@ -388,11 +388,9 @@ public sealed class TripExpenseService(
         return TripExpenseRules.Frozen(trip.EndDate, trip.CompletedAt, TodayIst) ? BuddyErrorTypes.TripExpensesFrozen : null;
     }
 
-    // Stranger 404; a request-joined member before the start date 409 OpensAtStart (social contract 2.5); other members 403.
+    // Stranger 404; any other member 403.
     private static string NotOwnerError(TripAccessInfo? trip)
-        => trip is null ? BuddyErrorTypes.TripNotFound
-            : trip.DetailsLocked ? BuddyErrorTypes.OpensAtStart
-            : BuddyErrorTypes.NotTripOwner;
+        => trip is null ? BuddyErrorTypes.TripNotFound : BuddyErrorTypes.NotTripOwner;
 
     // Ledger refresh, one notice row (ExpenseAdded, ShareChanged or ExpensesChanged) + coalesced push for the people whose money
     // changed, SettleReminder clean-up.

@@ -471,6 +471,7 @@ public static class TripHandlers
         var journeysByTrip = await journeys.GetByTripsAsync(tripIds, userId);
         var revised = await RevisedPendingAsync(unitOfWork, enquiries);
         var taxiRequests = await TripTaxiRequestReads.ReadManyAsync(db, items);
+        var joined = await RentNearBy.Infrastructure.Services.Buddy.Be2.TripJoinedPeople.ReadAsync(db, tripIds);
 
         return OkResponse(new TripListDto
         {
@@ -479,7 +480,8 @@ public static class TripHandlers
                 byTrip.TryGetValue(t.Id, out var list) ? list : Array.Empty<TripEnquiry>(),
                 journeysByTrip.TryGetValue(t.Id, out var linked) ? linked : new List<SavedJourney>(),
                 revised,
-                taxiRequests.GetValueOrDefault(t.Id))).ToList(),
+                taxiRequests.GetValueOrDefault(t.Id),
+                joined.GetValueOrDefault(t.Id))).ToList(),
             HasMore = hasMore,
             Counts = new TripListCountsDto { Upcoming = active, Completed = past },
         });
@@ -1284,8 +1286,9 @@ public static class TripHandlers
 
     private static TripSummaryDto ToSummary(
         Trip trip, IReadOnlyList<TripEnquiry> enquiries, IReadOnlyList<SavedJourney> journeys, IReadOnlySet<Guid>? revisedPending = null,
-        TripTaxiRequestSummary? taxiRequest = null)
+        TripTaxiRequestSummary? taxiRequest = null, RentNearBy.Infrastructure.Services.Buddy.Be2.TripJoinedPeopleSet? joined = null)
     {
+        joined ??= RentNearBy.Infrastructure.Services.Buddy.Be2.TripJoinedPeopleSet.None;
         var plan = ReadPlan(trip);
         var rows = TripEasyRows.Build(trip, plan, enquiries, journeys, revisedPending, taxiRequest);
         var archived = TripArchive.IsArchived(trip);
@@ -1318,6 +1321,10 @@ public static class TripHandlers
             UpdatedAt = trip.UpdatedAt,
             Archived = archived,
             ArchivedAt = trip.ArchivedAt,
+            IsPublicPost = RentNearBy.Core.Models.Social.SocialRules.IsLivePost(trip.IsPublic, trip.Status, trip.StartDate, trip.PostWindowMonths,
+                trip.PublishedAt, DateTime.UtcNow),
+            JoinedCount = joined.Count,
+            JoinedPeople = joined.People,
         };
     }
 }

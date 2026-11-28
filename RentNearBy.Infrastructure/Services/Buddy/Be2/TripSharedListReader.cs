@@ -18,14 +18,14 @@ public static class SharedListStates
     public static bool IsValid(string? state) => state is Upcoming or Past;
 }
 
-// S15 (contract 2.2). First page: joined page, invites, former, enquiries, taxi summaries, money cards (2), counts = 8,
-// + standings (4) only when former is not empty. A next page: joined page, enquiries, taxi summaries, money cards (2) = 5.
+// S15 (contract 2.2). First page: joined page, invites, former, enquiries, taxi summaries, money cards (2), joined people, counts = 9,
+// + standings (4) only when former is not empty. A next page: joined page, enquiries, taxi summaries, money cards (2), joined people = 6.
 public sealed class TripSharedListReader(ApplicationDbContext db, ITripMoneyCards money, TimeProvider clock)
 {
     private const string UpcomingSql = """(t."Status" <> 'Completed' AND (t."EndDate" IS NULL OR t."EndDate" >= @today))""";
 
     private const string JoinedPageSql = $"""
-        SELECT m."Id" AS "MemberId", m."JoinedAt", t."Id" AS "TripId", t."OwnerUserId", t."Title", t."Status",
+        SELECT m."Id" AS "MemberId", m."JoinedAt", m."JoinedVia", t."Id" AS "TripId", t."OwnerUserId", t."Title", t."Status",
                t."CityKey", t."CityName", t."CityLatitude", t."CityLongitude", t."DistrictId", t."PlanJson"::text AS "PlanJson",
                t."DayCount", t."SpotCount", t."StartDate", t."EndDate", t."CreatedAt", t."UpdatedAt",
                t."ArchivedAt", t."SummaryJson"::text AS "SummaryJson",
@@ -133,12 +133,17 @@ public sealed class TripSharedListReader(ApplicationDbContext db, ITripMoneyCard
         var byTrip = enquiries.ToLookup(e => e.TripId!.Value);
         var taxis = await TripTaxiRequestReads.ReadManyAsync(db, trips, ct);
         var cards = await money.GetCardsAsync(ids, callerId, ct);
+        var joined = await TripJoinedPeople.ReadAsync(db, ids, ct);
         return page.Zip(trips).Select(p =>
         {
             var (row, trip) = p;
             var plan = TripPlanReader.Read(trip);
-            var rows = byTrip[trip.Id].ToList();
-            var taxi = taxis.GetValueOrDefault(trip.Id);
+            // Same per-block rule as the viewer page: a request-joined member sees stay and taxi only once each is confirmed.
+            var shown = TripViewerProjection.Visible(row.JoinedVia == RentNearBy.Core.Models.Social.TripJoinedVia.Request,
+                byTrip[trip.Id].ToList(), taxis.GetValueOrDefault(trip.Id));
+            var rows = shown.Enquiries;
+            var taxi = shown.TaxiRequest;
+            var people = joined.GetValueOrDefault(trip.Id) ?? TripJoinedPeopleSet.None;
             return new TripSharedItemDto
             {
                 TripId = trip.Id,
@@ -158,6 +163,8 @@ public sealed class TripSharedListReader(ApplicationDbContext db, ITripMoneyCard
                 JoinedAt = row.JoinedAt,
                 Expenses = TripViewerProjection.SharedCard(cards.GetValueOrDefault(trip.Id)),
                 Archived = TripArchive.IsArchived(trip),
+                JoinedCount = people.Count,
+                JoinedPeople = people.People,
             };
         }).ToList();
     }
@@ -189,6 +196,7 @@ public sealed class TripSharedListReader(ApplicationDbContext db, ITripMoneyCard
     {
         public Guid MemberId { get; set; }
         public DateTime JoinedAt { get; set; }
+        public string? JoinedVia { get; set; }
         public Guid TripId { get; set; }
         public Guid OwnerUserId { get; set; }
         public string Title { get; set; } = string.Empty;

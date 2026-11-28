@@ -254,6 +254,10 @@ public class TripSummaryDto
     // Trip compaction: always present; no summary object in the list (pages stay small), LegCities come from the summary.
     public bool Archived { get; set; }
     public DateTime? ArchivedAt { get; set; }
+    // My Trips card: a live public post (the public feed predicate), joined members (owner not counted), first three of them.
+    public bool IsPublicPost { get; set; }
+    public int JoinedCount { get; set; }
+    public List<RentNearBy.Core.DTOs.Buddy.TravellerChipDto> JoinedPeople { get; set; } = new();
 }
 
 public class TripCitySupplyDto

@@ -54,6 +54,9 @@ public class TripLimitRulesTests
         Assert.Contains("AND NOT (" + RentNearBy.Infrastructure.Services.Social.PublicTripReader.HeldPost("t") + ")", sql);
         Assert.Contains("\"StartDate\" >= @today", sql);
         Assert.Contains("make_interval(months => t.\"PostWindowMonths\"::int) >= now()", sql);
+        // I-5 (2026-11-29): owned and joined rows both carry the trip city for the sheet photo.
+        Assert.Contains("x.\"CityKey\"", sql);
+        Assert.Equal(2, Regex.Matches(sql, "t\\.\"CityKey\"").Count);
     }
 
     private static string Source(params string[] parts)

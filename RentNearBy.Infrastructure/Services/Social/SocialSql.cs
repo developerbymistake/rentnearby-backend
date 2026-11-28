@@ -41,6 +41,12 @@ public static class SocialSql
 
     public static NpgsqlParameter Double(string name, double value) => new(name, NpgsqlDbType.Double) { Value = value };
 
+    // Join requests that use the month's allowance (needs @me, @month): a declined or cancelled one is given back (owner 2026-11-29).
+    public const string JoinRequestsUsedSql = $"""
+        (SELECT count(*) FROM "TripJoinRequests" r WHERE r."RequesterId" = @me AND r."CreatedAt" >= @month
+           AND r."Status" NOT IN ('{JoinRequestStatuses.Declined}', '{JoinRequestStatuses.Cancelled}'))::int
+        """;
+
     public static string Interval(TimeSpan span) => $"interval '{span.TotalSeconds.ToString(CultureInfo.InvariantCulture)} seconds'";
 
     // Active seeker account (a non-seeker or paused account reads as unknown).

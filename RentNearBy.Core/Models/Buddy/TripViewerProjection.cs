@@ -26,7 +26,9 @@ public sealed record TripViewerSource(
     Trip Trip, TripPlan Plan, string Role, string OwnerName, string? OwnerUsername,
     int TravellerCount, IReadOnlyList<TravellerChipDto> FirstTravellers,
     IReadOnlyList<TripEnquiry> Enquiries, TripTaxiRequestSummary? TaxiRequest, TripMoneyCard? Money, DateOnly TodayIst,
-    string? OwnerPhotoUrl = null);
+    string? OwnerPhotoUrl = null, bool JoinedByRequest = false);
+
+public sealed record TripViewerVisible(bool Stay, bool Taxi, IReadOnlyList<TripEnquiry> Enquiries, TripTaxiRequestSummary? TaxiRequest);
 
 // Pure: builds TripViewerDto from an ALLOW LIST. Never copies raw PlanJson, guide, marks, steps, enquiry or offer rows,
 // listing ids, conversation ids, phones, plates, prices, plan lock, taxi request ids, invite code, mute, adults or kids.
@@ -45,8 +47,12 @@ public static class TripViewerProjection
         // Trip compaction: the plan is gone, so no legs or days; the route line and the summary come from SummaryJson.
         var archived = TripArchive.IsArchived(trip);
         var summary = archived ? TripArchive.Read(trip.SummaryJson) : null;
+        var shown = Visible(s.JoinedByRequest, s.Enquiries, s.TaxiRequest);
+        var enquiries = shown.Enquiries;
+        var taxiRequest = shown.TaxiRequest;
         return new TripViewerDto
         {
+            DetailsLocked = TripAccessRules.DetailsLocked(s.JoinedByRequest, shown.Stay, shown.Taxi),
             TripId = trip.Id,
             Title = trip.Title,
             Status = trip.Status,
@@ -61,14 +67,33 @@ public static class TripViewerProjection
             FirstTravellers = s.FirstTravellers.Take(3).Select(c => new TravellerChipDto { UserId = c.UserId, Initial = c.Initial, Name = c.Name, PhotoUrl = c.PhotoUrl }).ToList(),
             Legs = archived ? [] : Legs(trip, plan),
             Days = archived ? [] : Days(trip, plan),
-            Stay = Stay(plan, trip, s.Enquiries),
-            Taxi = Taxi(s.Enquiries, s.TaxiRequest),
-            ProgressPercent = Progress(trip, plan, s.Enquiries, s.TaxiRequest),
+            Stay = shown.Stay ? Stay(plan, trip, enquiries) : null,
+            Taxi = shown.Taxi ? Taxi(enquiries, taxiRequest) : null,
+            ProgressPercent = Progress(trip, plan, enquiries, taxiRequest),
             Expenses = Card(s.Money, trip.StartDate, trip.DayCount, s.TodayIst),
             UpdatedAt = trip.UpdatedAt,
             Archived = archived,
             Summary = summary,
         };
+    }
+
+    // Confirmed = the states the viewer card reads as booked (stay: ConfirmedByBoth or BookedByTraveller; taxi: a live booking
+    // of the request, or a legacy taxi enquiry booked).
+    public static bool StayConfirmed(IReadOnlyList<TripEnquiry> enquiries)
+        => enquiries.Any(e => e.Kind == TripEnquiryKinds.Stay && TripEnquiryStatuses.IsBooked(e.Status));
+
+    public static bool TaxiConfirmed(IReadOnlyList<TripEnquiry> enquiries, TripTaxiRequestSummary? request)
+        => Taxi(enquiries, request).State is TripPartWords.Booked or TripPartWords.Completed;
+
+    // What a viewer may be shown: everything, or for a request-joined viewer only the confirmed blocks (a hidden block's
+    // enquiries and taxi request are dropped, so neither the block, the progress nor a list card can leak it).
+    public static TripViewerVisible Visible(bool joinedByRequest, IReadOnlyList<TripEnquiry> enquiries, TripTaxiRequestSummary? request)
+    {
+        if (!joinedByRequest) return new TripViewerVisible(true, true, enquiries, request);
+        var stay = StayConfirmed(enquiries);
+        var taxi = TaxiConfirmed(enquiries, request);
+        var kept = enquiries.Where(e => (stay || e.Kind != TripEnquiryKinds.Stay) && (taxi || e.Kind != TripEnquiryKinds.Taxi)).ToList();
+        return new TripViewerVisible(stay, taxi, kept, taxi ? request : null);
     }
 
     public static TripExpenseCardDto Card(TripMoneyCard? money, DateOnly? startDate, int dayCount, DateOnly todayIst) => new()

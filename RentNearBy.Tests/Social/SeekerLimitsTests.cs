@@ -21,7 +21,7 @@ public class SeekerLimitsTests
     public void Free_seeker_gets_the_free_numbers_and_can_upgrade()
     {
         var l = SeekerLimitsService.Compute([Free, Plus], null, paymentOn: true, held: false);
-        Assert.Equal((1, 1, 1, 3, false, false), (l.ActiveTrips, l.PublicTrips, l.JoinRequestsPerMonth, l.NewChatsPerMonth, l.GenderOnlyTrips, l.NearMe));
+        Assert.Equal((2, 1, 1, 3, false, false), (l.ActiveTrips, l.PublicTrips, l.JoinRequestsPerMonth, l.NewChatsPerMonth, l.GenderOnlyTrips, l.NearMe));
         Assert.False(l.IsPlus);
         Assert.True(l.CanUpgrade);
     }
@@ -48,7 +48,7 @@ public class SeekerLimitsTests
     public void Held_account_gets_the_free_numbers_even_with_plus()
     {
         var l = SeekerLimitsService.Compute([Free, Plus], SeekerPlanSeed.PlusPlanId, paymentOn: true, held: true);
-        Assert.Equal((1, 1, 1, 3), (l.ActiveTrips, l.PublicTrips, l.JoinRequestsPerMonth, l.NewChatsPerMonth));
+        Assert.Equal((2, 1, 1, 3), (l.ActiveTrips, l.PublicTrips, l.JoinRequestsPerMonth, l.NewChatsPerMonth));
         Assert.False(l.IsPlus);
         Assert.False(l.CanUpgrade);                  // he already has Plus: never asked to buy it
         var free = SeekerLimitsService.Compute([Free, Plus], null, paymentOn: true, held: true);
@@ -70,14 +70,14 @@ public class SeekerLimitsTests
     public void No_seeker_plans_at_all_reads_the_free_defaults()
     {
         var l = SeekerLimitsService.Compute([], null, paymentOn: true, held: false);
-        Assert.Equal((1, 1, 1, 3), (l.ActiveTrips, l.PublicTrips, l.JoinRequestsPerMonth, l.NewChatsPerMonth));
+        Assert.Equal((2, 1, 1, 3), (l.ActiveTrips, l.PublicTrips, l.JoinRequestsPerMonth, l.NewChatsPerMonth));
         Assert.False(l.CanUpgrade);
     }
 
     [Fact]
     public void Seed_numbers_match_the_spec_table()
     {
-        Assert.Equal(1, SeekerPlanKeys.FreeDefault(SeekerPlanKeys.ActiveTrips));
+        Assert.Equal(2, SeekerPlanKeys.FreeDefault(SeekerPlanKeys.ActiveTrips));    // I-4 (2026-11-29): was 1
         Assert.Equal(6, SeekerPlanKeys.PlusDefault(SeekerPlanKeys.ActiveTrips));   // I-3 (2026-11-28): was 10
         Assert.Equal(3, SeekerPlanKeys.PlusDefault(SeekerPlanKeys.PublicTrips));
         Assert.Equal(5, SeekerPlanKeys.PlusDefault(SeekerPlanKeys.JoinRequestsPerMonth));

@@ -54,12 +54,76 @@ public class TripViewerProjectionTests
         ContextJson = "{\"phone\":\"9876543210\"}", ExpiresAt = DateTime.UtcNow.AddDays(1), CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow,
     };
 
-    private static TripViewerDto Build(IReadOnlyList<TripEnquiry> enquiries, TripTaxiRequestSummary? taxi = null, TripMoneyCard? money = null)
+    private static TripViewerDto Build(IReadOnlyList<TripEnquiry> enquiries, TripTaxiRequestSummary? taxi = null, TripMoneyCard? money = null,
+        bool joinedByRequest = false)
     {
         var plan = Plan();
         return TripViewerProjection.Build(new TripViewerSource(
             Trip(plan), plan, TripSharingRoles.Viewer, "Rahul", "Bakhli#48291736", 2,
-            [new TravellerChipDto { UserId = Owner, Initial = "R", Name = "Rahul" }], enquiries, taxi, money, Start.AddDays(1)));
+            [new TravellerChipDto { UserId = Owner, Initial = "R", Name = "Rahul" }], enquiries, taxi, money, Start.AddDays(1),
+            JoinedByRequest: joinedByRequest));
+    }
+
+    private static TripEnquiry TaxiLead(string status)
+    {
+        var e = Stay(status, "Hill Cabs");
+        e.Kind = TripEnquiryKinds.Taxi;
+        return e;
+    }
+
+    private static TripTaxiRequestSummary BookedTaxi() => new(Guid.NewGuid(), RequestStates.Booked, "booked", 1,
+        new TripTaxiBookingSummary(Guid.NewGuid(), BookingStates.Booked, Start, Start.AddDays(2), "Suresh Kumar", "Dzire", 4, "Haldwani"));
+
+    [Fact]
+    public void Request_joined_viewer_sees_nothing_of_stay_or_taxi_until_confirmed_but_always_money()
+    {
+        var view = Build([Stay(TripEnquiryStatuses.Asked)], new TripTaxiRequestSummary(Guid.NewGuid(), RequestStates.Collecting, "collecting", 1),
+            new TripMoneyCard(TripId, true, 9000, 2, 4500, 1, false), joinedByRequest: true);
+        Assert.True(view.DetailsLocked);
+        Assert.Null(view.Stay);
+        Assert.Null(view.Taxi);
+        Assert.Equal(TripViewerProjection.Progress(Trip(Plan()), Plan(), [], null), view.ProgressPercent);
+        Assert.True(view.Expenses.HasExpenses);
+        Assert.Equal(4500, view.Expenses.MyShare);
+    }
+
+    [Fact]
+    public void Request_joined_viewer_gets_each_block_on_its_own_confirmation()
+    {
+        var stayOnly = Build([Stay(TripEnquiryStatuses.ConfirmedByBoth)], new TripTaxiRequestSummary(Guid.NewGuid(), RequestStates.Collecting, "collecting", 1),
+            joinedByRequest: true);
+        Assert.True(stayOnly.DetailsLocked);
+        Assert.Equal(TripPartWords.Booked, stayOnly.Stay!.State);
+        Assert.Null(stayOnly.Taxi);
+
+        var taxiOnly = Build([Stay(TripEnquiryStatuses.Offered)], BookedTaxi(), joinedByRequest: true);
+        Assert.True(taxiOnly.DetailsLocked);
+        Assert.Null(taxiOnly.Stay);
+        Assert.Equal("Dzire", taxiOnly.Taxi!.VehicleType);
+
+        var both = Build([Stay(TripEnquiryStatuses.BookedByTraveller)], BookedTaxi(), joinedByRequest: true);
+        Assert.False(both.DetailsLocked);
+        Assert.NotNull(both.Stay);
+        Assert.NotNull(both.Taxi);
+    }
+
+    [Fact]
+    public void A_legacy_booked_taxi_lead_opens_the_taxi_block_and_an_open_lead_does_not()
+    {
+        Assert.NotNull(Build([TaxiLead(TripEnquiryStatuses.ConfirmedByBoth)], joinedByRequest: true).Taxi);
+        Assert.Null(Build([TaxiLead(TripEnquiryStatuses.FareSent)], joinedByRequest: true).Taxi);
+        var cancelled = new TripTaxiRequestSummary(Guid.NewGuid(), RequestStates.Cancelled, "cancelled", 1,
+            new TripTaxiBookingSummary(Guid.NewGuid(), BookingStates.Cancelled, Start, Start, "Suresh", "Dzire", 4, "X"));
+        Assert.Null(Build([], cancelled, joinedByRequest: true).Taxi);
+    }
+
+    [Fact]
+    public void Other_viewers_always_get_both_blocks()
+    {
+        var view = Build([Stay(TripEnquiryStatuses.Asked)]);
+        Assert.False(view.DetailsLocked);
+        Assert.Equal(TripPartWords.Arranging, view.Stay!.State);
+        Assert.Equal(TripPartWords.NotAdded, view.Taxi!.State);
     }
 
     [Fact]
@@ -85,7 +149,7 @@ public class TripViewerProjectionTests
         [
             "TripId", "Title", "Status", "Role", "Owner", "LegCities", "DayCount", "SpotCount", "StartDate", "EndDate", "TravellerCount",
             "FirstTravellers", "Legs", "Days", "Stay", "Taxi", "ProgressPercent", "Expenses", "UpdatedAt",
-            // CONTRACT_SOCIAL 2.5: a member who joined by request sees stay, taxi and money only from the start date.
+            // Owner 2026-11-29 (I-3): a request-joined member sees stay and taxi each once confirmed; money always.
             "DetailsLocked",
             // Trip compaction (Buddy_resume/trip_compaction/CONTRACT.md): archived flag and the kept summary.
             "Archived", "Summary",
@@ -125,39 +189,39 @@ public class TripViewerProjectionTests
         var taxi = new TripTaxiRequestSummary(Guid.NewGuid(), RequestStates.Booked, "booked", 1,
             new TripTaxiBookingSummary(Guid.NewGuid(), BookingStates.Booked, Start, Start.AddDays(2), "Suresh Kumar", "Dzire", 4, "Haldwani"));
         var view = Build([Stay(TripEnquiryStatuses.ConfirmedByBoth), Stay(TripEnquiryStatuses.Asked, "Other Inn")], taxi);
-        Assert.Equal(TripPartWords.Booked, view.Stay.State);
-        var item = Assert.Single(view.Stay.Items);
+        Assert.Equal(TripPartWords.Booked, view.Stay!.State);
+        var item = Assert.Single(view.Stay!.Items);
         Assert.Equal("Snow View Hotel", item.StayName);
         Assert.Equal(2, item.Nights);
         Assert.Equal("Nainital", item.CityName);
-        Assert.Equal(TripPartWords.Booked, view.Taxi.State);
-        Assert.Equal("Dzire", view.Taxi.VehicleType);
-        Assert.Equal("Suresh", view.Taxi.DriverFirstName);
-        Assert.Equal(Start, view.Taxi.PickupDate);
+        Assert.Equal(TripPartWords.Booked, view.Taxi!.State);
+        Assert.Equal("Dzire", view.Taxi!.VehicleType);
+        Assert.Equal("Suresh", view.Taxi!.DriverFirstName);
+        Assert.Equal(Start, view.Taxi!.PickupDate);
     }
 
     [Fact]
     public void A_stay_booked_by_the_traveller_reads_booked_like_the_owners_card()
     {
         var view = Build([Stay(TripEnquiryStatuses.BookedByTraveller)]);
-        Assert.Equal(TripPartWords.Booked, view.Stay.State);
-        Assert.Equal("Snow View Hotel", Assert.Single(view.Stay.Items).StayName);
+        Assert.Equal(TripPartWords.Booked, view.Stay!.State);
+        Assert.Equal("Snow View Hotel", Assert.Single(view.Stay!.Items).StayName);
     }
 
     [Fact]
     public void Nothing_booked_reads_not_added_and_an_open_ask_reads_arranging()
     {
         var empty = Build([]);
-        Assert.Equal(TripPartWords.NotAdded, empty.Stay.State);
-        Assert.Empty(empty.Stay.Items);
-        Assert.Equal(TripPartWords.NotAdded, empty.Taxi.State);
-        Assert.Null(empty.Taxi.VehicleType);
-        Assert.Equal(TripPartWords.Arranging, Build([Stay(TripEnquiryStatuses.Asked)]).Stay.State);
+        Assert.Equal(TripPartWords.NotAdded, empty.Stay!.State);
+        Assert.Empty(empty.Stay!.Items);
+        Assert.Equal(TripPartWords.NotAdded, empty.Taxi!.State);
+        Assert.Null(empty.Taxi!.VehicleType);
+        Assert.Equal(TripPartWords.Arranging, Build([Stay(TripEnquiryStatuses.Asked)]).Stay!.State);
         var active = new TripTaxiRequestSummary(Guid.NewGuid(), RequestStates.Collecting, "collecting", 1);
-        Assert.Equal(TripPartWords.Arranging, Build([], active).Taxi.State);
+        Assert.Equal(TripPartWords.Arranging, Build([], active).Taxi!.State);
         var done = new TripTaxiRequestSummary(Guid.NewGuid(), RequestStates.Completed, "completed", 1,
             new TripTaxiBookingSummary(Guid.NewGuid(), BookingStates.Completed, Start, Start, "Suresh", "Dzire", 4, "X"));
-        Assert.Equal(TripPartWords.Completed, Build([], done).Taxi.State);
+        Assert.Equal(TripPartWords.Completed, Build([], done).Taxi!.State);
     }
 
     [Fact]

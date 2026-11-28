@@ -106,6 +106,7 @@ public class ProfilePhotoGuardTests
         "RentNearBy.Infrastructure/Services/Buddy/Be1/BuddyListService.cs",
         "RentNearBy.Infrastructure/Services/Buddy/Be1/BuddyRequestService.cs",
         "RentNearBy.Infrastructure/Services/Buddy/Be2/Be2Sql.cs",
+        "RentNearBy.Infrastructure/Services/Buddy/Be2/TripJoinedPeople.cs",
         "RentNearBy.Infrastructure/Services/Buddy/Be2/TripMemberService.cs",
         "RentNearBy.Infrastructure/Services/Buddy/Be2/TripSharingHooks.cs",
         "RentNearBy.Infrastructure/Services/Buddy/Be2/TripViewerReader.cs",
