@@ -261,6 +261,7 @@ public static class SeekerRouteTable
         "GET /api/v1/social/discover/similar/{userId:guid}",
         "GET /api/v1/social/trips/feed",
         "GET /api/v1/social/trips/rail",
+        "GET /api/v1/social/trips/mine",
         "GET /api/v1/social/trips/{tripId:guid}",
         "POST /api/v1/social/trips",
         "PUT /api/v1/social/trips/{tripId:guid}/post",
@@ -277,6 +278,7 @@ public static class SeekerRouteTable
         "GET /api/v1/social/chat/rooms/{roomId:guid}/messages",
         "POST /api/v1/social/chat/rooms/{roomId:guid}/messages",
         "POST /api/v1/social/chat/rooms/{roomId:guid}/read",
+        "PUT /api/v1/social/chat/rooms/{roomId:guid}/send-mode",
         "DELETE /api/v1/social/chat/rooms/{roomId:guid}",
         "POST /api/v1/social/reports",
     ];

@@ -126,7 +126,7 @@ public class TravelLevelIntegrationTests(TestDatabase db) : IntegrationTestBase(
         var card = rail.Items.FirstOrDefault(i => i.TripId == tripId);
         if (card != null) Assert.Equal((int?)3, card.Owner.Level);
 
-        var mine = (await reader.FeedAsync(owner, null, 50, null, null, null, null, default)).Mine.Single(i => i.TripId == tripId);
+        var mine = (await reader.MineAsync(owner, default)).Items.Single(i => i.TripId == tripId);
         Assert.Equal((int?)3, mine.Owner.Level);
     }
 

@@ -352,8 +352,11 @@ public class SeekerPlanIntegrationTests(TestDatabase db) : IntegrationTestBase(d
         for (var i = 0; i < 4; i++) people.Add(await SeekerAsync()); // batch-loop: four strangers
         var free = new SwitchLimits(Free);
         Task<RentNearBy.Core.Models.Buddy.BuddyResult<StartedChatDto>> Start(ApplicationDbContext ctx, Guid him)
-            => new SocialChatService(ctx, free, new NoticeWriter(ctx), SocialTestSeams.AfterCommit(ctx), TimeProvider.System,
-                NullLogger<SocialChatService>.Instance).StartAsync(me, him, Guid.NewGuid(), "Hi, same trip?");
+        {
+            var afterCommit = SocialTestSeams.AfterCommit(ctx);
+            return new SocialChatService(ctx, free, new NoticeWriter(ctx), afterCommit, TimeProvider.System,
+                NullLogger<SocialChatService>.Instance, SocialTestSeams.GroupChat(ctx, afterCommit)).StartAsync(me, him, Guid.NewGuid(), "Hi, same trip?");
+        }
         await using (var ctx = CreateContext())
             for (var i = 0; i < Free.NewChatsPerMonth - 1; i++) // batch-loop: up to one below the cap
                 Assert.True((await Start(ctx, people[i])).Ok);

@@ -204,6 +204,7 @@ public static class SocialFeatureModel
             e.Property(x => x.Kind).HasColumnType("char(1)").IsRequired();
             e.Property(x => x.Status).HasMaxLength(10).IsRequired();
             e.Property(x => x.LastSeq).HasDefaultValue(0L);
+            e.Property(x => x.OnlyOwnerSends).HasDefaultValue(false);
             e.Property(x => x.LastPreview).HasMaxLength(SocialLimits.ChatPreviewMax);
             e.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
             e.HasOne<Trip>().WithMany().HasForeignKey(x => x.TripId).OnDelete(DeleteBehavior.Cascade);

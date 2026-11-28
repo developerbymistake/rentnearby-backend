@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using RentNearBy.Core.DTOs.Social;
@@ -22,7 +23,7 @@ using RentNearBy.Tests.Support.Social;
 
 namespace RentNearBy.Tests.Social;
 
-// I-28/I-31: Home "Your updates" counts in social me (tripInvites, joinRequests, joinRequestsTripId) and the live hints that
+// I-28/I-31: Home "Your updates" counts in social me (tripInvites, joinRequests) and the live hints that
 // refresh them. Needs RENTNEARBY_TEST_DB (PostGIS); skipped without it.
 public class HomeUpdateCountsIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
 {
@@ -121,7 +122,7 @@ public class HomeUpdateCountsIntegrationTests(TestDatabase db) : IntegrationTest
     }
 
     [IntegrationFact]
-    public async Task Join_requests_count_my_live_posts_and_name_the_post_only_when_all_sit_on_one()
+    public async Task Join_requests_count_waiting_requests_on_my_live_posts()
     {
         var me = await SeekerAsync();
         var a = await SeekerAsync();
@@ -142,17 +143,14 @@ public class HomeUpdateCountsIntegrationTests(TestDatabase db) : IntegrationTest
 
         var one = await CountsAsync(me);
         Assert.Equal(2, one.JoinRequests);
-        Assert.Equal(postOne, one.JoinRequestsTripId);
 
         var postTwo = await PostAsync(me);
         await AskAsync(postTwo, me, c);
         var two = await CountsAsync(me);
         Assert.Equal(3, two.JoinRequests);
-        Assert.Null(two.JoinRequestsTripId);
 
         var none = await CountsAsync(a);
         Assert.Equal(0, none.JoinRequests);
-        Assert.Null(none.JoinRequestsTripId);
     }
 
     [IntegrationFact]
@@ -254,7 +252,8 @@ public class HomeUpdateCountsShapeTests
         Assert.Contains(TripSharedListReader.InvitesWaitingFromSql, TripSharedListReader.InvitesSql);
         Assert.Contains(TripSharedListReader.InvitesWaitingFromSql, SocialProfileService.HomeUpdatesSql);
         Assert.DoesNotContain("LooksWaiting", SocialProfileService.HomeUpdatesSql);
-        Assert.Contains("array_agg(DISTINCT r.\"TripId\")", SocialProfileService.HomeUpdatesSql);
+        Assert.DoesNotContain("array_agg", SocialProfileService.HomeUpdatesSql);
+        Assert.DoesNotContain("IncomingJoinTrip", SocialProfileService.HomeUpdatesSql);
         Assert.DoesNotContain("min(", SocialProfileService.HomeUpdatesSql);
         Assert.Contains(PublicTripReader.LivePost("t"), SocialProfileService.HomeUpdatesSql);
     }
@@ -262,13 +261,21 @@ public class HomeUpdateCountsShapeTests
     [Fact]
     public void Counts_serialize_with_camel_case_names()
     {
-        var id = Guid.NewGuid();
-        var json = JsonSerializer.Serialize(new SocialMeCountsDto { TripInvites = 2, JoinRequests = 1, JoinRequestsTripId = id },
+        var json = JsonSerializer.Serialize(new SocialMeCountsDto { TripInvites = 2, JoinRequests = 1 },
             new JsonSerializerOptions(JsonSerializerDefaults.Web));
         Assert.Contains("\"tripInvites\":2", json);
         Assert.Contains("\"joinRequests\":1", json);
-        Assert.Contains($"\"joinRequestsTripId\":\"{id}\"", json);
-        Assert.Contains("\"joinRequestsTripId\":null", JsonSerializer.Serialize(new SocialMeCountsDto(), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        Assert.DoesNotContain("joinRequestsTripId", json);
+    }
+
+    [Fact]
+    public void Home_updates_sql_aliases_match_the_row_properties()
+    {
+        var outer = SocialProfileService.HomeUpdatesSql.Split("FROM (")[0];
+        var selected = Regex.Matches(outer, @"(?:AS |j\.)""(\w+)""").Select(m => m.Groups[1].Value).ToHashSet();
+        var props = typeof(SocialProfileService.HomeUpdatesRow).GetProperties().Select(p => p.Name).ToHashSet();
+        Assert.True(props.SetEquals(selected), $"select [{string.Join(",", selected)}] vs row [{string.Join(",", props)}]");
+        Assert.Contains(@"count(*)::int AS ""IncomingJoinRequests""", SocialProfileService.HomeUpdatesSql);
     }
 
     [Fact]

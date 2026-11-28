@@ -34,6 +34,12 @@ public sealed class PublicTripReader(ApplicationDbContext db, TimeProvider clock
         AND (NOT op."IsPrivate" OR {AcceptedFollow("@me", "t.\"OwnerUserId\"")})
         """;
 
+    // The owner's waiting requests he can see: the same rows as the join requests screen and the Home count (active seeker, no block).
+    private static readonly string WaitingVisible = $"""
+        (SELECT count(*) FROM "TripJoinRequests" r JOIN "Users" wu ON wu."Id" = r."RequesterId" AND {ActiveSeeker("wu")}
+          WHERE r."TripId" = t."Id" AND r."Status" = '{JoinRequestStatuses.Waiting}' AND NOT {BlockedEitherWay("@me", "r.\"RequesterId\"")})::int
+        """;
+
     private static string SelectSql(string where, string order = """ORDER BY t."PublishedAt" DESC, t."Id" DESC""") => $"""
         SELECT t."Id" AS "TripId", t."OwnerUserId", COALESCE(o."Name", '') AS "OwnerName", o."Username" AS "OwnerUsername",
                o."ProfilePhotoUrl" AS "OwnerPhoto", op."HomeCityName" AS "OwnerHomeCity", op."Gender" AS "OwnerGender", op."Interests" AS "OwnerInterests",
@@ -48,7 +54,7 @@ public sealed class PublicTripReader(ApplicationDbContext db, TimeProvider clock
                t."NotifyNearby", t."NearbyNotifiedAt", t."LastPublishedAt", t."EndDate", t."Status" AS "TripStatus",
                EXISTS (SELECT 1 FROM "TripJoinRequests" r WHERE r."TripId" = t."Id" AND r."RequesterId" = @me AND r."Status" = '{JoinRequestStatuses.Declined}'
                        AND r."DecidedAt" > now() - {Interval(SocialLimits.AskAgainAfter)}) AS "MyDeclined",
-               CASE WHEN t."OwnerUserId" = @me THEN (SELECT count(*) FROM "TripJoinRequests" r WHERE r."TripId" = t."Id" AND r."Status" = '{JoinRequestStatuses.Waiting}')::int END AS "Waiting",
+               CASE WHEN t."OwnerUserId" = @me THEN {WaitingVisible} END AS "Waiting",
                ((SELECT count(*) FROM "TripJoinRequests" r WHERE r."TripId" = t."Id" AND r."Status" = '{JoinRequestStatuses.Waiting}')
                   >= {SocialLimits.PendingRequestsMax}) AS "RequestsFull",
                {AcceptedFollow("@me", "t.\"OwnerUserId\"")} AS "IFollowOwner",
@@ -86,6 +92,8 @@ public sealed class PublicTripReader(ApplicationDbContext db, TimeProvider clock
 
     private static readonly string MineFilter = $"""{LivePost("t")} AND t."OwnerUserId" = @me""";
 
+    public static readonly string MineSql = SelectSql(MineFilter);
+
     private static readonly string OwnerFilter = $"""{LivePost("t")} AND t."OwnerUserId" = @owner""";
 
     private const string ByIdFilter = """t."Id" = @trip""";
@@ -118,16 +126,22 @@ public sealed class PublicTripReader(ApplicationDbContext db, TimeProvider clock
             ps.Add(Uuid("id", c.Id));
         }
         var rows = await db.Database.SqlQueryRaw<Row>(SelectSql(where), ps.ToArray()).ToListAsync(ct);
-        List<Row> mine = cursor is null ? await db.Database.SqlQueryRaw<Row>(SelectSql(MineFilter), Base(me, SocialLimits.PageMax).ToArray()).ToListAsync(ct) : [];
         var page = rows.Take(limit).ToList();
         var mutuals = await MutualsAsync(db, me, page.Select(r => r.OwnerUserId).ToList(), ct);
         var now = Now();
         return new TripFeedDto
         {
-            Mine = mine.Select(r => ToDto(r, me, now, null, gender)).ToList(),
             Items = page.Select(r => ToDto(r, me, now, mutuals.GetValueOrDefault(r.OwnerUserId), gender)).ToList(),
             NextCursor = KeysetCursor.EncodeLast(page, rows.Count > limit, r => r.PublishedAt ?? DateTime.MinValue, r => r.TripId),
         };
+    }
+
+    // The caller's own live posts (Travel groups, My posts), newest first.
+    public async Task<TripMineDto> MineAsync(Guid me, CancellationToken ct)
+    {
+        var rows = await db.Database.SqlQueryRaw<Row>(MineSql, Base(me, SocialLimits.PageMax).ToArray()).ToListAsync(ct);
+        var now = Now();
+        return new TripMineDto { Items = rows.Select(r => ToDto(r, me, now, null, null)).ToList() };
     }
 
     public async Task<TripRailDto> RailAsync(Guid me, CancellationToken ct)
@@ -203,6 +217,7 @@ public sealed class PublicTripReader(ApplicationDbContext db, TimeProvider clock
             MyJoin = r.MyMember ? MyJoinStates.Member : r.MyWaiting ? MyJoinStates.Requested : r.MyRemoved ? MyJoinStates.Removed
                 : r.MyDeclined ? MyJoinStates.Declined : MyJoinStates.None,
             WaitingRequests = isMine ? r.Waiting ?? 0 : null,
+            Members = isMine ? r.Joined : null,
             IFollowOwner = r.IFollowOwner,
             Mutuals = mutuals is { Count: > 0 } ? mutuals : null,
             NotOpen = notOpen,

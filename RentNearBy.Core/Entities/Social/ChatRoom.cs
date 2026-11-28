@@ -13,6 +13,8 @@ public class ChatRoom
     public DateTime? ChargedAt { get; set; }
     public DateTime? DeclinedAt { get; set; }
     public DateTime? BlockedAt { get; set; }
+    // Trip rooms only: true = only the trip owner sends (I-39), false = everyone.
+    public bool OnlyOwnerSends { get; set; }
     public long LastSeq { get; set; }
     public string? LastPreview { get; set; }
     public DateTime? LastMessageAt { get; set; }

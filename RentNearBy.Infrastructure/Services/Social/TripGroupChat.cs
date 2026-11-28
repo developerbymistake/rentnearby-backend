@@ -82,7 +82,16 @@ public sealed class TripGroupChat(ApplicationDbContext db, SocialAfterCommit aft
         afterCommit.UnreadFor([userId]);
     }
 
-    private async Task SystemLineAsync(Guid roomId, Guid userId, string kind, string body, CancellationToken ct)
+    public async Task SendModeChangedAsync(Guid roomId, Guid ownerId, bool onlyOwner, CancellationToken ct = default)
+    {
+        var name = (await db.Database.SqlQueryRaw<string>(NameSql, Uuid("user", ownerId)).ToListAsync(ct)).FirstOrDefault();
+        var first = SocialRules.FirstName(name);
+        var members = await SystemLineAsync(roomId, ownerId, ChatSystemKinds.SendMode, $"{first} changed who can send messages", ct);
+        afterCommit.AddRange(members.Select(u => new SocialHubEvent(u, SocialHubEventNames.DmRoomSettings,
+            new { roomId, onlyOwnerSends = onlyOwner, ownerName = first })));
+    }
+
+    private async Task<List<Guid>> SystemLineAsync(Guid roomId, Guid userId, string kind, string body, CancellationToken ct)
     {
         var line = (await db.Database.SqlQueryRaw<LineRow>(SystemLineSql,
             Uuid("room", roomId), Uuid("user", userId), Text("kind", kind), Text("body", body)).ToListAsync(ct)).First();
@@ -94,6 +103,7 @@ public sealed class TripGroupChat(ApplicationDbContext db, SocialAfterCommit aft
         afterCommit.AddRange(members.Select(u => new SocialHubEvent(u, SocialHubEventNames.DmMessage,
             new { roomId, kind = ChatKinds.Trip, roomStatus = ChatRoomStatuses.Active, message })));
         afterCommit.UnreadFor(members.Where(u => u != userId));
+        return members;
     }
 
     private sealed class RoomRef

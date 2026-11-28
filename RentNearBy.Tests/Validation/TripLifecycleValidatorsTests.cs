@@ -54,8 +54,8 @@ public class TripLifecycleValidatorsTests
     [Theory]
     [InlineData(0, false)]
     [InlineData(1, true)]
-    [InlineData(14, true)]
-    [InlineData(15, false)]
+    [InlineData(5, true)]
+    [InlineData(6, false)]
     [InlineData(-1, false)]
     public void Problem_day_range(int day, bool ok)
     {

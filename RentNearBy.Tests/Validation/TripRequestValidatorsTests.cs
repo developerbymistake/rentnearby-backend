@@ -373,6 +373,26 @@ public class TripRequestValidatorsTests
         Assert.True(SaveValidator.Validate(request).IsValid);
     }
 
+    // I-41: a day-wise itinerary has at most 5 days.
+    [Fact]
+    public void Trip_day_cap_is_5_and_messages_say_5()
+    {
+        Assert.Equal(5, TripLimits.MaxDays);
+        Assert.Equal("A trip can have up to 5 days", PlanTripRequestValidator.TooManyDaysMessage);
+        Assert.Equal("Days must be 1 to 5", PlanTripRequestValidator.MaxDaysMessage);
+    }
+
+    [Fact]
+    public void Save_FiveDays_Valid_SixDays_Invalid()
+    {
+        Assert.True(SaveValidator.Validate(Save(null, Enumerable.Repeat(1, 5).ToArray())).IsValid);
+        ValidationAssert.HasMessage(SaveValidator.Validate(Save(null, Enumerable.Repeat(1, 6).ToArray())), PlanTripRequestValidator.TooManyDaysMessage);
+    }
+
+    [Fact]
+    public void Plan_RecalculateSixDays_Invalid()
+        => ValidationAssert.HasMessage(PlanValidator.Validate(Recalc(Enumerable.Repeat(1, 6).ToArray())), PlanTripRequestValidator.TooManyDaysMessage);
+
     [Fact]
     public void Save_FifteenDays_Invalid()
         => ValidationAssert.HasMessage(SaveValidator.Validate(Save(null, Enumerable.Repeat(1, 15).ToArray())), PlanTripRequestValidator.TooManyDaysMessage);
@@ -502,7 +522,7 @@ public class TripRequestValidatorsTests
 
     [Theory]
     [InlineData(1)]
-    [InlineData(14)]
+    [InlineData(5)]
     public void Save_MaxDaysInRange_Valid(int days)
     {
         var request = Save();
@@ -513,6 +533,7 @@ public class TripRequestValidatorsTests
 
     [Theory]
     [InlineData(0)]
+    [InlineData(6)]
     [InlineData(15)]
     public void Save_MaxDaysOutOfRange_Invalid(int days)
     {
@@ -525,8 +546,9 @@ public class TripRequestValidatorsTests
     [Theory]
     [InlineData(null, true)]
     [InlineData(1, true)]
-    [InlineData(14, true)]
+    [InlineData(5, true)]
     [InlineData(0, false)]
+    [InlineData(6, false)]
     [InlineData(15, false)]
     public void Plan_MaxDays_Range(int? days, bool ok)
     {
@@ -767,8 +789,8 @@ public class TripRequestValidatorsTests
     }
 
     [Fact]
-    public void Save_SixtySpots_Valid()
-        => SaveValidator.TestValidate(Save(null, Enumerable.Repeat(6, 10).ToArray())).ShouldNotHaveAnyValidationErrors();
+    public void Save_FullDays_Valid()
+        => SaveValidator.TestValidate(Save(null, Enumerable.Repeat(6, 5).ToArray())).ShouldNotHaveAnyValidationErrors();
 
     [Fact]
     public void Save_NotReadyLegWithOneEmptyDay_Valid()

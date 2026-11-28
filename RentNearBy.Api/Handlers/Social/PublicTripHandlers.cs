@@ -11,7 +11,7 @@ using static RentNearBy.Api.Extensions.ApiResults;
 
 namespace RentNearBy.Api.Handlers.Social;
 
-// Contract 2.4: feed, rail, post page, create / publish / edit / unpublish.
+// Contract 2.4: feed, rail, my posts, post page, create / publish / edit / unpublish.
 public static class PublicTripHandlers
 {
     public static async Task<IResult> Feed(
@@ -35,6 +35,9 @@ public static class PublicTripHandlers
 
     public static Task<IResult> Rail(ClaimsPrincipal principal, PublicTripReader reader, IRateLimitService limiter, HttpContext http, CancellationToken ct)
         => SocialHttp.ReadAsync(principal, limiter, http, async me => OkResponse(await reader.RailAsync(me, ct)));
+
+    public static Task<IResult> Mine(ClaimsPrincipal principal, PublicTripReader reader, IRateLimitService limiter, HttpContext http, CancellationToken ct)
+        => SocialHttp.ReadAsync(principal, limiter, http, async me => OkResponse(await reader.MineAsync(me, ct)));
 
     public static Task<IResult> Get(
         Guid tripId, ClaimsPrincipal principal, PublicTripReader reader, IRateLimitService limiter, HttpContext http, CancellationToken ct)

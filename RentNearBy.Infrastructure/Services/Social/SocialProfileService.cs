@@ -112,9 +112,8 @@ public sealed class SocialProfileService(
     // live posts (owner index into the Waiting join request index). Needs @me, @today.
     internal static readonly string HomeUpdatesSql = $"""
         SELECT (SELECT count(*) {TripSharedListReader.InvitesWaitingFromSql})::int AS "TripInvitesWaiting",
-               j."IncomingJoinRequests", j."IncomingJoinTrips", j."IncomingJoinTripId"
-        FROM (SELECT count(*)::int AS "IncomingJoinRequests", count(DISTINCT r."TripId")::int AS "IncomingJoinTrips",
-                     (array_agg(DISTINCT r."TripId"))[1] AS "IncomingJoinTripId"
+               j."IncomingJoinRequests"
+        FROM (SELECT count(*)::int AS "IncomingJoinRequests"
               FROM "Trips" t
               JOIN "TripJoinRequests" r ON r."TripId" = t."Id" AND r."Status" = '{JoinRequestStatuses.Waiting}'
               JOIN "Users" u ON u."Id" = r."RequesterId" AND {ActiveSeeker("u")}
@@ -138,7 +137,6 @@ public sealed class SocialProfileService(
             {
                 FollowRequests = usage.FollowRequests, ChatUnread = await SocialChatService.UnreadAsync(db, me, ct), Blocked = row?.Blocked ?? 0,
                 TripInvites = updates.TripInvitesWaiting, JoinRequests = updates.IncomingJoinRequests,
-                JoinRequestsTripId = updates.IncomingJoinTrips == 1 ? updates.IncomingJoinTripId : null,
             },
             Catalog = new SocialCatalogDto
             {
@@ -560,12 +558,10 @@ public sealed class SocialProfileService(
         public DateTime[]? PublishTimes { get; set; }
     }
 
-    private sealed class HomeUpdatesRow
+    internal sealed class HomeUpdatesRow
     {
         public int TripInvitesWaiting { get; set; }
         public int IncomingJoinRequests { get; set; }
-        public int IncomingJoinTrips { get; set; }
-        public Guid? IncomingJoinTripId { get; set; }
     }
 
     private sealed class TravellerRow

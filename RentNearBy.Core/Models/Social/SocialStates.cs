@@ -180,14 +180,17 @@ public static class ChatLocks
     public const string Left = "left";
     // Owner 2026-11-27: a trip group room for a member without the SeekerGroupChat switch (read only, Plus prompt).
     public const string Plus = "plus";
+    // I-39: the trip owner set "Only me"; a member reads only.
+    public const string OwnerOnly = "ownerOnly";
 }
 
 public static class ChatSystemKinds
 {
     public const string Joined = "joined";
     public const string Left = "left";
+    public const string SendMode = "sendmode";
 
-    public static readonly IReadOnlyList<string> All = [Joined, Left];
+    public static readonly IReadOnlyList<string> All = [Joined, Left, SendMode];
     public static readonly string SqlList = SocialSqlList.List(All);
 }
 
@@ -220,6 +223,8 @@ public static class SocialHubEventNames
     public const string DmRead = "DmRead";
     public const string DmRoomChanged = "DmRoomChanged";
     public const string DmUnread = "DmUnread";
+    // Hint {roomId, onlyOwnerSends, ownerName}: the trip owner changed who can send; the app re-reads its room.
+    public const string DmRoomSettings = "DmRoomSettings";
     public const string SessionEnded = "SessionEnded";
 
     public static string Group(Guid userId) => $"dm_{userId}";

@@ -84,7 +84,8 @@ public static class TripSaveVersion
 public static class TripLimits
 {
     public const int MaxSpots = 60;
-    public const int MaxDays = 14;
+    // Owner 2026-11-28 (I-41): a day-wise itinerary has at most 5 days.
+    public const int MaxDays = 5;
     public const int MaxLegs = 4;
     public const int MaxSpotsPerDay = 6;
 

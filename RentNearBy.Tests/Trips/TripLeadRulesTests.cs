@@ -35,7 +35,7 @@ public class TripLeadRulesTests
         Assert.Equal(3, TripLeadRules.MaxOpenLeadsPerDay);
         Assert.Equal(7, TripLeadRules.PhoneVisibleAfterCloseDays);
         Assert.Equal(24, TripLeadRules.AnsweredWithinHours);
-        Assert.Equal(14, TripLeadRules.MaxLeadDays);
+        Assert.Equal(5, TripLeadRules.MaxLeadDays);
         Assert.Equal("AlreadyBooked", TripSkipReasons.AlreadyBooked);
     }
 

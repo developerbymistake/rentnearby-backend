@@ -61,6 +61,8 @@ public static class SocialErrorTypes
     public const string TripDatesLocked = "TripDatesLocked";
     // Discover follow guard: any follow limit or block (429, never data, never Retry-After).
     public const string TryLater = "TryLater";
+    // I-39: a member send into a trip chat set to "Only me" (409: nothing stored, the send permit goes back).
+    public const string OnlyOwnerSends = "OnlyOwnerSends";
     public const string TryLaterMessage = "Try again later. We limit some actions to keep Bakhli safe.";
 
     public const string PersonNotFound = BuddyErrorTypes.PersonNotFound;
@@ -114,6 +116,7 @@ public static class SocialErrorTypes
         [RemoveMembersFirst] = (409, "Remove the other travellers first."),
         [TripDatesLocked] = (409, "Travellers have joined this trip. Its dates cannot move into the past."),
         [TryLater] = (429, TryLaterMessage),
+        [OnlyOwnerSends] = (409, "Only the trip owner can send messages in this chat."),
     };
 
     public static IReadOnlyCollection<string> All => Table.Keys;

@@ -44,4 +44,11 @@ public class PublicTripVisibilityTests
         Assert.False(dto.NotOpen);
         Assert.True(dto.IsMine);
     }
+
+    [Fact]
+    public void Members_is_the_joined_count_on_the_own_post_only()
+    {
+        Assert.Equal(1, PublicTripReader.ToDto(Row(JoinGenders.Anyone), Owner, Now, null, "Male").Members);
+        Assert.Null(PublicTripReader.ToDto(Row(JoinGenders.Anyone), Viewer, Now, null, "Male").Members);
+    }
 }

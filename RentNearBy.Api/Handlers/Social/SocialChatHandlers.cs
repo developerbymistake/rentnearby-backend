@@ -113,6 +113,13 @@ public static class SocialChatHandlers
                 return result.Ok ? OkResponse(new ChatReadResultDto { Unread = result.Value! }) : SocialHttp.Error(result.ErrorType!, result.ErrorData);
             }, ct);
 
+    // I-39: the trip owner sets who can send (Everyone / Only me); answers the caller's room.
+    public static Task<IResult> SendMode(
+        Guid roomId, ChatSendModeRequest request, ClaimsPrincipal principal, SocialChatService chat, ApplicationDbContext db,
+        IRateLimitService limiter, HttpContext http, CancellationToken ct)
+        => SocialHttp.WriteAsync(principal, db, limiter, http, SocialRateLimits.Write(ProfileHandlers.BuddyCaller(principal)), false,
+            async me => SocialHttp.From(await chat.SetSendModeAsync(me, roomId, request.OnlyOwnerSends, ct)), ct);
+
     public static Task<IResult> Delete(
         Guid roomId, ClaimsPrincipal principal, SocialChatService chat, ApplicationDbContext db, IRateLimitService limiter, HttpContext http,
         CancellationToken ct)

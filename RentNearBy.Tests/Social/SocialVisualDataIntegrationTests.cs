@@ -28,8 +28,11 @@ public class SocialVisualDataIntegrationTests(TestDatabase db) : IntegrationTest
             TimeProvider.System, NullLogger<SocialProfileService>.Instance);
 
     private static SocialChatService Chat(ApplicationDbContext ctx)
-        => new(ctx, SocialTestSeams.Limits(10), new NoticeWriter(ctx), SocialTestSeams.AfterCommit(ctx), TimeProvider.System,
-            NullLogger<SocialChatService>.Instance);
+    {
+        var afterCommit = SocialTestSeams.AfterCommit(ctx);
+        return new(ctx, SocialTestSeams.Limits(10), new NoticeWriter(ctx), afterCommit, TimeProvider.System,
+            NullLogger<SocialChatService>.Instance, SocialTestSeams.GroupChat(ctx, afterCommit));
+    }
 
     private static TripInviteService Invites(ApplicationDbContext ctx)
     {
