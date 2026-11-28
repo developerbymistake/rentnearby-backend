@@ -41,9 +41,8 @@ public sealed class TripSharedListReader(ApplicationDbContext db, ITripMoneyCard
         LIMIT @take
         """;
 
-    internal static readonly string InvitesSql = $"""
-        SELECT m."Id" AS "MemberId", m."InviteExpiresAt", t."Title", t."StartDate", t."EndDate", t."DayCount",
-               jsonb_build_object('legs', t."PlanJson"->'legs')::text AS "PlanJson", t."CityName", COALESCE(o."Name", '') AS "OwnerName"
+    // Invites waiting for @me: the list below and the Home "Trip invites" count (SocialProfileService) share it.
+    internal static readonly string InvitesWaitingFromSql = $"""
         FROM "TripMembers" m
         JOIN "Trips" t ON t."Id" = m."TripId"
         JOIN "Users" o ON o."Id" = t."OwnerUserId"
@@ -52,6 +51,12 @@ public sealed class TripSharedListReader(ApplicationDbContext db, ITripMoneyCard
           AND NOT EXISTS (SELECT 1 FROM "UserBlocks" k
                           WHERE (k."BlockerId" = @me AND k."BlockedId" = t."OwnerUserId")
                              OR (k."BlockerId" = t."OwnerUserId" AND k."BlockedId" = @me))
+        """;
+
+    internal static readonly string InvitesSql = $"""
+        SELECT m."Id" AS "MemberId", m."InviteExpiresAt", t."Title", t."StartDate", t."EndDate", t."DayCount",
+               jsonb_build_object('legs', t."PlanJson"->'legs')::text AS "PlanJson", t."CityName", COALESCE(o."Name", '') AS "OwnerName"
+        {InvitesWaitingFromSql}
         ORDER BY m."InvitedAt" DESC, m."Id" DESC
         LIMIT {BuddyLimits.SharedTripsPageMax}
         """;

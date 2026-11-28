@@ -24,18 +24,18 @@ public class CityResolutionService : ICityResolutionService
         _redis = redis;
     }
 
-    public async Task<(string? Address, City? City)> ResolveAddressAndCityAsync(
+    public async Task<(string? Address, City? City, bool Resolved)> ResolveAddressAndCityAsync(
         District district, List<City> existingCities, City? existingNearestCity, double lat, double lng)
     {
         var reverse = await _geocoding.ReverseGeocodeAsync(lat, lng);
-        if (reverse is null) return (null, existingNearestCity);
+        if (reverse is null) return (null, existingNearestCity, false);
 
-        if (string.IsNullOrWhiteSpace(reverse.PlaceName)) return (reverse.DisplayName, existingNearestCity);
+        if (string.IsNullOrWhiteSpace(reverse.PlaceName)) return (reverse.DisplayName, existingNearestCity, false);
 
         var name = reverse.PlaceName.Length > 100 ? reverse.PlaceName[..100] : reverse.PlaceName;
 
         var match = Match(existingCities, name, lat, lng);
-        if (match is not null) return (reverse.DisplayName, match);
+        if (match is not null) return (reverse.DisplayName, match, true);
 
         var (verifiedLat, verifiedLng) = await ResolveVerifiedCoordinatesAsync(district, name, lat, lng);
 
@@ -62,12 +62,12 @@ public class CityResolutionService : ICityResolutionService
             var lowerName = name.ToLowerInvariant();
             var existing = await _db.Cities.AsNoTracking()
                 .FirstOrDefaultAsync(c => c.DistrictId == district.Id && EF.Property<string>(c, "NameLower") == lowerName);
-            if (existing is not null) return (reverse.DisplayName, existing);
-            return (reverse.DisplayName, existingNearestCity);
+            if (existing is not null) return (reverse.DisplayName, existing, true);
+            return (reverse.DisplayName, existingNearestCity, false);
         }
 
         await BustCachesAsync(district.Id);
-        return (reverse.DisplayName, city);
+        return (reverse.DisplayName, city, true);
     }
 
     // Same folded name (nearest of equals), else same compact name ("Bhim Tal" = "Bhimtal") within

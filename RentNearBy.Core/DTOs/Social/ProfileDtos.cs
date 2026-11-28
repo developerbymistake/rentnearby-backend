@@ -166,6 +166,11 @@ public class SocialMeCountsDto
     public ChatUnreadDto ChatUnread { get; set; } = new();
     // People I blocked (Settings "Blocked people" line).
     public int Blocked { get; set; }
+    // Invites waiting for me (the My trips "Shared with me" invites).
+    public int TripInvites { get; set; }
+    // Waiting join requests on my live posts; the trip id only when they all sit on one post.
+    public int JoinRequests { get; set; }
+    public Guid? JoinRequestsTripId { get; set; }
 }
 
 public class SocialCatalogDto

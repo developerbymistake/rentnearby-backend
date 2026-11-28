@@ -108,12 +108,28 @@ public sealed class SocialProfileService(
                (SELECT p."PublishTimes" FROM "UserProfiles" p WHERE p."UserId" = @me) AS "PublishTimes"
         """;
 
+    // Home "Your updates": the same rows as the Shared with me invites list and the join requests screen (ListSql), over all my
+    // live posts (owner index into the Waiting join request index). Needs @me, @today.
+    internal static readonly string HomeUpdatesSql = $"""
+        SELECT (SELECT count(*) {TripSharedListReader.InvitesWaitingFromSql})::int AS "TripInvitesWaiting",
+               j."IncomingJoinRequests", j."IncomingJoinTrips", j."IncomingJoinTripId"
+        FROM (SELECT count(*)::int AS "IncomingJoinRequests", count(DISTINCT r."TripId")::int AS "IncomingJoinTrips",
+                     (array_agg(DISTINCT r."TripId"))[1] AS "IncomingJoinTripId"
+              FROM "Trips" t
+              JOIN "TripJoinRequests" r ON r."TripId" = t."Id" AND r."Status" = '{JoinRequestStatuses.Waiting}'
+              JOIN "Users" u ON u."Id" = r."RequesterId" AND {ActiveSeeker("u")}
+              WHERE t."OwnerUserId" = @me AND {PublicTripReader.LivePost("t")}
+                AND NOT {BlockedEitherWay("@me", "r.\"RequesterId\"")}) j
+        """;
+
     public async Task<SocialMeDto> GetMeAsync(Guid me, CancellationToken ct = default)
     {
         // PLAN_STATES_SOCIAL 3: the plan reconcile also runs lazily on read (no lock when nothing drifted).
         if (seekerPlans != null) await seekerPlans.EnsureAsync(me, ct);
         var row = (await db.Database.SqlQueryRaw<MeRow>(MeSql, Uuid("me", me)).ToListAsync(ct)).FirstOrDefault();
         var (limits, usage) = await LimitsAndUsageAsync(me, ct);
+        var updates = (await db.Database.SqlQueryRaw<HomeUpdatesRow>(HomeUpdatesSql, Uuid("me", me), Date("today", IstTime.TodayIst(Now)))
+            .ToListAsync(ct))[0];
         var dto = new SocialMeDto
         {
             GuidelinesAccepted = row is { HasProfile: true } && SocialRules.GuidelinesAccepted(row.GuidelinesAcceptedAt, row.GuidelinesVersion),
@@ -121,6 +137,8 @@ public sealed class SocialProfileService(
             Counts = new SocialMeCountsDto
             {
                 FollowRequests = usage.FollowRequests, ChatUnread = await SocialChatService.UnreadAsync(db, me, ct), Blocked = row?.Blocked ?? 0,
+                TripInvites = updates.TripInvitesWaiting, JoinRequests = updates.IncomingJoinRequests,
+                JoinRequestsTripId = updates.IncomingJoinTrips == 1 ? updates.IncomingJoinTripId : null,
             },
             Catalog = new SocialCatalogDto
             {
@@ -540,6 +558,14 @@ public sealed class SocialProfileService(
         public int InactiveTrips { get; set; }
         public int PausedPosts { get; set; }
         public DateTime[]? PublishTimes { get; set; }
+    }
+
+    private sealed class HomeUpdatesRow
+    {
+        public int TripInvitesWaiting { get; set; }
+        public int IncomingJoinRequests { get; set; }
+        public int IncomingJoinTrips { get; set; }
+        public Guid? IncomingJoinTripId { get; set; }
     }
 
     private sealed class TravellerRow

@@ -287,6 +287,7 @@ public sealed class JoinRequestService(
         }, ct, logger);
         if (row is null) return BuddyResult<bool>.Fail(SocialErrorTypes.JoinRequestGone);
         await hints.SocialChangedAsync(SocialLiveScopes.MyJoinRequests, [row.RequesterId]);
+        await hints.SocialChangedAsync(SocialLiveScopes.JoinRequests, [me]);
         return BuddyResult<bool>.Success(true);
     }
 

@@ -4,6 +4,7 @@ namespace RentNearBy.Core.Interfaces;
 
 public interface ICityResolutionService
 {
-    Task<(string? Address, City? City)> ResolveAddressAndCityAsync(
+    // Resolved: the city comes from the reverse-geocoded place name, not the nearest-row fallback.
+    Task<(string? Address, City? City, bool Resolved)> ResolveAddressAndCityAsync(
         District district, List<City> existingCities, City? existingNearestCity, double lat, double lng);
 }

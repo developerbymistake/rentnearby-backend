@@ -40,7 +40,7 @@ public static class LocationsHandlers
         var nearestCity = nearestIndex is int n ? cities[n] : cities.FirstOrDefault();
 
         var cityResolver = sp.GetRequiredService<ICityResolutionService>();
-        var (address, resolvedCity) = await cityResolver.ResolveAddressAndCityAsync(match, cities, nearestCity, lat, lng);
+        var (address, resolvedCity, cityResolved) = await cityResolver.ResolveAddressAndCityAsync(match, cities, nearestCity, lat, lng);
 
         var responseCities = cities;
         if (resolvedCity is not null && cities.All(c => c.Id != resolvedCity.Id))
@@ -48,12 +48,16 @@ public static class LocationsHandlers
             responseCities = new List<City>(cities) { resolvedCity };
         }
 
-        return OkResponse(new
-        {
-            district = new { id = match.Id, name = match.Name, stateName = match.StateName, businessOnboardingEnabled = match.BusinessOnboardingEnabled },
-            nearestCityId = resolvedCity?.Id ?? nearestCity?.Id,
-            cities = responseCities.Select(c => new { id = c.Id, districtId = c.DistrictId, name = c.Name, latitude = c.Latitude, longitude = c.Longitude }).ToList(),
-            address,
-        });
+        return OkResponse(AddressResponse(match, responseCities, resolvedCity?.Id ?? nearestCity?.Id, address, cityResolved));
     }
+
+    // cityResolved: nearestCityId is the reverse-geocoded city, not the nearest-row fallback.
+    public static object AddressResponse(District district, IEnumerable<City> cities, Guid? nearestCityId, string? address, bool cityResolved) => new
+    {
+        district = new { id = district.Id, name = district.Name, stateName = district.StateName, businessOnboardingEnabled = district.BusinessOnboardingEnabled },
+        nearestCityId,
+        cities = cities.Select(c => new { id = c.Id, districtId = c.DistrictId, name = c.Name, latitude = c.Latitude, longitude = c.Longitude }).ToList(),
+        address,
+        cityResolved,
+    };
 }
