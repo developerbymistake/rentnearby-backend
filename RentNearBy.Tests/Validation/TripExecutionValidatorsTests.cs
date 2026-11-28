@@ -50,14 +50,15 @@ public class TripExecutionValidatorsTests
 
     [Theory]
     [InlineData(0)]
+    [InlineData(6)]
     [InlineData(15)]
     [InlineData(-1)]
     public void Create_day_out_of_range_fails(int day) => Fails(Create, Req<CreateTripEnquiryRequest>(CreateBody(), ("day", day)), "Day");
 
-    // Every day has a night, so day 14 of a 14-day trip is a valid night.
+    // Every day has a night, so day 5 of a 5-day trip (I-41 cap) is a valid night.
     [Theory]
     [InlineData(1)]
-    [InlineData(14)]
+    [InlineData(5)]
     public void Create_day_edges_pass(int day) => Passes(Create, Req<CreateTripEnquiryRequest>(CreateBody(), ("day", day)));
 
     [Fact]
@@ -138,6 +139,7 @@ public class TripExecutionValidatorsTests
     }
 
     [Fact]
+    // I-41: trip days went to 5, stay nights stay 14.
     public void Offer_14_nights_pass_15_fail()
     {
         Passes(Offer, Req<SendTripOfferRequest>(OfferBody(), ("checkOut", "2026-11-15")));
@@ -259,10 +261,10 @@ public class TripExecutionValidatorsTests
     public void Taxi_lead_fifteen_days_fails() =>
         Fails(Create, Req<CreateTripEnquiryRequest>(TaxiLeadBody(), ("days", Enumerable.Range(1, 15).ToArray())), "Days");
 
-    // A whole-trip lead covers every day of a 14-day trip.
+    // A whole-trip lead covers every day of a 5-day trip (I-41).
     [Fact]
-    public void Taxi_lead_fourteen_days_pass() =>
-        Passes(Create, Req<CreateTripEnquiryRequest>(TaxiLeadBody(), ("days", Enumerable.Range(1, 14).ToArray())));
+    public void Taxi_lead_five_days_pass() =>
+        Passes(Create, Req<CreateTripEnquiryRequest>(TaxiLeadBody(), ("days", Enumerable.Range(1, 5).ToArray())));
 
     [Fact]
     public void Taxi_lead_duplicate_days_fail() =>
@@ -270,13 +272,13 @@ public class TripExecutionValidatorsTests
 
     [Theory]
     [InlineData(0)]
-    [InlineData(15)]
+    [InlineData(6)]
     public void Taxi_lead_day_out_of_range_fails(int day) =>
         Fails(Create, Req<CreateTripEnquiryRequest>(TaxiLeadBody(), ("days", new[] { day })), "Days");
 
     [Fact]
-    public void Taxi_lead_day_14_passes() =>
-        Passes(Create, Req<CreateTripEnquiryRequest>(TaxiLeadBody(), ("days", new[] { 14 })));
+    public void Taxi_lead_day_5_passes() =>
+        Passes(Create, Req<CreateTripEnquiryRequest>(TaxiLeadBody(), ("days", new[] { 5 })));
 
     [Theory]
     [InlineData("8:30")]
@@ -335,12 +337,12 @@ public class TripExecutionValidatorsTests
         Fails(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(), ("days", new[] { 1, 1 })), "Days");
 
     [Fact]
-    public void TaxiBooking_fourteen_days_pass() =>
-        Passes(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(), ("days", Enumerable.Range(1, 14).ToArray())));
+    public void TaxiBooking_five_days_pass() =>
+        Passes(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(), ("days", Enumerable.Range(1, 5).ToArray())));
 
     [Fact]
-    public void TaxiBooking_fifteen_days_fail() =>
-        Fails(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(), ("days", Enumerable.Range(1, 15).ToArray())), "Days");
+    public void TaxiBooking_six_days_fail() =>
+        Fails(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(), ("days", Enumerable.Range(1, 6).ToArray())), "Days");
 
     [Theory]
     [InlineData(99)]
@@ -612,10 +614,11 @@ public class TripExecutionValidatorsTests
     }
 
     [Fact]
-    public void Day_and_nights_messages_say_14()
+    // I-41: trip day 1 to 5, stay nights still at most 14.
+    public void Day_says_5_and_nights_say_14()
     {
-        Run(Create, Req<CreateTripEnquiryRequest>(CreateBody(), ("day", 15)))
-            .ShouldHaveValidationErrorFor("Day").WithErrorMessage("Day must be 1 to 14");
+        Run(Create, Req<CreateTripEnquiryRequest>(CreateBody(), ("day", 6)))
+            .ShouldHaveValidationErrorFor("Day").WithErrorMessage("Day must be 1 to 5");
         Run(Change, Req<ChangeRequestRequest>(ChangeBody(), ("checkOut", "2026-11-23")))
             .ShouldHaveValidationErrorFor("CheckOut").WithErrorMessage("Nights must be at most 14");
     }

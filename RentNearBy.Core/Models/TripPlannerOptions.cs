@@ -9,14 +9,14 @@ public sealed class TripPlannerOptions
     public int DayLimitMinutes { get; set; } = 450;
     public int SpotsPageSize { get; set; } = 20;
     public int MaxSpotsPerTrip { get; set; } = 60;
-    public int MaxDays { get; set; } = 14;
+    public int MaxDays { get; set; } = TripLimits.MaxDays;
     public int CacheTtlHours { get; set; } = 48;
     public int StaleTtlDays { get; set; } = 7;
     public int NotReadyTtlMinutes { get; set; } = 60;
     public int LockSeconds { get; set; } = 30;
     public double FallbackSpeedKmh { get; set; } = 30;
     public double EstimateFactor { get; set; } = 2.0;
-    public int RouteGeometryMaxDays { get; set; } = 14;
+    public int RouteGeometryMaxDays { get; set; } = TripLimits.MaxDays;
     public int RouteCacheTtlDays { get; set; } = 7;
     // A city with more spots than this skips the cached matrix and uses the direct table.
     public int CityMatrixMaxSpots { get; set; } = 300;

@@ -32,6 +32,7 @@ public static class SocialEndpoints
 
         group.MapGet("/trips/feed", PublicTripHandlers.Feed).SeekerOnly();
         group.MapGet("/trips/rail", PublicTripHandlers.Rail).SeekerOnly();
+        group.MapGet("/trips/mine", PublicTripHandlers.Mine).SeekerOnly();
         group.MapGet("/trips/{tripId:guid}", PublicTripHandlers.Get).SeekerOnly();
         group.MapPost("/trips", PublicTripHandlers.Create).SeekerOnly();
         group.MapPut("/trips/{tripId:guid}/post", PublicTripHandlers.PutPost).SeekerOnly();
@@ -50,6 +51,7 @@ public static class SocialEndpoints
         group.MapGet("/chat/rooms/{roomId:guid}/messages", SocialChatHandlers.Messages).SeekerOnly();
         group.MapPost("/chat/rooms/{roomId:guid}/messages", SocialChatHandlers.Send).SeekerOnly();
         group.MapPost("/chat/rooms/{roomId:guid}/read", SocialChatHandlers.Read).SeekerOnly();
+        group.MapPut("/chat/rooms/{roomId:guid}/send-mode", SocialChatHandlers.SendMode).SeekerOnly();
         group.MapDelete("/chat/rooms/{roomId:guid}", SocialChatHandlers.Delete).SeekerOnly();
 
         group.MapPost("/reports", SocialReportHandlers.Report).SeekerOnly();

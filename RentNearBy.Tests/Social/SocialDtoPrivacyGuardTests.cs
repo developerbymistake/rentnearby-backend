@@ -40,6 +40,9 @@ public class SocialDtoPrivacyGuardTests
     {
         var names = typeof(PublicTripDto).GetProperties().Select(p => p.Name).ToList();
         Assert.Contains(nameof(PublicTripDto.When), names);
-        Assert.DoesNotContain(names, n => n.Contains("Stay") || n.Contains("Taxi") || n.Contains("Expense") || n.Contains("Member"));
+        // I-38: Members is only a count (own post only), never a person.
+        Assert.Equal(typeof(int?), typeof(PublicTripDto).GetProperty(nameof(PublicTripDto.Members))!.PropertyType);
+        Assert.DoesNotContain(names.Where(n => n != nameof(PublicTripDto.Members)),
+            n => n.Contains("Stay") || n.Contains("Taxi") || n.Contains("Expense") || n.Contains("Member"));
     }
 }

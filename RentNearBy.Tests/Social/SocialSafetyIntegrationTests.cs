@@ -24,8 +24,11 @@ namespace RentNearBy.Tests.Social;
 public class SocialSafetyIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
 {
     private static SocialChatService Chat(ApplicationDbContext ctx, bool plus = false)
-        => new(ctx, SocialTestSeams.Limits(10, plus), new NoticeWriter(ctx), SocialTestSeams.AfterCommit(ctx), TimeProvider.System,
-            NullLogger<SocialChatService>.Instance);
+    {
+        var afterCommit = SocialTestSeams.AfterCommit(ctx);
+        return new(ctx, SocialTestSeams.Limits(10, plus), new NoticeWriter(ctx), afterCommit, TimeProvider.System,
+            NullLogger<SocialChatService>.Instance, SocialTestSeams.GroupChat(ctx, afterCommit));
+    }
 
     private static SocialProfileService Profiles(ApplicationDbContext ctx)
         => new(ctx, SocialTestSeams.Limits(10), new PublicTripReader(ctx, TimeProvider.System), SocialTestSeams.AfterCommit(ctx),

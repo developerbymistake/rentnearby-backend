@@ -3577,7 +3577,7 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     b.ToTable("ChatMessages", null, t =>
                         {
-                            t.HasCheckConstraint("ck_chatmessages_system", "\"SystemKind\" IS NULL OR \"SystemKind\" IN ('joined', 'left')");
+                            t.HasCheckConstraint("ck_chatmessages_system", "\"SystemKind\" IS NULL OR \"SystemKind\" IN ('joined', 'left', 'sendmode')");
                         });
                 });
 
@@ -3617,6 +3617,11 @@ namespace RentNearBy.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bigint")
                         .HasDefaultValue(0L);
+
+                    b.Property<bool>("OnlyOwnerSends")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
 
                     b.Property<Guid?>("PairHighId")
                         .HasColumnType("uuid");

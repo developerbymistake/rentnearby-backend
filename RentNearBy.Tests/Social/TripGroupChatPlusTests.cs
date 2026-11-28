@@ -70,8 +70,11 @@ public class TripGroupChatPlusRulesTests
 public class TripGroupChatPlusIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
 {
     private static SocialChatService Chat(ApplicationDbContext ctx, bool plus)
-        => new(ctx, SocialTestSeams.Limits(10, plus), new NoticeWriter(ctx), SocialTestSeams.AfterCommit(ctx), TimeProvider.System,
-            NullLogger<SocialChatService>.Instance);
+    {
+        var afterCommit = SocialTestSeams.AfterCommit(ctx);
+        return new(ctx, SocialTestSeams.Limits(10, plus), new NoticeWriter(ctx), afterCommit, TimeProvider.System,
+            NullLogger<SocialChatService>.Instance, SocialTestSeams.GroupChat(ctx, afterCommit));
+    }
 
     private static TripInviteService Invites(ApplicationDbContext ctx)
     {

@@ -7,7 +7,8 @@ namespace RentNearBy.Api.Validators;
 public static class TripExecutionValidation
 {
     public const int MaxDay = TripLimits.MaxDays;
-    public const int MaxNights = TripLimits.MaxDays;
+    // Stay nights keep their own cap (I-41: only trip days went to 5).
+    public const int MaxNights = 14;
     public const string PhonePattern = @"^[6-9]\d{9}$";
     public const string PhoneMessage = "Enter a 10 digit phone";
 

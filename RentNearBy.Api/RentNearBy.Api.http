@@ -464,3 +464,17 @@ Accept: application/json
 GET {{baseUrl}}/api/v1/trips
 Authorization: Bearer {{stayOwnerToken}}
 Accept: application/json
+
+### Travel groups, My posts: my own live posts, newest first ({ "data": { "items": [ PublicTrip, isMine true, waitingRequests ] } })
+
+GET {{baseUrl}}/api/v1/social/trips/mine
+Authorization: Bearer {{userToken}}
+Accept: application/json
+
+### Travel groups, trip chat: the trip owner sets who can send (true = Only me). 200 { "data": Room } with trip.onlyOwnerSends/isOwner/ownerName; 404 RoomNotFound; 409 NotAllowed
+
+PUT {{baseUrl}}/api/v1/social/chat/rooms/00000000-0000-0000-0000-000000000000/send-mode
+Authorization: Bearer {{userToken}}
+Content-Type: application/json
+
+{ "onlyOwnerSends": true }

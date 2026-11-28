@@ -86,7 +86,10 @@ public class TripPushRound2Tests
         Assert.True(v.Validate(ok).IsValid);
         ok.Nights = 0;
         Assert.False(v.Validate(ok).IsValid);
-        ok.Nights = TripLimits.MaxDays + 1;
+        // I-41: stay nights keep 14 while trip days are 5.
+        ok.Nights = 14;
+        Assert.True(v.Validate(ok).IsValid);
+        ok.Nights = TripExecutionValidation.MaxNights + 1;
         Assert.False(v.Validate(ok).IsValid);
         ok.Nights = null;
         Assert.True(v.Validate(ok).IsValid);

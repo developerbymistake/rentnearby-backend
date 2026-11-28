@@ -18,7 +18,7 @@ namespace RentNearBy.Infrastructure.Services.Social;
 // membership predicate (MemberOf); the hub methods also carry the live seeker predicate (SeekerSql).
 public sealed class SocialChatService(
     ApplicationDbContext db, ISeekerLimits seekerLimits, INoticeWriter notices, SocialAfterCommit afterCommit,
-    TimeProvider clock, ILogger<SocialChatService> logger) : ISocialChatService
+    TimeProvider clock, ILogger<SocialChatService> logger, ITripGroupChat groupChat) : ISocialChatService
 {
     // The caller is a live member of room {room}.
     public static string MemberOf(string room) =>
@@ -71,9 +71,10 @@ public sealed class SocialChatService(
                      ORDER BY (NULLIF(btrim(u2."ProfilePhotoUrl"), '') IS NULL), x."JoinedSeq", x."UserId" LIMIT {SocialLimits.RoomFacesMax}
         """;
 
-    private static readonly string RoomSelect = $"""
+    internal static readonly string RoomSelect = $"""
         SELECT r."Id" AS "RoomId", r."Kind", r."Status", r."RequestedByUserId", r."LastSeq", r."LastPreview", r."LastMessageAt", r."TripId",
-               r."BlockedAt", mm."LastReadSeq", mm."UnreadCount", mm."SortAt", mm."LeftAt", mm."SentCount",
+               r."BlockedAt", r."OnlyOwnerSends", t."OwnerUserId" AS "TripOwnerId", COALESCE(ou."Name", '') AS "TripOwnerName",
+               mm."LastReadSeq", mm."UnreadCount", mm."SortAt", mm."LeftAt", mm."SentCount",
                peer."Id" AS "PeerId", COALESCE(peer."Name", '') AS "PeerName", peer."Username" AS "PeerUsername",
                peer."ProfilePhotoUrl" AS "PeerPhoto", pp."HomeCityName" AS "PeerHomeCity", pp."Gender" AS "PeerGender", pm."LastReadSeq" AS "PeerLastReadSeq",
                (peer."Id" IS NOT NULL AND {AcceptedFollow("peer.\"Id\"", "@me")}) AS "PeerFollowsMe",
@@ -89,6 +90,7 @@ public sealed class SocialChatService(
         LEFT JOIN "Users" peer ON peer."Id" = pm."UserId"
         LEFT JOIN "UserProfiles" pp ON pp."UserId" = peer."Id"
         LEFT JOIN "Trips" t ON t."Id" = r."TripId"
+        LEFT JOIN "Users" ou ON ou."Id" = t."OwnerUserId"
         WHERE mm."UserId" = @me
         """;
 
@@ -140,7 +142,10 @@ public sealed class SocialChatService(
         var iStarted = direct && r.RequestedByUserId == me;
         // A starter never learns of a decline: he keeps seeing his request.
         var status = r.Status == ChatRoomStatuses.Declined ? ChatRoomStatuses.Request : r.Status;
-        var locked = LockOf(r.Kind, r.Status, iStarted, r.LastSeq, r.LeftAt != null, isPlus, groupChat, r.SentCount, directFree);
+        var trip = r.Kind == ChatKinds.Trip;
+        var isOwner = trip && r.TripOwnerId == me;
+        var locked = LockOf(r.Kind, r.Status, iStarted, r.LastSeq, r.LeftAt != null, isPlus, groupChat, r.SentCount, directFree,
+            ownerOnly: trip && r.OnlyOwnerSends && !isOwner);
         return new ChatRoomDto
         {
             RoomId = r.RoomId,
@@ -153,6 +158,9 @@ public sealed class SocialChatService(
                 TripId = r.TripId.Value, Title = r.TripTitle ?? string.Empty, MemberCount = r.MemberCount, CityKey = r.TripCityKey ?? 0,
                 PhotoUrls = (r.MemberPhotos ?? []).Select(Face).OfType<string>().ToList(),
                 MemberInitials = (r.MemberNames ?? []).Select(SocialRules.Initial).ToList(),
+                IsOwner = isOwner,
+                OwnerName = SocialRules.FirstName(r.TripOwnerName),
+                OnlyOwnerSends = r.OnlyOwnerSends,
             },
             PeerFollowsMe = r.PeerFollowsMe,
             IFollowPeer = r.IFollowPeer,
@@ -171,12 +179,13 @@ public sealed class SocialChatService(
     // never learns of it). plus (owner 2026-11-28, I-9): a Free member sent his one message in this room (Direct: not Plus; Trip: no
     // SeekerGroupChat switch); a reply never unlocks it. awaitingReply: a starter of a Direct request after his first message
     // (not Plus), or of a declined one (no leak); it holds even when Plus cannot be bought. directFree (default isPlus) decides
-    // only the plus lock: DirectFree(limits).
+    // only the plus lock: DirectFree(limits). ownerOnly (I-39): a trip member while the owner set "Only me"; it beats plus.
     public static string LockOf(string kind, string status, bool iStarted, long lastSeq, bool left, bool isPlus, bool groupChat = true, int sentCount = 0,
-        bool? directFree = null)
+        bool? directFree = null, bool ownerOnly = false)
     {
         if (left) return ChatLocks.Left;
         if (kind == ChatKinds.Direct && status == ChatRoomStatuses.Declined && !iStarted) return ChatLocks.Left;
+        if (ownerOnly) return ChatLocks.OwnerOnly;
         if (!SendsFreely(kind, directFree ?? isPlus, groupChat) && sentCount >= SocialLimits.FreeMessagesPerRoom) return ChatLocks.Plus;
         if (kind == ChatKinds.Direct && iStarted && lastSeq >= 1
             && (status == ChatRoomStatuses.Declined || (status == ChatRoomStatuses.Request && !isPlus)))
@@ -344,18 +353,25 @@ public sealed class SocialChatService(
         WHERE m."RoomId" = @room AND m."SenderId" = @me AND m."ClientMessageId" = @client AND {MemberOf("m.\"RoomId\"")}
         """;
 
-    private static readonly string BumpSql = $"""
+    // I-39: a trip room set to "Only me" takes sends from its owner only.
+    internal static readonly string OwnerOnlySql = $"""
+        (r."Kind" = '{ChatKinds.Trip}' AND r."OnlyOwnerSends"
+         AND NOT EXISTS (SELECT 1 FROM "Trips" ot WHERE ot."Id" = r."TripId" AND ot."OwnerUserId" = @me))
+        """;
+
+    internal static readonly string BumpSql = $"""
         WITH old AS (SELECT r0."Status" FROM "ChatRooms" r0 WHERE r0."Id" = @room)
         UPDATE "ChatRooms" r SET "LastSeq" = r."LastSeq" + 1, "LastMessageAt" = now(), "LastPreview" = @preview,
                "Status" = CASE WHEN r."Status" = '{ChatRoomStatuses.Request}' AND r."RequestedByUserId" <> @me THEN '{ChatRoomStatuses.Active}' ELSE r."Status" END
         WHERE r."Id" = @room AND {MemberOf("r.\"Id\"")} AND {SeekerSql}
           AND NOT (r."Status" = '{ChatRoomStatuses.Request}' AND r."RequestedByUserId" = @me AND r."LastSeq" >= 1 AND NOT @plus)
           AND r."Status" <> '{ChatRoomStatuses.Declined}'
+          AND NOT {OwnerOnlySql}
         RETURNING r."LastSeq" AS "Seq", r."Status", r."Kind", r."BlockedAt", (SELECT old."Status" FROM old) AS "OldStatus"
         """;
 
-    private static readonly string StateSql = $"""
-        SELECT r."Status", r."RequestedByUserId", r."LastSeq", r."Kind" FROM "ChatRooms" r
+    internal static readonly string StateSql = $"""
+        SELECT r."Status", r."RequestedByUserId", r."LastSeq", r."Kind", {OwnerOnlySql} AS "OwnerOnlyBlocks" FROM "ChatRooms" r
         WHERE r."Id" = @room AND {MemberOf("r.\"Id\"")}
         """;
 
@@ -460,6 +476,7 @@ public sealed class SocialChatService(
         {
             // One re-read tells the cases apart: not a member (or no longer a seeker) vs a starter waiting for a reply.
             var state = (await db.Database.SqlQueryRaw<StateRow>(StateSql, Uuid("me", me), Uuid("room", roomId)).ToListAsync(c)).FirstOrDefault();
+            if (state is { OwnerOnlyBlocks: true }) return BuddyResult<ChatMessageDto>.Fail(SocialErrorTypes.OnlyOwnerSends);
             if (state is null || state.RequestedByUserId != me || state.Status is not (ChatRoomStatuses.Request or ChatRoomStatuses.Declined))
                 return BuddyResult<ChatMessageDto>.Fail(SocialErrorTypes.RoomNotFound);
             return BuddyResult<ChatMessageDto>.Fail(unlimited ? SocialErrorTypes.AwaitingReply : SocialErrorTypes.PlusRequired);
@@ -588,6 +605,50 @@ public sealed class SocialChatService(
         });
     }
 
+    // ------------------------------------------------------------------ send mode (I-39)
+
+    internal static readonly string SetSql = $"""
+        UPDATE "ChatRooms" r SET "OnlyOwnerSends" = @on FROM "Trips" t
+        WHERE r."Id" = @room AND r."Kind" = '{ChatKinds.Trip}' AND t."Id" = r."TripId" AND t."OwnerUserId" = @me
+          AND {MemberOf("r.\"Id\"")} AND {SeekerSql} AND r."OnlyOwnerSends" <> @on
+        RETURNING r."Id" AS "Value"
+        """;
+
+    internal static readonly string SettingSql = $"""
+        SELECT r."Kind", r."OnlyOwnerSends", COALESCE(t."OwnerUserId" = @me, FALSE) AS "IsOwner"
+        FROM "ChatRooms" r LEFT JOIN "Trips" t ON t."Id" = r."TripId"
+        WHERE r."Id" = @room AND {MemberOf("r.\"Id\"")}
+        """;
+
+    // Trip owner only. One transaction under the room row lock (serialized with BumpSql); the same value again is a no-op.
+    public async Task<BuddyResult<ChatRoomDto>> SetSendModeAsync(Guid me, Guid roomId, bool onlyOwner, CancellationToken ct = default)
+    {
+        var outcome = await PgRetry.OnceAsync(db, async c =>
+        {
+            afterCommit.Clear();
+            await using var tx = await db.Database.BeginTransactionAsync(c);
+            await db.Database.ExecuteSqlRawAsync("SET LOCAL lock_timeout = '3s'", c);
+            var changed = (await db.Database.SqlQueryRaw<Guid>(SetSql, Uuid("me", me), Uuid("room", roomId), Bool("on", onlyOwner))
+                .ToListAsync(c)).Count > 0;
+            if (changed)
+            {
+                await groupChat.SendModeChangedAsync(roomId, me, onlyOwner, c);
+                await tx.CommitAsync(c);
+                return (string?)null;
+            }
+            var s = (await db.Database.SqlQueryRaw<SettingRow>(SettingSql, Uuid("me", me), Uuid("room", roomId)).ToListAsync(c)).FirstOrDefault();
+            if (s is null) return SocialErrorTypes.RoomNotFound;
+            // Not the owner, a direct room, or the value did not move (no longer a seeker).
+            if (s.Kind != ChatKinds.Trip || !s.IsOwner || s.OnlyOwnerSends != onlyOwner) return SocialErrorTypes.NotAllowed;
+            return null;
+        }, ct, logger);
+        if (outcome is not null) return BuddyResult<ChatRoomDto>.Fail(outcome);
+        await afterCommit.FlushAsync(ct);
+        return await RoomAsync(me, roomId, ct) is { } room
+            ? BuddyResult<ChatRoomDto>.Success(room)
+            : BuddyResult<ChatRoomDto>.Fail(SocialErrorTypes.RoomNotFound);
+    }
+
     // ------------------------------------------------------------------ delete
 
     private static readonly string DeclineSql = $"""
@@ -678,6 +739,9 @@ public sealed class SocialChatService(
         public string?[]? MemberPhotos { get; set; }
         public string?[]? MemberNames { get; set; }
         public long? TripCityKey { get; set; }
+        public bool OnlyOwnerSends { get; set; }
+        public Guid? TripOwnerId { get; set; }
+        public string? TripOwnerName { get; set; }
     }
 
     internal sealed class MessageRow
@@ -720,6 +784,14 @@ public sealed class SocialChatService(
         public Guid? RequestedByUserId { get; set; }
         public long LastSeq { get; set; }
         public string Kind { get; set; } = string.Empty;
+        public bool OwnerOnlyBlocks { get; set; }
+    }
+
+    private sealed class SettingRow
+    {
+        public string Kind { get; set; } = string.Empty;
+        public bool OnlyOwnerSends { get; set; }
+        public bool IsOwner { get; set; }
     }
 
     private sealed class BumpRow

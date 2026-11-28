@@ -2231,6 +2231,7 @@ namespace RentNearBy.Infrastructure.Migrations
                     ChargedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
                     DeclinedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
                     BlockedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    OnlyOwnerSends = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
                     LastSeq = table.Column<long>(type: "bigint", nullable: false, defaultValue: 0L),
                     LastPreview = table.Column<string>(type: "character varying(80)", maxLength: 80, nullable: true),
                     LastMessageAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
@@ -2766,7 +2767,7 @@ namespace RentNearBy.Infrastructure.Migrations
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_ChatMessages", x => new { x.RoomId, x.Seq });
-                    table.CheckConstraint("ck_chatmessages_system", "\"SystemKind\" IS NULL OR \"SystemKind\" IN ('joined', 'left')");
+                    table.CheckConstraint("ck_chatmessages_system", "\"SystemKind\" IS NULL OR \"SystemKind\" IN ('joined', 'left', 'sendmode')");
                     table.ForeignKey(
                         name: "FK_ChatMessages_ChatRooms_RoomId",
                         column: x => x.RoomId,

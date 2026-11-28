@@ -9,6 +9,10 @@ public class RoomTripDto
     // Up to 3 other members, members with a photo first: PhotoUrls[i] and MemberInitials[i] are the same person.
     public List<string> PhotoUrls { get; set; } = [];
     public List<string> MemberInitials { get; set; } = [];
+    // I-39: the caller owns the trip; the owner's first name; true = only the owner sends.
+    public bool IsOwner { get; set; }
+    public string OwnerName { get; set; } = string.Empty;
+    public bool OnlyOwnerSends { get; set; }
 }
 
 // Contract 2.1 Room.
@@ -90,6 +94,12 @@ public class SendChatMessageRequest
 public class ChatReadRequest
 {
     public long Seq { get; set; }
+}
+
+// PUT /social/chat/rooms/{roomId}/send-mode (I-39). A bool cannot be invalid, so no validator (same as ChatReadRequest).
+public class ChatSendModeRequest
+{
+    public bool OnlyOwnerSends { get; set; }
 }
 
 public class ChatReadResultDto

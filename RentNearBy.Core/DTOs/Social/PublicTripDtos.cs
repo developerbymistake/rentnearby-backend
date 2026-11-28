@@ -35,6 +35,8 @@ public class PublicTripDto
     public DateTime PublishedAt { get; set; }
     public string MyJoin { get; set; } = "none";
     public int? WaitingRequests { get; set; }
+    // I-38: own post only (absent for others): other travellers Joined, the owner not counted (the delete rule's count).
+    public int? Members { get; set; }
     public bool IFollowOwner { get; set; }
     public MutualsDto? Mutuals { get; set; }
     public bool Sample { get; set; }
@@ -68,9 +70,13 @@ public class PostNotifyDto
 
 public class TripFeedDto
 {
-    public List<PublicTripDto> Mine { get; set; } = [];
     public List<PublicTripDto> Items { get; set; } = [];
     public string? NextCursor { get; set; }
+}
+
+public class TripMineDto
+{
+    public List<PublicTripDto> Items { get; set; } = [];
 }
 
 public class TripRailDto

@@ -8,4 +8,7 @@ public interface ITripGroupChat
     Task<Guid> OnMemberJoinedAsync(Guid tripId, Guid userId, CancellationToken ct = default);
 
     Task OnMemberGoneAsync(Guid tripId, Guid userId, CancellationToken ct = default);
+
+    // I-39: the owner changed who can send; a system line plus DmRoomSettings to every live member.
+    Task SendModeChangedAsync(Guid roomId, Guid ownerId, bool onlyOwner, CancellationToken ct = default);
 }

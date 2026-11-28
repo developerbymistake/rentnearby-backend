@@ -8,10 +8,10 @@ namespace RentNearBy.Api.Validators;
 public class PlanTripRequestValidator : AbstractValidator<PlanTripRequest>
 {
     public const string NoPlacesMessage = "Pick at least one place";
-    public const string TooManyDaysMessage = "A trip can have up to 14 days";
+    public static readonly string TooManyDaysMessage = $"A trip can have up to {TripLimits.MaxDays} days";
     public const string InvalidCoordinatesMessage = "Invalid coordinates";
     public const string InvalidStartDateMessage = "Invalid start date";
-    public const string MaxDaysMessage = "Days must be 1 to 14";
+    public static readonly string MaxDaysMessage = $"Days must be 1 to {TripLimits.MaxDays}";
     public const string InvalidRoadTimeMessage = "Invalid road time";
     public const string InvalidCityMessage = "Invalid city";
 

@@ -46,8 +46,11 @@ public class SocialReportIntegrationTests(TestDatabase db) : IntegrationTestBase
         => new(ctx, new PublicTripReader(ctx, TimeProvider.System), blocks ?? new RecordingBlocks(), NullLogger<SocialReportService>.Instance);
 
     private static SocialChatService Chat(ApplicationDbContext ctx, bool plus = false)
-        => new(ctx, SocialTestSeams.Limits(10, plus), new NoticeWriter(ctx), SocialTestSeams.AfterCommit(ctx), TimeProvider.System,
-            NullLogger<SocialChatService>.Instance);
+    {
+        var afterCommit = SocialTestSeams.AfterCommit(ctx);
+        return new(ctx, SocialTestSeams.Limits(10, plus), new NoticeWriter(ctx), afterCommit, TimeProvider.System,
+            NullLogger<SocialChatService>.Instance, SocialTestSeams.GroupChat(ctx, afterCommit));
+    }
 
     private static PublicTripService Posts(ApplicationDbContext ctx) =>
         new(ctx, new UnitOfWork(ctx), new FakeCityCatalog(), SocialTestSeams.Limits(10), new PublicTripReader(ctx, TimeProvider.System),
