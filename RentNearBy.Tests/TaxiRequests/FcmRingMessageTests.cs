@@ -180,7 +180,7 @@ public class FcmRingMessageTests
 
     // Serialised with the SDK's own JSON attributes; the golden text is today's shape (general_notifications, no TTL, key in data).
     private const string LegacyGolden =
-        """{"token":"tok-1","data":{"a":"b","notification_type":"trip_reminder","key":"k1","action_route":"/trip-plan","action_args_json":"{}"},"notification":{"title":"T","body":"B"},"android":{"notification":{"sound":"default","tag":"tag-1","click_action":"FLUTTER_NOTIFICATION_CLICK","channel_id":"general_notifications","sticky":false,"local_only":false,"default_vibrate_timings":false,"default_sound":false,"default_light_settings":false,"event_time":"0001-01-01T00:00:00.000000000Z"},"priority":"high"}}""";
+        """{"token":"tok-1","data":{"a":"b","notification_type":"trip_reminder","key":"k1","action_route":"/trip-plan","action_args_json":"{}"},"notification":{"title":"T","body":"B"},"android":{"notification":{"sound":"default","tag":"tag-1","click_action":"FLUTTER_NOTIFICATION_CLICK","channel_id":"general_notifications","sticky":false,"local_only":false,"default_vibrate_timings":false,"default_sound":false,"default_light_settings":false,"event_time":"2026-12-10T09:43:00.000000000Z"},"priority":"high"}}""";
 
     [Fact]
     public async Task Legacy_push_shape_is_unchanged()
@@ -194,7 +194,7 @@ public class FcmRingMessageTests
             new Newtonsoft.Json.JsonSerializerSettings { NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore });
 
         Assert.Equal(LegacyGolden, json);
-        Assert.Equal(json, Newtonsoft.Json.JsonConvert.SerializeObject(FcmService.ToMessage(spec),
-            new Newtonsoft.Json.JsonSerializerSettings { NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore }));
+        var stamp = FcmService.ToMessage(spec).Android.Notification.EventTimestamp;
+        Assert.True(Math.Abs((stamp - DateTime.UtcNow).TotalMinutes) < 1);
     }
 }

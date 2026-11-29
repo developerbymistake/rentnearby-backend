@@ -111,7 +111,7 @@ public class StayRingSourceGuardTests
         Assert.Contains("if (RingPushTypes.IsRing(type))", worker);
         Assert.Contains("else if (RingPushTypes.IsRingEnd(type)) data.Remove(\"key\");", worker);
         var fcm = Src("RentNearBy.Infrastructure", "Services", "FcmService.cs");
-        Assert.Contains("RingEndMessage(spec, TaxiPushKinds.UpdatesChannelId, RingEndTtl)", fcm);
+        Assert.Contains("RingEndMessage(spec, TaxiPushKinds.UpdatesChannelId, RingEndTtl, utcNow)", fcm);
         Assert.Single(Regex.Matches(fcm, Regex.Escape("private static Message RingMessage(")));
     }
 }

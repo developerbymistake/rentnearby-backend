@@ -104,7 +104,42 @@ public class FollowGuardSourceTests
         var service = Src("RentNearBy.Infrastructure", "Services", "Social", "FollowService.cs");
         Assert.Contains("\"EffectsAt\" = COALESCE(\"EffectsAt\", now())", service);
         var handlers = Src("RentNearBy.Api", "Handlers", "Social", "FollowHandlers.cs");
-        Assert.Contains("if (await follows.UnfollowAsync(me, userId, ct)) await guard.UnfollowedAsync(me, userId);", handlers);
+        var unfollow = Slice(handlers, "public static Task<IResult> Unfollow(", "public static Task<IResult> Followers(");
+        Assert.Contains("var gone = await follows.UnfollowDetailedAsync(me, userId, ct);", unfollow);
+        Assert.Contains("await guard.UnfollowedAsync(me, userId);", unfollow);
+    }
+
+    [Fact]
+    public void Only_a_cancelled_pending_request_gives_its_slot_back_and_before_the_churn_entry()
+    {
+        var handlers = Src("RentNearBy.Api", "Handlers", "Social", "FollowHandlers.cs");
+        var unfollow = Slice(handlers, "public static Task<IResult> Unfollow(", "public static Task<IResult> Followers(");
+        Assert.Contains("if (row.Status == FollowStatuses.Requested) await guard.CancelledAsync(db, me, userId, row.CreatedAt, ct);", unfollow);
+        Assert.True(unfollow.IndexOf("guard.CancelledAsync(", StringComparison.Ordinal) < unfollow.IndexOf("guard.UnfollowedAsync(", StringComparison.Ordinal));
+        // The counted send time and Follows.CreatedAt are one value, so the cancel removes exactly that slot.
+        var service = Src("RentNearBy.Infrastructure", "Services", "Social", "FollowService.cs");
+        Assert.Contains("VALUES (@me, @him, @status, @at, CASE WHEN @status = 'A' THEN @at END)", service);
+        Assert.Contains("var now = Micros(Now());", service);
+        Assert.Contains("At(\"at\", now)", service);
+        Assert.Contains("array_remove(\"FollowSendTimes\", @at)", FollowGuard.RemoveSendTimeSql);
+        Assert.Contains("@at = ANY(\"FollowSendTimes\")", FollowGuard.RemoveSendTimeSql);
+        var guard = Src("RentNearBy.Infrastructure", "Services", "Social", "FollowGuard.cs");
+        var cancelled = Slice(guard, "public async Task<bool> CancelledAsync(", "private static async Task<int> RemoveSendTimeAsync(");
+        Assert.Contains("if (redis is null || !Enter()) return false;", cancelled);
+        Assert.True(cancelled.IndexOf("CancelReleaseScript", StringComparison.Ordinal) < cancelled.IndexOf("RemoveSendTimeAsync(", StringComparison.Ordinal));
+        Assert.Contains("KeyDeleteAsync(FollowGuardKeys.Hydrated(me))", cancelled);
+        Assert.Contains("SortedSetRemoveAsync(FollowGuardKeys.Released(me)", cancelled);
+    }
+
+    [Fact]
+    public void Micros_truncates_to_what_postgres_keeps()
+    {
+        var t = new DateTime(2026, 11, 29, 10, 0, 0, DateTimeKind.Utc).AddTicks(1234567);
+        var m = FollowService.Micros(t);
+        Assert.Equal(0, m.Ticks % 10);
+        Assert.True(t - m < TimeSpan.FromTicks(10));
+        Assert.Equal(DateTimeKind.Utc, m.Kind);
+        Assert.Equal(m, FollowService.Micros(m));
     }
 
     [Fact]
@@ -139,6 +174,9 @@ public class FollowGuardSourceTests
         Assert.Contains($"local ladder = {{ {Level1Ms}, {Level2Ms}, {Level3Ms} }}", FollowGuard.TryScript);
         Assert.Contains($"math.min(level + 1, {LevelMax})", FollowGuard.WastedScript);
         Assert.Contains($"-{UnfollowedKeep + 1}", FollowGuard.UnfollowedScript);
+        Assert.Contains($"ZCARD', KEYS[8]) >= {CancelReleaseDayMax} then return 0 end", FollowGuard.CancelReleaseScript);
+        Assert.Contains($"tonumber(un) > now - {ChurnWindowMs} then return 0 end", FollowGuard.CancelReleaseScript);
+        Assert.Contains($"redis.call('PEXPIRE', KEYS[8], {DayMs})", FollowGuard.CancelReleaseScript);
         Assert.Contains("redis.call('DEL', KEYS[3], KEYS[4], KEYS[5])", FollowGuard.TryScript);
     }
 
@@ -167,7 +205,8 @@ public class FollowGuardSourceTests
     }
 
     private static readonly string[] AllScripts =
-        [FollowGuard.TryScript, FollowGuard.WastedScript, FollowGuard.HydrateScript, FollowGuard.UnfollowedScript, FollowGuard.ReleaseScript];
+        [FollowGuard.TryScript, FollowGuard.WastedScript, FollowGuard.HydrateScript, FollowGuard.UnfollowedScript, FollowGuard.ReleaseScript,
+         FollowGuard.CancelReleaseScript];
 
     // The Escalate prefix once ended in 'end' with no newline, so TRY/WASTED read 'endredis.call' and Redis refused to compile them.
     [Fact]
@@ -231,7 +270,7 @@ public class FollowGuardSourceTests
         var u = Guid.NewGuid();
         Assert.Equal(
             [FollowGuardKeys.Hydrated(u), FollowGuardKeys.Sends(u), FollowGuardKeys.Attempts(u), FollowGuardKeys.Wasted(u),
-             FollowGuardKeys.Churn(u), FollowGuardKeys.Block(u), FollowGuardKeys.Unfollowed(u)],
+             FollowGuardKeys.Churn(u), FollowGuardKeys.Block(u), FollowGuardKeys.Unfollowed(u), FollowGuardKeys.Released(u)],
             FollowGuardKeys.All(u));
         var source = Src("RentNearBy.Infrastructure", "Services", "Social", "FollowGuard.cs");
         Assert.Contains("FollowGuardKeys.All(me)", source);

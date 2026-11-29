@@ -70,6 +70,8 @@ public sealed class DiscoverService(
     public const int PostsScanMax = 1000;
     public const int TagsShown = 3;
     public const int TagCandidatesMax = 2000;
+    public const int TagCandidatesKept = 300;
+    public const int NewTravellersMax = 200;
     public const int SimilarPostsPerCity = 50;
 
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
@@ -109,6 +111,18 @@ public sealed class DiscoverService(
           AND {Excluded("t.\"OwnerUserId\"")}
         ORDER BY t."PublishedAt" DESC NULLS LAST, t."Id" DESC
         LIMIT @take
+        """;
+
+    // A public profile (not me) sharing an interest or a place with me, anywhere in India (owner 2026-11-29). Needs CTE "me" as me, p.
+    private static readonly string TagMatch = """
+        p."UserId" <> @me AND NOT p."IsPrivate"
+        AND (p."Interests" && me.ints OR EXISTS (SELECT 1 FROM unnest(p."Places") x WHERE lower(x) = ANY(me.places)))
+        """;
+
+    // My home state or my recent district: ranked first in the tag pool, never a requirement.
+    private static readonly string SameArea = $"""
+        COALESCE((me.state IS NOT NULL AND p."HomeStateName" = me.state)
+                 OR (me.district IS NOT NULL AND p."LastDistrictId" = me.district AND p."LastDistrictAt" > now() - {Stale}), false)
         """;
 
     // One statement for every other source (DESIGN 2.1), each capped; trip candidates come in as arrays.
@@ -163,15 +177,19 @@ public sealed class DiscoverService(
           SELECT c.id,
                  ARRAY(SELECT (o.n - 1)::int FROM unnest(c.ints) WITH ORDINALITY AS o(v, n) WHERE o.v = ANY(me.ints) ORDER BY o.n) AS iidx,
                  ARRAY(SELECT (o.n - 1)::int FROM unnest(c.places) WITH ORDINALITY AS o(v, n) WHERE lower(o.v) = ANY(me.places) ORDER BY o.n) AS pidx
-          FROM (SELECT p."UserId" AS id, p."Interests" AS ints, p."Places" AS places
-                FROM "UserProfiles" p, me
-                WHERE p."UserId" <> @me AND NOT p."IsPrivate"
-                  AND (p."Interests" && me.ints OR EXISTS (SELECT 1 FROM unnest(p."Places") x WHERE lower(x) = ANY(me.places)))
-                  AND ((me.state IS NOT NULL AND p."HomeStateName" = me.state)
-                       OR (me.district IS NOT NULL AND p."LastDistrictId" = me.district AND p."LastDistrictAt" > now() - {Stale}))
-                LIMIT {TagCandidatesMax}) c, me
-          ORDER BY md5(@me::text || c.id::text)
-          LIMIT 300),
+          FROM ((SELECT p."UserId" AS id, p."Interests" AS ints, p."Places" AS places, 0 AS tier FROM "UserProfiles" p, me
+                 WHERE {TagMatch} AND {SameArea} LIMIT {TagCandidatesMax})
+                UNION ALL
+                (SELECT p."UserId", p."Interests", p."Places", 1 FROM "UserProfiles" p, me
+                 WHERE {TagMatch} AND NOT {SameArea} LIMIT {TagCandidatesMax})) c, me
+          ORDER BY c.tier, md5(@me::text || c.id::text)
+          LIMIT {TagCandidatesKept}),
+        fresh AS (
+          SELECT u."Id" AS id FROM "Users" u
+          JOIN "UserProfiles" p ON p."UserId" = u."Id" AND NOT p."IsPrivate"
+          WHERE {ActiveSeeker("u")} AND u."Id" <> @me AND {Excluded("u.\"Id\"")}
+          ORDER BY u."CreatedAt" DESC, u."Id" DESC
+          LIMIT {NewTravellersMax}),
         src AS (
           SELECT tc.id, {(int)DiscoverFlags.SameTrip} AS flag FROM tc
           UNION ALL SELECT mate.id, {(int)DiscoverFlags.TravelledWith} FROM mate
@@ -179,7 +197,8 @@ public sealed class DiscoverService(
           UNION ALL SELECT mut.id, {(int)DiscoverFlags.Mutual} FROM mut
           UNION ALL SELECT near.id, {(int)DiscoverFlags.Near} FROM near
           UNION ALL SELECT intr.id, (CASE WHEN cardinality(intr.iidx) > 0 THEN {(int)DiscoverFlags.Interests} ELSE 0 END)
-                                  | (CASE WHEN cardinality(intr.pidx) > 0 THEN {(int)DiscoverFlags.Places} ELSE 0 END) FROM intr),
+                                  | (CASE WHEN cardinality(intr.pidx) > 0 THEN {(int)DiscoverFlags.Places} ELSE 0 END) FROM intr
+          UNION ALL SELECT fresh.id, {(int)DiscoverFlags.NewTraveller} FROM fresh),
         agg AS (SELECT s.id, bit_or(s.flag)::int AS flags FROM src s WHERE s.flag <> 0 GROUP BY s.id)
         SELECT a.id AS "UserId", a.flags AS "Flags", COALESCE(mu.cnt, 0) AS "MutualCount", mu.first AS "MutualFirstId",
                COALESCE(tc.city, mt.city) AS "CityKey", tc.month AS "Month", ir.iidx AS "InterestIdx", ir.pidx AS "PlaceIdx",

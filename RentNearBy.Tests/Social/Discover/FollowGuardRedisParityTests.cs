@@ -80,6 +80,13 @@ public class FollowGuardRedisParityTests
             Model.Unfollowed(Now, target);
         }
 
+        public async Task<bool> CancelReleaseAsync(Guid target)
+        {
+            var redis = (long)await EvalAsync(FollowGuard.CancelReleaseScript, Now, target.ToString("N")) == 1;
+            Assert.Equal(Model.CancelRelease(Now, target), redis);
+            return redis;
+        }
+
         public async Task DropMarkerAsync()
         {
             await _db.KeyDeleteAsync(FollowGuardKeys.Hydrated(User));
@@ -182,6 +189,25 @@ public class FollowGuardRedisParityTests
             p.Now += 2 * Minute;
         }
         Assert.Equal(2, p.Model.Level);
+    }
+
+    [RedisFact]
+    public async Task Cancel_release_cap_and_churn_refusal_match_the_model()
+    {
+        await using var p = new Pair();
+        await p.HydrateAsync();
+        var x = Guid.NewGuid();
+        await p.UnfollowedAsync(x);
+        Assert.False(await p.CancelReleaseAsync(x));
+        for (var i = 0; i < CancelReleaseDayMax; i++)
+        {
+            p.Now += Minute;
+            Assert.True(await p.CancelReleaseAsync(Guid.NewGuid()));
+        }
+        p.Now += Minute;
+        Assert.False(await p.CancelReleaseAsync(Guid.NewGuid()));
+        p.Now += DayMs;
+        Assert.True(await p.CancelReleaseAsync(Guid.NewGuid()));
     }
 
     [RedisFact]

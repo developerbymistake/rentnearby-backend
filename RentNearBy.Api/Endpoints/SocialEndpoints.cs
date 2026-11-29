@@ -22,6 +22,7 @@ public static class SocialEndpoints
         group.MapGet("/following", FollowHandlers.Following).SeekerOnly();
         group.MapDelete("/followers/{userId:guid}", FollowHandlers.RemoveFollower).SeekerOnly();
         group.MapGet("/follow-requests", FollowHandlers.Requests).SeekerOnly();
+        group.MapGet("/follow-requests/sent", FollowHandlers.SentRequests).SeekerOnly();
         group.MapPost("/follow-requests/{userId:guid}/accept", FollowHandlers.AcceptRequest).SeekerOnly();
         group.MapPost("/follow-requests/{userId:guid}/decline", FollowHandlers.DeclineRequest).SeekerOnly();
         group.MapPut("/buddies/{userId:guid}", FollowHandlers.AddBuddy).SeekerOnly();

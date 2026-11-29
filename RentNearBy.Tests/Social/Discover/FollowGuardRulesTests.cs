@@ -75,7 +75,7 @@ public class FollowGuardRulesTests
         Assert.Equal(
             ["fg:{0123456789abcdef0123456789abcdef}:h", "fg:{0123456789abcdef0123456789abcdef}:s", "fg:{0123456789abcdef0123456789abcdef}:a",
              "fg:{0123456789abcdef0123456789abcdef}:x", "fg:{0123456789abcdef0123456789abcdef}:c", "fg:{0123456789abcdef0123456789abcdef}:b",
-             "fg:{0123456789abcdef0123456789abcdef}:u"],
+             "fg:{0123456789abcdef0123456789abcdef}:u", "fg:{0123456789abcdef0123456789abcdef}:r"],
             FollowGuardKeys.All(u));
     }
 

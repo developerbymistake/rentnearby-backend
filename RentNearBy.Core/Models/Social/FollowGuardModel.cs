@@ -47,7 +47,7 @@ public static class FollowWriteRules
     }
 }
 
-// C# reference model of the Lua scripts in FollowGuard (one user's keys h, s, a, x, c, b, u), like SlidingWindowLog mirrors
+// C# reference model of the Lua scripts in FollowGuard (one user's keys h, s, a, x, c, b, u, r), like SlidingWindowLog mirrors
 // the rate-limit script. Every call takes the model lock, as one Lua call is atomic. TTLs that only clean up are not modelled;
 // the marker TTL is.
 public sealed class FollowGuardModel
@@ -59,6 +59,7 @@ public sealed class FollowGuardModel
     private readonly List<long> _wasted = [];
     private readonly List<long> _churn = [];
     private readonly Dictionary<Guid, long> _unfollowed = [];
+    private readonly List<long> _released = [];
     private long _blockUntil;
     private int _level;
     private long _levelAt;
@@ -131,6 +132,26 @@ public sealed class FollowGuardModel
         }
     }
 
+    // CANCEL RELEASE (ARGV = now, targetId): true = the cancel may give its slot back (the caller then removes the DB send time
+    // and drops the marker). No guards; refused for a person already unfollowed within ChurnWindow or past CancelReleaseDayMax.
+    public bool CancelRelease(long now, Guid target)
+    {
+        lock (_gate)
+        {
+            if (_unfollowed.TryGetValue(target, out var un) && un > now - FollowGuardRules.ChurnWindowMs) return false;
+            _released.RemoveAll(t => t <= now - FollowGuardRules.DayMs);
+            if (_released.Count >= FollowGuardRules.CancelReleaseDayMax) return false;
+            _released.Add(now);
+            return true;
+        }
+    }
+
+    // ZREM of the permit when the cancelled request had no counted send time (a follow-back), so nothing was given back.
+    public void UndoCancelRelease(long at)
+    {
+        lock (_gate) _released.Remove(at);
+    }
+
     // HYDRATE (ARGV = now, untilMs, level, levelAt, t1..tn): 0 when another call already hydrated.
     public int Hydrate(long now, long untilMs, int level, long levelAtMs, IEnumerable<long> times)
     {
@@ -174,6 +195,7 @@ public sealed class FollowGuardModel
             _wasted.Clear();
             _churn.Clear();
             _unfollowed.Clear();
+            _released.Clear();
             (_blockUntil, _level, _levelAt, _hasBlock) = (0, 0, 0, false);
         }
     }

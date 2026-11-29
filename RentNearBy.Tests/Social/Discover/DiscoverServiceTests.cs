@@ -55,7 +55,7 @@ public class DiscoverServiceTests
     public async Task Unsent_survivors_are_never_skipped_when_the_hydrate_returns_more_than_the_page()
     {
         var rows = Enumerable.Range(0, 200).Select(i => Row(Id(100 + i), DiscoverFlags.Near, i % 7 * 10)).ToList();
-        var seen = await PageAllAsync(rows, DiscoverChips.ForYou, 7, _ => true);
+        var seen = await PageAllAsync(rows, DiscoverChips.Near, 7, _ => true);
         Assert.Equal(rows.Select(r => r.UserId).OrderBy(x => x), seen.OrderBy(x => x));
     }
 
@@ -73,13 +73,13 @@ public class DiscoverServiceTests
     [Fact]
     public async Task Scan_stops_at_thirty_matches_and_after_four_reads()
     {
-        var rows = Enumerable.Range(0, 200).Select(i => Row(Id(900 + i), DiscoverFlags.Near, i)).ToList();
+        var rows = Enumerable.Range(0, 200).Select(i => Row(Id(900 + i), DiscoverFlags.Interests, i)).ToList();
         var scan = await DiscoverPaging.ScanAsync(Reader(rows), null, DiscoverChips.ForYou);
         Assert.Equal(DiscoverPaging.HydrateSize, scan.Matched.Count);
         Assert.False(scan.Exhausted);
         Assert.Equal(scan.Matched[^1], scan.LastExamined);
 
-        var many = Enumerable.Range(0, 300).Select(i => Row(Id(2000 + i), DiscoverFlags.Near, i % 50)).ToList();
+        var many = Enumerable.Range(0, 300).Select(i => Row(Id(2000 + i), DiscoverFlags.Interests, i % 50)).ToList();
         var reads = 0;
         var sparse = await DiscoverPaging.ScanAsync(b => { reads++; return Reader(many)(b); }, null, DiscoverChips.SameTrip);
         Assert.Equal(DiscoverPaging.MaxReads, reads);
@@ -93,9 +93,13 @@ public class DiscoverServiceTests
         var empty = await DiscoverPaging.ScanAsync(Reader([]), null, DiscoverChips.ForYou);
         Assert.True(empty.Exhausted);
         Assert.Null(DiscoverPaging.Cut([], empty, 20).CursorRow);
-        var rows = Enumerable.Range(0, 5).Select(i => Row(Id(i), DiscoverFlags.Near, i)).ToList();
+        var rows = Enumerable.Range(0, 5).Select(i => Row(Id(i), DiscoverFlags.Interests, i)).ToList();
         var scan = await DiscoverPaging.ScanAsync(Reader(rows), null, DiscoverChips.ForYou);
         Assert.Equal((5, (DiscoverSnapshotRow?)null), DiscoverPaging.Cut(scan.Matched, scan, 20));
+        // A near-only row never reaches For you (Plus value); the Near chip still pages it.
+        var near = Enumerable.Range(0, 5).Select(i => Row(Id(50 + i), DiscoverFlags.Near, 0)).ToList();
+        Assert.Empty((await DiscoverPaging.ScanAsync(Reader(near), null, DiscoverChips.ForYou)).Matched);
+        Assert.Equal(5, (await DiscoverPaging.ScanAsync(Reader(near), null, DiscoverChips.Near)).Matched.Count);
     }
 
     [Fact]
@@ -135,7 +139,7 @@ public class DiscoverServiceTests
         Assert.Equal(DiscoverFlags.Mutual, q.Flags);
         Assert.Null(q.CityKey);
         Assert.Null(q.Month);
-        Assert.Equal(30, q.Points);
+        Assert.Equal(DiscoverRules.MutualFirstPoints + 2 * DiscoverRules.MutualPointsEach, q.Points);
         Assert.All(built.Rows, r => Assert.Equal(DiscoverRules.ZScore(r.Code!.Points, r.UserId), r.Score));
         Assert.Equal(1795824000000, built.Stamp);
     }
@@ -206,10 +210,12 @@ public class DiscoverServiceTests
             new DiscoverService.SimilarRow { UserId = Id(4), Name = "Ravi", Flags = (int)DiscoverFlags.SameTrip, CityName = "Manali", IsPrivate = true },
         };
         var items = DiscoverService.RankSimilar(rows, 5);
-        Assert.Equal(["Neha", "Vikas", "Kavya"], items.Select(i => i.Name));
-        Assert.Equal("Manali", items[0].Reason.CityName);
-        Assert.Equal(["Treks", "Food"], items[1].Reason.Tags!);
-        Assert.Equal("Rahul", items[2].Reason.MutualName);
+        // A mutual (his following) ranks with sameTrip, above shared interests (owner 2026-11-29).
+        Assert.Equal(["Kavya", "Neha"], items.Take(2).Select(i => i.Name).OrderBy(n => n));
+        Assert.Equal("Vikas", items[2].Name);
+        Assert.Equal("Manali", items.Single(i => i.Name == "Neha").Reason.CityName);
+        Assert.Equal(["Treks", "Food"], items[2].Reason.Tags!);
+        Assert.Equal("Rahul", items.Single(i => i.Name == "Kavya").Reason.MutualName);
         Assert.Single(DiscoverService.RankSimilar(rows, 1));
     }
 

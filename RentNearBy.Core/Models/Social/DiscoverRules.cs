@@ -14,6 +14,7 @@ public enum DiscoverFlags
     Near = 16,
     Interests = 32,
     Places = 64,
+    NewTraveller = 128,
 }
 
 public static class DiscoverReasonKinds
@@ -25,6 +26,7 @@ public static class DiscoverReasonKinds
     public const string Near = "near";
     public const string Interests = "interests";
     public const string Places = "places";
+    public const string NewTraveller = "newTraveller";
 }
 
 public static class DiscoverChips
@@ -72,18 +74,26 @@ public readonly record struct DiscoverSpan(DateOnly? Start, DateOnly? End, int F
 // Discover ranking and paging rules (Buddy_resume/discover/DESIGN.md 1.4, 2.1, 2.3, 3.1). Pure; the SQL lives in DiscoverService.
 public static class DiscoverRules
 {
-    // Points per source ((proposal) weights, owner may change them here).
+    // Points per source (owner 2026-11-29, LinkedIn style): one mutual friend outranks followsYou + interests + places + new
+    // traveller together; each extra mutual adds MutualPointsEach up to MutualCountCap. Near gives no points (Plus value).
     public const int SameTripPoints = 100;
     public const int TravelledWithPoints = 70;
     public const int FollowsYouPoints = 50;
+    public const int MutualFirstPoints = 100;
     public const int MutualPointsEach = 10;
     public const int MutualCountCap = 5;
-    public const int NearPoints = 25;
+    public const int NearPoints = 0;
     public const int InterestPointsEach = 8;
     public const int InterestCap = 3;
     public const int PlacePointsEach = 5;
     public const int PlaceCap = 3;
+    public const int NewTravellerPoints = 1;
     public const int RecentBonus = 5;
+
+    public const DiscoverFlags AllFlags = (DiscoverFlags)255;
+
+    // For you never shows or ranks by Near: the Near chip (Plus) is the only place it counts.
+    public const DiscoverFlags ForYouMask = AllFlags & ~DiscoverFlags.Near;
 
     // Points fit in 10 bits; the tie fraction takes 40 bits (DESIGN 1.4).
     public const int MaxPoints = 1023;
@@ -107,6 +117,7 @@ public static class DiscoverRules
         (DiscoverFlags.Near, DiscoverReasonKinds.Near),
         (DiscoverFlags.Interests, DiscoverReasonKinds.Interests),
         (DiscoverFlags.Places, DiscoverReasonKinds.Places),
+        (DiscoverFlags.NewTraveller, DiscoverReasonKinds.NewTraveller),
     ];
 
     public static int KindPoints(DiscoverFlags flag, int mutualCount, int sharedInterests, int sharedPlaces) => flag switch
@@ -114,10 +125,11 @@ public static class DiscoverRules
         DiscoverFlags.SameTrip => SameTripPoints,
         DiscoverFlags.TravelledWith => TravelledWithPoints,
         DiscoverFlags.FollowsYou => FollowsYouPoints,
-        DiscoverFlags.Mutual => MutualPointsEach * Math.Clamp(mutualCount, 0, MutualCountCap),
+        DiscoverFlags.Mutual => mutualCount <= 0 ? 0 : MutualFirstPoints + MutualPointsEach * (Math.Min(mutualCount, MutualCountCap) - 1),
         DiscoverFlags.Near => NearPoints,
         DiscoverFlags.Interests => InterestPointsEach * Math.Clamp(sharedInterests, 0, InterestCap),
         DiscoverFlags.Places => PlacePointsEach * Math.Clamp(sharedPlaces, 0, PlaceCap),
+        DiscoverFlags.NewTraveller => NewTravellerPoints,
         _ => 0,
     };
 
@@ -128,14 +140,14 @@ public static class DiscoverRules
         return Math.Min(sum, MaxPoints);
     }
 
-    // The highest-points kind; ties follow the table order. Null when no flag is set.
+    // The highest-points kind; ties follow the table order. Never near (For you). Null when no other flag is set.
     public static string? TopReason(DiscoverFlags flags, int mutualCount, int sharedInterests, int sharedPlaces)
     {
         string? best = null;
         var bestPoints = -1;
         foreach (var (flag, kind) in KindOrder)
         {
-            if (!flags.HasFlag(flag)) continue;
+            if (!flags.HasFlag(flag) || !ForYouMask.HasFlag(flag)) continue;
             var p = KindPoints(flag, mutualCount, sharedInterests, sharedPlaces);
             if (p > bestPoints) { best = kind; bestPoints = p; }
         }
@@ -153,14 +165,14 @@ public static class DiscoverRules
         _ => TopReason(flags, mutualCount, sharedInterests, sharedPlaces),
     };
 
-    // The flags a chip filters on (forYou = every flag).
+    // The flags a chip filters on (forYou = every flag but near).
     public static DiscoverFlags ChipMask(string chip) => chip switch
     {
         DiscoverChips.SameTrip => DiscoverFlags.SameTrip,
         DiscoverChips.Mutual => DiscoverFlags.Mutual,
         DiscoverChips.Near => DiscoverFlags.Near,
         DiscoverChips.Interests => DiscoverFlags.Interests | DiscoverFlags.Places,
-        _ => (DiscoverFlags)127,
+        _ => ForYouMask,
     };
 
     public static bool Matches(DiscoverFlags flags, string chip) => (flags & ChipMask(chip)) != DiscoverFlags.None;

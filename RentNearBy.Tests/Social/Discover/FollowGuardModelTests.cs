@@ -176,6 +176,77 @@ public class FollowGuardModelTests
         Assert.Equal((FollowWriteKind.Insert, FollowGuardOutcome.Nothing), (d.Kind, d.Guard));
     }
 
+    // ------------------------------------------------------------------ cancel gives the slot back
+
+    [Fact]
+    public void Cancelling_a_pending_request_frees_its_day_slot_after_the_rehydrate()
+    {
+        var m = Fresh();
+        var sent = new List<long>();
+        for (var i = 0; i < DayMax; i++)
+        {
+            Assert.Equal(FollowGuardAnswer.Reserved, Try(m, T0 + i));
+            sent.Add(T0 + i);
+        }
+        Assert.Equal(FollowGuardAnswer.Full, Try(m, T0 + 10));
+        Assert.True(FollowGuardRules.IsFull(sent.Select(FollowGuardModel.FromMs), FollowGuardModel.FromMs(T0 + 10)));
+
+        var target = Guid.NewGuid();
+        Assert.True(m.CancelRelease(T0 + 20, target));
+        sent.RemoveAt(1);
+        m.DropMarker();
+        Assert.Equal(FollowGuardCodes.Hydrate, Try(m, T0 + 21).Code);
+        Assert.Equal(1, m.Hydrate(T0 + 21, 0, 0, 0, sent));
+        Assert.False(FollowGuardRules.IsFull(sent.Select(FollowGuardModel.FromMs), FollowGuardModel.FromMs(T0 + 22)));
+        Assert.Equal(FollowGuardAnswer.Reserved, Try(m, T0 + 22));
+    }
+
+    [Fact]
+    public void Cancel_release_is_refused_for_a_person_already_unfollowed_within_the_churn_window()
+    {
+        var m = Fresh();
+        m.Unfollowed(T0, X);
+        Assert.False(m.CancelRelease(T0 + Hour, X));
+        Assert.True(m.CancelRelease(T0 + ChurnWindowMs + 1, X));
+    }
+
+    [Fact]
+    public void Cancel_release_is_capped_per_rolling_day()
+    {
+        var m = Fresh();
+        for (var i = 0; i < CancelReleaseDayMax; i++) Assert.True(m.CancelRelease(T0 + i, Guid.NewGuid()));
+        Assert.False(m.CancelRelease(T0 + Hour, Guid.NewGuid()));
+        Assert.True(m.CancelRelease(T0 + DayMs + 1, Guid.NewGuid()));
+    }
+
+    [Fact]
+    public void An_undone_release_gives_the_permit_back_and_a_flush_forgets_them()
+    {
+        var m = Fresh();
+        for (var i = 0; i < CancelReleaseDayMax; i++) Assert.True(m.CancelRelease(T0 + i, Guid.NewGuid()));
+        m.UndoCancelRelease(T0 + 1);
+        Assert.True(m.CancelRelease(T0 + 5, Guid.NewGuid()));
+        Assert.False(m.CancelRelease(T0 + 6, Guid.NewGuid()));
+        m.Flush();
+        Assert.True(m.CancelRelease(T0 + 7, Guid.NewGuid()));
+    }
+
+    [Fact]
+    public void Repeated_follow_cancel_of_one_person_still_blocks_on_churn()
+    {
+        var m = Fresh();
+        FollowGuardAnswer last = default;
+        for (var i = 0; i < ChurnMax; i++)
+        {
+            var at = T0 + i * Hour;
+            last = m.Try(at, Tok(), X);
+            m.CancelRelease(at + 1, X);
+            m.Unfollowed(at + 1, X);
+        }
+        Assert.NotEqual(FollowGuardCodes.BlockedNew, last.Code);
+        Assert.Equal(FollowGuardCodes.BlockedNew, m.Try(T0 + ChurnMax * Hour, Tok(), X).Code);
+    }
+
     // ------------------------------------------------------------------ churn
 
     [Fact]

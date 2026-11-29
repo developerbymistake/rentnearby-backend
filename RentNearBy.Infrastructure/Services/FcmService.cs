@@ -58,6 +58,7 @@ public class FcmService : IFcmService
                 Priority = Priority.High,
                 Notification = new AndroidNotification
                 {
+                    EventTimestamp = DateTime.UtcNow,
                     Sound = "default",
                     ClickAction = "FLUTTER_NOTIFICATION_CLICK",
                     ChannelId = GeneralChannelId
@@ -102,6 +103,7 @@ public class FcmService : IFcmService
                 Priority = Priority.High,
                 Notification = new AndroidNotification
                 {
+                    EventTimestamp = DateTime.UtcNow,
                     Sound = "default",
                     ClickAction = "FLUTTER_NOTIFICATION_CLICK",
                     ChannelId = GeneralChannelId
@@ -177,11 +179,11 @@ public class FcmService : IFcmService
     {
         spec.Data.TryGetValue("notification_type", out var type);
         if (type == RingWireType || type == StayRingWireType) return RingMessage(spec, utcNow);
-        if (type == RingEndWireType) return RingEndMessage(spec);
-        if (type == StayRingEndWireType) return RingEndMessage(spec, StayRingPushKinds.UpdatesChannelId, StayRingEndTtl);
-        if (type == StayRingMissedWireType) return RingEndMessage(spec, StayRingPushKinds.UpdatesChannelId, StayRingMissedTtl);
+        if (type == RingEndWireType) return RingEndMessage(spec, utcNow);
+        if (type == StayRingEndWireType) return RingEndMessage(spec, StayRingPushKinds.UpdatesChannelId, StayRingEndTtl, utcNow);
+        if (type == StayRingMissedWireType) return RingEndMessage(spec, StayRingPushKinds.UpdatesChannelId, StayRingMissedTtl, utcNow);
         if (IsHostNudge(spec.Data)) return HostNudgeMessage(spec);
-        return LegacyMessage(spec);
+        return LegacyMessage(spec, utcNow);
     }
 
     private static readonly string ReminderWireType = NotificationTypes.ToWireValue(NotificationTypes.TripReminder);
@@ -237,9 +239,9 @@ public class FcmService : IFcmService
     }
 
     // Visible, with the ring's tag, so the system replaces the ringing notification even when no app code runs.
-    private static Message RingEndMessage(FcmMessageSpec spec) => RingEndMessage(spec, TaxiPushKinds.UpdatesChannelId, RingEndTtl);
+    private static Message RingEndMessage(FcmMessageSpec spec, DateTime? utcNow = null) => RingEndMessage(spec, TaxiPushKinds.UpdatesChannelId, RingEndTtl, utcNow);
 
-    private static Message RingEndMessage(FcmMessageSpec spec, string channelId, TimeSpan ttl) => new()
+    private static Message RingEndMessage(FcmMessageSpec spec, string channelId, TimeSpan ttl, DateTime? utcNow = null) => new()
     {
         Token = spec.Token,
         Notification = new Notification { Title = spec.Title, Body = spec.Body },
@@ -250,6 +252,7 @@ public class FcmService : IFcmService
             TimeToLive = ttl,
             Notification = new AndroidNotification
             {
+                EventTimestamp = utcNow ?? DateTime.UtcNow,
                 Sound = "default",
                 ClickAction = "FLUTTER_NOTIFICATION_CLICK",
                 ChannelId = channelId,
@@ -258,7 +261,7 @@ public class FcmService : IFcmService
         }
     };
 
-    private static Message LegacyMessage(FcmMessageSpec spec) => new()
+    private static Message LegacyMessage(FcmMessageSpec spec, DateTime? utcNow = null) => new()
     {
         Token = spec.Token,
         Notification = new Notification { Title = spec.Title, Body = spec.Body },
@@ -269,6 +272,7 @@ public class FcmService : IFcmService
             CollapseKey = spec.CollapseKey,
             Notification = new AndroidNotification
             {
+                EventTimestamp = utcNow ?? DateTime.UtcNow,
                 Sound = "default",
                 ClickAction = "FLUTTER_NOTIFICATION_CLICK",
                 ChannelId = GeneralChannelId,

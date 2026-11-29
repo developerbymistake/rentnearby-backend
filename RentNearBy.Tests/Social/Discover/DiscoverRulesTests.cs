@@ -16,23 +16,42 @@ public class DiscoverRulesTests
     public void Points_follow_the_table()
     {
         Assert.Equal(100, DiscoverRules.Points(DiscoverFlags.SameTrip, 0, 0, 0));
-        Assert.Equal(150, DiscoverRules.Points(DiscoverFlags.SameTrip | DiscoverFlags.Mutual, 7, 0, 0));
-        Assert.Equal(30, DiscoverRules.Points(DiscoverFlags.Mutual, 3, 0, 0));
+        Assert.Equal(240, DiscoverRules.Points(DiscoverFlags.SameTrip | DiscoverFlags.Mutual, 7, 0, 0));
+        Assert.Equal(100, DiscoverRules.Points(DiscoverFlags.Mutual, 1, 0, 0));
+        Assert.Equal(120, DiscoverRules.Points(DiscoverFlags.Mutual, 3, 0, 0));
+        Assert.Equal(0, DiscoverRules.Points(DiscoverFlags.Mutual, 0, 0, 0));
+        Assert.Equal(1, DiscoverRules.Points(DiscoverFlags.NewTraveller, 0, 0, 0));
         Assert.Equal(24, DiscoverRules.Points(DiscoverFlags.Interests, 0, 5, 0));
         Assert.Equal(10, DiscoverRules.Points(DiscoverFlags.Places, 0, 0, 2));
         Assert.Equal(75, DiscoverRules.Points(DiscoverFlags.TravelledWith, 0, 0, 0, recent: true));
         Assert.Equal(0, DiscoverRules.Points(DiscoverFlags.None, 0, 0, 0, recent: true));
-        Assert.Equal(25 + 16, DiscoverRules.Points(DiscoverFlags.Near | DiscoverFlags.Interests, 0, 2, 0));
+        Assert.Equal(16, DiscoverRules.Points(DiscoverFlags.Near | DiscoverFlags.Interests, 0, 2, 0));
+        Assert.Equal(0, DiscoverRules.Points(DiscoverFlags.Near, 0, 0, 0));
+    }
+
+    [Fact]
+    public void One_mutual_friend_outranks_every_weaker_source_together()
+    {
+        var weaker = DiscoverFlags.FollowsYou | DiscoverFlags.Interests | DiscoverFlags.Places | DiscoverFlags.NewTraveller | DiscoverFlags.Near;
+        Assert.True(DiscoverRules.Points(DiscoverFlags.Mutual, 1, 0, 0) > DiscoverRules.Points(weaker, 0, 9, 9));
+        Assert.True(DiscoverRules.Points(DiscoverFlags.SameTrip, 0, 0, 0) >= DiscoverRules.Points(DiscoverFlags.Mutual, 1, 0, 0));
+        Assert.True(DiscoverRules.Points(DiscoverFlags.TravelledWith, 0, 0, 0) > DiscoverRules.Points(DiscoverFlags.FollowsYou, 0, 0, 0));
+        Assert.True(DiscoverRules.Points(DiscoverFlags.Places, 0, 0, 1) > DiscoverRules.Points(DiscoverFlags.NewTraveller, 0, 0, 0));
     }
 
     [Fact]
     public void Reason_is_the_top_kind_and_ties_follow_the_table_order()
     {
-        Assert.Equal(DiscoverReasonKinds.FollowsYou, DiscoverRules.TopReason(DiscoverFlags.FollowsYou | DiscoverFlags.Mutual, 5, 0, 0));
+        Assert.Equal(DiscoverReasonKinds.Mutual, DiscoverRules.TopReason(DiscoverFlags.FollowsYou | DiscoverFlags.Mutual, 1, 0, 0));
+        Assert.Equal(DiscoverReasonKinds.FollowsYou, DiscoverRules.TopReason(DiscoverFlags.FollowsYou | DiscoverFlags.Interests, 0, 3, 0));
         Assert.Equal(DiscoverReasonKinds.Mutual, DiscoverRules.TopReason(DiscoverFlags.Mutual | DiscoverFlags.Near, 6, 0, 0));
-        Assert.Equal(DiscoverReasonKinds.Near, DiscoverRules.TopReason(DiscoverFlags.Near | DiscoverFlags.Interests, 0, 3, 0));
+        Assert.Equal(DiscoverReasonKinds.Interests, DiscoverRules.TopReason(DiscoverFlags.Near | DiscoverFlags.Interests, 0, 3, 0));
         Assert.Equal(DiscoverReasonKinds.Interests, DiscoverRules.TopReason(DiscoverFlags.Interests | DiscoverFlags.Places, 0, 4, 3));
-        Assert.Equal(DiscoverReasonKinds.SameTrip, DiscoverRules.TopReason((DiscoverFlags)127, 5, 3, 3));
+        Assert.Equal(DiscoverReasonKinds.Places, DiscoverRules.TopReason(DiscoverFlags.Places | DiscoverFlags.NewTraveller, 0, 0, 1));
+        Assert.Equal(DiscoverReasonKinds.NewTraveller, DiscoverRules.TopReason(DiscoverFlags.NewTraveller | DiscoverFlags.Near, 0, 0, 0));
+        Assert.Equal(DiscoverReasonKinds.SameTrip, DiscoverRules.TopReason(DiscoverRules.AllFlags, 1, 3, 3));
+        Assert.Equal(DiscoverReasonKinds.Mutual, DiscoverRules.TopReason(DiscoverRules.AllFlags, 5, 3, 3));
+        Assert.Null(DiscoverRules.TopReason(DiscoverFlags.Near, 0, 0, 0));
         Assert.Null(DiscoverRules.TopReason(DiscoverFlags.None, 0, 0, 0));
     }
 
@@ -42,8 +61,11 @@ public class DiscoverRulesTests
         var f = DiscoverFlags.SameTrip | DiscoverFlags.Mutual | DiscoverFlags.Places;
         Assert.Equal(DiscoverReasonKinds.Mutual, DiscoverRules.ReasonFor(DiscoverChips.Mutual, f, 4, 0, 1));
         Assert.Equal(DiscoverReasonKinds.Places, DiscoverRules.ReasonFor(DiscoverChips.Interests, f, 4, 0, 1));
-        Assert.Equal(DiscoverReasonKinds.SameTrip, DiscoverRules.ReasonFor(DiscoverChips.ForYou, f, 4, 0, 1));
+        Assert.Equal(DiscoverReasonKinds.Mutual, DiscoverRules.ReasonFor(DiscoverChips.ForYou, f, 4, 0, 1));
+        Assert.Equal(DiscoverReasonKinds.SameTrip, DiscoverRules.ReasonFor(DiscoverChips.ForYou, f, 1, 0, 1));
         Assert.Null(DiscoverRules.ReasonFor(DiscoverChips.Near, f, 4, 0, 1));
+        Assert.Equal(DiscoverReasonKinds.Near, DiscoverRules.ReasonFor(DiscoverChips.Near, DiscoverFlags.Near | DiscoverFlags.Mutual, 4, 0, 0));
+        Assert.Null(DiscoverRules.ReasonFor(DiscoverChips.ForYou, DiscoverFlags.Near, 0, 0, 0));
     }
 
     [Fact]
@@ -55,7 +77,11 @@ public class DiscoverRulesTests
         Assert.False(DiscoverChips.TryParse("Near", out _));
         Assert.False(DiscoverChips.TryParse("bogus", out _));
         Assert.True(DiscoverRules.Matches(DiscoverFlags.Places, DiscoverChips.Interests));
-        Assert.True(DiscoverRules.Matches(DiscoverFlags.Near, DiscoverChips.ForYou));
+        Assert.False(DiscoverRules.Matches(DiscoverFlags.Near, DiscoverChips.ForYou));
+        Assert.True(DiscoverRules.Matches(DiscoverFlags.Near | DiscoverFlags.NewTraveller, DiscoverChips.ForYou));
+        Assert.True(DiscoverRules.Matches(DiscoverFlags.NewTraveller, DiscoverChips.ForYou));
+        Assert.True(DiscoverRules.Matches(DiscoverFlags.Near, DiscoverChips.Near));
+        Assert.False(DiscoverRules.Matches(DiscoverFlags.NewTraveller, DiscoverChips.Near));
         Assert.False(DiscoverRules.Matches(DiscoverFlags.None, DiscoverChips.ForYou));
         Assert.False(DiscoverRules.Matches(DiscoverFlags.Mutual, DiscoverChips.SameTrip));
     }
@@ -65,6 +91,7 @@ public class DiscoverRulesTests
     {
         Assert.Equal(DiscoverFlags.None, DiscoverRules.VisibleFlags(DiscoverFlags.SameTrip | DiscoverFlags.Near | DiscoverFlags.Interests, isPrivate: true));
         Assert.Equal(DiscoverFlags.Mutual, DiscoverRules.VisibleFlags(DiscoverFlags.SameTrip | DiscoverFlags.Mutual, isPrivate: true));
+        Assert.Equal(DiscoverFlags.None, DiscoverRules.VisibleFlags(DiscoverFlags.NewTraveller, isPrivate: true));
         Assert.Equal(DiscoverFlags.SameTrip | DiscoverFlags.Mutual, DiscoverRules.VisibleFlags(DiscoverFlags.SameTrip | DiscoverFlags.Mutual, isPrivate: false));
     }
 

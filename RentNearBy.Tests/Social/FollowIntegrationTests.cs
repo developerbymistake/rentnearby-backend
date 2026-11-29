@@ -99,6 +99,45 @@ public class FollowIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
         Assert.Equal((0, 0), await CountersAsync(p[0]));
     }
 
+    [IntegrationFact]
+    public async Task Sent_requests_list_my_pending_requests_newest_first_and_a_cancel_removes_the_counted_send_time()
+    {
+        var p = await PeopleAsync(3);
+        await using (var ctx = CreateContext())
+        {
+            await ctx.Database.ExecuteSqlRawAsync("""UPDATE "UserProfiles" SET "IsPrivate" = true WHERE "UserId" = ANY(@ids)""",
+                [Uuids("ids", new[] { p[0], p[1] })]);
+        }
+        await using (var ctx = CreateContext())
+        {
+            Assert.Equal(FollowStates.Requested, (await Follows(ctx).FollowAsync(p[2], p[0])).Value!.State);
+            Assert.Equal(FollowStates.Requested, (await Follows(ctx).FollowAsync(p[2], p[1])).Value!.State);
+            var sent = await Follows(ctx).SentRequestsAsync(p[2], null, 20);
+            Assert.Equal([p[1], p[0]], sent.Items.Select(i => i.UserId).ToList());
+            Assert.Equal(2, sent.Total);
+            Assert.True(sent.Items.All(i => i.FollowRequested && !i.IFollow));
+            Assert.Empty((await Follows(ctx).RequestsAsync(p[2], null, 20)).Items);
+            var page = await Follows(ctx).SentRequestsAsync(p[2], null, 1);
+            Assert.Single(page.Items);
+            Assert.NotNull(page.NextCursor);
+        }
+        DateTime createdAt;
+        await using (var ctx = CreateContext())
+        {
+            createdAt = await ctx.Set<Follow>().Where(f => f.FollowerId == p[2] && f.FolloweeId == p[0]).Select(f => f.CreatedAt).SingleAsync();
+            var times = await ctx.Set<UserProfile>().Where(x => x.UserId == p[2]).Select(x => x.FollowSendTimes).SingleAsync();
+            Assert.Contains(DateTime.SpecifyKind(createdAt, DateTimeKind.Utc), times.Select(t => DateTime.SpecifyKind(t, DateTimeKind.Utc)));
+            var gone = await Follows(ctx).UnfollowDetailedAsync(p[2], p[0]);
+            Assert.Equal(FollowStatuses.Requested, gone!.Status);
+            Assert.Equal(DateTime.SpecifyKind(createdAt, DateTimeKind.Utc), gone.CreatedAt);
+            Assert.Equal(1, await ctx.Database.ExecuteSqlRawAsync(FollowGuard.RemoveSendTimeSql, [Uuid("me", p[2]), At("at", gone.CreatedAt)]));
+            Assert.Equal(0, await ctx.Database.ExecuteSqlRawAsync(FollowGuard.RemoveSendTimeSql, [Uuid("me", p[2]), At("at", gone.CreatedAt)]));
+        }
+        await using var check = CreateContext();
+        Assert.Single(await check.Set<UserProfile>().Where(x => x.UserId == p[2]).Select(x => x.FollowSendTimes).SingleAsync());
+        Assert.Equal([p[1]], (await Follows(check).SentRequestsAsync(p[2], null, 20)).Items.Select(i => i.UserId).ToList());
+    }
+
     // ------------------------------------------------------------------ follow guard, DB layer
 
     private async Task SetSendTimesAsync(Guid user, DateTime[] times)
