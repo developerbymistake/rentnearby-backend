@@ -18,7 +18,7 @@ namespace RentNearBy.Infrastructure.Services.Social;
 // Follows row (EffectsAt NULL) plus, when counted, the sender's FollowSendTimes; bell rows, push and counters come from
 // FollowEffectsJob after commit (DESIGN 5). Every other follow change marks both users in FollowCountDirty.
 public sealed class FollowService(ApplicationDbContext db, INoticeWriter notices, SocialAfterCommit afterCommit, ILogger<FollowService> logger,
-    IFollowEffectsSignal? effects = null)
+    IFollowEffectsSignal? effects = null, DiscoverCache? discover = null)
 {
     private static readonly string TargetSql = $"""
         SELECT u."Id" AS "UserId", p."IsPrivate",
@@ -33,10 +33,15 @@ public sealed class FollowService(ApplicationDbContext db, INoticeWriter notices
         WHERE u."Id" = @him AND {ActiveSeeker("u")} AND NOT {BlockedEitherWay("@me", "@him")}
         """;
 
+    // CreatedAt = the counted send time (same value), so a cancel can give exactly that slot back (FollowGuard.CancelledAsync).
     private const string InsertSql = """
         INSERT INTO "Follows" ("FollowerId", "FolloweeId", "Status", "CreatedAt", "AcceptedAt")
-        VALUES (@me, @him, @status, now(), CASE WHEN @status = 'A' THEN now() END)
+        VALUES (@me, @him, @status, @at, CASE WHEN @status = 'A' THEN @at END)
         ON CONFLICT DO NOTHING
+        """;
+
+    private const string MyRowSql = """
+        SELECT f."Status", f."CreatedAt" FROM "Follows" f WHERE f."FollowerId" = @me AND f."FolloweeId" = @him
         """;
 
     private const string SaveSendTimesSql = """
@@ -69,7 +74,7 @@ public sealed class FollowService(ApplicationDbContext db, INoticeWriter notices
             await BuddyLocks.LockSenderAsync(db, me, c);
             await BuddyLocks.LockPairAsync(db, me, him, c);
             var t = (await db.Database.SqlQueryRaw<TargetRow>(TargetSql, Uuid("me", me), Uuid("him", him)).ToListAsync(c)).FirstOrDefault();
-            var now = Now();
+            var now = Micros(Now());
             var decision = FollowWriteRules.Decide(
                 t is not null, t?.Existing is not null, t?.MyBlockUntil is { } b ? Utc(b) : null,
                 t is not null && t.MyFollowing >= SocialLimits.FollowingMax, t?.HeFollowsMe == true,
@@ -88,7 +93,7 @@ public sealed class FollowService(ApplicationDbContext db, INoticeWriter notices
             }
 
             var status = t!.IsPrivate ? FollowStatuses.Requested : FollowStatuses.Accepted;
-            var inserted = await db.Database.ExecuteSqlRawAsync(InsertSql, [Uuid("me", me), Uuid("him", him), Text("status", status)], c);
+            var inserted = await db.Database.ExecuteSqlRawAsync(InsertSql, [Uuid("me", me), Uuid("him", him), Text("status", status), At("at", now)], c);
             if (inserted == 0)
                 return new FollowWriteOutcome(State(status), new FollowGuardOutcome(false, false, true));
             if (decision.Counted)
@@ -97,20 +102,29 @@ public sealed class FollowService(ApplicationDbContext db, INoticeWriter notices
             await tx.CommitAsync(c);
             return new FollowWriteOutcome(State(status), decision.Guard);
         }, ct, logger);
-        if (written.Result.Ok) effects?.Wake();
+        if (written.Result.Ok)
+        {
+            effects?.Wake();
+            discover?.Invalidate(me, him);
+        }
         return written;
     }
 
     // Unfollow, or cancel my request. Always 200. True when a row was deleted (the handler then feeds the churn list).
     public async Task<bool> UnfollowAsync(Guid me, Guid him, CancellationToken ct = default)
+        => await UnfollowDetailedAsync(me, him, ct) is not null;
+
+    // The deleted row (status and CreatedAt = its counted send time) or null when there was none.
+    public async Task<DeletedFollow?> UnfollowDetailedAsync(Guid me, Guid him, CancellationToken ct = default)
     {
-        if (me == him) return false;
+        if (me == him) return null;
         var gone = await PgRetry.OnceAsync(db, async c =>
         {
             afterCommit.Clear();
             await using var tx = await db.Database.BeginTransactionAsync(c);
             await BuddyLocks.LockPairAsync(db, me, him, c);
-            var status = await DeleteFollowAsync(db, me, him, c);
+            var mine = (await db.Database.SqlQueryRaw<MyRow>(MyRowSql, Uuid("me", me), Uuid("him", him)).ToListAsync(c)).FirstOrDefault();
+            var status = mine is null ? null : await DeleteFollowAsync(db, me, him, c);
             if (status != null)
             {
                 await notices.DeleteAsync(NoticeKinds.FollowRequest, me, [him], c);
@@ -118,11 +132,12 @@ public sealed class FollowService(ApplicationDbContext db, INoticeWriter notices
                 afterCommit.Hint(status == FollowStatuses.Accepted ? SocialLiveScopes.Followers : SocialLiveScopes.FollowRequests, him);
             }
             await tx.CommitAsync(c);
-            return status != null;
+            return status is null ? null : new DeletedFollow(status, Utc(mine!.CreatedAt));
         }, ct, logger);
-        if (gone)
+        if (gone is not null)
         {
             effects?.Wake();
+            discover?.Invalidate(me, him);
             await afterCommit.FlushAsync();
         }
         return gone;
@@ -149,6 +164,7 @@ public sealed class FollowService(ApplicationDbContext db, INoticeWriter notices
         }, ct, logger);
         if (!gone) return;
         effects?.Wake();
+        discover?.Invalidate(me, him);
         await afterCommit.FlushAsync();
     }
 
@@ -179,6 +195,7 @@ public sealed class FollowService(ApplicationDbContext db, INoticeWriter notices
         }, ct, logger);
         if (!result.Ok) return result;
         effects?.Wake();
+        discover?.Invalidate(me, him);
         await afterCommit.FlushAsync();
         return result;
     }
@@ -198,7 +215,9 @@ public sealed class FollowService(ApplicationDbContext db, INoticeWriter notices
             await tx.CommitAsync(c);
             return n;
         }, ct, logger);
-        if (changed > 0) effects?.Wake();
+        if (changed <= 0) return;
+        effects?.Wake();
+        discover?.Invalidate(me, him);
     }
 
     private static BuddyResult<FollowStateDto> State(string status) => BuddyResult<FollowStateDto>.Success(
@@ -235,15 +254,27 @@ public sealed class FollowService(ApplicationDbContext db, INoticeWriter notices
         return new FollowersPageDto { Items = await PersonRowsAsync(db, me, ids, ct), NextCursor = next, Total = total, Buddies = buddies };
     }
 
-    public async Task<PeoplePageDto<PersonRowDto>> FollowingAsync(Guid me, (DateTime At, Guid Id)? cursor, int limit, CancellationToken ct = default)
+    public async Task<PeoplePageDto<PersonRowDto>> FollowingAsync(Guid me, (DateTime At, Guid Id)? cursor, int limit, string? q, CancellationToken ct = default)
     {
-        var (ids, total, next) = await PageAsync("following", FollowStatuses.Accepted, me, cursor, limit, null, ct);
+        var (ids, total, next) = await PageAsync("following", FollowStatuses.Accepted, me, cursor, limit, q, ct);
         return new PeoplePageDto<PersonRowDto> { Items = await PersonRowsAsync(db, me, ids, ct), NextCursor = next, Total = total };
     }
 
     public async Task<PeoplePageDto<FollowRequestRowDto>> RequestsAsync(Guid me, (DateTime At, Guid Id)? cursor, int limit, CancellationToken ct = default)
     {
         var rows = await RawPageAsync("followers", FollowStatuses.Requested, me, cursor, limit, null, ct);
+        return await RequestPageAsync(me, rows, limit, ct);
+    }
+
+    // My pending requests (I am the follower), newest first; the same row shape, cursor and total as RequestsAsync.
+    public async Task<PeoplePageDto<FollowRequestRowDto>> SentRequestsAsync(Guid me, (DateTime At, Guid Id)? cursor, int limit, CancellationToken ct = default)
+    {
+        var rows = await RawPageAsync("following", FollowStatuses.Requested, me, cursor, limit, null, ct);
+        return await RequestPageAsync(me, rows, limit, ct);
+    }
+
+    private async Task<PeoplePageDto<FollowRequestRowDto>> RequestPageAsync(Guid me, List<ListRow> rows, int limit, CancellationToken ct)
+    {
         var page = rows.Take(limit).ToList();
         var people = await PersonRowsAsync(db, me, page.Select(r => r.UserId).ToList(), ct);
         var at = page.ToDictionary(r => r.UserId, r => r.CreatedAt);
@@ -292,6 +323,15 @@ public sealed class FollowService(ApplicationDbContext db, INoticeWriter notices
 
     private static DateTime Now() => DateTime.UtcNow;
 
+    // Postgres keeps microseconds: the stored send time and Follows.CreatedAt must compare equal after the round trip.
+    internal static DateTime Micros(DateTime utc) => new(utc.Ticks - utc.Ticks % 10, DateTimeKind.Utc);
+
+    private sealed class MyRow
+    {
+        public string Status { get; set; } = string.Empty;
+        public DateTime CreatedAt { get; set; }
+    }
+
     private sealed class TargetRow
     {
         public Guid UserId { get; set; }
@@ -313,3 +353,6 @@ public sealed class FollowService(ApplicationDbContext db, INoticeWriter notices
 
 // The answer of one follow write and what the Redis guard must do with it (FollowGuard.CompleteAsync).
 public sealed record FollowWriteOutcome(BuddyResult<FollowStateDto> Result, FollowGuardOutcome Guard);
+
+// One deleted follow row of mine: its status (A or R) and CreatedAt (= its counted send time when it was counted).
+public sealed record DeletedFollow(string Status, DateTime CreatedAt);

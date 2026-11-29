@@ -38,14 +38,20 @@ public static class FollowHandlers
         }
     }
 
-    // Never refused by a follow block and never refunds a follow; a deleted row feeds the churn list.
+    // Never refused by a follow block; a deleted row feeds the churn list. Cancelling my own pending request gives its counted slot
+    // back (FollowGuard.CancelledAsync, at most CancelReleaseDayMax a day); an accepted unfollow never refunds.
     public static Task<IResult> Unfollow(
         Guid userId, ClaimsPrincipal principal, FollowService follows, FollowGuard guard, ApplicationDbContext db, IRateLimitService limiter,
         HttpContext http, CancellationToken ct)
         => SocialHttp.WriteAsync(principal, db, limiter, http, SocialRateLimits.Write(ProfileHandlers.BuddyCaller(principal)), false,
             async me =>
             {
-                if (await follows.UnfollowAsync(me, userId, ct)) await guard.UnfollowedAsync(me, userId);
+                var gone = await follows.UnfollowDetailedAsync(me, userId, ct);
+                if (gone is { } row)
+                {
+                    if (row.Status == FollowStatuses.Requested) await guard.CancelledAsync(db, me, userId, row.CreatedAt, ct);
+                    await guard.UnfollowedAsync(me, userId);
+                }
                 return OkResponse(new { state = FollowStates.None });
             }, ct);
 
@@ -60,10 +66,11 @@ public static class FollowHandlers
 
     public static Task<IResult> Following(
         ClaimsPrincipal principal, FollowService follows, IRateLimitService limiter, HttpContext http, CancellationToken ct,
-        string? cursor = null, int? limit = null)
+        string? cursor = null, int? limit = null, string? q = null)
     {
         if (!BuddyHttp.TryKeyset(cursor, out var key)) return Task.FromResult(BuddyHttp.BadCursor());
-        return SocialHttp.ReadAsync(principal, limiter, http, async me => OkResponse(await follows.FollowingAsync(me, key, SocialSql.Clamp(limit), ct)));
+        return SocialHttp.ReadAsync(principal, limiter, http, async me =>
+            OkResponse(await follows.FollowingAsync(me, key, SocialSql.Clamp(limit), string.IsNullOrWhiteSpace(q) ? null : q.Trim(), ct)));
     }
 
     public static Task<IResult> RemoveFollower(
@@ -82,6 +89,15 @@ public static class FollowHandlers
     {
         if (!BuddyHttp.TryKeyset(cursor, out var key)) return Task.FromResult(BuddyHttp.BadCursor());
         return SocialHttp.ReadAsync(principal, limiter, http, async me => OkResponse(await follows.RequestsAsync(me, key, SocialSql.Clamp(limit), ct)));
+    }
+
+    // My pending requests, newest first; same shape and paging as Requests. Cancel = DELETE /travellers/{id}/follow.
+    public static Task<IResult> SentRequests(
+        ClaimsPrincipal principal, FollowService follows, IRateLimitService limiter, HttpContext http, CancellationToken ct,
+        string? cursor = null, int? limit = null)
+    {
+        if (!BuddyHttp.TryKeyset(cursor, out var key)) return Task.FromResult(BuddyHttp.BadCursor());
+        return SocialHttp.ReadAsync(principal, limiter, http, async me => OkResponse(await follows.SentRequestsAsync(me, key, SocialSql.Clamp(limit), ct)));
     }
 
     public static Task<IResult> AcceptRequest(

@@ -22,6 +22,10 @@ public static class FollowGuardRules
     public const long ChurnWindowMs = 7 * DayMs;
     public const int UnfollowedKeep = 500;
 
+    // Cancelling my own pending request gives its counted slot back, at most this many times per rolling 24 h, and never for a
+    // person I already unfollowed or cancelled within ChurnWindow (a repeated follow / cancel of one person stays churn).
+    public const int CancelReleaseDayMax = 3;
+
     // Block ladder: level 1 = 24 h, 2 = 72 h, 3 = 7 days (level 3 repeats); back to level 0 after 30 days with no new block.
     public const int LevelMax = 3;
     public const long Level1Ms = DayMs;
@@ -89,8 +93,9 @@ public static class FollowGuardKeys
     public static string Churn(Guid userId) => $"{Prefix}{Tag(userId)}:c";
     public static string Block(Guid userId) => $"{Prefix}{Tag(userId)}:b";
     public static string Unfollowed(Guid userId) => $"{Prefix}{Tag(userId)}:u";
+    public static string Released(Guid userId) => $"{Prefix}{Tag(userId)}:r";
 
-    // The one KEYS order of every script: h, s, a, x, c, b, u (KEYS[1]..KEYS[7]).
+    // The one KEYS order of every script: h, s, a, x, c, b, u, r (KEYS[1]..KEYS[8]).
     public static string[] All(Guid userId) =>
-        [Hydrated(userId), Sends(userId), Attempts(userId), Wasted(userId), Churn(userId), Block(userId), Unfollowed(userId)];
+        [Hydrated(userId), Sends(userId), Attempts(userId), Wasted(userId), Churn(userId), Block(userId), Unfollowed(userId), Released(userId)];
 }

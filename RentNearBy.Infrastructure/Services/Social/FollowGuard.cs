@@ -28,7 +28,7 @@ public sealed class FollowGuard(IConnectionMultiplexer? redis, IMemoryCache memo
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private long _openUntilMs;
 
-    // KEYS = h, s, a, x, c, b, u in every script (FollowGuardKeys.All).
+    // KEYS = h, s, a, x, c, b, u, r in every script (FollowGuardKeys.All).
     private static readonly string Escalate = $$"""
         local function escalate(now)
           local level = tonumber(redis.call('HGET', KEYS[6], 'level') or '0')
@@ -105,6 +105,24 @@ public sealed class FollowGuard(IConnectionMultiplexer? redis, IMemoryCache memo
         redis.call('ZREMRANGEBYRANK', KEYS[7], 0, -{{UnfollowedKeep + 1}})
         redis.call('PEXPIRE', KEYS[7], {{ChurnWindowMs}})
         return 1
+        """;
+
+    // ARGV = now ms, targetId. No guards. 1 = permit taken (member "targetId:now" in r), 0 = no refund.
+    internal static readonly string CancelReleaseScript = $$"""
+        local now = tonumber(ARGV[1])
+        local un = redis.call('ZSCORE', KEYS[7], ARGV[2])
+        if un and tonumber(un) > now - {{ChurnWindowMs}} then return 0 end
+        redis.call('ZREMRANGEBYSCORE', KEYS[8], '-inf', now - {{DayMs}})
+        if redis.call('ZCARD', KEYS[8]) >= {{CancelReleaseDayMax}} then return 0 end
+        redis.call('ZADD', KEYS[8], now, ARGV[2] .. ':' .. ARGV[1])
+        redis.call('PEXPIRE', KEYS[8], {{DayMs}})
+        return 1
+        """;
+
+    // The counted send time of the cancelled request is its Follows.CreatedAt (FollowService writes both from one clock value).
+    internal const string RemoveSendTimeSql = """
+        UPDATE "UserProfiles" SET "FollowSendTimes" = array_remove("FollowSendTimes", @at)
+        WHERE "UserId" = @me AND @at = ANY("FollowSendTimes")
         """;
 
     // ARGV = now ms, untilMs, level, levelAt ms, t1..tn. Replaces s (never merges); keeps a Redis-only block (max of until/level).
@@ -237,6 +255,44 @@ public sealed class FollowGuard(IConnectionMultiplexer? redis, IMemoryCache memo
             if (IsRedisFailure(ex)) Broken(ex);
             else logger.LogWarning(ex, "follow.guard.unfollowed_failed {UserId}", me);
         }
+    }
+
+    // After a committed cancel of my own PENDING request: give the counted slot back when the permit allows it. Runs before
+    // UnfollowedAsync (the churn check must not see this cancel). Redis down or absent = no refund: the DB rule alone decides.
+    public async Task<bool> CancelledAsync(ApplicationDbContext db, Guid me, Guid target, DateTime requestCreatedAt, CancellationToken ct)
+    {
+        if (redis is null || !Enter()) return false;
+        var nowMs = NowMs();
+        try
+        {
+            if ((long)await EvalAsync(CancelReleaseScript, me, [nowMs, target.ToString("N")]) != 1) return false;
+            var removed = await RemoveSendTimeAsync(db, me, requestCreatedAt, ct);
+            var rdb = redis.GetDatabase();
+            if (removed == 0)
+            {
+                await rdb.SortedSetRemoveAsync(FollowGuardKeys.Released(me), $"{target:N}:{nowMs}");
+                return false;
+            }
+            // The next TRY re-hydrates fg:{u}:s from the DB copy, which no longer holds this send time.
+            await rdb.KeyDeleteAsync(FollowGuardKeys.Hydrated(me));
+            logger.LogInformation("follow.guard.cancel_released {UserId}", me);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            if (IsRedisFailure(ex)) Broken(ex);
+            else logger.LogWarning(ex, "follow.guard.cancel_release_failed {UserId}", me);
+            return false;
+        }
+    }
+
+    private static async Task<int> RemoveSendTimeAsync(ApplicationDbContext db, Guid me, DateTime at, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await BuddyLocks.LockSenderAsync(db, me, ct);
+        var n = await db.Database.ExecuteSqlRawAsync(RemoveSendTimeSql, [Uuid("me", me), At("at", at)], ct);
+        await tx.CommitAsync(ct);
+        return n;
     }
 
     // ------------------------------------------------------------------ DB copy

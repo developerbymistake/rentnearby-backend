@@ -57,12 +57,18 @@ public class DiscoverSourceTests
     }
 
     [Fact]
-    public void Sources_are_capped_and_interests_are_bounded_by_state_or_district()
+    public void Sources_are_capped_and_interests_come_from_all_india_with_my_area_first()
     {
         var snap = DiscoverService.SnapshotSql;
         foreach (var cap in new[] { "LIMIT 200),", "LIMIT 400),", "LIMIT 300),", "LIMIT 100)" }) Assert.Contains(cap, snap);
         Assert.Contains("p.\"HomeStateName\" = me.state", snap);
-        Assert.Contains("ORDER BY md5(@me::text || c.id::text)", snap);
+        Assert.Contains("ORDER BY c.tier, md5(@me::text || c.id::text)", snap);
+        // My state / recent district is an order, never a requirement: the other tier takes everyone else.
+        var local = snap.IndexOf("0 AS tier FROM \"UserProfiles\" p, me", StringComparison.Ordinal);
+        var rest = snap.IndexOf("NOT COALESCE((me.state IS NOT NULL AND p.\"HomeStateName\" = me.state)", StringComparison.Ordinal);
+        Assert.True(local > 0 && rest > local);
+        Assert.DoesNotContain("AND ((me.state IS NOT NULL AND p.\"HomeStateName\" = me.state)", snap);
+        Assert.Equal(300, DiscoverService.TagCandidatesKept);
         Assert.Contains("LIMIT 6", DiscoverService.MyTripsSql);
         Assert.Contains("UNION ALL", DiscoverService.MyTripsSql);                         // owned trips and joined trips
     }
@@ -70,15 +76,53 @@ public class DiscoverSourceTests
     [Fact]
     public void Tag_sources_are_bounded_before_the_md5_rotation()
     {
-        var bound = $"LIMIT {DiscoverService.TagCandidatesMax}) c, ";
+        var bound = $"LIMIT {DiscoverService.TagCandidatesMax})";
         foreach (var sql in new[] { DiscoverService.SnapshotSql, DiscoverService.SimilarSql })
         {
             var cap = sql.IndexOf(bound, StringComparison.Ordinal);
             Assert.True(cap > 0);
-            Assert.True(cap < sql.IndexOf("ORDER BY md5(@me::text || c.id::text)", StringComparison.Ordinal));
+            Assert.True(cap < sql.IndexOf("md5(@me::text || c.id::text)", StringComparison.Ordinal));
             Assert.DoesNotContain("ORDER BY md5(@me::text || p.\"UserId\"::text)", sql);
         }
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(DiscoverService.SnapshotSql, $@"LIMIT {DiscoverService.TagCandidatesMax}\)").Count);
         Assert.Equal(2000, DiscoverService.TagCandidatesMax);
+    }
+
+    [Fact]
+    public void New_travellers_tier_is_public_newest_first_bounded_and_excluded_like_the_rest()
+    {
+        var snap = DiscoverService.SnapshotSql;
+        var start = snap.IndexOf("fresh AS (", StringComparison.Ordinal);
+        Assert.True(start > 0);
+        var fresh = snap[start..snap.IndexOf("src AS (", start, StringComparison.Ordinal)];
+        Assert.Contains("JOIN \"UserProfiles\" p ON p.\"UserId\" = u.\"Id\" AND NOT p.\"IsPrivate\"", fresh);
+        Assert.Contains("\"RoleId\"", fresh);
+        Assert.Contains("u.\"Id\" <> @me", fresh);
+        Assert.Contains("FROM \"Follows\" xf WHERE xf.\"FollowerId\" = @me", fresh);
+        Assert.Contains("\"UserBlocks\"", fresh);
+        Assert.Contains("FROM \"DiscoverHides\" xh", fresh);
+        Assert.Contains("ORDER BY u.\"CreatedAt\" DESC, u.\"Id\" DESC", fresh);
+        Assert.Contains($"LIMIT {DiscoverService.NewTravellersMax}),", fresh);
+        Assert.Contains($"SELECT fresh.id, {(int)RentNearBy.Core.Models.Social.DiscoverFlags.NewTraveller} FROM fresh", snap);
+    }
+
+    [Fact]
+    public void Every_follow_change_drops_both_discover_snapshots_after_commit()
+    {
+        var src = Read("RentNearBy.Infrastructure", "Services", "Social", "FollowService.cs");
+        Assert.Contains("IFollowEffectsSignal? effects = null, DiscoverCache? discover = null)", src);
+        Assert.Equal(5, System.Text.RegularExpressions.Regex.Matches(src, @"discover\?\.Invalidate\(me, him\);").Count);
+        foreach (var method in new[] { "public async Task<FollowWriteOutcome> FollowAsync(", "public async Task<DeletedFollow?> UnfollowDetailedAsync(",
+                     "public async Task RemoveFollowerAsync(", "public async Task<BuddyResult<FollowStateDto>> AcceptRequestAsync(",
+                     "public async Task DeclineRequestAsync(" })
+        {
+            var start = src.IndexOf(method, StringComparison.Ordinal);
+            Assert.True(start > 0, method);
+            var body = src[start..src.IndexOf("\n    }", start, StringComparison.Ordinal)];
+            var commit = body.LastIndexOf("CommitAsync(", StringComparison.Ordinal);
+            var drop = body.IndexOf("discover?.Invalidate(me, him);", StringComparison.Ordinal);
+            Assert.True(commit > 0 && drop > commit, method);
+        }
     }
 
     [Fact]

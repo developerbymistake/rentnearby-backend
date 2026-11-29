@@ -83,8 +83,10 @@ public class DiscoverIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
             await Service(ctx).HideAsync(me, me);                      // no-op, no error
             await Service(ctx).HideAsync(me, Guid.NewGuid());          // unknown id: no-op, no error
         }
+        // Every seeded profile shares tags with me and is a public new traveller, so these tiers must apply the exclusions too.
         var ids = await AllAsync(me);
-        Assert.Equal([p[6]], ids);
+        Assert.Equal(p[6], ids[0]);
+        foreach (var gone in p.Take(6)) Assert.DoesNotContain(gone, ids);
         await using (var ctx = CreateContext())
         {
             var page = await Service(ctx).PageAsync(me, DiscoverChips.Mutual, null, 20, false);
@@ -106,7 +108,9 @@ public class DiscoverIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
             ctx.Set<DiscoverHide>().Add(new DiscoverHide { UserId = p[0], HiddenUserId = p[2], HiddenAt = DateTime.UtcNow.AddDays(-31) });
             await ctx.SaveChangesAsync();
         }
-        Assert.Equal([p[2]], await AllAsync(p[0]));
+        var back = await AllAsync(p[0]);
+        Assert.Equal(p[2], back[0]);
+        Assert.DoesNotContain(p[1], back);
     }
 
     [IntegrationFact]
@@ -131,12 +135,62 @@ public class DiscoverIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
         var p = await PeopleAsync(2, 1);
         await FollowAsync(p[1], p[0]);
         await using var ctx = CreateContext();
-        var item = Assert.Single((await Service(ctx).PageAsync(p[0], DiscoverChips.ForYou, null, 20, false)).Items);
+        var items = (await Service(ctx).PageAsync(p[0], DiscoverChips.ForYou, null, 20, false)).Items;
+        var item = Assert.Single(items, i => i.UserId == p[1]);
+        Assert.Equal(p[1], items[0].UserId);
         Assert.True(item.IsPrivate);
         Assert.True(item.FollowsMe);
         Assert.Equal(DiscoverReasonKinds.FollowsYou, item.Reason.Kind);
         Assert.Null(item.Reason.Tags);
         Assert.Null(item.Reason.CityName);
+    }
+
+    [IntegrationFact]
+    public async Task Shared_tags_come_from_any_state_and_a_mutual_outranks_them()
+    {
+        var p = await PeopleAsync(4);
+        await using (var ctx = CreateContext())
+        {
+            // A tag only these two share, so the shared test database cannot crowd p[2] out of the tag pool.
+            var tag = "tag" + Guid.NewGuid().ToString("N");
+            await ctx.Database.ExecuteSqlRawAsync(
+                """UPDATE "UserProfiles" SET "HomeStateName" = 'Kerala', "Interests" = ARRAY[{1}], "Places" = ARRAY[]::text[] WHERE "UserId" = {0}""", p[0], tag);
+            await ctx.Database.ExecuteSqlRawAsync(
+                """UPDATE "UserProfiles" SET "HomeStateName" = 'Punjab', "Interests" = ARRAY[{1}] WHERE "UserId" = {0}""", p[2], tag);
+        }
+        await FollowAsync(p[0], p[1]);
+        await FollowAsync(p[1], p[3]);
+        var ids = await AllAsync(p[0]);
+        Assert.Equal(p[3], ids[0]);
+        Assert.Contains(p[2], ids);
+        await using var check = CreateContext();
+        var interests = await Service(check).PageAsync(p[0], DiscoverChips.Interests, null, 50, false);
+        Assert.Contains(interests.Items, i => i.UserId == p[2] && i.Reason.Kind == DiscoverReasonKinds.Interests);
+    }
+
+    [IntegrationFact]
+    public async Task A_stranger_with_no_shared_tag_still_shows_as_a_new_traveller_and_a_private_one_never()
+    {
+        var p = await PeopleAsync(3, 2);
+        await using (var ctx = CreateContext())
+        {
+            await ctx.Database.ExecuteSqlRawAsync(
+                """UPDATE "UserProfiles" SET "Interests" = ARRAY[]::text[], "Places" = ARRAY[]::text[] WHERE "UserId" = ANY({0})""", new[] { p[0], p[1], p[2] });
+        }
+        await using var check = CreateContext();
+        var items = new List<RentNearBy.Core.DTOs.Social.DiscoverPersonDto>();
+        DiscoverCursorValue? cursor = null;
+        for (var i = 0; i < 20; i++)
+        {
+            var page = await Service(check).PageAsync(p[0], DiscoverChips.ForYou, cursor, 20, false);
+            items.AddRange(page.Items);
+            if (page.NextCursor is null || !DiscoverCursor.TryDecode(page.NextCursor, out var v)) break;
+            cursor = v;
+        }
+        var stranger = Assert.Single(items, i => i.UserId == p[1]);
+        Assert.Equal(DiscoverReasonKinds.NewTraveller, stranger.Reason.Kind);
+        Assert.DoesNotContain(items, i => i.UserId == p[2]);
+        Assert.DoesNotContain(items, i => i.Reason.Kind == DiscoverReasonKinds.Near);
     }
 
     [IntegrationFact]

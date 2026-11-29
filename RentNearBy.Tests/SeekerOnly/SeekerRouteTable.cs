@@ -238,7 +238,7 @@ public static class SeekerRouteTable
         "PUT /api/v1/taxis/journeys/{id:guid}/status",
     ];
 
-    // 38 routes: Bakhli social (CONTRACT_SOCIAL section 2, Discover 3), every one SeekerOnly
+    // 41 routes: Bakhli social (CONTRACT_SOCIAL section 2, Discover 3), every one SeekerOnly
     public static readonly string[] Social =
     [
         "GET /api/v1/social/me",
@@ -253,6 +253,7 @@ public static class SeekerRouteTable
         "GET /api/v1/social/following",
         "DELETE /api/v1/social/followers/{userId:guid}",
         "GET /api/v1/social/follow-requests",
+        "GET /api/v1/social/follow-requests/sent",
         "POST /api/v1/social/follow-requests/{userId:guid}/accept",
         "POST /api/v1/social/follow-requests/{userId:guid}/decline",
         "PUT /api/v1/social/buddies/{userId:guid}",
