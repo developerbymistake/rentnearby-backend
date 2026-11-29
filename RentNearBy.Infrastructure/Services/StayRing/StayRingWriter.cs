@@ -23,7 +23,14 @@ public static class StayRingWriter
     internal sealed record Eligibility(Guid Id, Guid UserId, string Status, bool IsDeleted, bool EnquiryRingOn, Guid RoleId);
 
     // Use case 1 and 2: in the enquiry's transaction, one ring per new enquiry whose owner may be rung. Idempotent by key.
-    public static async Task<int> StageRingsAsync(ApplicationDbContext db, IReadOnlyList<StayRingRequest> rings, DateTime nowUtc, CancellationToken ct = default)
+    public static Task<int> StageRingsAsync(ApplicationDbContext db, IReadOnlyList<StayRingRequest> rings, DateTime nowUtc, CancellationToken ct = default)
+        => StageAsync(db, rings, nowUtc, again: false, ct);
+
+    // An Asked enquiry that took new nights from the traveller rings the owner again (one unique ring key per change).
+    public static Task<int> StageReRingsAsync(ApplicationDbContext db, IReadOnlyList<StayRingRequest> rings, DateTime nowUtc, CancellationToken ct = default)
+        => StageAsync(db, rings, nowUtc, again: true, ct);
+
+    private static async Task<int> StageAsync(ApplicationDbContext db, IReadOnlyList<StayRingRequest> rings, DateTime nowUtc, bool again, CancellationToken ct)
     {
         var stayRings = rings.Where(r => r.Row.Kind == TripEnquiryKinds.Stay && r.Row.Status == TripEnquiryStatuses.Asked && r.Row.OwnerUserId != null).ToList();
         if (stayRings.Count == 0) return 0;
@@ -37,7 +44,8 @@ public static class StayRingWriter
         {
             if (!stays.TryGetValue(ring.Row.ListingId, out var stay) || stay.UserId != ring.Row.OwnerUserId) continue;
             if (!StayRingRules.CanRing(stay.RoleId, stay.Status, stay.IsDeleted, stay.EnquiryRingOn)) continue;
-            AddRing(db, ring, stay.UserId, nowUtc);
+            if (again) await AddReRingAsync(db, ring, stay.UserId, nowUtc, ct);
+            else AddRing(db, ring, stay.UserId, nowUtc);
             staged++;
         }
         return staged;
@@ -59,6 +67,28 @@ public static class StayRingWriter
         Add(db, new OutboxPushPayload(
             StayRingPushKinds.MissedKey(e.Id), ownerUserId, null, missed.Title, missed.Body, missed.Data["action_route"], missed.Data["action_args_json"],
             StayRingPushKinds.RingTag(e.Id), 0, NotificationTypes.StayEnquiryRingMissed, e.ExpiresAt, missed.Data), nowUtc, expiresAt);
+    }
+
+    internal const string MoveMissedSql = """
+        UPDATE "OutboxMessages" SET "NextAttemptAt" = @due
+        WHERE "Key" = @key AND "PublishedAt" IS NULL
+        """;
+
+    // The missed ring keeps its one key per enquiry: a pending one moves to the new ring's end, a sent one is not repeated.
+    internal static async Task AddReRingAsync(ApplicationDbContext db, StayRingRequest ring, Guid ownerUserId, DateTime nowUtc, CancellationToken ct)
+    {
+        var e = ring.Row;
+        var expiresAt = StayRingRules.RingExpiresAt(nowUtc, e.ExpiresAt);
+        var data = StayRingPayload.Build(SnapshotOf(ring), expiresAt, nowUtc, ownerUserId);
+        Add(db, new OutboxPushPayload(
+            StayRingPushKinds.RingKey(e.Id) + ":" + Guid.NewGuid().ToString("N"), ownerUserId, null, StayRingPayload.RingTitle, data["line1"],
+            data["action_route"], data["action_args_json"], StayRingPushKinds.RingTag(e.Id), 0, NotificationTypes.StayEnquiryRing, expiresAt, data),
+            nowUtc, nowUtc);
+        if (expiresAt >= e.ExpiresAt) return;
+        await db.Database.ExecuteSqlRawAsync(MoveMissedSql, [
+            new NpgsqlParameter("due", NpgsqlDbType.TimestampTz) { Value = expiresAt },
+            new NpgsqlParameter("key", NpgsqlDbType.Text) { Value = StayRingPushKinds.MissedKey(e.Id) },
+        ], ct);
     }
 
     public static StayRingSnapshot SnapshotOf(StayRingRequest ring)
