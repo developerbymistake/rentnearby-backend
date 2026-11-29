@@ -57,7 +57,7 @@ public sealed class TripAccess(ApplicationDbContext db) : ITripAccess
             isOwner ? null : r.MemberId,
             isOwner ? null : r.JoinedAt,
             level == TripAccessLevel.Former ? r.MemberStatus : null,
-            TripAccessRules.DetailsLocked(level.Value, r.JoinedVia, r.StartDate, IstTime.TodayIst(DateTime.UtcNow)));
+            TripAccessRules.JoinedByRequest(level.Value, r.JoinedVia));
     }
 
     public async Task<IReadOnlyList<TripTraveller>> GetTravellersAsync(Guid tripId, bool includeFormer, CancellationToken ct = default)

@@ -15,13 +15,13 @@ namespace RentNearBy.Infrastructure.Services.Buddy.Be2;
 public static class TripSlots
 {
     internal static readonly string SlotsSql = $"""
-        SELECT x."Id", x."Title", x."Role", x."StartDate", x."EndDate", x."OwnerName", count(*) OVER ()::int AS "Total"
+        SELECT x."Id", x."Title", x."Role", x."StartDate", x."EndDate", x."OwnerName", x."CityKey", count(*) OVER ()::int AS "Total"
         FROM (
-          SELECT t."Id", t."Title", '{TripSharingRoles.Owner}'::text AS "Role", t."StartDate", t."EndDate", NULL::text AS "OwnerName", t."UpdatedAt" AS "At"
+          SELECT t."Id", t."Title", '{TripSharingRoles.Owner}'::text AS "Role", t."StartDate", t."EndDate", NULL::text AS "OwnerName", t."CityKey", t."UpdatedAt" AS "At"
           FROM "Trips" t WHERE t."OwnerUserId" = @me AND t."Status" IN ('{TripStatuses.Draft}', '{TripStatuses.Planned}') AND NOT t."InactiveByPlan"
             AND NOT ({PublicTripReader.HeldPost("t")})
           UNION ALL
-          SELECT t."Id", t."Title", '{TripSharingRoles.Viewer}'::text, t."StartDate", t."EndDate", COALESCE(o."Name", ''), m."JoinedAt"
+          SELECT t."Id", t."Title", '{TripSharingRoles.Viewer}'::text, t."StartDate", t."EndDate", COALESCE(o."Name", ''), t."CityKey", m."JoinedAt"
           FROM "TripMembers" m
           JOIN "Trips" t ON t."Id" = m."TripId"
           JOIN "Users" o ON o."Id" = t."OwnerUserId"
@@ -43,6 +43,7 @@ public static class TripSlots
             Trips = rows.Select(r => new TripSlotTripDto
             {
                 Id = r.Id, Title = r.Title, Role = r.Role, StartDate = r.StartDate, EndDate = r.EndDate, OwnerName = r.OwnerName,
+                CityKey = r.CityKey,
             }).ToList(),
         };
     }
@@ -64,6 +65,7 @@ public static class TripSlots
         public DateOnly? StartDate { get; set; }
         public DateOnly? EndDate { get; set; }
         public string? OwnerName { get; set; }
+        public long CityKey { get; set; }
         public int Total { get; set; }
     }
 }

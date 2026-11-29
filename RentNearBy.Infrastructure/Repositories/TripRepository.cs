@@ -291,11 +291,17 @@ public static class TripTaxiRequestReads
     public static async Task<TripTaxiRequestSummary?> ReadAsync(ApplicationDbContext db, Trip trip, CancellationToken ct = default)
         => (await ReadManyAsync(db, [trip], ct)).GetValueOrDefault(trip.Id);
 
-    public static async Task<Dictionary<Guid, TripTaxiRequestSummary>> ReadManyAsync(
+    public static async Task<TripTaxiRequestSummary?> ReadAsync(ApplicationDbContext db, Guid tripId, Guid ownerUserId, CancellationToken ct = default)
+        => (await ReadByOwnerAsync(db, new Dictionary<Guid, Guid> { [tripId] = ownerUserId }, ct)).GetValueOrDefault(tripId);
+
+    public static Task<Dictionary<Guid, TripTaxiRequestSummary>> ReadManyAsync(
         ApplicationDbContext db, IReadOnlyCollection<Trip> trips, CancellationToken ct = default)
+        => ReadByOwnerAsync(db, trips.GroupBy(t => t.Id).ToDictionary(g => g.Key, g => g.First().OwnerUserId), ct);
+
+    private static async Task<Dictionary<Guid, TripTaxiRequestSummary>> ReadByOwnerAsync(
+        ApplicationDbContext db, Dictionary<Guid, Guid> owners, CancellationToken ct)
     {
-        if (trips.Count == 0) return new Dictionary<Guid, TripTaxiRequestSummary>();
-        var owners = trips.GroupBy(t => t.Id).ToDictionary(g => g.Key, g => g.First().OwnerUserId);
+        if (owners.Count == 0) return new Dictionary<Guid, TripTaxiRequestSummary>();
         var rows = await db.Database
             .SqlQueryRaw<SummaryRow>(SummarySql,
                 new NpgsqlParameter("owners", NpgsqlDbType.Array | NpgsqlDbType.Uuid) { Value = owners.Values.Distinct().ToArray() },

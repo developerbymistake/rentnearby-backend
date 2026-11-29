@@ -41,7 +41,7 @@ public sealed class JoinRequestService(
                        AND r."DecidedAt" > now() - {Interval(SocialLimits.AskAgainAfter)}) AS "Declined",
                {InBuddies("t.\"OwnerUserId\"", "@me")} AS "InOwnersBuddies",
                {AcceptedFollow("@me", "t.\"OwnerUserId\"")} AS "FollowsOwner",
-               (SELECT count(*) FROM "TripJoinRequests" r WHERE r."RequesterId" = @me AND r."CreatedAt" >= @month)::int AS "UsedThisMonth"
+               {JoinRequestsUsedSql} AS "UsedThisMonth"
         FROM "Trips" t
         JOIN "Users" o ON o."Id" = t."OwnerUserId"
         LEFT JOIN "UserProfiles" op ON op."UserId" = t."OwnerUserId"

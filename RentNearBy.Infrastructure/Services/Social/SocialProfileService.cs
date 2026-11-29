@@ -99,7 +99,7 @@ public sealed class SocialProfileService(
 
     private static readonly string UsageSql = $"""
         SELECT (SELECT count(*) FROM "Trips" t WHERE t."OwnerUserId" = @me AND {PublicTripReader.LivePost("t")})::int AS "PublicTrips",
-               (SELECT count(*) FROM "TripJoinRequests" r WHERE r."RequesterId" = @me AND r."CreatedAt" >= @month)::int AS "JoinRequests",
+               {JoinRequestsUsedSql} AS "JoinRequests",
                (SELECT count(*) FROM "ChatRooms" c WHERE c."RequestedByUserId" = @me AND c."ChargedAt" >= @month)::int AS "NewChats",
                (SELECT count(*) FROM "Follows" f JOIN "Users" fu ON fu."Id" = f."FollowerId" AND {ActiveSeeker("fu")}
                 WHERE f."FolloweeId" = @me AND f."Status" = '{FollowStatuses.Requested}')::int AS "FollowRequests",

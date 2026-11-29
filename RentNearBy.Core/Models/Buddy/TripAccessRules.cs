@@ -2,10 +2,12 @@ namespace RentNearBy.Core.Models.Buddy;
 
 public static class TripAccessRules
 {
-    // Social contract 2.5: a viewer who joined by a join request sees stay, taxi and money only from the start date.
-    public static bool DetailsLocked(TripAccessLevel level, string? joinedVia, DateOnly? startDate, DateOnly todayIst)
-        => level == TripAccessLevel.Viewer && joinedVia == RentNearBy.Core.Models.Social.TripJoinedVia.Request
-           && (startDate is null || todayIst < startDate.Value);
+    // Owner 2026-11-29: a request-joined viewer sees money always, stay and taxi each once that one is confirmed.
+    public static bool JoinedByRequest(TripAccessLevel level, string? joinedVia)
+        => level == TripAccessLevel.Viewer && joinedVia == RentNearBy.Core.Models.Social.TripJoinedVia.Request;
+
+    public static bool DetailsLocked(bool joinedByRequest, bool stayShown, bool taxiShown)
+        => joinedByRequest && !(stayShown && taxiShown);
 
     // Owner, Joined = Viewer, Left/Removed = Former; Invited, Declined, Cancelled, Expired or no row = no access (null).
     public static TripAccessLevel? Level(Guid ownerUserId, Guid callerId, string? memberStatus)

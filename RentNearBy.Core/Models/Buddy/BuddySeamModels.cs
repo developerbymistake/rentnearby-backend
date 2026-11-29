@@ -4,12 +4,12 @@ namespace RentNearBy.Core.Models.Buddy;
 
 public enum TripAccessLevel { Owner, Viewer, Former }
 
-// EndedHow: "Left" | "Removed" (Former only). DetailsLocked: a viewer who joined by a public post join request before the
-// trip's start date (social contract 2.5): plan and travellers only, no stay, taxi, enquiry or money.
+// EndedHow: "Left" | "Removed" (Former only). JoinedByRequest: a viewer who joined by a public post join request; his stay and
+// taxi blocks show only once each is confirmed (TripViewerProjection).
 public sealed record TripAccessInfo(
     Guid TripId, Guid OwnerUserId, string OwnerName, string Title, string Status,
     DateOnly? StartDate, DateOnly? EndDate, int DayCount, int SpotCount, DateTime? CompletedAt, DateTime UpdatedAt,
-    TripAccessLevel Level, Guid? MemberId, DateTime? JoinedAt, string? EndedHow, bool DetailsLocked = false);
+    TripAccessLevel Level, Guid? MemberId, DateTime? JoinedAt, string? EndedHow, bool JoinedByRequest = false);
 
 // Status: "Owner" | "Joined" | "Left" | "Removed". PhotoUrl = the 160 face thumb (null when none).
 public sealed record TripTraveller(Guid UserId, string Name, string? Username, bool IsOwner, string Status, DateTime? JoinedAt, string? PhotoUrl = null);

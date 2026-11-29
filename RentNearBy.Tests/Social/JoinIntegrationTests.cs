@@ -21,8 +21,8 @@ using RentNearBy.Tests.Support.Social;
 
 namespace RentNearBy.Tests.Social;
 
-// Contract 2.5: join requests, accept = one member row (no follow), the monthly cap, the gender rule and the start-date
-// lock of request-joined members. Needs RENTNEARBY_TEST_DB (PostGIS); skipped without it.
+// Contract 2.5: join requests, accept = one member row (no follow), the monthly cap, the gender rule and the open
+// money of request-joined members. Needs RENTNEARBY_TEST_DB (PostGIS); skipped without it.
 public class JoinIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
 {
     private static PublicTripService Posts(ApplicationDbContext ctx) =>
@@ -241,18 +241,45 @@ public class JoinIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
         Assert.Equal(1, await check.Set<TripMember>().CountAsync(m => m.TripId == trip && m.Status == TripMemberStatuses.Joined));
     }
 
-    // Abuse guard 5 (owner 2026-11-27): the monthly join request count is of requests sent, so cancelling one never refunds it.
+    // Owner 2026-11-29 (I-4): a request the requester cancels or the owner declines gives the monthly join request back.
     [IntegrationFact]
-    public async Task Cancelling_a_request_never_refunds_the_monthly_join_request()
+    public async Task Cancelling_a_request_refunds_the_monthly_join_request()
     {
         var me = await SeekerAsync();
         var first = await PostAsync(await SeekerAsync());
         var second = await PostAsync(await SeekerAsync());
+        var third = await PostAsync(await SeekerAsync());
         await using var ctx = CreateContext();
         Assert.True((await Joins(ctx).SendAsync(me, first, Ask())).Ok);              // Free: 1 per month
-        await Joins(ctx).CancelMineAsync(me, first);
         Assert.Equal(SocialErrorTypes.JoinRequestLimit, (await Joins(ctx).SendAsync(me, second, Ask())).ErrorType);
-        Assert.Equal(SocialErrorTypes.JoinRequestLimit, (await Joins(ctx).SendAsync(me, first, Ask())).ErrorType);
+        await Joins(ctx).CancelMineAsync(me, first);
+        Assert.True((await Joins(ctx).SendAsync(me, second, Ask())).Ok);
+        Assert.Equal(SocialErrorTypes.JoinRequestLimit, (await Joins(ctx).SendAsync(me, third, Ask())).ErrorType);
+    }
+
+    [IntegrationFact]
+    public async Task A_declined_request_is_given_back_and_an_accepted_one_is_not()
+    {
+        var me = await SeekerAsync();
+        var owner = await SeekerAsync();
+        var secondOwner = await SeekerAsync();
+        var first = await PostAsync(owner);
+        var second = await PostAsync(secondOwner);
+        await using (var ctx = CreateContext())
+            Assert.True((await Joins(ctx).SendAsync(me, first, Ask())).Ok);
+        var requestId = await RequestIdAsync(first, me);
+        await using (var ctx = CreateContext())
+        {
+            Assert.True((await Joins(ctx).DeclineAsync(owner, requestId)).Ok);
+            Assert.True((await Joins(ctx).SendAsync(me, second, Ask())).Ok);
+        }
+        var accepted = await RequestIdAsync(second, me);
+        var third = await PostAsync(await SeekerAsync());
+        await using (var ctx = CreateContext())
+        {
+            Assert.True((await Joins(ctx).AcceptAsync(secondOwner, accepted, false)).Ok);
+            Assert.Equal(SocialErrorTypes.JoinRequestLimit, (await Joins(ctx).SendAsync(me, third, Ask())).ErrorType);
+        }
     }
 
     [IntegrationFact]
@@ -273,8 +300,9 @@ public class JoinIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
         Assert.False(await check.Set<TripMember>().AnyAsync(m => m.TripId == trip && m.UserId == me));
     }
 
+    // Owner 2026-11-29 (I-3): money is never locked for a member who joined by a join request.
     [IntegrationFact]
-    public async Task Request_joined_member_has_no_money_until_the_start_date()
+    public async Task Request_joined_member_has_money_before_the_start_date()
     {
         var owner = await SeekerAsync();
         var me = await SeekerAsync();
@@ -285,23 +313,18 @@ public class JoinIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
         await using (var ctx = CreateContext())
             Assert.True((await Joins(ctx).AcceptAsync(owner, requestId, false)).Ok);
 
-        await using (var ctx = CreateContext())
-        {
-            var access = new TripAccess(ctx);
-            var ledger = new TripLedger(ctx, NullLogger<TripLedger>.Instance);
-            Assert.True((await access.GetAsync(trip, me))!.DetailsLocked);
-            Assert.False((await access.GetAsync(trip, owner))!.DetailsLocked);
-            var balances = await new TripBalanceReader(ctx, access, ledger, TimeProvider.System).BalancesAsync(trip, me);
-            Assert.Equal(BuddyErrorTypes.OpensAtStart, balances.Error);
-            var pay = await new TripPaymentService(ctx, access, ledger, new NoticeWriter(ctx), new NoticeReader(ctx), new RecordingLiveHints(),
-                TimeProvider.System, NullLogger<TripPaymentService>.Instance).SaidPaidAsync(trip, me,
-                new SaidPaidRequestDto { OpId = Guid.NewGuid(), ToUserId = owner, Amount = 100 });
-            Assert.Equal(BuddyErrorTypes.OpensAtStart, pay.Error);
-        }
-
-        await using (var ctx = CreateContext())
-            await ctx.Trips.Where(t => t.Id == trip).ExecuteUpdateAsync(s => s.SetProperty(t => t.StartDate, (DateOnly?)IstTime.TodayIst(DateTime.UtcNow)));
-        await using var after = CreateContext();
-        Assert.False((await new TripAccess(after).GetAsync(trip, me))!.DetailsLocked);
+        await using var check = CreateContext();
+        var access = new TripAccess(check);
+        var ledger = new TripLedger(check, NullLogger<TripLedger>.Instance);
+        Assert.True((await access.GetAsync(trip, me))!.JoinedByRequest);
+        Assert.False((await access.GetAsync(trip, owner))!.JoinedByRequest);
+        var balances = await new TripBalanceReader(check, access, ledger, TimeProvider.System).BalancesAsync(trip, me);
+        Assert.Null(balances.Error);
+        var summary = await new TripBalanceReader(check, access, ledger, TimeProvider.System).SummaryAsync(trip, me);
+        Assert.Null(summary.Error);
+        var pay = await new TripPaymentService(check, access, ledger, new NoticeWriter(check), new NoticeReader(check), new RecordingLiveHints(),
+            TimeProvider.System, NullLogger<TripPaymentService>.Instance).SaidPaidAsync(trip, me,
+            new SaidPaidRequestDto { OpId = Guid.NewGuid(), ToUserId = owner, Amount = 100 });
+        Assert.NotEqual(BuddyErrorTypes.OpensAtStart, pay.Error);
     }
 }
