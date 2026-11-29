@@ -22,7 +22,10 @@ public class StayRingSourceGuardTests
     {
         var src = Src("RentNearBy.Api", "Handlers", "TripEnquiryHandlers.cs");
         var call = "await StayRingWriter.StageRingsAsync(db, rings, now);";
-        Assert.Single(Regex.Matches(src, Regex.Escape("StayRingWriter.")));
+        Assert.Equal(2, Regex.Matches(src, Regex.Escape("StayRingWriter.")).Count);
+        // A merged Asked row (new nights joined) rings again, staged in the same transaction before the new rows.
+        var reRing = src.IndexOf("await StayRingWriter.StageReRingsAsync(db, reRings, now);", StringComparison.Ordinal);
+        Assert.True(reRing > 0 && reRing < src.IndexOf("var lost = await TripBulk.SaveRowsAsync", StringComparison.Ordinal));
         var save = src.IndexOf("var lost = await TripBulk.SaveRowsAsync", StringComparison.Ordinal);
         var begin = src.LastIndexOf("await unitOfWork.BeginTransactionAsync();", save, StringComparison.Ordinal);
         var stage = src.IndexOf(call, StringComparison.Ordinal);

@@ -331,6 +331,7 @@ public static class TripEnquiryHandlers
                 }
 
                 // Next to an Asked row of the same stay: the row takes the joined nights and the host is told again.
+                var reRings = new List<StayRingRequest>();
                 foreach (var row in mergesNow)
                 {
                     var start = trip.StartDate!.Value;
@@ -365,7 +366,9 @@ public static class TripEnquiryHandlers
                     TripBulk.StagePush(db, outbox,
                         EnquiryNightsUpdated(row, new TripPushContext(row.OwnerUserId ?? Guid.Empty, travellerName, row.ListingName, mergeArgs)),
                         row.Id, now, live, TripBulkRules.UpdateKey(row.Id, "upd", now));
+                    reRings.Add(new StayRingRequest(row, travellerName, mergedContext.Adults, mergedContext.Kids, mergedContext.Rooms));
                 }
+                await StayRingWriter.StageReRingsAsync(db, reRings, now);
 
                 var newRows = new List<(TripEnquiry Row, StaySnapshot Stay, Conversation Conversation)>();
                 foreach (var stay in candidatesNow)
