@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Reflection;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
@@ -15,17 +14,12 @@ public class TaxiWaysAtlasDownTests
 {
     private static readonly (double Lat, double Lng) Haldwani = (29.2183, 79.5130);
     private static readonly (double Lat, double Lng) Nainital = (29.3919, 79.4542);
-    private static readonly (double Lat, double Lng) PinNearRoad = (29.2183, 79.5500);
 
     private static readonly TripCityInfo[] Cities =
     [
         new() { CityKey = 210000001, Name = "Haldwani", Latitude = Haldwani.Lat, Longitude = Haldwani.Lng },
         new() { CityKey = 210000003, Name = "Nainital", Latitude = Nainital.Lat, Longitude = Nainital.Lng },
     ];
-
-    private static string Line(params (double Lat, double Lng)[] pts) =>
-        "{\"type\":\"LineString\",\"coordinates\":[" + string.Join(",", pts.Select(p =>
-            string.Create(CultureInfo.InvariantCulture, $"[{p.Lng},{p.Lat}]"))) + "]}";
 
     // ---- network: the last good city list survives an Atlas outage ----
 
@@ -195,9 +189,7 @@ public class TaxiWaysAtlasDownTests
 
     private static TaxiWaysNetworkSnapshot Build(IReadOnlyList<TripCityInfo> cities, string version = "t")
     {
-        var row = Road();
-        row.GeometryJson = Line((29.0700, 79.5600), (29.2183, 79.5600), Nainital);
-        return TaxiWaysClustering.Build([row], cities, TaxiWaysFixture.Options, version, DateTime.UtcNow);
+        return TaxiWaysClustering.Build([Road()], cities, TaxiWaysFixture.Options, version, DateTime.UtcNow);
     }
 
     [Fact]
@@ -214,51 +206,6 @@ public class TaxiWaysAtlasDownTests
         var up = Searcher(Build(Cities));
         var good = await up.SearchAsync(new TaxiWaysQuery(Haldwani.Lat, Haldwani.Lng, Nainital.Lat, Nainital.Lng, 4));
         Assert.False(good!.CitiesUnavailable);
-    }
-
-    [Fact]
-    public async Task The_result_key_of_a_pin_is_the_pinned_ref_and_leg_and_plan_queries_keep_the_driver()
-    {
-        var s = Build(Cities);
-        var search = Searcher(s);
-
-        var result = await search.SearchAsync(new TaxiWaysQuery(PinNearRoad.Lat, PinNearRoad.Lng, Nainital.Lat, Nainital.Lng, 4));
-
-        Assert.NotNull(result);
-        Assert.StartsWith(TaxiWaysKeys.PlaceKeyAtlas(210000001) + ":p", result!.From.Key);
-        Assert.StartsWith(TaxiWaysKeys.PlaceKeyAtlas(210000003), result.To.Key);
-        var driver = Assert.Single(result.AllTheWay);
-
-        var legKey = TaxiWaysKeys.LegKey(result.From.Key, result.To.Key);
-        var page = await search.LegDriversAsync(legKey, new LegDriverQuery(4));
-        Assert.Equal(driver.TaxiId, Assert.Single(page!.Items).TaxiId);
-
-        var plan = await search.PlanAsync(TaxiWaysKeys.PlanKey([result.From.Key, result.To.Key]), 4);
-        Assert.Equal(driver.TaxiId, Assert.Single(Assert.Single(plan!.Legs).Drivers!).TaxiId);
-    }
-
-    [Fact]
-    public async Task A_plan_leg_lists_the_cities_on_the_road_without_the_ends()
-    {
-        var places = new[]
-        {
-            new TripCityInfo { CityKey = 210000001, Name = "Haldwani", Latitude = Haldwani.Lat, Longitude = Haldwani.Lng },
-            new TripCityInfo { CityKey = 210000002, Name = "Kathgodam", Latitude = 29.2656, Longitude = 79.5262 },
-            new TripCityInfo { CityKey = 210000003, Name = "Nainital", Latitude = Nainital.Lat, Longitude = Nainital.Lng },
-        };
-        var row = TaxiWaysFixture.Row("Haldwani", Haldwani, "Nainital", Nainital, 1500);
-        row.GeometryJson = Line(Haldwani, (29.2656, 79.5262), Nainital);
-        var s = TaxiWaysClustering.Build([row], places, TaxiWaysFixture.Options, "t", DateTime.UtcNow);
-        var a = TaxiWaysSearchEngine.Resolve(s, Haldwani.Lat, Haldwani.Lng, false, TaxiWaysFixture.Options);
-        var b = TaxiWaysSearchEngine.Resolve(s, Nainital.Lat, Nainital.Lng, false, TaxiWaysFixture.Options);
-        var plan = TaxiWaysSearchEngine.BuildPlan(s, [a, b], 4, TaxiWaysFixture.Options)!;
-
-        var detail = await Searcher(s).PlanAsync(plan.PlanKey, 4);
-
-        var leg = Assert.Single(detail!.Legs);
-        var stop = Assert.Single(leg.PassStops);
-        Assert.Equal("Kathgodam", stop.Name);
-        Assert.Equal(["Kathgodam"], leg.Passes);
     }
 
     [Fact]

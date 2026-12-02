@@ -149,54 +149,6 @@ public class TripFinalVerifyBbTests
         Assert.Equal((15000, 3, false), (short1.Fare, short1.Cars, short1.Covered));
     }
 
-    // ---- 18 / 20: a partial stretch is priced from the driver's route on the server ----
-
-    private static readonly TaxiWaysPoint RouteStart = new(29.0, 79.0);
-    private static readonly TaxiWaysPoint RouteEnd = new(29.0, 80.0);
-    private static readonly List<TaxiWaysPoint> Line = Enumerable.Range(0, 11).Select(i => new TaxiWaysPoint(29.0, 79.0 + i * 0.1)).ToList();
-
-    [Fact]
-    public void An_end_4_5_km_off_the_road_but_near_the_route_start_prices_the_stretch_not_the_whole_route()
-    {
-        var kathgodam = new TaxiWaysPoint(29.0 + 4.5 / 111.2, 79.0);
-        var almora = new TaxiWaysPoint(29.0 + 1.0 / 111.2, 79.4);
-        Assert.True(TaxiWaysGeo.DistanceMeters(kathgodam, RouteStart) is > 3000 and <= 5000);
-
-        var span = TaxiFare.SpanOnRoute(Line, RouteStart, RouteEnd, kathgodam, almora, 5000, 3000);
-
-        Assert.NotNull(span);
-        Assert.Equal(0.40, span!.Value, 2);
-        Assert.Equal(3200, TaxiFare.ForSpan(8000, span.Value));
-    }
-
-    [Fact]
-    public void A_reversed_road_line_gives_the_same_span()
-    {
-        var almora = new TaxiWaysPoint(29.0, 79.4);
-        var reversed = Enumerable.Reverse(Line).ToList();
-
-        Assert.Equal(
-            TaxiFare.SpanOnRoute(Line, RouteStart, RouteEnd, RouteStart, almora, 5000, 3000)!.Value,
-            TaxiFare.SpanOnRoute(reversed, RouteStart, RouteEnd, RouteStart, almora, 5000, 3000)!.Value, 6);
-    }
-
-    [Fact]
-    public void An_end_off_the_road_and_far_from_both_ends_is_not_on_the_route()
-    {
-        var far = new TaxiWaysPoint(29.0 + 10 / 111.2, 79.5);
-        Assert.Null(TaxiFare.SpanOnRoute(Line, RouteStart, RouteEnd, RouteStart, far, 5000, 3000));
-        Assert.Null(TaxiFare.SpanOnRoute(Line, RouteStart, RouteEnd, RouteStart, RouteStart, 5000, 3000));
-        Assert.Null(TaxiFare.SpanOnRoute([], RouteStart, RouteEnd, RouteStart, new TaxiWaysPoint(29.0, 79.5), 5000, 3000));
-    }
-
-    [Fact]
-    public void Both_ends_near_the_route_ends_are_the_whole_route()
-    {
-        var span = TaxiFare.SpanOnRoute(Line, RouteStart, RouteEnd, new TaxiWaysPoint(29.02, 79.0), new TaxiWaysPoint(29.0, 79.98), 5000, 3000);
-        Assert.Equal(1.0, span!.Value, 9);
-        Assert.Equal(8000, TaxiFare.ForSpan(8000, span.Value));
-    }
-
     // ---- 19: a direct stretch gets a multi-driver cover plan ----
 
     [Fact]

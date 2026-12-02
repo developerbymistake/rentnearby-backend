@@ -211,6 +211,6 @@ public class TaxiWaysSearchEngineTests
 
         // One driver on consecutive stretches is one car (B1): offered all the way, fares added, never as two cars.
         Assert.Empty(r.Plans);
-        Assert.Equal(14000, Assert.Single(r.AllTheWay).Link.EstimatedFare);
+        Assert.Equal(14000, Assert.Single(r.AllTheWay).Link.Fare);
     }
 }

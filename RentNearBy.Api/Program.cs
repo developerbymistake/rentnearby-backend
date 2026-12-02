@@ -197,13 +197,10 @@ using (var scope = app.Services.CreateScope())
     // Resolved once here so a missing IDENTITY_ENCRYPTION_KEY is logged at startup, not on the first licence write.
     scope.ServiceProvider.GetRequiredService<RentNearBy.Core.Interfaces.IIdentityCipher>();
 
-    // Trip Planner: non-fatal, surfaced at GET /health as atlas / osrm.
+    // Trip Planner: non-fatal, surfaced at GET /health as atlas.
     if (!scope.ServiceProvider.GetRequiredService<IOptions<AtlasOptions>>().Value.IsConfigured)
         playLogger.LogError(
             "Atlas is not configured (ATLAS_BASE_URL / ATLAS_API_KEY): /trips spots answer SpotsUnavailable.");
-    if (!scope.ServiceProvider.GetRequiredService<IOptions<OsrmOptions>>().Value.IsConfigured)
-        playLogger.LogWarning(
-            "OSRM is not configured (OSRM_URL) — trip road times are straight-line estimates and maps draw straight lines.");
 }
 
 app.UseForwardedHeaders();
@@ -346,7 +343,6 @@ app.MapGet("/health", async (IServiceProvider sp) =>
     var playBillingConfigured = sp.GetRequiredService<IOptions<PlayBillingOptions>>().Value.IsConfigured;
     var identityCipherConfigured = sp.GetRequiredService<RentNearBy.Core.Interfaces.IIdentityCipher>().IsConfigured;
     var atlasConfigured = sp.GetRequiredService<RentNearBy.Core.Interfaces.IAtlasClient>().IsConfigured;
-    var osrmConfigured = sp.GetRequiredService<RentNearBy.Core.Interfaces.IOsrmClient>().IsConfigured;
     var tripPlannerEnabled = sp.GetRequiredService<IOptions<TripPlannerOptions>>().Value.Enabled;
 
     return Results.Ok(new
@@ -359,7 +355,6 @@ app.MapGet("/health", async (IServiceProvider sp) =>
         playBilling = playBillingConfigured ? "configured" : "not configured",
         identityCipher = identityCipherConfigured ? "ok" : "not configured",
         atlas = atlasConfigured ? "configured" : "not configured",
-        osrm = osrmConfigured ? "configured" : "not configured",
         tripPlanner = tripPlannerEnabled ? "on" : "off",
     });
 });

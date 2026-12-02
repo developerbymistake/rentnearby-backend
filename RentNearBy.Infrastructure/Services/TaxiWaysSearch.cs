@@ -14,7 +14,7 @@ using StackExchange.Redis;
 
 namespace RentNearBy.Infrastructure.Services;
 
-// Search = network lookup (in memory) + cached plan list + cached destination block. Never calls OSRM.
+// Search = network lookup (in memory) + cached plan list + cached destination block.
 public class TaxiWaysSearch(
     ITaxiWaysNetwork network,
     IServiceScopeFactory scopeFactory,
@@ -55,8 +55,8 @@ public class TaxiWaysSearch(
         var result = new TaxiWaysResultDto
         {
             Version = core.Version,
-            From = new WayPlaceDto { Key = from.Ref, Name = fromName, Lat = from.Lat, Lng = from.Lng, Resolved = from.Resolved },
-            To = new WayPlaceDto { Key = to.Ref, Name = toName, Lat = to.Lat, Lng = to.Lng, Resolved = to.Resolved },
+            From = new WayPlaceDto { Key = from.Key, Name = fromName, Lat = from.Lat, Lng = from.Lng, Resolved = from.Resolved },
+            To = new WayPlaceDto { Key = to.Key, Name = toName, Lat = to.Lat, Lng = to.Lng, Resolved = to.Resolved },
             BestWay = core.BestWay,
             AllTheWay = core.AllTheWay,
             AllTheWayHasMore = core.AllTheWayHasMore,
@@ -65,7 +65,6 @@ public class TaxiWaysSearch(
             LocalTaxis = dest?.LocalTaxis ?? new(),
             Stays = dest?.Stays ?? new(),
             ReachFirstPlace = core.ReachFirstPlace,
-            RoadLines = core.RoadLines,
             CitiesUnavailable = citiesUnavailable,
         };
 
@@ -111,7 +110,7 @@ public class TaxiWaysSearch(
         var people = Math.Clamp(q.People, 1, o.MaxPeople);
 
         var (core, source) = await TaxiWaysPlanCache.GetAsync(
-            memory, redis, TaxiWaysKeys.Plan(PlanVersion(snapshot), from.Ref, to.Ref, people),
+            memory, redis, TaxiWaysKeys.Plan(PlanVersion(snapshot), from.Key, to.Key, people),
             TimeSpan.FromMinutes(o.PlanCacheMinutes), TimeSpan.FromSeconds(o.MemoryCacheSeconds),
             () => ComputeCoreAsync(snapshot, from, to, people, o), logger, ct);
         return (from, to, core, source);
@@ -166,7 +165,6 @@ public class TaxiWaysSearch(
             var legDto = TaxiWaysMapper.Leg(snapshot, leg, 0);
             legDto.Drivers = drivers;
             legDto.TopDrivers = drivers.Take(o.TopDriversPerLeg).ToList();
-            legDto.Geometry = TaxiWaysMapper.Geometry(snapshot, leg.Top);
             dto.Legs.Add(legDto);
         }
         return dto;
@@ -229,7 +227,7 @@ public class TaxiWaysSearch(
         var wanted = taxiIds.ToHashSet();
         foreach (var c in TaxiWaysSearchEngine.Candidates(snapshot, a, b, 1, o, basedHereFirst: excludeRoute == null, excludeRoute: excludeRoute))
             if (wanted.Contains(c.Driver.TaxiId))
-                fares[c.Driver.TaxiId] = new LegTaxiFare(c.Driver.TaxiId, c.Link.RouteId, c.Driver.Seats, c.Link.EstimatedFare, c.Link.Partial);
+                fares[c.Driver.TaxiId] = new LegTaxiFare(c.Driver.TaxiId, c.Link.RouteId, c.Driver.Seats, c.Link.Fare, false);
         return fares;
     }
 
@@ -258,7 +256,6 @@ public class TaxiWaysSearch(
             Plans = search.Plans.Select(p => TaxiWaysMapper.Plan(snapshot, p, o.TopDriversPerLeg)).ToList(),
             Truncated = search.Truncated,
         };
-        dto.RoadLines = dto.AllTheWay.Any(d => d.HasRoadLine) || dto.Plans.Any(p => p.Legs.Any(l => l.HasRoadLine));
 
         if (dto.AllTheWay.Count > 0)
             dto.BestWay = new WayBestDto { Kind = TaxiWaysBestKinds.Driver, Id = dto.AllTheWay[0].TaxiId.ToString(), Reason = "1 car, all the way" };
@@ -354,14 +351,12 @@ internal static class TaxiWaysMapper
         var link = c.Link;
         var route = snapshot.Routes.GetValueOrDefault(link.RouteId);
         var lastRoute = link.Relay.Count > 0 ? snapshot.Routes.GetValueOrDefault(link.Relay[^1].RouteId) : route;
-        var span = Math.Clamp(link.ToFraction - link.FromFraction, 0, 1);
         var d = c.Driver;
         var routeFrom = route?.FromName ?? string.Empty;
         var routeTo = lastRoute?.ToName ?? string.Empty;
         // A link is stored in the route's direction; a rider going the other way (round trip) starts at its far end.
         var startKey = c.Reversed ? link.ToPlace : link.FromPlace;
         var endKey = c.Reversed ? link.FromPlace : link.ToPlace;
-        var estimated = link.Relay.Count > 0 ? link.Relay.Any(p => p.FareEstimated) : link.FareEstimated;
         return new WayDriverDto
         {
             TaxiId = d.TaxiId,
@@ -377,51 +372,31 @@ internal static class TaxiWaysMapper
             PriorityRank = d.PriorityRank,
             IsFeatured = d.IsFeatured,
             RouteId = link.RouteId,
-            Section = link.Partial || link.Relay.Count > 0 ? WayDriverSections.OnTheWay : WayDriverSections.Direct,
+            Section = link.Relay.Count > 0 ? WayDriverSections.OnTheWay : WayDriverSections.Direct,
             FromName = RiddenName(snapshot, startKey, pickup, drop, c.Reversed ? routeTo : routeFrom),
             ToName = RiddenName(snapshot, endKey, pickup, drop, c.Reversed ? routeFrom : routeTo),
             RouteFromName = routeFrom,
             RouteToName = routeTo,
-            FareEstimated = estimated,
             ListedFare = link.Fare,
-            EstimatedFare = estimated ? link.EstimatedFare : null,
             TripType = link.TripType,
-            Partial = link.Partial,
             Reversed = c.Reversed,
-            DistanceKm = route?.DistanceKm is { } km ? Math.Round(km * span, 1) : null,
-            Minutes = route?.Minutes is { } min ? (int)Math.Ceiling(min * span) : null,
-            HasRoadLine = route?.HasLine == true,
-            MeetAtName = link.MeetAtPlace is { } meet ? snapshot.Places.GetValueOrDefault(meet)?.Name : null,
         };
     }
 
     public static WayLegDto Leg(TaxiWaysNetworkSnapshot snapshot, TaxiWaysLegResult leg, int topDrivers)
     {
-        var top = leg.Top;
-        IEnumerable<string> via = top.Link.Via;
-        if (top.Reversed) via = via.Reverse();
-        var topDto = Driver(snapshot, top, leg.From, leg.To);
         return new WayLegDto
         {
             LegKey = leg.LegKey,
             Index = leg.Index,
             From = Place(leg.From),
             To = Place(leg.To),
-            MeetingPlace = leg.MeetingPlace,
             ListedFare = leg.ListedFare,
             CarsNeeded = leg.CarsNeeded,
             SeatsNote = leg.SeatsNote,
             CoverTaxiIds = leg.CoverDrivers.Select(c => c.Driver.TaxiId).ToList(),
-            FareEstimated = leg.FareEstimated,
-            Partial = leg.Partial,
-            DistanceKm = topDto.DistanceKm,
-            Passes = via.Select(k => snapshot.Places.GetValueOrDefault(k)?.Name).OfType<string>().ToList(),
-            PassStops = via.Where(k => k != leg.From.Key && k != leg.To.Key && snapshot.Places.ContainsKey(k))
-                .Select(k => snapshot.Places[k])
-                .Select(p => new WayPassStopDto { Key = p.Key, Name = p.Name, Lat = p.Lat, Lng = p.Lng }).ToList(),
             TopDrivers = leg.Drivers.Take(topDrivers).Select(c => Driver(snapshot, c, leg.From, leg.To)).ToList(),
             DriverCount = leg.Drivers.Count,
-            HasRoadLine = topDto.HasRoadLine,
         };
     }
 
@@ -433,16 +408,6 @@ internal static class TaxiWaysMapper
         Legs = plan.Legs.Select(l => Leg(snapshot, l, topDrivers)).ToList(),
     };
 
-    public static WayGeometryDto? Geometry(TaxiWaysNetworkSnapshot snapshot, TaxiWaysCandidate c)
-    {
-        if (!snapshot.Routes.TryGetValue(c.Link.RouteId, out var route) || !route.HasLine) return null;
-        var points = TaxiWaysGeo.Slice(route.Line, route.Cumulative, c.Link.FromFraction, c.Link.ToFraction);
-        if (c.Reversed) points.Reverse();
-        return new WayGeometryDto
-        {
-            Coordinates = points.Select(p => new[] { Math.Round(p.Lng, 5), Math.Round(p.Lat, 5) }).ToList(),
-        };
-    }
 
     // Indian digit grouping (14,000 / 1,40,000) without depending on ICU culture data.
     public static string Inr(int amount)

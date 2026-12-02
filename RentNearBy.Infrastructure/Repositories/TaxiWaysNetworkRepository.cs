@@ -14,7 +14,7 @@ public class TaxiWaysNetworkRepository(ApplicationDbContext context) : ITaxiWays
         short? Seats, string? NumberPlate, Guid? CityId, string? CityName, double? BaseLat, double? BaseLng,
         int? LocalDayRate, short PriorityRank, bool IsFeatured, int TripLeadsReceived, int TripLeadsAnsweredInApp,
         string FromName, double FromLat, double FromLng, string ToName, double ToLat, double ToLng,
-        int Fare, string TripType, string? GeometryJson, double? DistanceKm, int? Minutes, string? DisplayPhotoUrl);
+        int Fare, string TripType, string? DisplayPhotoUrl);
 
     public async Task<IReadOnlyList<TaxiWaysSourceRow>> LoadAsync(CancellationToken ct = default)
     {
@@ -45,9 +45,6 @@ public class TaxiWaysNetworkRepository(ApplicationDbContext context) : ITaxiWays
                        r."ToLongitude"::float8    AS "ToLng",
                        r."Fare",
                        r."TripType",
-                       g."GeometryJson"::text     AS "GeometryJson",
-                       g."DistanceKm"::float8     AS "DistanceKm",
-                       g."Minutes",
                        t."DisplayPhotoUrl"
                 FROM "TaxiRoutes" r
                 JOIN "TaxiListings" t ON t."Id" = r."TaxiListingId"
@@ -55,7 +52,6 @@ public class TaxiWaysNetworkRepository(ApplicationDbContext context) : ITaxiWays
                 JOIN "Users" u ON u."Id" = t."UserId"
                 LEFT JOIN "TaxiVehicleTypes" v ON v."Id" = t."VehicleTypeId"
                 LEFT JOIN "Cities" c ON c."Id" = t."CityId"
-                LEFT JOIN "TaxiRouteGeometries" g ON g."RouteId" = r."Id" AND g."Status" = 'Ok'
                 WHERE NOT r."HiddenByPlan"
                 ORDER BY r."Id"
                 """)
@@ -88,9 +84,6 @@ public class TaxiWaysNetworkRepository(ApplicationDbContext context) : ITaxiWays
             ToLng = r.ToLng,
             Fare = r.Fare,
             TripType = r.TripType,
-            GeometryJson = r.GeometryJson,
-            DistanceKm = r.DistanceKm,
-            Minutes = r.Minutes,
         }).ToList();
     }
 }

@@ -48,7 +48,7 @@ public class TaxiWaysSameDriverTests
 
         var again = TaxiWaysSearchEngine.Candidates(s, a, b, 1, TaxiWaysFixture.Options);
 
-        Assert.Contains(again, c => c.Driver.TaxiId == pradeep && c.Link.EstimatedFare == 3250);
+        Assert.Contains(again, c => c.Driver.TaxiId == pradeep && c.Link.Fare == 3250);
         Assert.True(TaxiWaysKeys.TryParsePlanKey(plan.PlanKey, out var keys));
         Assert.Equal(2, keys.Count);
     }
@@ -59,7 +59,7 @@ public class TaxiWaysSameDriverTests
         var (s, pradeep) = PradeepNet();
         var r = TaxiWaysFixture.Search(s, Haldwani, Almora, 1);
 
-        Assert.Contains(r.AllTheWay, c => c.Driver.TaxiId == pradeep && c.Link.EstimatedFare == 3250);
+        Assert.Contains(r.AllTheWay, c => c.Driver.TaxiId == pradeep && c.Link.Fare == 3250);
         Assert.DoesNotContain(r.Plans, SameDriverBackToBack);
         Assert.DoesNotContain(r.Plans, p => p.Cars == 2 && p.Legs.All(l => l.Top.Driver.TaxiId == pradeep));
     }

@@ -23,16 +23,11 @@ public class TaxiWaysDirectionRuleTests
     private static readonly TripCityInfo[] Live =
         [City(1, "Haldwani", Haldwani), City(2, "Nainital", Nainital), City(3, "Haridwar", Haridwar), City(4, "Kathgodam", Kathgodam)];
 
-    private static string Line(params (double Lat, double Lng)[] pts) =>
-        "{\"type\":\"LineString\",\"coordinates\":[" + string.Join(",", pts.Select(p =>
-            string.Create(System.Globalization.CultureInfo.InvariantCulture, $"[{p.Lng},{p.Lat}]"))) + "]}";
-
     private static TaxiWaysSourceRow Row(string from, (double, double) f, string to, (double, double) t, int fare,
-        string type = "OneWay", Guid? taxi = null, params (double Lat, double Lng)[] via)
+        string type = "OneWay", Guid? taxi = null)
     {
         var r = TaxiWaysFixture.Row(from, (f.Item1, f.Item2), to, (t.Item1, t.Item2), fare, taxi: taxi);
         r.TripType = type;
-        r.GeometryJson = Line([(f.Item1, f.Item2), .. via, (t.Item1, t.Item2)]);
         return r;
     }
 
@@ -44,7 +39,7 @@ public class TaxiWaysDirectionRuleTests
     [Fact]
     public void A_route_end_farther_than_its_own_place_from_every_city_keeps_its_own_place_and_does_not_snap_to_Haldwani()
     {
-        var mohan = Row("Nainital", Nainital, "Pantnagar Airport", PantnagarAirport, 2200, via: [Kathgodam, Haldwani]);
+        var mohan = Row("Nainital", Nainital, "Pantnagar Airport", PantnagarAirport, 2200);
         var s = Build(mohan);
         var route = s.Routes[mohan.RouteId];
         Assert.Equal("Pantnagar Airport", s.Places[route.ToPlace].Name);
@@ -54,8 +49,8 @@ public class TaxiWaysDirectionRuleTests
     [Fact]
     public void Nainital_to_Pantnagar_Airport_one_way_is_not_offered_Haldwani_to_Nainital()
     {
-        var mohan = Row("Nainital", Nainital, "Pantnagar Airport", PantnagarAirport, 2200, via: [Kathgodam, Haldwani]);
-        var direct = Row("Haldwani", Haldwani, "Nainital", Nainital, 1500, via: [Kathgodam]);
+        var mohan = Row("Nainital", Nainital, "Pantnagar Airport", PantnagarAirport, 2200);
+        var direct = Row("Haldwani", Haldwani, "Nainital", Nainital, 1500);
         var s = Build(mohan, direct);
         foreach (var from in new[] { Haldwani, Kamalwaganja })
         {
@@ -63,16 +58,17 @@ public class TaxiWaysDirectionRuleTests
             Assert.DoesNotContain(mohan.TaxiId, ids);
             Assert.Contains(direct.TaxiId, ids);
         }
-        Assert.Contains(mohan.TaxiId, Ids(TaxiWaysFixture.Search(s, Nainital, Haldwani)));
+        // City to city: Haldwani is only a place his road passes, not an end of his route.
+        Assert.DoesNotContain(mohan.TaxiId, Ids(TaxiWaysFixture.Search(s, Nainital, Haldwani)));
     }
 
     [Fact]
     public void Kathgodam_to_Haridwar_is_never_a_Haldwani_to_Nainital_taxi_even_with_a_second_Kathgodam_Nainital_route()
     {
         var sunilId = Guid.NewGuid();
-        var haridwar = Row("Kathgodam", Kathgodam, "Haridwar", Haridwar, 5200, taxi: sunilId, via: [Haldwani]);
+        var haridwar = Row("Kathgodam", Kathgodam, "Haridwar", Haridwar, 5200, taxi: sunilId);
         var toNainital = Row("Kathgodam", Kathgodam, "Nainital", Nainital, 1200, taxi: sunilId);
-        var direct = Row("Haldwani", Haldwani, "Nainital", Nainital, 1500, via: [Kathgodam]);
+        var direct = Row("Haldwani", Haldwani, "Nainital", Nainital, 1500);
         foreach (var rows in new[] { new[] { haridwar, toNainital, direct }, new[] { haridwar, toNainital } })
         {
             var s = Build(rows);
@@ -82,10 +78,10 @@ public class TaxiWaysDirectionRuleTests
     }
 
     [Fact]
-    public void Haldwani_to_Nainital_driver_is_direct_and_a_Delhi_to_Nainital_driver_passing_Haldwani_is_on_the_way()
+    public void Haldwani_to_Nainital_driver_is_direct_and_a_Delhi_to_Nainital_driver_is_not_offered_from_Haldwani()
     {
-        var direct = Row("Haldwani", Haldwani, "Nainital", Nainital, 1500, via: [Kathgodam]);
-        var delhi = Row("Delhi", Delhi, "Nainital", Nainital, 6000, via: [Haldwani, Kathgodam]);
+        var direct = Row("Haldwani", Haldwani, "Nainital", Nainital, 1500);
+        var delhi = Row("Delhi", Delhi, "Nainital", Nainital, 6000);
         var s = Build(direct, delhi);
         var r = TaxiWaysFixture.Search(s, Haldwani, Nainital);
 
@@ -95,22 +91,18 @@ public class TaxiWaysDirectionRuleTests
         Assert.Equal("Nainital", d.ToName);
         Assert.False(d.Partial);
 
-        var o = TaxiWaysMapper.Driver(s, r.AllTheWay.Single(c => c.Driver.TaxiId == delhi.TaxiId));
-        Assert.Equal(WayDriverSections.OnTheWay, o.Section);
-        Assert.Equal("Haldwani", o.FromName);
-        Assert.Equal("Nainital", o.ToName);
-        Assert.Equal("Delhi", o.RouteFromName);
-        Assert.Equal("Nainital", o.RouteToName);
-        Assert.True(o.Partial);
-        Assert.True(o.FareEstimated);
-        Assert.NotNull(o.EstimatedFare);
+        Assert.False(d.FareEstimated);
+        Assert.Null(d.EstimatedFare);
+
+        // A route is city to city: the Delhi driver's road passes Haldwani, but Haldwani is not an end of his route.
+        Assert.DoesNotContain(r.AllTheWay, c => c.Driver.TaxiId == delhi.TaxiId);
     }
 
     [Fact]
     public void A_one_way_Nainital_to_Haldwani_route_is_not_offered_Haldwani_to_Nainital_but_a_round_trip_is()
     {
-        var one = Row("Nainital", Nainital, "Haldwani", Haldwani, 1500, via: [Kathgodam]);
-        var round = Row("Nainital", Nainital, "Haldwani", Haldwani, 1700, type: "RoundTrip", via: [Kathgodam]);
+        var one = Row("Nainital", Nainital, "Haldwani", Haldwani, 1500);
+        var round = Row("Nainital", Nainital, "Haldwani", Haldwani, 1700, type: "RoundTrip");
         var s = Build(one, round);
         var ids = Ids(TaxiWaysFixture.Search(s, Haldwani, Nainital));
         Assert.DoesNotContain(one.TaxiId, ids);

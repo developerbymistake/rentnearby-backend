@@ -6014,50 +6014,6 @@ namespace RentNearBy.Infrastructure.Migrations
                         });
                 });
 
-            modelBuilder.Entity("RentNearBy.Core.Entities.TaxiRouteGeometry", b =>
-                {
-                    b.Property<Guid>("RouteId")
-                        .HasColumnType("uuid");
-
-                    b.Property<short>("Attempts")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("smallint")
-                        .HasDefaultValue((short)0);
-
-                    b.Property<decimal?>("DistanceKm")
-                        .HasColumnType("numeric(7,1)");
-
-                    b.Property<string>("EndsHash")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)");
-
-                    b.Property<string>("GeometryJson")
-                        .HasColumnType("jsonb");
-
-                    b.Property<int?>("Minutes")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasMaxLength(12)
-                        .HasColumnType("character varying(12)");
-
-                    b.Property<DateTime>("UpdatedAt")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("timestamp with time zone")
-                        .HasDefaultValueSql("now()");
-
-                    b.HasKey("RouteId");
-
-                    b.HasIndex(new[] { "Status", "UpdatedAt" }, "ix_taxiroutegeometries_status");
-
-                    b.ToTable("TaxiRouteGeometries", null, t =>
-                        {
-                            t.HasCheckConstraint("ck_taxiroutegeometries_status", "\"Status\" IN ('Pending','Ok','NoRoute','Uncovered','Suspect','Failed')");
-                        });
-                });
-
             modelBuilder.Entity("RentNearBy.Core.Entities.TaxiVehicleType", b =>
                 {
                     b.Property<Guid>("Id")
@@ -8216,15 +8172,6 @@ namespace RentNearBy.Infrastructure.Migrations
                     b.HasOne("RentNearBy.Core.Entities.TaxiListing", null)
                         .WithMany("Routes")
                         .HasForeignKey("TaxiListingId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("RentNearBy.Core.Entities.TaxiRouteGeometry", b =>
-                {
-                    b.HasOne("RentNearBy.Core.Entities.TaxiRoute", null)
-                        .WithOne()
-                        .HasForeignKey("RentNearBy.Core.Entities.TaxiRouteGeometry", "RouteId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

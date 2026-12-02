@@ -6,7 +6,7 @@ public sealed record JourneyTaxiInfo(
     Guid Id, Guid UserId, string DriverName, string? VehicleTypeName, short? Seats, string? PlateDisplay, string? CityName,
     string TripReplyLabel, string? Phone, string? WhatsApp, bool IsPublic);
 
-// Partial: the stretch is a part of the route, Fare its road-length share (TaxiFare.ForSpan).
+// A taxi route matches a leg only by its two end cities (city to city); Partial stays false (column kept on saved legs).
 public sealed record JourneyLegMatch(Guid TaxiId, Guid RouteId, int Fare, bool Partial = false);
 
 public interface ISavedJourneyRepository

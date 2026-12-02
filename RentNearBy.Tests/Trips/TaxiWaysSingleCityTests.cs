@@ -32,10 +32,6 @@ public class TaxiWaysSingleCityTests
         City(210000010, "Lalkuan", Lalkuan),
     ];
 
-    private static string Line(params (double Lat, double Lng)[] pts) =>
-        "{\"type\":\"LineString\",\"coordinates\":[" + string.Join(",", pts.Select(p =>
-            string.Create(CultureInfo.InvariantCulture, $"[{p.Lng},{p.Lat}]"))) + "]}";
-
     private static TaxiWaysNetworkSnapshot Build(params TaxiWaysSourceRow[] rows) =>
         TaxiWaysClustering.Build(rows, Cities, TaxiWaysFixture.Options, "t", DateTime.UtcNow);
 
@@ -72,33 +68,16 @@ public class TaxiWaysSingleCityTests
     }
 
     [Fact]
-    public void A_route_that_only_passes_through_Haldwani_matches_a_Haldwani_traveller()
+    public void A_route_that_only_passes_through_Haldwani_does_not_match_a_Haldwani_traveller()
     {
         var through = TaxiWaysFixture.Row("Lalkuan", Lalkuan, "Nainital", Nainital, 1800);
-        through.GeometryJson = Line(Lalkuan, Haldwani, Kathgodam, Nainital);
         var bhim = TaxiWaysFixture.Row("Bhimtal", Bhimtal, "Nainital", Nainital, 600);
-        bhim.GeometryJson = Line(Bhimtal, Nainital);
         var s = Build(through, bhim);
 
         var r = Search(s, HaldwaniEast, Nainital);
 
-        Assert.Equal(new HashSet<Guid> { through.TaxiId }, Ids(r));
-        Assert.True(r.AllTheWay.Single().Link.Partial);
-    }
-
-    [Fact]
-    public void The_exact_pin_is_used_for_a_route_that_passes_near_it()
-    {
-        // Atlas has only Haldwani near; the route runs Lalkuan -> Kathgodam -> Nainital and passes 1 km from the pin.
-        var through = TaxiWaysFixture.Row("Lalkuan", Lalkuan, "Nainital", Nainital, 1800);
-        through.GeometryJson = Line(Lalkuan, (29.2183, 79.5230), Kathgodam, Nainital);
-        var s = Build(through);
-
-        var a = TaxiWaysSearchEngine.Resolve(s, HaldwaniEast.Lat, HaldwaniEast.Lng, false, TaxiWaysFixture.Options);
-
-        Assert.Equal(TaxiWaysKeys.PlaceKeyAtlas(210000001), a.Key);
-        Assert.NotEmpty(a.Links);
-        Assert.Contains(through.TaxiId, Ids(Search(s, HaldwaniEast, Nainital)));
+        // A route is city to city: only its two end cities, never a city its road passes.
+        Assert.Empty(Ids(r));
     }
 
     [Fact]
@@ -126,39 +105,6 @@ public class TaxiWaysSingleCityTests
 
         Assert.Empty(r.AllTheWay);
         Assert.Equal(2, Assert.Single(r.Plans).Cars);
-    }
-
-    private static readonly (double Lat, double Lng) PinNearRoad = (29.2183, 79.5500);
-
-    // A road 1 km from the pin but 4.6 km from the Haldwani centre (so Haldwani is not a stop of it): only the exact pin matches it.
-    private static (TaxiWaysNetworkSnapshot S, TaxiWaysSourceRow Row) RoadByThePin()
-    {
-        var row = TaxiWaysFixture.Row("Road start", (29.0700, 79.5600), "Nainital", Nainital, 1900);
-        row.GeometryJson = Line((29.0700, 79.5600), (29.2183, 79.5600), Nainital);
-        return (Build(row), row);
-    }
-
-    [Fact]
-    public void A_leg_key_carries_the_pin_and_a_requery_returns_the_same_drivers()
-    {
-        var (s, row) = RoadByThePin();
-        var o = TaxiWaysFixture.Options;
-        var a = TaxiWaysSearchEngine.Resolve(s, PinNearRoad.Lat, PinNearRoad.Lng, false, o);
-        var b = TaxiWaysSearchEngine.Resolve(s, Nainital.Lat, Nainital.Lng, false, o);
-        Assert.Equal(TaxiWaysKeys.PlaceKeyAtlas(210000001), a.Key);
-
-        var first = TaxiWaysSearchEngine.Search(s, a, b, 4, o);
-        Assert.Equal(new HashSet<Guid> { row.TaxiId }, Ids(first));
-
-        var leg = TaxiWaysSearchEngine.BuildLeg(s, a, b, 1, 4, o, true, null)!;
-        Assert.True(TaxiWaysKeys.TryParseLegKey(leg.LegKey, out var fromKey, out var toKey));
-        var a2 = TaxiWaysSearchEngine.AnchorFromKey(s, fromKey, o)!;
-        var b2 = TaxiWaysSearchEngine.AnchorFromKey(s, toKey, o, true)!;
-        var again = TaxiWaysSearchEngine.Candidates(s, a2, b2, 4, o, basedHereFirst: true).Select(c => c.Driver.TaxiId).ToList();
-        Assert.Equal(new[] { row.TaxiId }, again);
-
-        // The plain city key alone (no pin) cannot even be rebuilt here: proof that the pin is what carries it.
-        Assert.Null(TaxiWaysSearchEngine.AnchorFromKey(s, a.Key, o));
     }
 
     [Fact]

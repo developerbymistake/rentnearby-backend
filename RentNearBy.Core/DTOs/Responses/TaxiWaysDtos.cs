@@ -16,7 +16,6 @@ public class TaxiWaysResultDto
     public List<TaxiBrowseDto> LocalTaxis { get; set; } = new();
     public List<StayNearbyDto> Stays { get; set; } = new();
     public WayPlaceDto? ReachFirstPlace { get; set; }
-    public bool RoadLines { get; set; }
     // Atlas cities are not available right now: stays and local taxis are empty, the taxi routes still work.
     public bool CitiesUnavailable { get; set; }
 }
@@ -83,14 +82,8 @@ public class WayDriverDto
     public string TripType { get; set; } = string.Empty;
     public bool Partial { get; set; }
     public bool Reversed { get; set; }
-    public double? DistanceKm { get; set; }
-    public int? Minutes { get; set; }
-    public bool HasRoadLine { get; set; }
-    // Partial stretch: fare estimated from the road span (null for a whole-route fare).
+    // A route is city to city: never a part of a route, so the fare is never estimated (kept false / null on the wire).
     public int? EstimatedFare { get; set; }
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    // Door to door: the place where the traveller meets this driver when it is not the start of the journey.
-    public string? MeetAtName { get; set; }
 
     // Detail and change-driver endpoints only.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -115,35 +108,12 @@ public class WayLegDto
     public List<Guid> CoverTaxiIds { get; set; } = new();
     public bool FareEstimated { get; set; }
     public bool Partial { get; set; }
-    public double? DistanceKm { get; set; }
-    public List<string> Passes { get; set; } = new();
-    // The cities on the road in order, without the from and to cities.
-    public List<WayPassStopDto> PassStops { get; set; } = new();
     public List<WayDriverDto> TopDrivers { get; set; } = new();
     public int DriverCount { get; set; }
-    public bool HasRoadLine { get; set; }
 
     // Plan detail only.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<WayDriverDto>? Drivers { get; set; }
-
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public WayGeometryDto? Geometry { get; set; }
-}
-
-public class WayPassStopDto
-{
-    public string Key { get; set; } = string.Empty;
-    public string Name { get; set; } = string.Empty;
-    public double Lat { get; set; }
-    public double Lng { get; set; }
-}
-
-// GeoJSON LineString, coordinates [lon, lat].
-public class WayGeometryDto
-{
-    public string Type { get; set; } = "LineString";
-    public List<double[]> Coordinates { get; set; } = new();
 }
 
 public class WayPlanDto

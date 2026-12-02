@@ -1,64 +1,9 @@
 using System.Globalization;
-using RentNearBy.Infrastructure.Repositories;
 
 namespace RentNearBy.Tests.Trips;
 
-public class TaxiFareTests
-{
-    [Theory]
-    [InlineData(6500, 0.89, 5800)]
-    [InlineData(6500, 0.11, 700)]
-    [InlineData(6500, 1.0, 6500)]
-    [InlineData(6500, 0.001, 100)]
-    [InlineData(6500, 0.0, 100)]
-    [InlineData(80, 0.5, 80)]
-    public void A_part_is_priced_by_its_road_share_rounded_to_50(int fare, double span, int expected)
-        => Assert.Equal(expected, TaxiFare.ForSpan(fare, span));
-
-    [Fact]
-    public void A_link_estimates_only_a_real_part()
-    {
-        var whole = new TaxiWaysLink { Fare = 6500 };
-        var part = new TaxiWaysLink { Fare = 6500, Partial = true, FromFraction = 0.89, ToFraction = 1 };
-
-        Assert.Equal((6500, false), (whole.EstimatedFare, whole.FareEstimated));
-        Assert.Equal((700, true), (part.EstimatedFare, part.FareEstimated));
-    }
-
-    [Fact]
-    public void Refresh_prices_a_stretch_along_the_road_by_its_share()
-    {
-        var line = new List<(double Lat, double Lon)> { (29.0, 77.0), (29.0, 77.5), (29.0, 78.0) };
-
-        Assert.Equal(3000, SavedJourneyRepository.PartFare(6000, line, 29.0, 77.0, 29.0, 77.5));
-        Assert.Equal(6000, SavedJourneyRepository.PartFare(6000, line, 29.0, 77.0, 29.0, 78.0));
-    }
-}
-
 public class TaxiWaysChainSearchTests
 {
-    private static string Line(params (double Lat, double Lng)[] points) =>
-        "{\"type\":\"LineString\",\"coordinates\":[" + string.Join(",", points.Select(p =>
-            string.Create(CultureInfo.InvariantCulture, $"[{p.Lng},{p.Lat}]"))) + "]}";
-
-    [Fact]
-    public void The_same_two_drivers_changing_at_two_places_are_one_plan()
-    {
-        (double, double) a = (29.0, 77.0), b = (29.0, 77.5), c = (29.0, 78.0), d = (29.0, 78.5);
-        var r1 = TaxiWaysFixture.Row("A", a, "C", c, 6000);
-        r1.GeometryJson = Line(a, b, c);
-        var r2 = TaxiWaysFixture.Row("B", b, "D", d, 6000);
-        r2.GeometryJson = Line(b, c, d);
-        var s = TaxiWaysFixture.Build(r1, r2);
-
-        var r = TaxiWaysFixture.Search(s, a, d);
-
-        Assert.Empty(r.AllTheWay);
-        var plan = Assert.Single(r.Plans);
-        Assert.Equal(9000, plan.Total);
-        Assert.Contains(plan.Legs, l => l.FareEstimated);
-    }
-
     [Fact]
     public void A_chain_through_a_place_with_a_late_key_is_found_without_truncation()
     {
@@ -146,8 +91,7 @@ public class TaxiWaysPlaceTests
         Assert.Equal(TaxiWaysKeys.PlaceKeyAtlas(210000010), toHaldwani.Key);
         Assert.Empty(TaxiWaysSearchEngine.Search(s, from, toHaldwani, 2, TaxiWaysFixture.Options).AllTheWay);
         var driver = Assert.Single(TaxiWaysSearchEngine.Search(s, from, toKathgodam, 2, TaxiWaysFixture.Options).AllTheWay);
-        Assert.False(driver.Link.Partial);
-        Assert.Equal(6500, driver.Link.EstimatedFare);
+        Assert.Equal(6500, driver.Link.Fare);
     }
 }
 

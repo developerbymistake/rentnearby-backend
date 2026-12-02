@@ -23,8 +23,6 @@ services:
       IDENTITY_ENCRYPTION_KEY: ${IDENTITY_ENCRYPTION_KEY}
       ATLAS_BASE_URL: ${ATLAS_BASE_URL}
       ATLAS_API_KEY: ${ATLAS_API_KEY}
-      OSRM_URL: ${OSRM_URL}
-      OSRM_MAX_TABLE_COORDINATES: ${OSRM_MAX_TABLE_COORDINATES}
       TRIP_PLANNER_ENABLED: ${TRIP_PLANNER_ENABLED}
       # The proxy network(s) whose X-Forwarded-For is believed (CIDR, comma separated). Production does not start without it.
       Proxy__TrustedNetworks: ${PROXY_TRUSTED_NETWORKS}

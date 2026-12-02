@@ -8,8 +8,6 @@ namespace RentNearBy.Infrastructure.Repositories;
 
 public class SavedJourneyRepository(ApplicationDbContext context) : ISavedJourneyRepository
 {
-    private const double NearRoadMetres = 3000;
-
     private sealed record LegMatchRow(Guid TaxiId, Guid RouteId, int Fare);
 
     public async Task AddAsync(SavedJourney journey) => await context.Set<SavedJourney>().AddAsync(journey);
@@ -129,42 +127,7 @@ public class SavedJourneyRepository(ApplicationDbContext context) : ISavedJourne
             ORDER BY r."Fare"
             LIMIT 1
             """).ToListAsync();
-        if (direct.Count > 0) return new JourneyLegMatch(direct[0].TaxiId, direct[0].RouteId, direct[0].Fare);
-
-        var along = await (
-            from r in context.TaxiRoutes.AsNoTracking()
-            join t in context.TaxiListings.AsNoTracking() on r.TaxiListingId equals t.Id
-            join g in context.Set<TaxiRouteGeometry>().AsNoTracking() on r.Id equals g.RouteId
-            where t.Id == taxiId && !t.IsDeleted && t.Status == TaxiStatuses.Approved && t.IsAvailable
-                && g.Status == TaxiRouteGeometryStatuses.Ok && g.GeometryJson != null
-            orderby r.Fare
-            select new { RouteId = r.Id, r.Fare, r.FromLatitude, r.FromLongitude, r.ToLatitude, r.ToLongitude, g.GeometryJson }).ToListAsync();
-
-        // The network's own rule: an end within MatchRadiusMeters of the route's end is that end, else a point near the road.
-        var a = new TaxiWaysPoint(fromLat, fromLng);
-        var b = new TaxiWaysPoint(toLat, toLng);
-        foreach (var row in along)
-        {
-            var line = TaxiRouteGeometryRules.ParseLine(row.GeometryJson).Select(p => new TaxiWaysPoint(p.Lat, p.Lon)).ToList();
-            if (line.Count < 2) continue;
-            var span = TaxiFare.SpanOnRoute(
-                line,
-                new TaxiWaysPoint((double)row.FromLatitude, (double)row.FromLongitude),
-                new TaxiWaysPoint((double)row.ToLatitude, (double)row.ToLongitude),
-                a, b, radius, NearRoadMetres);
-            if (span is { } s) return new JourneyLegMatch(taxiId, row.RouteId, TaxiFare.ForSpan(row.Fare, s), TaxiFare.IsPart(s));
-        }
-        return null;
-    }
-
-    // A stretch along the road is priced by its share of the road length (TaxiFare), not at the whole route's fare.
-    internal static int PartFare(int routeFare, IReadOnlyList<(double Lat, double Lon)> line, double fromLat, double fromLng, double toLat, double toLng)
-    {
-        var points = line.Select(p => new TaxiWaysPoint(p.Lat, p.Lon)).ToList();
-        var cumulative = TaxiWaysGeo.Cumulative(points);
-        var (_, a) = TaxiWaysGeo.PointToPolyline(new TaxiWaysPoint(fromLat, fromLng), points, cumulative);
-        var (_, b) = TaxiWaysGeo.PointToPolyline(new TaxiWaysPoint(toLat, toLng), points, cumulative);
-        return TaxiFare.ForSpan(routeFare, TaxiFare.SpanOf(a, b));
+        return direct.Count > 0 ? new JourneyLegMatch(direct[0].TaxiId, direct[0].RouteId, direct[0].Fare) : null;
     }
 
     // Same public rule as LoadTaxisAsync; a missing taxi row counts as not public. The work set shrinks as legs are

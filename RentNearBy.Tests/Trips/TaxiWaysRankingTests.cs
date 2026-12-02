@@ -2,10 +2,10 @@ namespace RentNearBy.Tests.Trips;
 
 public class TaxiWaysRankingTests
 {
-    private static TaxiWaysCandidate Cand(int fare, short seats, short rank = 0, string label = "new", bool partial = false, bool basedHere = false)
+    private static TaxiWaysCandidate Cand(int fare, short seats, short rank = 0, string label = "new", bool basedHere = false)
     {
         var driver = new TaxiWaysDriver { TaxiId = Guid.NewGuid(), Seats = seats, PriorityRank = rank, TripReplyLabel = label };
-        var link = new TaxiWaysLink { RouteId = Guid.NewGuid(), TaxiId = driver.TaxiId, FromPlace = "a", ToPlace = "b", Fare = fare, Partial = partial };
+        var link = new TaxiWaysLink { RouteId = Guid.NewGuid(), TaxiId = driver.TaxiId, FromPlace = "a", ToPlace = "b", Fare = fare };
         return new TaxiWaysCandidate(driver, link, false, basedHere);
     }
 
@@ -25,17 +25,6 @@ public class TaxiWaysRankingTests
         var list = Sorted(TaxiWaysRanking.Compare(6), small, big);
 
         Assert.Same(big, list[0]);
-    }
-
-    [Fact]
-    public void Among_cars_that_fit_a_whole_route_comes_before_part_of_a_route()
-    {
-        var part = Cand(3000, 6, partial: true);
-        var whole = Cand(9000, 6);
-
-        var list = Sorted(TaxiWaysRanking.Compare(4), part, whole);
-
-        Assert.Same(whole, list[0]);
     }
 
     [Fact]

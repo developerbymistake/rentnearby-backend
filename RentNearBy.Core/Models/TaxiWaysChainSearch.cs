@@ -1,10 +1,10 @@
 namespace RentNearBy.Core.Models;
 
 // Chains of 2..MaxCars cars from -> to, by hop-bounded label-setting rounds (RAPTOR style): round k holds, per place, the
-// K best ways to stand there after exactly k cars, ordered by (fare, road minutes, place path). A place is relaxed only when
+// K best ways to stand there after exactly k cars, ordered by (fare, place path). A place is relaxed only when
 // it can still reach `to` with the cars left (backward hop distances), so the work is bounded by the links around both
 // ends: no name order and no expansion cap decide what is found. Ways that use the same vehicles in the same order collapse
-// to the cheapest change place. A plan with more cars is kept only when no plan with fewer cars is as cheap and as quick.
+// to the cheapest change place. A plan with more cars is kept only when no plan with fewer cars is as cheap.
 // No radius sweep: the first car starts at the traveller's resolved place and the last car ends at the destination's resolved
 // place; every car hop goes to another city (two places are two cities, so no car inside one city) and either brings the traveller closer to the destination or keeps the whole way within DetourFactor times
 // the straight line.
@@ -15,7 +15,6 @@ public static class TaxiWaysChainSearch
         public required string Place { get; init; }
         public required int Cars { get; init; }
         public required int Fare { get; init; }
-        public int? Minutes { get; init; }
         public Label? Parent { get; init; }
         public Guid? Route { get; init; }
         public required string Path { get; init; }
@@ -43,7 +42,7 @@ public static class TaxiWaysChainSearch
 
     public static (List<TaxiWaysPlan> Plans, int Relaxed) Plans(
         TaxiWaysNetworkSnapshot s, TaxiWaysAnchor from, TaxiWaysAnchor to, int people, TaxiWaysOptions o,
-        int? directFare = null, int? directMinutes = null)
+        int? directFare = null)
     {
         var maxCars = o.MaxCars;
         if (maxCars < 2 || from.Key == to.Key) return (new List<TaxiWaysPlan>(), 0);
@@ -100,7 +99,7 @@ public static class TaxiWaysChainSearch
         var arrivals = new List<Label>();
         var current = new Dictionary<string, List<Label>>(StringComparer.Ordinal)
         {
-            [from.Key] = [new Label { Place = from.Key, Cars = 0, Fare = 0, Minutes = 0, Path = from.Key, Routes = string.Empty }],
+            [from.Key] = [new Label { Place = from.Key, Cars = 0, Fare = 0, Path = from.Key, Routes = string.Empty }],
         };
         for (var k = 1; k <= maxCars && current.Count > 0; k++)
         {
@@ -121,7 +120,6 @@ public static class TaxiWaysChainSearch
                         var arrived = new Label
                         {
                             Place = v, Cars = k, Fare = label.Fare + leg.ListedFare,
-                            Minutes = label.Minutes is { } m && leg.Minutes is { } lm ? m + lm : null,
                             Parent = label, Route = route, Path = label.Path + "~" + v,
                             Meters = label.Meters + HopMeters(PointOf(u), PointOf(v)),
                             Routes = label.Routes + ">" + route.ToString("N"),
@@ -139,7 +137,7 @@ public static class TaxiWaysChainSearch
             current = next;
         }
 
-        var chosen = Front(Best(arrivals, int.MaxValue), directFare, directMinutes).Take(o.MaxPlans).ToList();
+        var chosen = Front(Best(arrivals, int.MaxValue), directFare).Take(o.MaxPlans).ToList();
         var plans = new List<TaxiWaysPlan>();
         foreach (var label in chosen)
         {
@@ -186,26 +184,25 @@ public static class TaxiWaysChainSearch
         return hops;
     }
 
-    // One label per vehicle sequence (the cheapest change place), then the `keep` best by fare, minutes, path.
+    // One label per vehicle sequence (the cheapest change place), then the `keep` best by fare, path.
     private static List<Label> Best(List<Label> labels, int keep) =>
         labels
-            .OrderBy(l => l.Fare).ThenBy(l => l.Minutes ?? int.MaxValue).ThenBy(l => l.Path, StringComparer.Ordinal)
+            .OrderBy(l => l.Fare).ThenBy(l => l.Path, StringComparer.Ordinal)
             .DistinctBy(l => l.Routes, StringComparer.Ordinal)
             .Take(keep)
             .ToList();
 
-    // Ordered by cars, fare, minutes, path; a way with more cars stays only when every way with fewer cars costs more,
-    // or is slower (minutes compared only when both are known). A direct all-the-way taxi dominates in the same way.
-    private static IEnumerable<Label> Front(List<Label> arrivals, int? directFare, int? directMinutes)
+    // Ordered by cars, fare, path; a way with more cars stays only when every way with fewer cars costs more.
+    // A direct all-the-way taxi dominates in the same way.
+    private static IEnumerable<Label> Front(List<Label> arrivals, int? directFare)
     {
         var ordered = arrivals
-            .OrderBy(l => l.Cars).ThenBy(l => l.Fare).ThenBy(l => l.Minutes ?? int.MaxValue).ThenBy(l => l.Path, StringComparer.Ordinal)
+            .OrderBy(l => l.Cars).ThenBy(l => l.Fare).ThenBy(l => l.Path, StringComparer.Ordinal)
             .ToList();
         foreach (var p in ordered)
         {
-            var dominated = ordered.Any(q => q.Cars < p.Cars && q.Fare <= p.Fare
-                && (q.Minutes == null || p.Minutes == null || q.Minutes <= p.Minutes))
-                || (directFare is { } df && df <= p.Fare && (directMinutes == null || p.Minutes == null || directMinutes <= p.Minutes));
+            var dominated = ordered.Any(q => q.Cars < p.Cars && q.Fare <= p.Fare)
+                || (directFare is { } df && df <= p.Fare);
             if (!dominated) yield return p;
         }
     }

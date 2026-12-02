@@ -82,17 +82,11 @@ public class TaxiWaysSameCityRuleTests
     private static readonly (double Lat, double Lng) Lalkuan = (29.0700, 79.5100);
     private static readonly (double Lat, double Lng) MidRoad = (29.1440, 79.5115);
 
-    private static string Line(params (double Lat, double Lng)[] pts) =>
-        "{\"type\":\"LineString\",\"coordinates\":[" + string.Join(",", pts.Select(p =>
-            string.Create(System.Globalization.CultureInfo.InvariantCulture, $"[{p.Lng},{p.Lat}]"))) + "]}";
-
-    // Lalkuan -> Haldwani -> Kathgodam -> Nainital: a route that starts outside Haldwani but passes through it.
+    // Lalkuan -> Nainital: a route that starts outside Haldwani (its road passes Haldwani, but a route is city to city).
     private static (TaxiWaysNetworkSnapshot S, Guid Through, Guid Bhim, Guid Own) Geo()
     {
         var through = TaxiWaysFixture.Row("Lalkuan", Lalkuan, "Nainital", Nainital, 1800);
-        through.GeometryJson = Line(Lalkuan, Haldwani, Kathgodam, Nainital);
         var bhim = TaxiWaysFixture.Row("Bhimtal", Bhimtal, "Nainital", Nainital, 600);
-        bhim.GeometryJson = Line(Bhimtal, Nainital);
         var own = TaxiWaysFixture.Row("Haldwani", Haldwani, "Ranikhet", Ranikhet, 3000);
         var anchorRow = TaxiWaysFixture.Row("Haldwani", Haldwani, "Kathgodam", Kathgodam, 400);
         var s = TaxiWaysFixture.Build(through, bhim, own, anchorRow);
@@ -100,29 +94,26 @@ public class TaxiWaysSameCityRuleTests
     }
 
     [Fact]
-    public void A_route_that_starts_elsewhere_but_passes_Haldwani_is_shown_as_a_partial_stretch()
+    public void A_route_that_starts_elsewhere_is_not_shown_from_a_city_it_passes_city_to_city_only()
     {
         var (s, through, bhim, _) = Geo();
         var r = TaxiWaysFixture.Search(s, Haldwani, Nainital);
         var ids = Ids(r);
-        Assert.Contains(through, ids);
+        Assert.DoesNotContain(through, ids);
         Assert.DoesNotContain(bhim, ids);
-        Assert.True(r.AllTheWay.Single(c => c.Driver.TaxiId == through).Link.Partial);
         Assert.Equal(ids.Count, r.AllTheWay.Count);
     }
 
     [Fact]
-    public void A_traveller_on_the_route_corridor_between_places_is_picked_up_along_the_route()
+    public void A_traveller_between_cities_on_a_road_is_not_picked_up_along_it()
     {
-        var (s, through, bhim, own) = Geo();
+        var (s, _, _, _) = Geo();
         var o = TaxiWaysFixture.Options;
         var a = TaxiWaysSearchEngine.Resolve(s, MidRoad.Lat, MidRoad.Lng, false, o);
         var b = TaxiWaysSearchEngine.Resolve(s, Nainital.Lat, Nainital.Lng, false, o);
         Assert.False(a.Resolved);
         var ids = Ids(TaxiWaysSearchEngine.Search(s, a, b, 4, o));
-        Assert.Equal(new HashSet<Guid> { through }, ids);
-        Assert.DoesNotContain(bhim, ids);
-        Assert.DoesNotContain(own, ids);
+        Assert.Empty(ids);
     }
 
     [Fact]

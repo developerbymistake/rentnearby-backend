@@ -2811,31 +2811,6 @@ namespace RentNearBy.Infrastructure.Migrations
                 });
 
             migrationBuilder.CreateTable(
-                name: "TaxiRouteGeometries",
-                columns: table => new
-                {
-                    RouteId = table.Column<Guid>(type: "uuid", nullable: false),
-                    EndsHash = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
-                    Status = table.Column<string>(type: "character varying(12)", maxLength: 12, nullable: false),
-                    GeometryJson = table.Column<string>(type: "jsonb", nullable: true),
-                    DistanceKm = table.Column<decimal>(type: "numeric(7,1)", nullable: true),
-                    Minutes = table.Column<int>(type: "integer", nullable: true),
-                    Attempts = table.Column<short>(type: "smallint", nullable: false, defaultValue: (short)0),
-                    UpdatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false, defaultValueSql: "now()")
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_TaxiRouteGeometries", x => x.RouteId);
-                    table.CheckConstraint("ck_taxiroutegeometries_status", "\"Status\" IN ('Pending','Ok','NoRoute','Uncovered','Suspect','Failed')");
-                    table.ForeignKey(
-                        name: "FK_TaxiRouteGeometries_TaxiRoutes_RouteId",
-                        column: x => x.RouteId,
-                        principalTable: "TaxiRoutes",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Cascade);
-                });
-
-            migrationBuilder.CreateTable(
                 name: "ChatMessages",
                 columns: table => new
                 {
@@ -4623,11 +4598,6 @@ namespace RentNearBy.Infrastructure.Migrations
                 filter: "\"ClientRequestId\" IS NOT NULL");
 
             migrationBuilder.CreateIndex(
-                name: "ix_taxiroutegeometries_status",
-                table: "TaxiRouteGeometries",
-                columns: new[] { "Status", "UpdatedAt" });
-
-            migrationBuilder.CreateIndex(
                 name: "ix_taxiroutes_from_city",
                 table: "TaxiRoutes",
                 column: "FromCityKey",
@@ -5557,7 +5527,7 @@ namespace RentNearBy.Infrastructure.Migrations
                 name: "TaxiRequestOffers");
 
             migrationBuilder.DropTable(
-                name: "TaxiRouteGeometries");
+                name: "TaxiRoutes");
 
             migrationBuilder.DropTable(
                 name: "TripExpenseRevisions");
@@ -5650,7 +5620,7 @@ namespace RentNearBy.Infrastructure.Migrations
                 name: "TaxiRequests");
 
             migrationBuilder.DropTable(
-                name: "TaxiRoutes");
+                name: "TaxiListings");
 
             migrationBuilder.DropTable(
                 name: "TripExpenses");
@@ -5674,19 +5644,16 @@ namespace RentNearBy.Infrastructure.Migrations
                 name: "StayTypes");
 
             migrationBuilder.DropTable(
-                name: "TaxiListings");
+                name: "Cities");
 
             migrationBuilder.DropTable(
-                name: "PlaySubscriptions");
+                name: "TaxiVehicleTypes");
 
             migrationBuilder.DropTable(
                 name: "Admins");
 
             migrationBuilder.DropTable(
-                name: "Cities");
-
-            migrationBuilder.DropTable(
-                name: "TaxiVehicleTypes");
+                name: "PlaySubscriptions");
 
             migrationBuilder.DropTable(
                 name: "PlanPrices");

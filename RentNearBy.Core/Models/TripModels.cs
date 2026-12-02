@@ -1,6 +1,3 @@
-using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Text.Json.Serialization;
@@ -63,20 +60,6 @@ public static class TripCacheKeys
     public const string CityCatalog = "trip:cities:catalog";
     public const string CityCatalogStale = "trip:cities:catalog:stale";
     public const string CityCatalogLock = "trip:cities:catalog:lock";
-
-    // sha256 of the ordered "lon,lat" list (5 decimals), so the same stops share one geometry.
-    public static string Route(IReadOnlyList<(double Lat, double Lon)> points)
-    {
-        var text = string.Join(';', points.Select(p =>
-            $"{p.Lon.ToString("F5", CultureInfo.InvariantCulture)},{p.Lat.ToString("F5", CultureInfo.InvariantCulture)}"));
-        return "trip:route:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
-    }
-}
-
-public static class RoadUnits
-{
-    public static int Minutes(double seconds) => (int)Math.Ceiling(seconds / 60.0);
-    public static double Km(double metres) => Math.Round(metres / 1000.0, 1);
 }
 
 // Identical to Atlas, so the embedded-file fallback yields the same keys.
@@ -272,10 +255,3 @@ public sealed class TripCityInfo
     public int SpotCount { get; set; }
 }
 
-// n x n, indexed like the spot list; null cells become estimates.
-public sealed record RoadMatrix(int[,]? Minutes, double[,]? Km, bool[,] IsEstimate);
-
-// Raw OSRM table: sources x destinations, seconds and metres; null = no route.
-public sealed record RoadTable(double?[,] Seconds, double?[,] Metres);
-
-public sealed record RoadRoute(int Minutes, double Km, JsonElement Geometry);

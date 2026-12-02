@@ -27,8 +27,8 @@ public static class ServiceCollectionExtensions
         // instead of allocating/disposing one per request. Safe here — audited the whole
         // Backend for the two pooling pitfalls: ApplicationDbContext itself has no custom
         // fields to leak state between requests, and every consumer resolves it as Scoped, never captured by a Singleton.
-        // The owner calendar sync interceptor is a singleton on the pooled options (contract 8.1). The HiddenByPlan query filter on
-        // TaxiRoutes makes EF warn about the required TaxiRouteGeometry end; geometry rows are read by route id only.
+        // The owner calendar sync interceptor is a singleton on the pooled options (contract 8.1). The query-filter / required
+        // navigation warning stays ignored (written for the HiddenByPlan filter on TaxiRoutes; harmless when no such pair is left).
         services.AddSingleton<OwnerCalendarSyncInterceptor>();
         services.AddSingleton(sp => new TaxiAvailabilityBumpInterceptor(sp.GetService<IConnectionMultiplexer>()));
         services.AddDbContextPool<ApplicationDbContext>((sp, options) => ConfigureDb(sp, options, connectionString));
@@ -75,7 +75,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IPlayEntitlementApplier, PlayEntitlementApplier>();
         services.AddScoped<IPlayBillingSyncService, PlayBillingSyncService>();
 
-        // Trip Planner: Atlas (places), OSRM (road times), config gate. Missing Atlas/OSRM config never crashes.
+        // Trip Planner: Atlas (places), config gate. Missing Atlas config never crashes.
         services.Configure<TripPlannerOptions>(configuration.GetSection(TripPlannerOptions.Section));
         services.PostConfigure<TripPlannerOptions>(o =>
         {
@@ -91,14 +91,7 @@ public static class ServiceCollectionExtensions
             if (string.IsNullOrWhiteSpace(o.BaseUrl)) o.BaseUrl = configuration["ATLAS_BASE_URL"];
             if (string.IsNullOrWhiteSpace(o.ApiKey)) o.ApiKey = configuration["ATLAS_API_KEY"];
         });
-        services.Configure<OsrmOptions>(configuration.GetSection(OsrmOptions.Section));
-        services.PostConfigure<OsrmOptions>(o =>
-        {
-            if (string.IsNullOrWhiteSpace(o.BaseUrl)) o.BaseUrl = configuration["OSRM_URL"];
-            if (int.TryParse(configuration["OSRM_MAX_TABLE_COORDINATES"], out var maxTable) && maxTable > 0) o.MaxTableCoordinates = maxTable;
-        });
         services.AddHttpClient<IAtlasClient, AtlasClient>().RedactLoggedHeaders(new[] { "X-Atlas-Api-Key" });
-        services.AddHttpClient<IOsrmClient, OsrmClient>();
         services.AddSingleton<ITripSpotCache, TripSpotCache>();
         services.AddSingleton<ITripCityCatalog, TripCityCatalog>();
         services.AddSingleton<CityResolveCache>();

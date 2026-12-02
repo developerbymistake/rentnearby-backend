@@ -4,7 +4,7 @@ using RentNearBy.Core.Models;
 
 namespace RentNearBy.Infrastructure.Data;
 
-// SavedJourneys, SavedJourneyLegs, TaxiRouteGeometries. No DbSet properties: repositories use Set<T>().
+// SavedJourneys, SavedJourneyLegs. No DbSet properties: repositories use Set<T>().
 public static class TaxiWaysModel
 {
     public static void Configure(ModelBuilder modelBuilder)
@@ -71,23 +71,6 @@ public static class TaxiWaysModel
 
             e.HasIndex(x => new { x.JourneyId, x.LegIndex }, "ix_savedjourneylegs_journey_index").IsUnique();
             e.HasIndex(x => x.DriverTaxiId, "ix_savedjourneylegs_driver").HasFilter("\"DriverAvailable\" = true");
-        });
-
-        modelBuilder.Entity<TaxiRouteGeometry>(e =>
-        {
-            e.ToTable("TaxiRouteGeometries", t =>
-                t.HasCheckConstraint("ck_taxiroutegeometries_status", "\"Status\" IN " + TaxiRouteGeometryStatuses.SqlList));
-            e.HasKey(x => x.RouteId);
-            e.Property(x => x.EndsHash).HasMaxLength(64).IsRequired();
-            e.Property(x => x.Status).HasMaxLength(12).IsRequired();
-            e.Property(x => x.GeometryJson).HasColumnType("jsonb");
-            e.Property(x => x.DistanceKm).HasColumnType("numeric(7,1)");
-            e.Property(x => x.Attempts).HasDefaultValue((short)0);
-            e.Property(x => x.UpdatedAt).HasDefaultValueSql("now()");
-
-            e.HasOne<TaxiRoute>().WithOne().HasForeignKey<TaxiRouteGeometry>(x => x.RouteId).OnDelete(DeleteBehavior.Cascade);
-
-            e.HasIndex(x => new { x.Status, x.UpdatedAt }, "ix_taxiroutegeometries_status");
         });
     }
 }

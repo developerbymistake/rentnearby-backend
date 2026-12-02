@@ -1,6 +1,7 @@
 namespace RentNearBy.Core.Models;
 
-// One taxi on one saved stretch, priced on the server: PerCarFare = the road-length share of his route's quote (TaxiFare).
+// One taxi on one saved stretch, priced on the server: PerCarFare = his route's listed fare (a route is city to city).
+// Partial stays false (kept for the saved leg column).
 public sealed record LegTaxiFare(Guid TaxiId, Guid RouteId, short? Seats, int PerCarFare, bool Partial);
 
 // TaxiIds: the cars that carry the group, the chosen driver first. Fare: the whole stretch for the group.
