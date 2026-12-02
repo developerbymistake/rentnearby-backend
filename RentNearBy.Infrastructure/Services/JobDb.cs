@@ -18,18 +18,21 @@ public sealed class JobDb(string connectionString, DbContextOptions<ApplicationD
 {
     public const string ApplicationName = "rnb-jobs";
     public const int MaxPoolSize = 20;
+    public const int CommandTimeoutSeconds = 120;
 
     public string ConnectionString { get; } = connectionString;
 
     public ApplicationDbContext Create() => new(options);
 
-    // The request connection string with the job pool's name and cap; every other setting (host, timeouts) is kept.
+    // The request connection string with the job pool's name, cap and its own command timeout (a job statement may run
+    // longer than a request one); every other setting (host, connect timeout) is kept.
     public static string ConnectionStringFor(string requestConnectionString)
         => new NpgsqlConnectionStringBuilder(requestConnectionString)
         {
             ApplicationName = ApplicationName,
             MaxPoolSize = MaxPoolSize,
             MinPoolSize = 0,
+            CommandTimeout = CommandTimeoutSeconds,
         }.ConnectionString;
 }
 

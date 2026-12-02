@@ -23,6 +23,7 @@ public class MessageRepository : Repository<Message>, IMessageRepository
 
         return await query
             .OrderByDescending(m => m.CreatedAt)
+            .ThenByDescending(m => m.Id)
             .Take(limit)
             .AsNoTracking()
             .ToListAsync();

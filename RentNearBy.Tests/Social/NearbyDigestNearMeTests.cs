@@ -68,8 +68,8 @@ public class NearbyDigestNearMeTests
     [Fact]
     public void The_digest_statement_applies_the_switch_to_every_candidate()
     {
-        var sql = NearbyDigestJob.DigestSql;
-        Assert.Contains(NearbyDigestJob.NearMeSql("pr"), sql);
+        var sql = NearbyDigestJob.ChunkSql;
+        Assert.Contains(NearbyDigestJob.NearMeSql("s"), sql);
         Assert.Contains("@nearAll OR EXISTS", sql);
         Assert.Contains("upl.\"PlanId\" = ANY(@nearPlans)", sql);
         Assert.Contains($"upl.\"FeatureKey\" = '{PlanFeatures.Seeker}'", sql);

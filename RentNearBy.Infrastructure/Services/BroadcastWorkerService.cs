@@ -7,27 +7,34 @@ using Microsoft.Extensions.Logging;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
 using RentNearBy.Core.Interfaces;
+using StackExchange.Redis;
 
 namespace RentNearBy.Infrastructure.Services;
 
 public class BroadcastWorkerService : BackgroundService
 {
-    private const string QueueName = "broadcast.notification";
+    public const string QueueName = "broadcast.notification";
 
     private readonly IServiceScopeFactory _serviceScopeFactory;
     private readonly IFcmService _fcmService;
     private readonly ILogger<BroadcastWorkerService> _logger;
     private readonly ConnectionFactory _factory;
+    private readonly IRabbitMqPublisher _publisher;
+    private readonly IConnectionMultiplexer? _redis;
 
     public BroadcastWorkerService(
         IServiceScopeFactory serviceScopeFactory,
         IFcmService fcmService,
         IConfiguration configuration,
-        ILogger<BroadcastWorkerService> logger)
+        ILogger<BroadcastWorkerService> logger,
+        IRabbitMqPublisher publisher,
+        IConnectionMultiplexer? redis = null)
     {
         _serviceScopeFactory = serviceScopeFactory;
         _fcmService          = fcmService;
         _logger              = logger;
+        _publisher           = publisher;
+        _redis               = redis;
         _factory             = new ConnectionFactory { Uri = new Uri(RabbitMqUrl.Build(configuration)) };
     }
 
@@ -73,7 +80,7 @@ public class BroadcastWorkerService : BackgroundService
                     catch (Exception ex)
                     {
                         _logger.LogError(ex, "BroadcastWorker: error processing message — nacking");
-                        await channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false);
+                        await channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: RequeueOnFailure(ea.Redelivered));
                     }
                 };
 
@@ -105,17 +112,78 @@ public class BroadcastWorkerService : BackgroundService
     {
         using var scope = _serviceScopeFactory.CreateScope();
         var unitOfWork  = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        await ProcessBatchAsync(msg, unitOfWork, _fcmService, _logger);
+        await ProcessBatchAsync(msg, unitOfWork, _fcmService, _logger, _publisher, _redis?.GetDatabase());
     }
 
-    // One token query, one SendEachAsync (chunks of 500 inside), one invalidation UPDATE per batch.
-    internal static async Task ProcessBatchAsync(BroadcastMessage msg, IUnitOfWork unitOfWork, IFcmService fcmService, ILogger logger)
+    public const int PageMax = 5000;
+    internal static readonly TimeSpan ClaimTtl = TimeSpan.FromHours(1);
+
+    // Only a handed-off page ("2": next page published) is dropped on redelivery; a page that died earlier is done again.
+    internal const string ClaimStarted = "1";
+    internal const string ClaimHandedOff = "2";
+
+    public static string ClaimKey(Guid broadcastId, Guid? afterUserId)
+        => $"bc:{broadcastId:N}:{(afterUserId ?? Guid.Empty):N}";
+
+    internal static bool RequeueOnFailure(bool redelivered) => !redelivered;
+
+    // Keyset page by user id; a full page publishes the next page before this one is acked.
+    internal static async Task ProcessBatchAsync(
+        BroadcastMessage msg, IUnitOfWork unitOfWork, IFcmService fcmService, ILogger logger,
+        IRabbitMqPublisher publisher, IDatabase? redis)
     {
-        var userIds = await unitOfWork.DeviceTokens.GetValidTokenUserIdsPagedAsync(msg.Offset, msg.Limit);
+        if (msg.BroadcastId == Guid.Empty && msg.Offset > 0)
+        {
+            logger.LogInformation("BroadcastWorker: legacy offset page {Offset} ignored", msg.Offset);
+            return;
+        }
+
+        var broadcastId = msg.BroadcastId == Guid.Empty ? Guid.NewGuid() : msg.BroadcastId;
+        var limit = msg.Limit is > 0 and <= PageMax ? msg.Limit : PageMax;
+        var claimKey = ClaimKey(broadcastId, msg.AfterUserId);
+
+        if (redis != null)
+        {
+            var handedOff = false;
+            try
+            {
+                handedOff = !await redis.StringSetAsync(claimKey, ClaimStarted, ClaimTtl, When.NotExists)
+                    && await redis.StringGetAsync(claimKey) == ClaimHandedOff;
+            }
+            catch (Exception ex) when (ex is RedisException or TimeoutException)
+            {
+            }
+            if (handedOff)
+            {
+                logger.LogInformation("BroadcastWorker: page {Broadcast}/{After} already handled", broadcastId, msg.AfterUserId);
+                return;
+            }
+        }
+
+        var userIds = await unitOfWork.DeviceTokens.GetValidTokenUserIdsAfterAsync(msg.AfterUserId, limit);
+
+        if (userIds.Count == limit)
+        {
+            var next = new BroadcastMessage
+            {
+                Title = msg.Title,
+                Body = msg.Body,
+                Limit = limit,
+                BroadcastId = broadcastId,
+                AfterUserId = userIds[^1],
+            };
+            await publisher.PublishAsync(QueueName, JsonSerializer.Serialize(next));
+        }
+
+        if (redis != null)
+        {
+            try { await redis.StringSetAsync(claimKey, ClaimHandedOff, ClaimTtl); }
+            catch (Exception ex) when (ex is RedisException or TimeoutException) { }
+        }
 
         if (userIds.Count == 0)
         {
-            logger.LogInformation("BroadcastWorker: no users in batch offset={Offset}", msg.Offset);
+            logger.LogInformation("BroadcastWorker: no users after {After}", msg.AfterUserId);
             return;
         }
 
@@ -134,7 +202,7 @@ public class BroadcastWorkerService : BackgroundService
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, "BroadcastWorker: FCM batch send failed for offset {Offset}", msg.Offset);
+                logger.LogError(ex, "BroadcastWorker: FCM batch send failed after {After}", msg.AfterUserId);
             }
         }
 
@@ -144,8 +212,8 @@ public class BroadcastWorkerService : BackgroundService
             await unitOfWork.DeviceTokens.MarkInvalidManyAsync(invalidTokens);
 
         logger.LogInformation(
-            "BroadcastWorker: batch offset={Offset} done — users={Users}, sent={Sent}, failed={Failed}",
-            msg.Offset, userIds.Count, sent, failed);
+            "BroadcastWorker: page after={After} done, users={Users}, sent={Sent}, failed={Failed}",
+            msg.AfterUserId, userIds.Count, sent, failed);
     }
 
     // outcomes null = the whole send threw: every spec failed, nothing is proof of a dead token.

@@ -23,7 +23,6 @@ public class LockTimeoutSourceGuardTests
     {
         ["Buddy/Be2/TripInviteExpiryJob.cs::ExpireBatchAsync"] = "job: hosted batch, no user waits on it",
         ["Buddy/Be4/SettleReminderJob.cs::RunBatchAsync"] = "job: hosted batch, takes the trip rows in contract order",
-        ["Social/NearbyDigestJob.cs::RunAsync"] = "job: one set-based 07:00 IST statement with its own long command timeout",
         ["Social/ProfileViewDrainJob.cs::WriteAsync"] = "job: drains the Redis view queue, no user request waits on it",
         ["Outings/OutingHideService.cs::ApplyAsync"] = "admin path: hide / unhide keeps its own 3 s lock timeout",
         ["Social/SocialProfileService.cs::AdminSetIdentityAsync"] = "admin path: identity correction by the one admin",

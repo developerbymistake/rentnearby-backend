@@ -324,7 +324,7 @@ public class Be2IntegrationTests(TestDatabase db) : IntegrationTestBase(db)
     public Task T1_nearby_carries_rules_and_blocks_with_no_extra_statement() => QueryAssert.SameCountAsync(Db, SeedRulesAsync,
         async ctx =>
         {
-            var rows = (await new StayListingRepository(ctx).GetNearbyAsync(29.3919, 79.4542, 2, null, null)).ToList();
+            var rows = (await new StayListingRepository(ctx).GetNearbyCandidatesAsync(29.3919, 79.4542, 2, null, null, StayLimits.NearbyCandidateMax)).ToList();
             var mine = rows.Single(r => r.Id == _owner.ListingId);
             Assert.NotNull(mine.Rules);
             Assert.NotNull(mine.Blocks);

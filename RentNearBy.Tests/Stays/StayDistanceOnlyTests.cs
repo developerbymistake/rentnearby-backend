@@ -138,10 +138,10 @@ public class StayRadiusDbTests(TestDatabase db)
 
     private async Task<HashSet<Guid>> HandlerPathAsync(double radius)
     {
-        var cell = GeoCacheKey.Cell(Lat, Lng);
+        var cell = GeoCacheKey.Cell(Lat, Lng, GeoCacheKey.NearbyDecimalsFor(radius));
         await using var ctx = db.CreateContext();
-        var candidates = (await new StayListingRepository(ctx).GetNearbyAsync(
-            cell.CenterLat, cell.CenterLng, GeoCacheKey.CandidateRadiusKm(cell, radius), null, null)).ToList();
+        var candidates = (await new StayListingRepository(ctx).GetNearbyCandidatesAsync(
+            cell.CenterLat, cell.CenterLng, GeoCacheKey.CandidateRadiusKm(cell, radius), null, null, StayLimits.NearbyCandidateMax)).ToList();
         return StayGeoRefine.WithinRadius(candidates, Lat, Lng, radius).Select(s => s.Id).ToHashSet();
     }
 

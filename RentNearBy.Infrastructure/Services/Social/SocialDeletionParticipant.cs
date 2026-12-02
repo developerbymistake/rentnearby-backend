@@ -23,8 +23,12 @@ public sealed class SocialDeletionParticipant(ApplicationDbContext db, IHubSessi
         DELETE FROM "UserNotices" WHERE "Kind" = '{NoticeKinds.JoinRequest}' AND "TripId" IN (SELECT "Id" FROM r)
         """;
 
-    private static readonly string RoomsSql = $"""
-        DELETE FROM "ChatRooms" WHERE "Kind" = '{ChatKinds.Direct}' AND ("PairLowId" = @me OR "PairHighId" = @me)
+    internal static readonly string RoomsLowSql = $"""
+        DELETE FROM "ChatRooms" WHERE "Kind" = '{ChatKinds.Direct}' AND "PairLowId" = @me
+        """;
+
+    internal static readonly string RoomsHighSql = $"""
+        DELETE FROM "ChatRooms" WHERE "Kind" = '{ChatKinds.Direct}' AND "PairHighId" = @me
         """;
 
     private const string SnapshotsSql = """
@@ -42,7 +46,8 @@ public sealed class SocialDeletionParticipant(ApplicationDbContext db, IHubSessi
     public async Task OnDeletingAsync(Guid userId, CancellationToken ct = default)
     {
         await db.Database.ExecuteSqlRawAsync(JoinSql, [Uuid("me", userId)], ct);
-        await db.Database.ExecuteSqlRawAsync(RoomsSql, [Uuid("me", userId)], ct);
+        await db.Database.ExecuteSqlRawAsync(RoomsLowSql, [Uuid("me", userId)], ct);
+        await db.Database.ExecuteSqlRawAsync(RoomsHighSql, [Uuid("me", userId)], ct);
         await db.Database.ExecuteSqlRawAsync(SnapshotsSql, [Uuid("me", userId)], ct);
     }
 

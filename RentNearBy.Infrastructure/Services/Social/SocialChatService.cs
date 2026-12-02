@@ -135,8 +135,8 @@ public sealed class SocialChatService(
         """;
 
     private const string ListFilter = """ AND mm."ListBucket" = @bucket""";
-    private const string ListKeyset = """ AND (mm."SortAt", r."Id") < (@at, @id)""";
-    private const string ListOrder = """ ORDER BY mm."SortAt" DESC, r."Id" DESC LIMIT @take""";
+    internal const string ListKeyset = """ AND (mm."SortAt", mm."RoomId") < (@at, @id)""";
+    internal const string ListOrder = """ ORDER BY mm."SortAt" DESC, mm."RoomId" DESC LIMIT @take""";
     // Trip rooms are ordered by the room's last message (a send never writes the members' SortAt).
     private const string TripKeyset = """ AND (COALESCE(r."LastMessageAt", r."CreatedAt"), r."Id") < (@at, @id)""";
     private const string TripOrder = """ ORDER BY COALESCE(r."LastMessageAt", r."CreatedAt") DESC, r."Id" DESC LIMIT @take""";

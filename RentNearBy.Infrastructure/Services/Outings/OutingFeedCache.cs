@@ -310,10 +310,16 @@ public sealed class OutingFeedCache(IFeedPageStore store, OutingMetrics metrics,
                     if (await store.GetAsync(key) is { } won && valid(won)) return won;
                 }
             }
-            var value = await QueryAsync(load);
-            if (valid(value)) await store.SetAsync(key, value, ttl, OutingFeedKeys.Stale(key), staleTtl);
-            if (locked) await store.ReleaseAsync(OutingFeedKeys.Lock(key), token);
-            return value;
+            try
+            {
+                var value = await QueryAsync(load);
+                if (valid(value)) await store.SetAsync(key, value, ttl, OutingFeedKeys.Stale(key), staleTtl);
+                return value;
+            }
+            finally
+            {
+                if (locked) await store.ReleaseAsync(OutingFeedKeys.Lock(key), token);
+            }
         }
         finally
         {

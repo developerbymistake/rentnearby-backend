@@ -5,5 +5,4 @@ namespace RentNearBy.Core.Models;
 public static class NotificationInbox
 {
     public const string ReadUpToProperty = "NotificationsReadUpTo";
-    public const int RetentionDays = 180, PurgeBatch = 1000;
 }

@@ -54,7 +54,7 @@ public sealed class FriendRequestService(
         LEFT JOIN {FriendSql.FriendRequests} c ON c."FromUserId" = @me AND c."ClientRequestId" = @client
         LEFT JOIN LATERAL (
           SELECT count(*)::int AS "Waiting", min(x."ExpiresAt") AS "OldestWaitingEnds" FROM {FriendSql.FriendRequests} x
-          WHERE x."FromUserId" = @me AND x."ExpiresAt" > now() AND {FriendDb.WaitingFilter("x.")}) w ON TRUE
+          WHERE x."FromUserId" = @me AND {FriendDb.SentLive("x.")} AND {FriendDb.WaitingFilter("x.")}) w ON TRUE
         LEFT JOIN LATERAL (
           SELECT count(*)::int AS "Used", min(y."CreatedAt") AS "OldestUsed" FROM (
             SELECT z."CreatedAt" FROM {FriendSql.FriendRequests} z

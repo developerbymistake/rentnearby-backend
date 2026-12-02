@@ -100,7 +100,6 @@ public static class AdminHandlers
         cache.Remove("states");
         cache.Remove("districts");
         cache.Remove($"cities_{id}");
-        cache.Remove("cities_all");
         cache.Remove($"district_boundary_{id}");
         await FlushContextCacheAsync(sp.GetService<IConnectionMultiplexer>());
         await RentNearBy.Infrastructure.Services.TaxiRequests.TaxiPickupPlaces.BumpAsync(sp.GetService<IConnectionMultiplexer>());
@@ -206,7 +205,6 @@ public static class AdminHandlers
 
         cache.Remove("states");
         cache.Remove("districts");
-        cache.Remove("cities_all");
         foreach (var districtId in affectedIds)
             cache.Remove($"district_boundary_{districtId}");
         await FlushContextCacheAsync(sp.GetService<IConnectionMultiplexer>());
@@ -242,7 +240,6 @@ public static class AdminHandlers
         cache.Remove("states");
         cache.Remove("districts");
         cache.Remove($"cities_{id}");
-        cache.Remove("cities_all");
         cache.Remove($"district_boundary_{id}");
         await FlushContextCacheAsync(sp.GetService<IConnectionMultiplexer>());
         return OkResponse(new { success = true, isActive = true });
@@ -271,24 +268,49 @@ public static class AdminHandlers
         cache.Remove("states");
         cache.Remove("districts");
         cache.Remove($"cities_{id}");
-        cache.Remove("cities_all");
         cache.Remove($"district_boundary_{id}");
         await FlushContextCacheAsync(sp.GetService<IConnectionMultiplexer>());
 
         return NoContentResponse();
     }
 
+    public const int AdminCityPageDefault = 500;
+    public const int AdminCityPageMax = 1000;
+    public const int AdminCityPagesPerMinute = 120;
+
+    // Public: the app always sends districtId. An empty list (unknown district) is never cached.
     public static async Task<IResult> GetCities(Guid? districtId, IUnitOfWork unitOfWork, IMemoryCache cache)
     {
-        var cacheKey = districtId.HasValue ? $"cities_{districtId}" : "cities_all";
-        if (!cache.TryGetValue(cacheKey, out List<CityDto>? cached) || cached == null)
+        if (!districtId.HasValue) return BadRequestResponse("District is required");
+        return OkResponse(await DistrictCitiesAsync(districtId.Value, unitOfWork, cache));
+    }
+
+    public static async Task<IResult> GetAdminCities(
+        Guid? districtId, Guid? afterId, int? limit, ClaimsPrincipal principal,
+        IUnitOfWork unitOfWork, IMemoryCache cache, IRateLimitService rateLimiter, HttpContext httpContext)
+    {
+        if (districtId.HasValue) return OkResponse(await DistrictCitiesAsync(districtId.Value, unitOfWork, cache));
+
+        UsersHandlers.TryGetUserId(principal, out var adminId);
+        var window = TimeSpan.FromMinutes(1);
+        var rl = await rateLimiter.CheckAsync($"admin_cities:{adminId:N}", AdminCityPagesPerMinute, window);
+        if (!rl.IsAllowed)
         {
-            cached = districtId.HasValue
-                ? await unitOfWork.Cities.GetDtosByDistrictIdAsync(districtId.Value)
-                : await unitOfWork.Cities.GetAllDtosAsync();
-            cache.Set(cacheKey, cached, CacheTtl);
+            httpContext.Response.Headers["Retry-After"] = Math.Max(1, (int)Math.Ceiling((rl.RetryAfter ?? window).TotalSeconds)).ToString();
+            return TooManyRequestsResponse();
         }
-        return OkResponse(cached);
+
+        var take = Math.Clamp(limit ?? AdminCityPageDefault, 1, AdminCityPageMax);
+        return OkResponse(await unitOfWork.Cities.GetDtosPageAsync(afterId, take));
+    }
+
+    private static async Task<List<CityDto>> DistrictCitiesAsync(Guid districtId, IUnitOfWork unitOfWork, IMemoryCache cache)
+    {
+        var cacheKey = $"cities_{districtId}";
+        if (cache.TryGetValue(cacheKey, out List<CityDto>? cached) && cached != null) return cached;
+        var rows = await unitOfWork.Cities.GetDtosByDistrictIdAsync(districtId);
+        if (rows.Count > 0) cache.Set(cacheKey, rows, CacheTtl);
+        return rows;
     }
 
     public static async Task<IResult> CreateCity(CreateCityRequest request, IValidator<CreateCityRequest> validator, IUnitOfWork unitOfWork, IGeocodingService geocoding, IMemoryCache cache)
@@ -324,7 +346,6 @@ public static class AdminHandlers
         await unitOfWork.SaveChangesAsync();
 
         cache.Remove($"cities_{request.DistrictId}");
-        cache.Remove("cities_all");
 
         return CreatedResponse(city.Adapt<CityDto>(), $"/api/v1/admin/cities/{city.Id}");
     }
@@ -350,7 +371,6 @@ public static class AdminHandlers
         await unitOfWork.SaveChangesAsync();
 
         cache.Remove($"cities_{city.DistrictId}");
-        cache.Remove("cities_all");
 
         return NoContentResponse();
     }

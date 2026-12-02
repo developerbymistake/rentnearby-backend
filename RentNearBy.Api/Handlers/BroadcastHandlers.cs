@@ -21,7 +21,7 @@ public static class BroadcastHandlers
         if (string.IsNullOrWhiteSpace(request.Body))
             return BadRequestResponse("Body is required");
 
-        const int batchSize = 5000;
+        const int batchSize = BroadcastWorkerService.PageMax;
         var totalUsers = await unitOfWork.DeviceTokens.GetValidTokenUserCountAsync();
 
         if (totalUsers == 0)
@@ -31,17 +31,15 @@ public static class BroadcastHandlers
 
         try
         {
-            for (var i = 0; i < batches; i++)
+            var msg = new BroadcastMessage
             {
-                var msg = new BroadcastMessage
-                {
-                    Title  = request.Title.Trim(),
-                    Body   = request.Body.Trim(),
-                    Offset = i * batchSize,
-                    Limit  = batchSize,
-                };
-                await publisher.PublishAsync("broadcast.notification", JsonSerializer.Serialize(msg));
-            }
+                Title       = request.Title.Trim(),
+                Body        = request.Body.Trim(),
+                Limit       = batchSize,
+                BroadcastId = Guid.NewGuid(),
+                AfterUserId = null,
+            };
+            await publisher.PublishAsync(BroadcastWorkerService.QueueName, JsonSerializer.Serialize(msg));
         }
         catch (Exception ex)
         {

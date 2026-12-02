@@ -19,6 +19,7 @@ public class TaxiListingRepository(ApplicationDbContext context) : Repository<Ta
             .Include(t => t.City)
             .Include(t => t.Routes.OrderBy(r => r.RouteIndex))
             .Include(t => t.Photos.OrderBy(p => p.PhotoOrder))
+            .AsSplitQuery()
             .FirstOrDefaultAsync(t => t.UserId == userId && !t.IsDeleted);
 
     public async Task<string?> GetStatusByUserAsync(Guid userId)
@@ -58,6 +59,7 @@ public class TaxiListingRepository(ApplicationDbContext context) : Repository<Ta
             .Include(t => t.City)
             .Include(t => t.Routes.OrderBy(r => r.RouteIndex))
             .Include(t => t.Photos.OrderBy(p => p.PhotoOrder))
+            .AsSplitQuery()
             .FirstOrDefaultAsync(t => t.Id == id && !t.IsDeleted);
 
     public async Task<TaxiListing?> GetBySlugWithAllAsync(string slug)
@@ -69,6 +71,7 @@ public class TaxiListingRepository(ApplicationDbContext context) : Repository<Ta
             .Include(t => t.City)
             .Include(t => t.Routes.OrderBy(r => r.RouteIndex))
             .Include(t => t.Photos.OrderBy(p => p.PhotoOrder))
+            .AsSplitQuery()
             .FirstOrDefaultAsync(t => t.Slug == slug && !t.IsDeleted && t.Status == TaxiStatuses.Approved && t.IsAvailable);
 
     public async Task<TaxiListing?> GetByIdForAdminAsync(Guid id)
@@ -80,6 +83,7 @@ public class TaxiListingRepository(ApplicationDbContext context) : Repository<Ta
             .Include(t => t.City)
             .Include(t => t.Routes.OrderBy(r => r.RouteIndex))
             .Include(t => t.Photos.OrderBy(p => p.PhotoOrder))
+            .AsSplitQuery()
             .FirstOrDefaultAsync(t => t.Id == id);
 
     public async Task<bool> IsPlateTakenAsync(string numberPlate, Guid exceptUserId)
@@ -174,28 +178,14 @@ public class TaxiListingRepository(ApplicationDbContext context) : Repository<Ta
         return (items, hasMore);
     }
 
+    // sqrt 2 = the old square's corner; +1 % for the spheroid vs the sphere of the old box maths.
+    public const double NearBoxCover = 1.4142135623730951 * 1.01;
+
+    // Circle on the GiST Location column (radius x sqrt 2 covers the old square box); keyset (rank DESC, fare, Id), no OFFSET.
     public async Task<IReadOnlyList<(TaxiBrowseDto Item, double Lat, double Lng)>> BrowseLocalNearAsync(
-        double lat, double lng, double radiusKm, bool localRateOnly, int take, int skip = 0, DateOnly? day = null)
+        double lat, double lng, double radiusKm, bool localRateOnly, int take, TaxiNearCursor? after = null, DateOnly? day = null)
     {
-        const double R = 6371.0;
-        var dLat = (decimal)(radiusKm / R * (180.0 / Math.PI));
-        var dLng = (decimal)(radiusKm / (R * Math.Cos(lat * Math.PI / 180.0)) * (180.0 / Math.PI));
-        var minLat = (decimal)lat - dLat; var maxLat = (decimal)lat + dLat;
-        var minLng = (decimal)lng - dLng; var maxLng = (decimal)lng + dLng;
-
-        var query = _dbSet
-            .AsNoTracking()
-            .Where(t => t.Status == TaxiStatuses.Approved && t.IsAvailable && !t.IsDeleted
-                && t.Latitude != null && t.Longitude != null
-                && t.Latitude >= minLat && t.Latitude <= maxLat && t.Longitude >= minLng && t.Longitude <= maxLng);
-        if (localRateOnly) query = query.Where(t => t.LocalDayRate != null);
-        if (day is { } d)
-            query = query.Where(RentNearBy.Infrastructure.Services.TaxiAvailability.FreeOn(context, d));
-
-        var ordered = query.OrderByDescending(t => t.PriorityRank);
-        var rows = await (localRateOnly ? ordered.ThenBy(t => t.LocalDayRate) : ordered.ThenBy(t => t.MinFare))
-            .ThenBy(t => t.Id)
-            .Skip(skip)
+        var rows = await NearQuery(lat, lng, radiusKm, localRateOnly, after, day)
             .Take(take)
             .Select(t => new
             {
@@ -218,6 +208,35 @@ public class TaxiListingRepository(ApplicationDbContext context) : Repository<Ta
             TripReplyLabel = TaxiTripReplyLabels.Of(x.Row.TripLeadsReceived, x.Row.TripLeadsAnsweredInApp),
             RouteCount = x.Row.RouteCount, PriorityRank = x.Row.PriorityRank, IsFeatured = x.Row.IsFeatured, CreatedAt = x.Row.CreatedAt,
         }, (double)x.Lat, (double)x.Lng)).ToList();
+    }
+
+    internal IQueryable<TaxiListing> NearQuery(double lat, double lng, double radiusKm, bool localRateOnly, TaxiNearCursor? after, DateOnly? day)
+    {
+        var centre = new NetTopologySuite.Geometries.Point(lng, lat) { SRID = 4326 };
+        var meters = radiusKm * 1000 * NearBoxCover;
+
+        var query = _dbSet
+            .AsNoTracking()
+            .Where(t => t.Status == TaxiStatuses.Approved && t.IsAvailable && !t.IsDeleted
+                && t.Latitude != null && t.Longitude != null
+                && EF.Property<NetTopologySuite.Geometries.Point?>(t, "Location")!.IsWithinDistance(centre, meters));
+        if (localRateOnly) query = query.Where(t => t.LocalDayRate != null);
+        if (day is { } d)
+            query = query.Where(RentNearBy.Infrastructure.Services.TaxiAvailability.FreeOn(context, d));
+
+        if (after is { } c)
+        {
+            var (r, f, id) = (c.Rank, c.Fare, c.Id);
+            query = localRateOnly
+                ? query.Where(t => t.PriorityRank < r || (t.PriorityRank == r
+                    && ((t.LocalDayRate ?? int.MaxValue) > f || ((t.LocalDayRate ?? int.MaxValue) == f && t.Id.CompareTo(id) > 0))))
+                : query.Where(t => t.PriorityRank < r || (t.PriorityRank == r
+                    && ((t.MinFare ?? int.MaxValue) > f || ((t.MinFare ?? int.MaxValue) == f && t.Id.CompareTo(id) > 0))));
+        }
+
+        var ordered = query.OrderByDescending(t => t.PriorityRank);
+        return (localRateOnly ? ordered.ThenBy(t => t.LocalDayRate ?? int.MaxValue) : ordered.ThenBy(t => t.MinFare ?? int.MaxValue))
+            .ThenBy(t => t.Id);
     }
 
     private async Task<(IReadOnlyList<TaxiBrowseDto> Items, bool HasMore)> BrowseLocalForNeedAsync(

@@ -28,9 +28,10 @@ public interface ITaxiListingRepository : IRepository<TaxiListing>
     Task<(IReadOnlyList<TaxiBrowseDto> Items, bool HasMore)> BrowseLocalPagedAsync(
         Guid districtId, Guid? cityId, string? category, int page, int pageSize, bool cityOnly, bool localRateOnly, RentNearBy.Core.Models.TaxiLocalNeed? need,
         DateOnly? day = null);
-    // Taxis with a base pin inside the box of radiusKm around the point, any district, ranked; the caller cuts them by its own rule.
+    // Taxis with a base pin within radiusKm x sqrt 2 of the point (covers the old square box), any district, ranked
+    // (rank DESC, fare, Id) and keyset-paged by after; the caller cuts them by its own rule.
     Task<IReadOnlyList<(TaxiBrowseDto Item, double Lat, double Lng)>> BrowseLocalNearAsync(
-        double lat, double lng, double radiusKm, bool localRateOnly, int take, int skip = 0, DateOnly? day = null);
+        double lat, double lng, double radiusKm, bool localRateOnly, int take, RentNearBy.Core.Models.TaxiNearCursor? after = null, DateOnly? day = null);
     // day: the availability rule of that IST day (null = no date rule); cheapest: fare order instead of rank order.
     Task<(IReadOnlyList<TaxiBrowseDto> Items, bool HasMore)> SearchByRoutePagedAsync(
         double fromLat, double fromLng, double toLat, double toLng, string? category, int page, int pageSize,

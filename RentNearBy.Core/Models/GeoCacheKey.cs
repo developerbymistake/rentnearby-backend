@@ -23,6 +23,12 @@ public static class GeoCacheKey
     private const double SlackKm = 0.001;
     private const double MetricTolerance = 1e-9;
 
+    public const int CoarseDecimals = 2;
+    public const double CoarseFromRadiusKm = 5;
+
+    // Map nearby: ~110 m cells below 5 km, ~1.1 km cells from 5 km (the per-caller refine stays exact).
+    public static int NearbyDecimalsFor(double radiusKm) => radiusKm < CoarseFromRadiusKm ? NearbyDecimals : CoarseDecimals;
+
     public static GeoCell Cell(double lat, double lng, int decimals = NearbyDecimals)
     {
         var scale = Math.Pow(10, decimals);

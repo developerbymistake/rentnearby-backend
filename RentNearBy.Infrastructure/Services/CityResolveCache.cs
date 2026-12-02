@@ -40,6 +40,27 @@ public sealed class CityResolveCache(IMemoryCache memory, IConnectionMultiplexer
         finally { _inflight.TryRemove(new KeyValuePair<string, Task<string?>>(key, task)); }
     }
 
+    public const int WarmBatch = 500;
+
+    // One MGET per WarmBatch cells for the cells not in memory (and not failed a minute ago); hits land in memory, so the
+    // per-cell lookups that follow read memory and only true misses reach the geocoder. Redis down = nothing warmed.
+    public async Task WarmManyAsync(IEnumerable<(double Lat, double Lng)> points)
+    {
+        if (redis is not { IsConnected: true }) return;
+        var keys = points.Select(p => CellOf(p.Lat, p.Lng).Key).Distinct()
+            .Where(k => !memory.TryGetValue(k, out _) && !memory.TryGetValue("f:" + k, out _)).ToList();
+        foreach (var chunk in keys.Chunk(WarmBatch))
+        {
+            try
+            {
+                var values = await redis.GetDatabase().StringGetAsync(chunk.Select(k => (RedisKey)("cityarea:v1:" + k)).ToArray());
+                for (var i = 0; i < chunk.Length && i < values.Length; i++)
+                    if (values[i].HasValue) memory.Set(chunk[i], (string)values[i]!, MemoryTtl);
+            }
+            catch { return; }
+        }
+    }
+
     private async Task<string?> FetchAsync(string key, double lat, double lng, Func<double, double, Task<string?>> fetch)
     {
         var name = await fetch(lat, lng);

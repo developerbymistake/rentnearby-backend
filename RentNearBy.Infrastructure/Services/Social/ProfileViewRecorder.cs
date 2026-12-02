@@ -8,6 +8,8 @@ namespace RentNearBy.Infrastructure.Services.Social;
 public static class ProfileViewKeys
 {
     public const string Queue = "pv:q";
+    // The queue keeps only the newest items when the drain job is behind.
+    public const int QueueMax = 200_000;
     public static readonly TimeSpan DedupeFor = TimeSpan.FromHours(26);
 
     // One mark per (viewed, viewer, IST day).
@@ -37,9 +39,10 @@ public static class ProfileViewKeys
 // Redis down, breaker open or no Redis = the view is not recorded. Never throws.
 public sealed class ProfileViewRecorder(RedisGuarded redis, TimeProvider clock, ILogger<ProfileViewRecorder> logger) : IProfileViewRecorder
 {
-    private const string Script = """
+    internal const string Script = """
         if redis.call('SET', KEYS[1], '1', 'NX', 'EX', ARGV[2]) then
           redis.call('RPUSH', KEYS[2], ARGV[1])
+          redis.call('LTRIM', KEYS[2], -tonumber(ARGV[3]), -1)
         end
         return 1
         """;
@@ -55,7 +58,7 @@ public sealed class ProfileViewRecorder(RedisGuarded redis, TimeProvider clock, 
             {
                 await db.ScriptEvaluateAsync(Script,
                     [ProfileViewKeys.Mark(viewedId, viewerId, day), ProfileViewKeys.Queue],
-                    [ProfileViewKeys.Item(viewedId, viewerId, day, now), (long)ProfileViewKeys.DedupeFor.TotalSeconds],
+                    [ProfileViewKeys.Item(viewedId, viewerId, day, now), (long)ProfileViewKeys.DedupeFor.TotalSeconds, ProfileViewKeys.QueueMax],
                     CommandFlags.FireAndForget);
                 return true;
             }, false);

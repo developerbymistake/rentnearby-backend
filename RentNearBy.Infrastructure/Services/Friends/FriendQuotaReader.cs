@@ -22,7 +22,7 @@ public sealed class FriendQuotaReader(ApplicationDbContext db, ISeekerLimits see
             LIMIT CASE WHEN me."CreatedAt" > now() - interval '{OutingLimits.NewAccountHours} hours' THEN LEAST(@max, {OutingLimits.NewAccountFriendRequests}) ELSE @max END) y) d ON TRUE
         LEFT JOIN LATERAL (
           SELECT count(*)::int AS "Waiting", min(x."ExpiresAt") AS "OldestWaitingEnds" FROM {FriendSql.FriendRequests} x
-          WHERE x."FromUserId" = @me AND x."ExpiresAt" > now() AND {FriendDb.WaitingFilter("x.")}) w ON TRUE
+          WHERE x."FromUserId" = @me AND {FriendDb.SentLive("x.")} AND {FriendDb.WaitingFilter("x.")}) w ON TRUE
         WHERE me."Id" = @me
         """;
 

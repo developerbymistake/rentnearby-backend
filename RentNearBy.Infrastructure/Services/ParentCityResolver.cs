@@ -95,7 +95,7 @@ public sealed class ParentCityResolver(
         return new TrustedCityPin(true, city, city != null && source != ParentSource.NearestGeocoderFailed);
     }
 
-    // Items whose parent city is cityKey. One lookup per grid cell, a few at a time.
+    // Items whose parent city is cityKey. One Redis MGET for all cells, then one lookup per grid cell (memory), a few at a time.
     public async Task<IReadOnlyList<T>> FilterAsync<T>(IEnumerable<T> items, Func<T, (double Lat, double Lng)?> point, long cityKey)
     {
         if (await UsableAsync() is not { } s) return [];
@@ -103,6 +103,7 @@ public sealed class ParentCityResolver(
         foreach (var item in items)
             if (point(item) is { } p) located.Add((item, p, CityResolveCache.CellOf(p.Lat, p.Lng).Key));
         var cells = located.GroupBy(x => x.Cell).ToDictionary(g => g.Key, g => g.First().P);
+        await cache.WarmManyAsync(cells.Values);
         var parentOf = new ConcurrentDictionary<string, long?>();
         using var gate = new SemaphoreSlim(Parallel);
         await Task.WhenAll(cells.Select(async kv =>

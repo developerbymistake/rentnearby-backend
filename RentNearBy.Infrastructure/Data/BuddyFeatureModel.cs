@@ -39,7 +39,7 @@ public static class BuddyFeatureModel
              .HasFilter($"\"Status\" = '{TripMemberStatuses.Joined}'");
             // My Trips "Joined" and the past list (keyset on JoinedAt).
             e.HasIndex(x => new { x.UserId, x.Status, x.JoinedAt, x.TripId }, "ix_tripmembers_user_status")
-             .IsDescending(false, false, true, false);
+             .IsDescending(false, false, true, true);
             // Requests inbox: invites waiting for me.
             e.HasIndex(x => new { x.UserId, x.InvitedAt, x.Id }, "ix_tripmembers_user_invited")
              .IsDescending(false, true, true)
@@ -188,6 +188,7 @@ public static class BuddyFeatureModel
             e.HasIndex(x => x.UserId, "ix_usernotices_user_unread").HasFilter("\"ReadAt\" IS NULL");
             e.HasIndex(x => new { x.TripId, x.Kind }, "ix_usernotices_trip_kind");
             e.HasIndex(x => x.UpdatedAt, "ix_usernotices_updated");
+            e.HasIndex(x => x.RefId, "ix_usernotices_joinrequest_ref").HasFilter($"\"Kind\" = '{NoticeKinds.JoinRequest}'");
         });
 
         // E1 links and S14 read the bookings of one trip; no index started with TripId before.

@@ -63,6 +63,8 @@ public static class TaxiCache
     public static string GenKey(Guid districtId) => ListingCacheKeys.TaxiGen(districtId);
     public const string SearchGenKey = ListingCacheKeys.TaxiSearchGen;
     public const string AvailGenKey = ListingCacheKeys.TaxiAvailGen;
+    // The district local list: its listing generation and its own availability generation (never the global one).
+    public static string[] LocalGenKeys(Guid districtId) => [GenKey(districtId), ListingCacheKeys.TaxiAvailGenOf(districtId)];
 
     // Browse and search keys end in :d{yyyyMMdd}; only the Home feed slot keeps the undated key.
     public static string DayPart(DateOnly? day) => day is { } d ? TaxiSearchDate.KeyPart(d) : "";
@@ -199,7 +201,7 @@ public static class TaxiHandlers
         var cityOnlyFilter = cityOnly && cityId.HasValue;
         var redis = pageNo == 1 ? sp.GetService<IConnectionMultiplexer>() : null;
         var cacheKey = TaxiCache.LocalKey(districtGuid, cityId, categoryFilter, size, cityOnlyFilter, localRate, need) + TaxiCache.DayPart(day);
-        var (result, generation) = await ReadPageCacheAsync(redis, cacheKey, [TaxiCache.GenKey(districtGuid), TaxiCache.AvailGenKey]);
+        var (result, generation) = await ReadPageCacheAsync(redis, cacheKey, TaxiCache.LocalGenKeys(districtGuid));
         if (result == null)
         {
             var (items, hasMore) = await unitOfWork.Taxis.BrowseLocalPagedAsync(districtGuid, cityId, categoryFilter, pageNo, size, cityOnlyFilter, localRate, need, day);

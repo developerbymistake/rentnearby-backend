@@ -8,6 +8,7 @@ using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Models;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Repositories;
+using RentNearBy.Infrastructure.Services;
 using TaxiAvailabilitySql = RentNearBy.Infrastructure.Services.TaxiAvailabilitySql;
 using static RentNearBy.Api.Extensions.ApiResults;
 
@@ -29,6 +30,10 @@ public delegate Task<int> TaxiFreeCount(IReadOnlyCollection<Guid> passingIds);
 // Builds the taxi lists. Sources are passed in, so the layering rules are testable without a database.
 public static class TaxiFeedComposer
 {
+    // The onRoute fetch held the whole free route set (no more rows): its ids plus the passing ids, as the count statement would.
+    public static int FreeCountOf(IEnumerable<TaxiBrowseDto> wholeRouteSet, IEnumerable<TaxiFeedItemDto> passing)
+        => wholeRouteSet.Select(x => x.Id).Union(passing.Select(p => p.Id)).Count();
+
     public const string RouteLabelKey = "onRoute";
     private const int ExcludeFetch = 40;
 
@@ -170,9 +175,11 @@ public static class TaxiFeedComposer
         // One ordered, offset-paged query: the first page of `size` is a prefix of the first page of ExcludeFetch.
         var skip = new HashSet<Guid>();
         (IReadOnlyList<TaxiBrowseDto> Items, bool HasMore) first = ([], false);
+        (IReadOnlyList<TaxiBrowseDto> Items, bool HasMore) whole = ([], false);
         if (tier == null)
         {
             var r = await onRoute(1, Math.Max(size, ExcludeFetch));
+            whole = r;
             first = (r.Items.Take(size).ToList(), r.Items.Count > size || r.HasMore);
             foreach (var x in r.Items) skip.Add(x.Id);
         }
@@ -209,7 +216,9 @@ public static class TaxiFeedComposer
         var collapse = onRouteItems.Count + passing.Count >= 3;
         from.Collapsed = collapse;
         to.Collapsed = collapse;
-        int? free = freeCount != null ? await freeCount(passing.Select(p => p.Id).ToList()) : null;
+        int? free = freeCount == null ? null
+            : whole.HasMore ? await freeCount(passing.Select(p => p.Id).ToList())
+            : FreeCountOf(whole.Items, passing);
         return new TaxiRouteFeedDto
         {
             Header = from.Header!,
@@ -310,6 +319,18 @@ public static class TaxiFeedHandlers
         var size = Math.Clamp(pageSize ?? NearbyRules.TaxiTierPageSize, 1, 20);
         var cat = NormalizeCategory(category);
         var args = new TaxiRouteFeedArgs(fromLat!.Value, fromLng!.Value, toLat!.Value, toLng!.Value, cat, size, tier, pageToken, day.Day, cheapest);
+
+        // First page only (every tier from its start), after the rate limits; the distances come from the exact pins, so they are keyed exactly.
+        var redis = http.RequestServices?.GetService(typeof(StackExchange.Redis.IConnectionMultiplexer)) as StackExchange.Redis.IConnectionMultiplexer;
+        var cacheKey = RouteFeedCache.KeyFor(args, cities);
+        long? generation = null;
+        if (cacheKey != null)
+        {
+            var (hit, gen) = await RouteFeedCache.ReadAsync(redis, cacheKey);
+            if (hit != null) return OkResponse(hit);
+            generation = gen;
+        }
+
         TaxiFreeCount? freeCount = tier == null
             ? passingIds => uow.Taxis.CountRouteFreeAsync(args.FromLat, args.FromLng, args.ToLat, args.ToLng, cat, day.Day, passingIds, cities)
             : null;
@@ -320,6 +341,7 @@ public static class TaxiFeedHandlers
                 new TaxiWaysQuery(args.FromLat, args.FromLng, args.ToLat, args.ToLng, options.Value.DefaultPeople, false, null, null), ct),
             query, context, rows => TaxiFeedHydrator.LoadAsync(db, rows), ct,
             ids => BusyAsync(db, ids, day.Day, ct), freeCount);
+        if (cacheKey != null && RouteFeedCache.Storable(dto)) await RouteFeedCache.WriteAsync(redis, cacheKey, generation, dto);
         return OkResponse(dto);
     }
 
@@ -335,4 +357,38 @@ public static class TaxiFeedHandlers
             TaxiAvailabilitySql.Day(day)).ToListAsync(ct);
         return rows.ToHashSet();
     }
+}
+
+// The route feed first page: 30 s, stamped with the route-search and availability generations (like /taxis/search).
+public static class RouteFeedCache
+{
+    public static readonly TimeSpan Ttl = TimeSpan.FromSeconds(30);
+    public static readonly string[] GenKeys = [ListingCacheKeys.TaxiSearchGen, ListingCacheKeys.TaxiAvailGen];
+
+    private static string Exact(double v) => v.ToString("R", CultureInfo.InvariantCulture);
+
+    // Only the first call (all tiers, no page token) is cached; a tier page or a token never reads or writes it.
+    public static string? KeyFor(TaxiRouteFeedArgs a, TaxiRouteCityPair? cities)
+        => a.Tier == null && a.PageToken == null ? Key(a, cities) : null;
+
+    public static string Key(TaxiRouteFeedArgs a, TaxiRouteCityPair? cities)
+        => "taxis:routefeed:"
+           + (cities is { } c ? $"{c.FromCityKey}:{c.ToCityKey}" : "-:-")
+           + $":{Exact(a.FromLat)},{Exact(a.FromLng)}:{Exact(a.ToLat)},{Exact(a.ToLng)}"
+           + $":{(a.Day is { } d ? d.ToString("yyyyMMdd", CultureInfo.InvariantCulture) : "-")}:{a.Category}:{(a.Cheapest ? "cheapest" : "nearest")}:{a.PageSize}";
+
+    // A copy made while Atlas was down is never kept.
+    public static bool Storable(TaxiRouteFeedDto dto)
+        => !dto.Header.CitiesUnavailable && dto.Tiers.All(t => t.Header is not { CitiesUnavailable: true });
+
+    public static async Task<(TaxiRouteFeedDto? Dto, long? Generation)> ReadAsync(StackExchange.Redis.IConnectionMultiplexer? redis, string key)
+    {
+        var (cached, generation) = await FeedCache.ReadManyAsync(redis, key, GenKeys);
+        if (cached == null) return (null, generation);
+        try { return (System.Text.Json.JsonSerializer.Deserialize<TaxiRouteFeedDto>(cached), generation); }
+        catch (System.Text.Json.JsonException) { return (null, generation); }
+    }
+
+    public static Task WriteAsync(StackExchange.Redis.IConnectionMultiplexer? redis, string key, long? generation, TaxiRouteFeedDto dto)
+        => FeedCache.WriteAsync(redis, key, generation, System.Text.Json.JsonSerializer.Serialize(dto), Ttl);
 }

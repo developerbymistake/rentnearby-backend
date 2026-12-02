@@ -436,7 +436,7 @@ public static class SeekerRouteTable
         "PUT /api/v1/taxis/me/plan-visible",
     ];
 
-    // 130 routes
+    // 131 routes
     public static readonly string[] Admin =
     [
         "GET /api/v1/admin/feedback",
@@ -454,6 +454,7 @@ public static class SeekerRouteTable
         "DELETE /api/v1/admin/districts/{id:guid}",
         "PUT /api/v1/admin/states/{stateName}/active",
         "PUT /api/v1/admin/states/{stateName}/business-onboarding",
+        "GET /api/v1/admin/cities",
         "POST /api/v1/admin/cities",
         "DELETE /api/v1/admin/cities/{id:guid}",
         "POST /api/v1/admin/report-reasons",
@@ -571,7 +572,7 @@ public static class SeekerRouteTable
         "PUT /api/v1/admin/users/{id:guid}/identity",
     ];
 
-    // 46 routes
+    // 45 routes
     public static readonly string[] Anonymous =
     [
         "POST /api/v1/admin-auth/login/otp",
@@ -587,7 +588,6 @@ public static class SeekerRouteTable
         "GET /api/v1/locations/cities",
         "GET /api/v1/admin/districts",
         "GET /api/v1/admin/states",
-        "GET /api/v1/admin/cities",
         "GET /api/v1/admin/report-reasons",
         "GET /api/v1/admin/question-templates",
         "GET /api/v1/stays/types",

@@ -69,6 +69,9 @@ public static class StayLimits
 
     // GET /stays/nearest without district or cityKey: stays farther than this from the caller are not returned.
     public const double NearestMaxKm = 100;
+
+    // Map nearby / nearest refine: at most this many stays per cache cell, nearest to the cell centre first.
+    public const int NearbyCandidateMax = 300;
 }
 
 // Step flags and the setup percentage, always computed from the row (Photos and Rooms must be loaded).

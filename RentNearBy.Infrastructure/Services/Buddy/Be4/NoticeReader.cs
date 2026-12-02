@@ -209,10 +209,10 @@ public sealed class NoticeReader(ApplicationDbContext db, IPaymentFeatureReader?
 
     // ONE statement: the page with the actor as a person and the outing title only while the caller still sees the outing.
     // Keyset over (UpdatedAt, Id) on ix_usernotices_user_updated.
-    private static readonly string TabPageSql = $"""
+    private static string TabPageSql(string keyset) => $"""
         WITH p AS (
           SELECT n.* FROM "UserNotices" n
-          WHERE n."UserId" = @user AND n."Kind" = ANY(@kinds) AND (@first OR (n."UpdatedAt", n."Id") < (@at, @id))
+          WHERE n."UserId" = @user AND n."Kind" = ANY(@kinds){keyset}
           ORDER BY n."UpdatedAt" DESC, n."Id" DESC
           LIMIT @take)
         SELECT n."Id", n."Kind", n."UpdatedAt", n."ReadAt", n."TripId" AS "Slot", n."RefId",
@@ -228,16 +228,26 @@ public sealed class NoticeReader(ApplicationDbContext db, IPaymentFeatureReader?
         ORDER BY n."UpdatedAt" DESC, n."Id" DESC
         """;
 
+    internal static readonly string TabFirstPageSql = TabPageSql(string.Empty);
+
+    internal static readonly string TabNextPageSql = TabPageSql(""" AND (n."UpdatedAt", n."Id") < (@at, @id)""");
+
     public async Task<PageDto<NoticeRowDto>> TabPageAsync(Guid userId, string tab, (DateTime At, Guid Id, int Depth)? cursor, int limit,
         CancellationToken ct = default)
     {
         var kinds = KindsOfTab(tab) ?? throw new ArgumentException("Unknown notice tab.", nameof(tab));
-        var rows = await db.Database.SqlQueryRaw<TabRow>(TabPageSql, User(userId),
+        var ps = new List<object>
+        {
+            User(userId),
             new NpgsqlParameter("kinds", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = kinds.ToArray() },
-            new NpgsqlParameter("first", NpgsqlDbType.Boolean) { Value = cursor is null },
-            new NpgsqlParameter("at", NpgsqlDbType.TimestampTz) { Value = DateTime.SpecifyKind(cursor?.At ?? DateTime.UtcNow, DateTimeKind.Utc) },
-            new NpgsqlParameter("id", NpgsqlDbType.Uuid) { Value = cursor?.Id ?? Guid.Empty },
-            new NpgsqlParameter("take", NpgsqlDbType.Integer) { Value = limit + 1 }).ToListAsync(ct);
+            new NpgsqlParameter("take", NpgsqlDbType.Integer) { Value = limit + 1 },
+        };
+        if (cursor is { } c)
+        {
+            ps.Add(new NpgsqlParameter("at", NpgsqlDbType.TimestampTz) { Value = DateTime.SpecifyKind(c.At, DateTimeKind.Utc) });
+            ps.Add(new NpgsqlParameter("id", NpgsqlDbType.Uuid) { Value = c.Id });
+        }
+        var rows = await db.Database.SqlQueryRaw<TabRow>(cursor is null ? TabFirstPageSql : TabNextPageSql, ps.ToArray()).ToListAsync(ct);
         var paymentOn = payment is not null && (await payment.GetAsync()).Enabled;
         var today = IstTime.TodayIst((clock ?? TimeProvider.System).GetUtcNow().UtcDateTime);
         var page = rows.Take(limit).ToList();

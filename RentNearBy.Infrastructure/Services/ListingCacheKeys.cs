@@ -15,7 +15,14 @@ public static class ListingCacheKeys
     public const string TaxiSearchGen = "taxis:search:gen";
 
     // Taxi availability by date: bumped by a day-off save and every booking move; stamps the dated taxi lists and popular routes.
+    // District-free readers (route search, popular routes, city browse, route feed) read it.
     public const string TaxiAvailGen = "taxis:avail:gen";
+    // The district local browse reads only its own district's key, so a move in one district never flushes another.
+    public static string TaxiAvailGenOf(Guid districtId) => $"taxis:avail:gen:{districtId:N}";
+
+    // Every availability bump: the global key plus the keys of the moved listings' districts.
+    public static string[] TaxiAvailBumpKeys(IEnumerable<Guid?> districtIds)
+        => [TaxiAvailGen, .. districtIds.OfType<Guid>().Distinct().Select(TaxiAvailGenOf)];
     // Admin popular route edits.
     public const string TaxiPopularGen = "taxis:popular:gen";
     public static string TaxiPopular(DateOnly day) => "taxis:popular:" + day.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture);

@@ -72,8 +72,9 @@ public class TaxiCalendarMergeTests
     public void Taxi_manual_writes_bump_availability_and_stay_and_money_writes_do_not()
     {
         var taxi = TaxiSource.Read("RentNearBy.Api", "Handlers", "Owner", "Be1", "TaxiCalendarHandlers.cs");
-        Assert.Equal(3, taxi.Split("if (saved) await BumpAvailabilityAsync(redis);").Length - 1);
-        Assert.Contains("FeedCache.BumpAsync(redis, [ListingCacheKeys.TaxiAvailGen])", taxi);
+        Assert.Equal(3, taxi.Split("if (saved) await BumpAvailabilityAsync(redis, district);").Length - 1);
+        Assert.Equal(3, taxi.Split("district = ctx.DistrictId;").Length - 1);
+        Assert.Contains("FeedCache.BumpAsync(redis, ListingCacheKeys.TaxiAvailBumpKeys([districtId]))", taxi);
         var stay = TaxiSource.Read("RentNearBy.Api", "Handlers", "Owner", "Be1", "StayCalendarHandlers.cs");
         Assert.DoesNotContain("TaxiAvailGen", stay);
         Assert.DoesNotContain("BumpAvailability", stay);

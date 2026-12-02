@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using RentNearBy.Core.DTOs.Responses;
 using RentNearBy.Core.Interfaces;
+using RentNearBy.Core.Models;
 using RentNearBy.Infrastructure.Services;
 
 namespace RentNearBy.Tests.Trips;
@@ -158,8 +159,8 @@ public class TaxiWaysAtlasDownTests
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
             if (targetMethod!.Name != nameof(ITaxiListingRepository.BrowseLocalNearAsync)) return EmptyStub.Answer(targetMethod);
-            var take = (int)args![4]!; var skip = (int)args[5]!;
-            return Task.FromResult<IReadOnlyList<(TaxiBrowseDto Item, double Lat, double Lng)>>(All.Skip(skip).Take(take).ToList());
+            var rate = (bool)args![3]!; var take = (int)args[4]!; var after = (TaxiNearCursor?)args[5];
+            return Task.FromResult<IReadOnlyList<(TaxiBrowseDto Item, double Lat, double Lng)>>(NearPaging.Taxis(All, rate, take, after, filterRate: false));
         }
     }
 

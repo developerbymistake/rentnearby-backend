@@ -26,8 +26,21 @@ public class ChatRetentionRuleSqlTests
     public void Eligibility_uses_last_activity_and_no_newer_message()
     {
         var sql = ChatRetentionRule.EligibleSql;
-        Assert.Contains("GREATEST(c.\"LastMessageAt\", c.\"CreatedAt\") < @cutoff", sql);
+        Assert.Contains("c.\"LastMessageAt\" < @cutoff AND c.\"CreatedAt\" < @cutoff", sql);
+        Assert.DoesNotContain("GREATEST", sql);
         Assert.Contains("m.\"CreatedAt\" >= @cutoff", sql);
+    }
+
+    [Fact]
+    public void Later_batches_of_one_run_continue_after_the_last_picked_row()
+    {
+        Assert.Contains("(c.\"LastMessageAt\", c.\"Id\") > (@at, @id)", ChatRetentionRule.SelectIdsAfterSql);
+        Assert.DoesNotContain("@at", ChatRetentionRule.SelectIdsSql);
+        foreach (var sql in new[] { ChatRetentionRule.SelectIdsSql, ChatRetentionRule.SelectIdsAfterSql })
+        {
+            Assert.Contains("ORDER BY c.\"LastMessageAt\", c.\"Id\" LIMIT @n FOR UPDATE SKIP LOCKED", sql);
+            Assert.Contains(ChatRetentionRule.ProtectionSql, sql);
+        }
     }
 
     [Fact]
@@ -129,6 +142,39 @@ public class ChatRetentionRuleTests(TestDatabase db) : IntegrationTestBase(db)
         ReporterUserId = swapped ? c.OwnerId : enquiryId == null ? c.RenterId : Guid.NewGuid(),
         ReportedUserId = swapped ? c.RenterId : enquiryId == null ? c.OwnerId : Guid.NewGuid(),
     };
+
+    [IntegrationFact]
+    public async Task One_run_walks_forward_and_a_new_run_starts_from_the_oldest_again()
+    {
+        await using var c = CreateContext();
+        var reason = await ReasonAsync(c);
+        var kept = Conv(Old.AddDays(-3));
+        var first = Conv(Old.AddDays(-2));
+        var second = Conv(Old.AddDays(-1));
+        c.Conversations.AddRange(kept, first, second);
+        await c.SaveChangesAsync();
+        c.Messages.AddRange(Msg(kept, kept.LastMessageAt), Msg(first, first.LastMessageAt), Msg(second, second.LastMessageAt));
+        c.ListingReports.Add(Report(kept, "Pending", reason));
+        await c.SaveChangesAsync();
+
+        var rule = new ChatRetentionRule();
+        var run = Ctx(c);
+        Assert.True(await rule.DeleteBatchAsync(run, 1, CancellationToken.None) > 0);
+        Assert.False(await c.Conversations.AnyAsync(x => x.Id == first.Id));
+
+        var late = Conv(Old.AddDays(-5));
+        c.Conversations.Add(late);
+        await c.SaveChangesAsync();
+
+        Assert.True(await rule.DeleteBatchAsync(run, 1, CancellationToken.None) > 0);
+        Assert.False(await c.Conversations.AnyAsync(x => x.Id == second.Id));
+        Assert.Equal(0, await rule.DeleteBatchAsync(run, 1, CancellationToken.None));
+        Assert.True(await c.Conversations.AnyAsync(x => x.Id == late.Id));
+
+        Assert.True(await rule.DeleteBatchAsync(Ctx(c), 1, CancellationToken.None) > 0);
+        Assert.False(await c.Conversations.AnyAsync(x => x.Id == late.Id));
+        Assert.True(await c.Conversations.AnyAsync(x => x.Id == kept.Id));
+    }
 
     [IntegrationFact]
     public async Task Old_chat_goes_answers_first_and_empty_conversation_goes_too()

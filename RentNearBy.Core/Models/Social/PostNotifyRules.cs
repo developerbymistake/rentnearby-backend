@@ -13,13 +13,16 @@ public static class PostNotifyRules
     public const int NearbyPerPostMax = SocialLimits.NearbyPerPostMax;
     public const int NearbyStartWithinDays = SocialLimits.NearbyStartWithinDays;
     public const int NearbyPostsPerRun = 5000;
+    // The digest works in chunks of outings (one short statement each) and reads at most this many fresh travellers per district.
+    public const int NearbyPostsPerChunk = 200;
+    public const int NearbyPoolPerDistrict = 2000;
     public const int PushBatch = 1000;
 
     public static readonly TimeSpan AreaStaleAfter = TimeSpan.FromDays(30);
     public static readonly TimeSpan AreaRefreshAfter = TimeSpan.FromHours(6);
     // A public outing the digest could not send within 7 days of its creation is closed without a send (no stale "new plan").
     public static readonly TimeSpan NearbyPendingMaxAge = TimeSpan.FromDays(7);
-    public static readonly TimeSpan DigestCommandTimeout = TimeSpan.FromMinutes(5);
+    public static readonly TimeSpan DigestChunkTimeout = TimeSpan.FromSeconds(60);
     public static readonly TimeOnly DigestAtIst = new(7, 0);
     public static readonly TimeOnly DigestLastIst = new(21, 0);
 

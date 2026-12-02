@@ -86,6 +86,7 @@ public static class PeopleSql
           CROSS JOIN LATERAL (
             SELECT g."FriendUserId" AS id FROM {FriendSql.Friendships} g WHERE g."UserId" = myf.id
             ORDER BY g."CreatedAt" DESC LIMIT {OutingLimits.RecommendedFriendsOfFriendMax}) x
+          WHERE x.id <> @me AND NOT EXISTS (SELECT 1 FROM myf k WHERE k.id = x.id)
           GROUP BY x.id),
         mine AS (
           (SELECT t."Id" AS id, t."OwnerUserId" AS owner FROM "Trips" t
@@ -99,6 +100,7 @@ public static class PeopleSql
             SELECT mt.owner AS id FROM mine mt WHERE mt.owner IS NOT NULL
             UNION ALL
             SELECT om."UserId" FROM mine mt JOIN "TripMembers" om ON om."TripId" = mt.id AND om."Status" = '{TripMemberStatuses.Joined}') q
+          WHERE q.id <> @me
           LIMIT {OutingLimits.RecommendedOutingPeopleMax}),
         cand AS (
           SELECT c.id, max(c.mutual) AS mutual, bool_or(c.outing) AS outing FROM (

@@ -46,9 +46,9 @@ public static class SocialFeatureModel
             // The 07:00 IST nearby digest joins travellers by district (id only, never coordinates).
             e.HasIndex(x => new { x.LastDistrictId, x.LastDistrictAt }, "ix_userprofiles_nearby")
              .HasFilter("\"NotifyNearbyTrips\" AND \"LastDistrictId\" IS NOT NULL");
-            e.HasIndex(x => new { x.LastDistrictId, x.LastDistrictAt }, "ix_userprofiles_district")
-             .IsDescending(false, true)
-             .HasFilter("\"LastDistrictId\" IS NOT NULL");
+            e.HasIndex(x => new { x.LastDistrictId, x.LastDistrictAt, x.UserId }, "ix_userprofiles_district")
+             .IsDescending(false, true, false)
+             .HasFilter("\"LastDistrictId\" IS NOT NULL AND NOT \"IsPrivate\" AND \"GenderReviewAt\" IS NULL");
             // Recommended Travellers pools: most recently active discoverable people of a state, and of everywhere.
             const string discoverable = "NOT \"IsPrivate\" AND \"GenderReviewAt\" IS NULL";
             e.HasIndex(x => new { x.HomeStateName, x.LastActiveDate, x.UserId }, "ix_userprofiles_state_active")
@@ -57,7 +57,6 @@ public static class SocialFeatureModel
             e.HasIndex(x => new { x.LastActiveDate, x.UserId }, "ix_userprofiles_active")
              .IsDescending(true, false)
              .HasFilter(discoverable);
-            e.HasIndex(x => x.Interests, "ix_userprofiles_interests").HasMethod("gin");
             e.Property(x => x.CompletedAt).HasDefaultValueSql("now()");
             e.Property(x => x.UpdatedAt).HasDefaultValueSql("now()");
             e.HasOne<User>().WithOne().HasForeignKey<UserProfile>(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
@@ -115,6 +114,10 @@ public static class SocialFeatureModel
              .HasFilter($"\"Status\" = '{JoinRequestStatuses.Waiting}'");
             e.HasIndex(x => new { x.RequesterId, x.CreatedAt }, "ix_tripjoinrequests_requester").IsDescending(false, true);
             e.HasIndex(x => x.EndedAt, "ix_tripjoinrequests_ended").HasFilter("\"EndedAt\" IS NOT NULL");
+            e.HasIndex(x => new { x.RequesterId, x.TripId, x.CreatedAt }, "ix_tripjoinrequests_requester_trip")
+             .IsDescending(false, false, true)
+             .IncludeProperties(x => new { x.Status, x.DecidedAt });
+            e.HasIndex(x => x.TripId, "ix_tripjoinrequests_trip");
         });
 
         modelBuilder.Entity<ChatRoom>(e =>
@@ -143,6 +146,8 @@ public static class SocialFeatureModel
             e.HasIndex(x => x.TripId, "ux_chatrooms_trip")
              .IsUnique()
              .HasFilter($"\"Kind\" = '{ChatKinds.Trip}'");
+            e.HasIndex(x => x.TripId, "ix_chatrooms_trip").HasFilter("\"TripId\" IS NOT NULL");
+            e.HasIndex(x => x.PairHighId, "ix_chatrooms_pair_high").HasFilter($"\"Kind\" = '{ChatKinds.Direct}'");
             e.HasIndex(x => new { x.RequestedByUserId, x.ChargedAt }, "ix_chatrooms_charged")
              .IsDescending(false, true)
              .HasFilter("\"ChargedAt\" IS NOT NULL");
@@ -173,7 +178,7 @@ public static class SocialFeatureModel
             e.HasOne<ChatRoom>().WithMany().HasForeignKey(x => x.RoomId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => new { x.UserId, x.ListBucket, x.SortAt, x.RoomId }, "ix_chatmembers_list")
-             .IsDescending(false, false, true, false);
+             .IsDescending(false, false, true, true);
             e.HasIndex(x => x.UserId, "ix_chatmembers_unread")
              .IncludeProperties(x => new { x.UnreadCount, x.ListBucket })
              .HasFilter("\"UnreadCount\" > 0");
@@ -219,7 +224,8 @@ public static class SocialFeatureModel
             e.HasOne<User>().WithMany().HasForeignKey(x => x.ViewedUserId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne<User>().WithMany().HasForeignKey(x => x.ViewerUserId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => new { x.ViewedUserId, x.CreatedAt, x.ViewerUserId }, "ix_profileviews_viewed_created")
-             .IsDescending(false, true, false);
+             .IsDescending(false, true, true);
+            e.HasIndex(x => x.ViewDate, "ix_profileviews_viewdate");
         });
 
         modelBuilder.Entity<ProfileViewDay>(e =>
@@ -229,6 +235,7 @@ public static class SocialFeatureModel
             e.Property(x => x.Day).HasColumnType("date");
             e.Property(x => x.Count).HasDefaultValue(0);
             e.HasOne<User>().WithMany().HasForeignKey(x => x.ViewedUserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => x.Day, "ix_profileviewdays_day");
         });
     }
 }

@@ -40,6 +40,7 @@ public sealed class FriendListService(ApplicationDbContext db, IBuddyLiveHints h
           AND (r."Status" IN ('{FriendRequestStatuses.Pending}', '{FriendRequestStatuses.Declined}', '{FriendRequestStatuses.Expired}')
                OR (r."Status" = '{FriendRequestStatuses.ClosedByBlock}' AND r."BlockedSender"))
           AND r."ExpiresAt" > now() - {FriendDb.Days(FriendLimits.EndedSentShownFor)}
+          AND r."CreatedAt" > now() - {FriendDb.Days(FriendLimits.RequestExpiry + FriendLimits.EndedSentShownFor)}
           /*cursor*/
         ORDER BY r."CreatedAt" DESC, r."Id" DESC
         LIMIT @take

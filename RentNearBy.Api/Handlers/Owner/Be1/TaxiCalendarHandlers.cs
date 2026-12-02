@@ -82,16 +82,18 @@ public static class TaxiCalendarHandlers
         if (!validation.IsValid) return OwnerHttp.Invalid(validation);
         if (!OwnerCalendarHttp.TryTime(request.TimeOfDay, out var time)) return BadRequestResponse(OwnerCalendarHttp.TimeInvalid);
         var saved = false;
+        Guid? district = null;
         var response = await OwnerHttp.WriteLimitAsync(limiter, http, OwnerRateLimitKeys.Write(me), async () =>
         {
             var (ctx, fail) = await OwnerCalendarHttp.ContextAsync(me, Kind, reader, ct);
             if (ctx == null) return fail!;
+            district = ctx.DistrictId;
             var result = await writer.CreateAsync(ctx, request.Id, Input(request, time), ct);
             if (!result.Ok) return OwnerCalendarHttp.Error(result.Error!, TaxiCalendarEntryDto.From);
             saved = true;
             return OkResponse(Write(result.Value!));
         });
-        if (saved) await BumpAvailabilityAsync(redis);
+        if (saved) await BumpAvailabilityAsync(redis, district);
         return response;
     }
 
@@ -105,16 +107,18 @@ public static class TaxiCalendarHandlers
         if (!validation.IsValid) return OwnerHttp.Invalid(validation);
         if (!OwnerCalendarHttp.TryTime(request.TimeOfDay, out var time)) return BadRequestResponse(OwnerCalendarHttp.TimeInvalid);
         var saved = false;
+        Guid? district = null;
         var response = await OwnerHttp.WriteLimitAsync(limiter, http, OwnerRateLimitKeys.Write(me), async () =>
         {
             var (ctx, fail) = await OwnerCalendarHttp.ContextAsync(me, Kind, reader, ct);
             if (ctx == null) return fail!;
+            district = ctx.DistrictId;
             var result = await writer.UpdateAsync(ctx, id, request.Version, Input(request, time), ct);
             if (!result.Ok) return OwnerCalendarHttp.Error(result.Error!, TaxiCalendarEntryDto.From);
             saved = true;
             return OkResponse(Write(result.Value!));
         });
-        if (saved) await BumpAvailabilityAsync(redis);
+        if (saved) await BumpAvailabilityAsync(redis, district);
         return response;
     }
 
@@ -124,16 +128,18 @@ public static class TaxiCalendarHandlers
     {
         if (!OwnerCalendarHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
         var saved = false;
+        Guid? district = null;
         var response = await OwnerHttp.WriteLimitAsync(limiter, http, OwnerRateLimitKeys.Write(me), async () =>
         {
             var (ctx, fail) = await OwnerCalendarHttp.ContextAsync(me, Kind, reader, ct);
             if (ctx == null) return fail!;
+            district = ctx.DistrictId;
             var error = await writer.DeleteAsync(ctx, id, ct);
             if (error != null) return OwnerCalendarHttp.Error(error, TaxiCalendarEntryDto.From);
             saved = true;
             return NoContentResponse();
         });
-        if (saved) await BumpAvailabilityAsync(redis);
+        if (saved) await BumpAvailabilityAsync(redis, district);
         return response;
     }
 
@@ -204,7 +210,8 @@ public static class TaxiCalendarHandlers
         r.KeepVisible);
 
     // The keys a day-off save bumps (TaxiDayOffHandlers.Save): every dated taxi browse, search and popular count re-reads.
-    public static Task BumpAvailabilityAsync(IConnectionMultiplexer? redis) => FeedCache.BumpAsync(redis, [ListingCacheKeys.TaxiAvailGen]);
+    public static Task BumpAvailabilityAsync(IConnectionMultiplexer? redis, Guid? districtId)
+        => FeedCache.BumpAsync(redis, ListingCacheKeys.TaxiAvailBumpKeys([districtId]));
 
     private static TaxiCalendarEntryWriteDto Write(CalendarEntryWrite w) => new(TaxiCalendarEntryDto.From(w.Entry), w.Meters, w.Overlap);
 }

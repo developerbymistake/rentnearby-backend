@@ -43,13 +43,31 @@ public class TaxiAvailGenBumpTests
         Assert.Equal(1, keys.Count(k => k == ListingCacheKeys.TaxiAvailGen));
     }
 
+    // F-13: the moved taxi's district key is bumped with the global key, once, and forgotten after the bump.
+    [Fact]
+    public async Task A_booking_move_bumps_the_global_key_and_the_moved_districts_only()
+    {
+        var store = Store(out var keys);
+        var x = Guid.NewGuid();
+        var y = Guid.NewGuid();
+        store.MarkAvailabilityMoved();
+        store.NoteDistrict(x);
+        store.NoteDistrict(x);
+        await store.AfterCommitAsync(Changed(RequestStates.Booked));
+        Assert.Equal(1, keys.Count(k => k == ListingCacheKeys.TaxiAvailGen));
+        Assert.Equal(1, keys.Count(k => k == ListingCacheKeys.TaxiAvailGenOf(x)));
+        Assert.DoesNotContain(ListingCacheKeys.TaxiAvailGenOf(y), keys);
+        Assert.Empty(store.MovedDistricts);
+    }
+
     [Fact]
     public void Every_booking_writer_of_the_store_sets_the_flag()
     {
         var src = TaxiSource.Read("RentNearBy.Infrastructure", "Services", "TaxiRequests", "TaxiRequestStore.cs");
-        Assert.Contains("if (to == RequestStates.Booked) _availabilityMoved = true;", src);
-        Assert.Contains("if (moved is not null) _availabilityMoved = true;", src);
-        Assert.Contains("if (booking is not null) _availabilityMoved = true;", src);
+        var flat = string.Join(' ', src.Split((char[])['\r', '\n', ' '], StringSplitOptions.RemoveEmptyEntries));
+        Assert.Contains("if (to == RequestStates.Booked) { _availabilityMoved = true; await NoteDistrictAsync(", flat);
+        Assert.Contains("if (moved is not null) { _availabilityMoved = true; await NoteDistrictAsync(db, moved.DriverListingId, ct);", flat);
+        Assert.Contains("if (booking is not null) { _availabilityMoved = true; await NoteDistrictAsync(db, booking.DriverListingId, ct);", flat);
         Assert.DoesNotContain("if (result.Changes.Count > 0)", src);
     }
 }

@@ -17,7 +17,7 @@ public static class AdminEndpoints
         group.MapPut("/states/{stateName}/active", AdminHandlers.BulkToggleStateActive).RequireAuthorization("AdminOnly");
         group.MapPut("/states/{stateName}/business-onboarding", AdminHandlers.BulkToggleStateOnboarding).RequireAuthorization("AdminOnly");
 
-        group.MapGet("/cities", AdminHandlers.GetCities);
+        group.MapGet("/cities", AdminHandlers.GetAdminCities).RequireAuthorization("AdminOnly");
         group.MapPost("/cities", AdminHandlers.CreateCity).RequireAuthorization("AdminOnly");
         group.MapDelete("/cities/{id:guid}", AdminHandlers.DeleteCity).RequireAuthorization("AdminOnly");
 

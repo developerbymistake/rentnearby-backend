@@ -222,15 +222,19 @@ public class SavedJourneyRepository(ApplicationDbContext context) : ISavedJourne
             .Where(j => j.Id == journeyId)
             .ExecuteUpdateAsync(s => s.SetProperty(j => j.TripId, tripId));
 
+    public const string SegmentRowsSql =
+        "SELECT *, xmin FROM \"TripEnquiries\" WHERE \"Kind\" = '" + TripEnquiryKinds.Taxi + "' AND \"TripId\" IS NOT NULL AND \"Day\" IS NOT NULL"
+        + " AND \"ContextJson\" @> @probe::jsonb";
+
     // Tracked: the caller may close them in the same unit of work.
     public async Task<List<TripEnquiry>> GetSegmentRowsAsync(Guid journeyId)
     {
         // ContextJson is jsonb: containment, not LIKE. SELECT * has no system columns and the entity maps xmin as its row
         // version, so xmin is selected by name or the materialiser fails with a missing column.
+        // The three literals repeat the partial predicate of ix_tripenquiries_context_journey, so the planner can use it.
         var probe = $"{{\"journeyId\":\"{journeyId}\"}}";
         var rows = await context.TripEnquiries
-            .FromSqlInterpolated($"""SELECT *, xmin FROM "TripEnquiries" WHERE "ContextJson" @> {probe}::jsonb""")
-            .Where(e => e.TripId != null && e.Kind == TripEnquiryKinds.Taxi && e.Day != null)
+            .FromSqlRaw(SegmentRowsSql, new Npgsql.NpgsqlParameter("probe", probe))
             .ToListAsync();
         return rows.Where(e => TripEnquiryContexts.Read(e.ContextJson).JourneyId == journeyId).ToList();
     }

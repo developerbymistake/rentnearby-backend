@@ -13,7 +13,7 @@ using RentNearBy.Infrastructure.Data;
 namespace RentNearBy.Infrastructure.Migrations
 {
     [DbContext(typeof(ApplicationDbContext))]
-    [Migration("20261202180923_InitialCreate")]
+    [Migration("20261202185042_InitialCreate")]
     partial class InitialCreate
     {
         /// <inheritdoc />
@@ -728,7 +728,7 @@ namespace RentNearBy.Infrastructure.Migrations
                         .HasFilter("\"Status\" = 'Joined'");
 
                     b.HasIndex(new[] { "UserId", "Status", "JoinedAt", "TripId" }, "ix_tripmembers_user_status")
-                        .IsDescending(false, false, true, false);
+                        .IsDescending(false, false, true, true);
 
                     b.HasIndex(new[] { "TripId", "UserId" }, "ux_tripmembers_trip_user")
                         .IsUnique();
@@ -862,6 +862,9 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex(new[] { "RefId" }, "ix_usernotices_joinrequest_ref")
+                        .HasFilter("\"Kind\" = 'JoinRequest'");
+
                     b.HasIndex(new[] { "TripId", "Kind" }, "ix_usernotices_trip_kind");
 
                     b.HasIndex(new[] { "UpdatedAt" }, "ix_usernotices_updated");
@@ -924,8 +927,6 @@ namespace RentNearBy.Infrastructure.Migrations
                         .IsUnique()
                         .HasDatabaseName("ix_cities_citykey_unique")
                         .HasFilter("\"CityKey\" IS NOT NULL");
-
-                    b.HasIndex("DistrictId");
 
                     b.HasIndex(new[] { "DistrictId", "NameLower" }, "ix_cities_district_namelower");
 
@@ -1336,8 +1337,6 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     b.HasIndex("IsActive");
 
-                    b.HasIndex("StateName");
-
                     b.HasIndex("StateName", "Name")
                         .IsUnique();
 
@@ -1581,8 +1580,6 @@ namespace RentNearBy.Infrastructure.Migrations
                         .HasDefaultValueSql("now()");
 
                     b.HasKey("Id");
-
-                    b.HasIndex("JobDepartmentId");
 
                     b.HasIndex("JobDepartmentId", "Name")
                         .IsUnique();
@@ -1852,7 +1849,7 @@ namespace RentNearBy.Infrastructure.Migrations
                         .HasDatabaseName("ix_messages_responds_to_unique")
                         .HasFilter("\"RespondsToMessageId\" IS NOT NULL");
 
-                    b.HasIndex("ConversationId", "CreatedAt");
+                    b.HasIndex("ConversationId", "CreatedAt", "Id");
 
                     b.HasIndex("ConversationId", "SenderId", "ClientMessageId")
                         .IsUnique()
@@ -3365,8 +3362,6 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     b.HasIndex("ToRoleId");
 
-                    b.HasIndex("Status", "RequestedAt");
-
                     b.HasIndex("UserId", "RequestedAt");
 
                     b.HasIndex("Status", "RequestedAt", "Id")
@@ -3763,8 +3758,14 @@ namespace RentNearBy.Infrastructure.Migrations
                     b.HasIndex(new[] { "LastMessageAt" }, "ix_chatrooms_lastmessage")
                         .HasFilter("\"Kind\" = 'D'");
 
+                    b.HasIndex(new[] { "PairHighId" }, "ix_chatrooms_pair_high")
+                        .HasFilter("\"Kind\" = 'D'");
+
                     b.HasIndex(new[] { "LastMessageAt" }, "ix_chatrooms_preview")
                         .HasFilter("\"LastPreview\" IS NOT NULL");
+
+                    b.HasIndex(new[] { "TripId" }, "ix_chatrooms_trip")
+                        .HasFilter("\"TripId\" IS NOT NULL");
 
                     b.HasIndex(new[] { "PairLowId", "PairHighId" }, "ux_chatrooms_pair")
                         .IsUnique()
@@ -3837,7 +3838,7 @@ namespace RentNearBy.Infrastructure.Migrations
                     b.HasKey("RoomId", "UserId");
 
                     b.HasIndex(new[] { "UserId", "ListBucket", "SortAt", "RoomId" }, "ix_chatmembers_list")
-                        .IsDescending(false, false, true, false);
+                        .IsDescending(false, false, true, true);
 
                     b.HasIndex(new[] { "UserId" }, "ix_chatmembers_unread")
                         .HasFilter("\"UnreadCount\" > 0");
@@ -3982,8 +3983,10 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     b.HasIndex("ViewerUserId");
 
+                    b.HasIndex(new[] { "ViewDate" }, "ix_profileviews_viewdate");
+
                     b.HasIndex(new[] { "ViewedUserId", "CreatedAt", "ViewerUserId" }, "ix_profileviews_viewed_created")
-                        .IsDescending(false, true, false);
+                        .IsDescending(false, true, true);
 
                     b.ToTable("ProfileViews", null, t =>
                         {
@@ -4005,6 +4008,8 @@ namespace RentNearBy.Infrastructure.Migrations
                         .HasDefaultValue(0);
 
                     b.HasKey("ViewedUserId", "Day");
+
+                    b.HasIndex(new[] { "Day" }, "ix_profileviewdays_day");
 
                     b.ToTable("ProfileViewDays", null, t =>
                         {
@@ -4068,8 +4073,15 @@ namespace RentNearBy.Infrastructure.Migrations
                     b.HasIndex(new[] { "RequesterId", "CreatedAt" }, "ix_tripjoinrequests_requester")
                         .IsDescending(false, true);
 
+                    b.HasIndex(new[] { "RequesterId", "TripId", "CreatedAt" }, "ix_tripjoinrequests_requester_trip")
+                        .IsDescending(false, false, true);
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "RequesterId", "TripId", "CreatedAt" }, "ix_tripjoinrequests_requester_trip"), new[] { "Status", "DecidedAt" });
+
                     b.HasIndex(new[] { "RequesterId" }, "ix_tripjoinrequests_requester_waiting")
                         .HasFilter("\"Status\" = 'Waiting'");
+
+                    b.HasIndex(new[] { "TripId" }, "ix_tripjoinrequests_trip");
 
                     b.HasIndex(new[] { "TripId", "CreatedAt", "Id" }, "ix_tripjoinrequests_trip_waiting")
                         .HasFilter("\"Status\" = 'Waiting'");
@@ -4230,13 +4242,9 @@ namespace RentNearBy.Infrastructure.Migrations
                         .IsDescending(true, false)
                         .HasFilter("NOT \"IsPrivate\" AND \"GenderReviewAt\" IS NULL");
 
-                    b.HasIndex(new[] { "LastDistrictId", "LastDistrictAt" }, "ix_userprofiles_district")
-                        .IsDescending(false, true)
-                        .HasFilter("\"LastDistrictId\" IS NOT NULL");
-
-                    b.HasIndex(new[] { "Interests" }, "ix_userprofiles_interests");
-
-                    NpgsqlIndexBuilderExtensions.HasMethod(b.HasIndex(new[] { "Interests" }, "ix_userprofiles_interests"), "gin");
+                    b.HasIndex(new[] { "LastDistrictId", "LastDistrictAt", "UserId" }, "ix_userprofiles_district")
+                        .IsDescending(false, true, false)
+                        .HasFilter("\"LastDistrictId\" IS NOT NULL AND NOT \"IsPrivate\" AND \"GenderReviewAt\" IS NULL");
 
                     b.HasIndex(new[] { "LastDistrictId", "LastDistrictAt" }, "ix_userprofiles_nearby")
                         .HasFilter("\"NotifyNearbyTrips\" AND \"LastDistrictId\" IS NOT NULL");
@@ -5567,6 +5575,10 @@ namespace RentNearBy.Infrastructure.Migrations
                     b.HasIndex(new[] { "DriverListingId", "DateFrom" }, "ix_taxibookings_driver_dates")
                         .IsDescending(false, true);
 
+                    b.HasIndex(new[] { "OfferId" }, "ix_taxibookings_offer");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "OfferId" }, "ix_taxibookings_offer"), new[] { "Status" });
+
                     b.HasIndex(new[] { "TravellerUserId", "BookedAt" }, "ix_taxibookings_traveller")
                         .IsDescending(false, true);
 
@@ -5791,6 +5803,8 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     b.HasIndex(new[] { "TravellerUserId", "CreatedAt" }, "ix_taxirequests_traveller")
                         .IsDescending(false, true);
+
+                    b.HasIndex(new[] { "TripId" }, "ix_taxirequests_trip");
 
                     b.HasIndex(new[] { "TripId" }, "ux_taxirequests_active_trip")
                         .IsUnique()
@@ -6567,6 +6581,12 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     b.HasIndex(new[] { "UpdatedAt" }, "ix_tripenquiries_confirmed_updated")
                         .HasFilter("\"Status\" = 'ConfirmedByBoth'");
+
+                    b.HasIndex(new[] { "ContextJson" }, "ix_tripenquiries_context_journey")
+                        .HasFilter("\"Kind\" = 'Taxi' AND \"TripId\" IS NOT NULL AND \"Day\" IS NOT NULL");
+
+                    NpgsqlIndexBuilderExtensions.HasMethod(b.HasIndex(new[] { "ContextJson" }, "ix_tripenquiries_context_journey"), "gin");
+                    NpgsqlIndexBuilderExtensions.HasOperators(b.HasIndex(new[] { "ContextJson" }, "ix_tripenquiries_context_journey"), new[] { "jsonb_path_ops" });
 
                     b.HasIndex(new[] { "ConversationId" }, "ix_tripenquiries_conversation")
                         .HasFilter("\"ConversationId\" IS NOT NULL");

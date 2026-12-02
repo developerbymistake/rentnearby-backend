@@ -13,6 +13,26 @@ using RentNearBy.Infrastructure.Services;
 
 namespace RentNearBy.Tests.Trips;
 
+// In-memory twin of the repository keyset order (Postgres uuid order = PgUuid.Compare).
+internal static class NearPaging
+{
+    public static readonly IComparer<Guid> Uuid = Comparer<Guid>.Create(PgUuid.Compare);
+
+    public static List<StayNearbyDto> Stays(IEnumerable<StayNearbyDto> all, int take, StayNearCursor? after)
+        => all.OrderByDescending(s => s.PriorityRank).ThenBy(s => s.Id, Uuid)
+            .Where(s => after == null || s.PriorityRank < after.Rank || (s.PriorityRank == after.Rank && PgUuid.Compare(s.Id, after.Id) > 0))
+            .Take(take).ToList();
+
+    public static List<(TaxiBrowseDto Item, double Lat, double Lng)> Taxis(
+        IEnumerable<(TaxiBrowseDto Item, double Lat, double Lng)> all, bool rate, int take, TaxiNearCursor? after, bool filterRate = true)
+        => all.Where(t => !rate || !filterRate || t.Item.LocalDayRate != null)
+            .OrderByDescending(t => t.Item.PriorityRank).ThenBy(t => TaxiNearCursor.FareOf(t.Item, rate)).ThenBy(t => t.Item.Id, Uuid)
+            .Where(t => after == null || t.Item.PriorityRank < after.Rank || (t.Item.PriorityRank == after.Rank
+                && (TaxiNearCursor.FareOf(t.Item, rate) > after.Fare
+                    || (TaxiNearCursor.FareOf(t.Item, rate) == after.Fare && PgUuid.Compare(t.Item.Id, after.Id) > 0))))
+            .Take(take).ToList();
+}
+
 internal static class CityFixture
 {
     public static readonly TripCityInfo Haldwani = new() { CityKey = 210000001, Name = "Haldwani", Latitude = 29.2183, Longitude = 79.5130 };
@@ -57,32 +77,52 @@ internal static class CityFixture
         public List<StayNearbyDto> All = [];
         public Guid? SeenDistrict = Guid.NewGuid();
         public int Calls;
+        public bool Shuffle;
+        public List<(int Take, StayNearCursor? After)> Pages = [];
+        public List<int> Caps = [];
 
         protected override object? Invoke(MethodInfo? m, object?[]? a)
         {
-            if (m?.Name != nameof(IStayListingRepository.GetNearbyAsync)) throw new NotSupportedException(m?.Name);
-            Calls++;
-            SeenDistrict = (Guid?)a![3];
-            var take = (int)a[5]; var skip = (int)a[6];
-            var rows = All.Skip(skip);
-            if (take > 0) rows = rows.Take(take);
-            return Task.FromResult<IEnumerable<StayNearbyDto>>(rows.ToList());
+            switch (m?.Name)
+            {
+                case nameof(IStayListingRepository.GetNearbyAsync):
+                {
+                    Calls++;
+                    SeenDistrict = (Guid?)a![3];
+                    var take = (int)a[5]!; var after = (StayNearCursor?)a[6];
+                    Pages.Add((take, after));
+                    var page = NearPaging.Stays(All, take, after);
+                    if (Shuffle) page = page.OrderBy(_ => Guid.NewGuid()).ToList();
+                    return Task.FromResult<IEnumerable<StayNearbyDto>>(page);
+                }
+                case nameof(IStayListingRepository.GetNearbyCandidatesAsync):
+                {
+                    Calls++;
+                    SeenDistrict = (Guid?)a![3];
+                    var lat = (double)a[0]!; var lng = (double)a[1]!; var cap = (int)a[5]!;
+                    Caps.Add(cap);
+                    return Task.FromResult<IEnumerable<StayNearbyDto>>(All
+                        .OrderBy(s => GeoMath.HaversineKm(lat, lng, (double)s.Latitude, (double)s.Longitude)).Take(cap).ToList());
+                }
+                default:
+                    throw new NotSupportedException(m?.Name);
+            }
         }
     }
 
     public class TaxiRepoStub : DispatchProxy
     {
         public List<TaxiAt> All = [];
-        public List<(int Take, int Skip)> Pages = [];
+        public List<(int Take, TaxiNearCursor? After)> Pages = [];
         public int Calls;
 
         protected override object? Invoke(MethodInfo? m, object?[]? a)
         {
             if (m?.Name != nameof(ITaxiListingRepository.BrowseLocalNearAsync)) throw new NotSupportedException(m?.Name);
             Calls++;
-            var rate = (bool)a![3]; var take = (int)a[4]; var skip = (int)a[5];
-            Pages.Add((take, skip));
-            var rows = All.Where(t => !rate || t.Item.LocalDayRate != null).Skip(skip).Take(take).Select(t => (t.Item, t.Lat, t.Lng)).ToList();
+            var rate = (bool)a![3]!; var take = (int)a[4]!; var after = (TaxiNearCursor?)a[5];
+            Pages.Add((take, after));
+            var rows = NearPaging.Taxis(All.Select(t => (t.Item, t.Lat, t.Lng)), rate, take, after);
             return Task.FromResult<IReadOnlyList<(TaxiBrowseDto Item, double Lat, double Lng)>>(rows);
         }
     }
@@ -207,31 +247,107 @@ public class CityScopedSupplyTests
 
         Assert.Equal(100, fetch.Items.Count);
         Assert.False(fetch.Capped);
-        Assert.Equal([(500, 0), (500, 500)], stub.Pages);
+        Assert.Equal(2, stub.Pages.Count);
+        Assert.Null(stub.Pages[0].After);
+        Assert.NotNull(stub.Pages[1].After);
+        Assert.All(stub.Pages, p => Assert.Equal(500, p.Take));
+    }
+
+    public sealed record Row(short Rank, int Fare, Guid Id);
+    public sealed class RowCursor(Row last) { public Row Last { get; } = last; }
+
+    // A stand-in keyset source: rank DESC, fare, uuid order.
+    private static Func<RowCursor?, int, Task<IReadOnlyList<Row>>> Source(List<Row> all, List<(int Take, RowCursor? After)> calls)
+    {
+        var sorted = all.OrderByDescending(r => r.Rank).ThenBy(r => r.Fare).ThenBy(r => r.Id, NearPaging.Uuid).ToList();
+        return (after, take) =>
+        {
+            calls.Add((take, after));
+            var start = after == null ? 0 : sorted.IndexOf(after.Last) + 1;
+            return Task.FromResult<IReadOnlyList<Row>>(sorted.Skip(start).Take(take).ToList());
+        };
     }
 
     [Fact]
     public async Task Fetch_is_capped_at_5000_and_says_so()
     {
-        var calls = new List<(int Take, int Skip)>();
+        var calls = new List<(int Take, RowCursor? After)>();
+        var all = Enumerable.Range(0, 6000).Select(_ => new Row(0, 100, Guid.NewGuid())).ToList();
 
-        var fetch = await CityListings.CollectAsync<int>(
-            (take, skip) => { calls.Add((take, skip)); return Task.FromResult<IReadOnlyList<int>>(Enumerable.Range(skip, take).ToList()); },
-            rows => Task.FromResult(rows));
+        var fetch = await CityListings.CollectAsync<Row, RowCursor>(Source(all, calls), rows => new RowCursor(rows[^1]), rows => Task.FromResult(rows));
 
         Assert.True(fetch.Capped);
         Assert.Equal(5000, fetch.Items.Count);
+        Assert.Equal(5000, fetch.Items.Distinct().Count());
         Assert.Equal(10, calls.Count);
     }
 
     [Fact]
     public async Task A_short_page_ends_the_fetch_without_the_cap_flag()
     {
-        var fetch = await CityListings.CollectAsync<int>(
-            (take, skip) => Task.FromResult<IReadOnlyList<int>>(Enumerable.Range(0, 120).ToList()), rows => Task.FromResult(rows));
+        var calls = new List<(int Take, RowCursor? After)>();
+        var all = Enumerable.Range(0, 120).Select(_ => new Row(0, 100, Guid.NewGuid())).ToList();
+
+        var fetch = await CityListings.CollectAsync<Row, RowCursor>(Source(all, calls), rows => new RowCursor(rows[^1]), rows => Task.FromResult(rows));
 
         Assert.False(fetch.Capped);
         Assert.Equal(120, fetch.Items.Count);
+        Assert.Single(calls);
+    }
+
+    [Fact]
+    public async Task Keyset_paging_never_repeats_or_skips_rows_that_share_rank_and_fare()
+    {
+        var calls = new List<(int Take, RowCursor? After)>();
+        var all = Enumerable.Range(0, 1700).Select(i => new Row((short)(i % 3), i % 2 == 0 ? 500 : 900, Guid.NewGuid())).ToList();
+
+        var fetch = await CityListings.CollectAsync<Row, RowCursor>(Source(all, calls), rows => new RowCursor(rows[^1]), rows => Task.FromResult(rows));
+
+        Assert.False(fetch.Capped);
+        Assert.Equal(all.Select(r => r.Id).OrderBy(x => x), fetch.Items.Select(r => r.Id).OrderBy(x => x));
+        Assert.Equal(4, calls.Count);
+    }
+
+    [Fact]
+    public async Task City_taxis_through_the_cursor_are_every_taxi_once_when_rank_and_fare_tie()
+    {
+        var (uow, _, stub) = CityFixture.Uow();
+        stub.All = Enumerable.Range(0, 1201).Select(i => CityFixture.Taxi(CityFixture.NearHaldwani, rank: (short)(i % 2))).ToList();
+        var r = CityFixture.Resolver(CityFixture.Haldwani, CityFixture.Kathgodam);
+
+        var fetch = await CityListings.TaxisAsync(uow.Taxis, r, CityFixture.Haldwani, false);
+
+        Assert.Equal(1201, fetch.Items.Count);
+        Assert.Equal(1201, fetch.Items.Select(t => t.Item.Id).Distinct().Count());
+        Assert.Equal(3, stub.Pages.Count);
+    }
+
+    // The repository returns each page re-sorted (rank, then distance): the cursor is still the last row in SQL order.
+    [Fact]
+    public async Task City_stays_through_the_cursor_are_every_stay_once_though_pages_come_back_reordered()
+    {
+        var (uow, stays, _) = CityFixture.Uow();
+        stays.Shuffle = true;
+        stays.All = Enumerable.Range(0, 1100).Select(i => CityFixture.Stay(CityFixture.NearHaldwani, rank: (short)(i % 3))).ToList();
+        var r = CityFixture.Resolver(CityFixture.Haldwani, CityFixture.Kathgodam);
+
+        var fetch = await CityListings.StaysAsync(uow.Stays, r, CityFixture.Haldwani, null);
+
+        Assert.Equal(1100, fetch.Items.Count);
+        Assert.Equal(1100, fetch.Items.Select(s => s.Id).Distinct().Count());
+        Assert.Equal(3, stays.Pages.Count);
+    }
+
+    [Fact]
+    public void Postgres_uuid_order_is_the_text_order_not_guid_compare()
+    {
+        var a = Guid.Parse("00000001-0000-0000-0000-000000000000");
+        var b = Guid.Parse("00000000-0000-0000-0000-000000000001");
+        Assert.True(PgUuid.Compare(a, b) > 0);
+        var c = Guid.Parse("01000000-0000-0000-0000-000000000000");
+        var d = Guid.Parse("00ffffff-0000-0000-0000-000000000000");
+        Assert.True(PgUuid.Compare(c, d) > 0);
+        Assert.True(c.CompareTo(d) < 0 || c.CompareTo(d) > 0);
     }
 
     private static async Task<IResult> Supply(IUnitOfWork uow, ICityResolver resolver, IMemoryCache memory, long cityKey) =>

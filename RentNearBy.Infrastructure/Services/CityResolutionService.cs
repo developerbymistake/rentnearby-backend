@@ -92,7 +92,6 @@ public class CityResolutionService : ICityResolutionService
     private async Task BustCachesAsync(Guid districtId)
     {
         _cache.Remove($"cities_{districtId}");
-        _cache.Remove("cities_all");
 
         if (_redis is null) return;
         try { await _redis.GetDatabase().KeyDeleteAsync(ListingCacheKeys.ContextDistrict(districtId)); }

@@ -51,6 +51,7 @@ public static class TaxiRequestModel
             e.HasIndex(x => x.TripId, "ux_taxirequests_active_trip")
              .IsUnique()
              .HasFilter($"\"Status\" IN ({RequestStates.ActiveSqlList})");
+            e.HasIndex(x => x.TripId, "ix_taxirequests_trip");
             e.HasIndex(x => new { x.TravellerUserId, x.ClientRequestId }, "ux_taxirequests_client")
              .IsUnique()
              .HasFilter("\"ClientRequestId\" IS NOT NULL");
@@ -121,6 +122,7 @@ public static class TaxiRequestModel
              .IsDescending(false, true);
             e.HasIndex(x => new { x.TravellerUserId, x.BookedAt }, "ix_taxibookings_traveller")
              .IsDescending(false, true);
+            e.HasIndex(x => x.OfferId, "ix_taxibookings_offer").IncludeProperties(x => new { x.Status });
         });
 
         modelBuilder.Entity<TaxiRating>(e =>

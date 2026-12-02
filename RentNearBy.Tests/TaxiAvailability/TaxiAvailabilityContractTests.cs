@@ -244,8 +244,8 @@ public class TaxiAvailabilityContractTests
         IReadOnlyCollection<Guid>? seen = null;
         TaxiFreeCount free = ids => { seen = ids; return Task.FromResult(7); };
         var first = await Route([p], [p], day: new DateOnly(2026, 11, 27), free: free);
-        Assert.Equal(7, first.FreeCount);
-        Assert.Equal(new[] { p.Id }, seen!.ToArray());
+        Assert.Equal(1, first.FreeCount);
+        Assert.Null(seen);
         var page = await Route([p], [p], tier: TaxiTierKeys.InTo, day: new DateOnly(2026, 11, 27));
         Assert.Null(page.FreeCount);
         Assert.Equal("2026-11-27", page.Date);

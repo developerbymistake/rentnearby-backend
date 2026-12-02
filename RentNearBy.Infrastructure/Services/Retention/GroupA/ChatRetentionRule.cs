@@ -1,5 +1,6 @@
 using System.Data;
 using System.Data.Common;
+using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
@@ -34,11 +35,26 @@ public sealed class ChatRetentionRule : IRetentionRule
 
     // Old by its last activity (also covers empty conversations) and no message newer than the cutoff.
     public const string EligibleSql =
-        "GREATEST(c.\"LastMessageAt\", c.\"CreatedAt\") < @cutoff " +
+        "c.\"LastMessageAt\" < @cutoff AND c.\"CreatedAt\" < @cutoff " +
         "AND NOT EXISTS (SELECT 1 FROM \"Messages\" m WHERE m.\"ConversationId\" = c.\"Id\" AND m.\"CreatedAt\" >= @cutoff) AND " + ProtectionSql;
 
+    private const string SelectOrder = " ORDER BY c.\"LastMessageAt\", c.\"Id\" LIMIT @n FOR UPDATE SKIP LOCKED";
+
     public const string SelectIdsSql =
-        "SELECT c.\"Id\" FROM \"Conversations\" c WHERE " + EligibleSql + " ORDER BY c.\"LastMessageAt\" LIMIT @n FOR UPDATE SKIP LOCKED";
+        "SELECT c.\"Id\", c.\"LastMessageAt\" FROM \"Conversations\" c WHERE " + EligibleSql + SelectOrder;
+
+    // Next batch of the same run: protected conversations already walked are not visited again.
+    public const string SelectIdsAfterSql =
+        "SELECT c.\"Id\", c.\"LastMessageAt\" FROM \"Conversations\" c WHERE " + EligibleSql +
+        " AND (c.\"LastMessageAt\", c.\"Id\") > (@at, @id)" + SelectOrder;
+
+    private sealed class RunCursor
+    {
+        public DateTime At;
+        public Guid Id;
+    }
+
+    private readonly ConditionalWeakTable<RetentionContext, RunCursor> _cursors = new();
 
     public const string CountSql =
         "SELECT count(*) FROM (SELECT 1 FROM \"Conversations\" c WHERE " + EligibleSql + " LIMIT @cap) x";
@@ -74,14 +90,18 @@ public sealed class ChatRetentionRule : IRetentionRule
         var n = Math.Clamp(batchSize, 1, ConversationBatch);
         await using var tx = await ctx.Db.Database.BeginTransactionAsync(ct);
         var dbTx = tx.GetDbTransaction();
-        var ids = await SelectIdsAsync(ctx, dbTx, n, ct);
-        if (ids.Length == 0) return 0;
+        _cursors.TryGetValue(ctx, out var cursor);
+        var picked = await SelectIdsAsync(ctx, dbTx, n, cursor, ct);
+        if (picked.Count == 0) return 0;
+        var ids = picked.Select(x => x.Id).ToArray();
 
         var p = new List<NpgsqlParameter>(Common(ctx)) { new("ids", NpgsqlDbType.Array | NpgsqlDbType.Uuid) { Value = ids } };
         var deleted = await ExecAsync(ctx, dbTx, DeleteAnswersSql, p, ct);
         deleted += await ExecAsync(ctx, dbTx, DeleteRestSql, p, ct);
         deleted += await ExecAsync(ctx, dbTx, DeleteConversationsSql, p, ct);
         await tx.CommitAsync(ct);
+        var last = picked[^1];
+        _cursors.AddOrUpdate(ctx, new RunCursor { At = last.At, Id = last.Id });
         return deleted;
     }
 
@@ -91,13 +111,19 @@ public sealed class ChatRetentionRule : IRetentionRule
         new("today", NpgsqlDbType.Date) { Value = ctx.TodayIst },
     ];
 
-    static async Task<Guid[]> SelectIdsAsync(RetentionContext ctx, DbTransaction tx, int n, CancellationToken ct)
+    static async Task<List<(Guid Id, DateTime At)>> SelectIdsAsync(RetentionContext ctx, DbTransaction tx, int n, RunCursor? after, CancellationToken ct)
     {
-        await using var cmd = Command(ctx, tx, SelectIdsSql, [.. Common(ctx), new NpgsqlParameter("n", n)]);
-        var ids = new List<Guid>();
+        var ps = new List<NpgsqlParameter>(Common(ctx)) { new("n", n) };
+        if (after is not null)
+        {
+            ps.Add(new NpgsqlParameter("at", NpgsqlDbType.TimestampTz) { Value = DateTime.SpecifyKind(after.At, DateTimeKind.Utc) });
+            ps.Add(new NpgsqlParameter("id", NpgsqlDbType.Uuid) { Value = after.Id });
+        }
+        await using var cmd = Command(ctx, tx, after is null ? SelectIdsSql : SelectIdsAfterSql, ps);
+        var rows = new List<(Guid, DateTime)>();
         await using var reader = await cmd.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct)) ids.Add(reader.GetGuid(0));
-        return [.. ids];
+        while (await reader.ReadAsync(ct)) rows.Add((reader.GetGuid(0), reader.GetDateTime(1)));
+        return rows;
     }
 
     static async Task<int> ExecAsync(RetentionContext ctx, DbTransaction? tx, string sql, IEnumerable<NpgsqlParameter> ps, CancellationToken ct)

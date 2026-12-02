@@ -38,33 +38,7 @@ public class FcmService : IFcmService
 
     public async Task<bool> SendAsync(string token, string title, string body, string notificationType, IDictionary<string, string>? data = null)
     {
-        var payload = new Dictionary<string, string> { { "notification_type", notificationType } };
-        if (data != null)
-        {
-            foreach (var kv in data) payload[kv.Key] = kv.Value;
-        }
-
-        var message = new Message
-        {
-            Token = token,
-            Notification = new Notification
-            {
-                Title = title,
-                Body = body
-            },
-            Data = payload,
-            Android = new AndroidConfig
-            {
-                Priority = Priority.High,
-                Notification = new AndroidNotification
-                {
-                    EventTimestamp = DateTime.UtcNow,
-                    Sound = "default",
-                    ClickAction = "FLUTTER_NOTIFICATION_CLICK",
-                    ChannelId = GeneralChannelId
-                }
-            }
-        };
+        var message = DirectMessage(token, title, body, notificationType, data, DateTime.UtcNow);
 
         try
         {
@@ -82,6 +56,37 @@ public class FcmService : IFcmService
             _logger.LogError(ex, "FCM send failed: {ErrorCode}", ex.MessagingErrorCode);
             throw;
         }
+    }
+
+    public static Message DirectMessage(string token, string title, string body, string notificationType, IDictionary<string, string>? data, DateTime utcNow)
+    {
+        var payload = new Dictionary<string, string> { { "notification_type", notificationType } };
+        if (data != null)
+        {
+            foreach (var kv in data) payload[kv.Key] = kv.Value;
+        }
+
+        return new Message
+        {
+            Token = token,
+            Notification = new Notification
+            {
+                Title = title,
+                Body = body
+            },
+            Data = payload,
+            Android = new AndroidConfig
+            {
+                Priority = Priority.High,
+                Notification = new AndroidNotification
+                {
+                    EventTimestamp = utcNow,
+                    Sound = "default",
+                    ClickAction = "FLUTTER_NOTIFICATION_CLICK",
+                    ChannelId = GeneralChannelId
+                }
+            }
+        };
     }
 
     public Task<bool> SendAsync(string token, string title, string body, string notificationType, NotificationDestination destination)

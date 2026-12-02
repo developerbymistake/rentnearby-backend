@@ -20,7 +20,7 @@ public sealed class SocialRetentionRules : IRetentionRuleSource
         new("DirectChatRooms", RetentionGroups.Chat, "ChatRooms", "Id",
             $"""t."Kind" = '{ChatKinds.Direct}' AND ((t."Status" = '{ChatRoomStatuses.Declined}' AND t."DeclinedAt" < @now - interval '{(int)SocialLimits.DeclinedRoomKeep.TotalDays} days') OR COALESCE(t."LastMessageAt", t."CreatedAt") < @cutoff)""",
             """t."CreatedAt" """, (int)SocialLimits.DirectRoomIdleKeep.TotalDays),
-        // Profile views (ARCH 3.2): 30 days, both tables, batched like every rule; indexes PK / ix_profileviews_viewed_created.
+        // Profile views (ARCH 3.2): 30 days, both tables, batched like every rule; indexes ix_profileviews_viewdate / ix_profileviewdays_day.
         new("ProfileViews", RetentionGroups.TripHousekeeping, "ProfileViews", "ViewedUserId",
             """t."ViewDate" < @cutoffDate""", """t."ViewDate" """, OutingLimits.ProfileViewKeepDays,
             KeyColumns: ["ViewedUserId", "ViewDate", "ViewerUserId"]),

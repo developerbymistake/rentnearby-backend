@@ -31,8 +31,11 @@ public class CityRepository(ApplicationDbContext context) : Repository<City>(con
             .Select(ToDto)
             .ToListAsync();
 
-    public Task<List<CityDto>> GetAllDtosAsync()
+    public Task<List<CityDto>> GetDtosPageAsync(Guid? afterId, int limit)
         => _dbSet.AsNoTracking()
+            .Where(c => afterId == null || c.Id.CompareTo(afterId.Value) > 0)
+            .OrderBy(c => c.Id)
+            .Take(limit)
             .Select(ToDto)
             .ToListAsync();
 }

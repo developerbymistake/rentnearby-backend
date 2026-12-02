@@ -245,14 +245,14 @@ public static class StayHandlers
         DateOnly? checkIn)
     {
         var redis = sp.GetService<IConnectionMultiplexer>();
-        var cell = GeoCacheKey.Cell(latitude, longitude);
+        var cell = GeoCacheKey.Cell(latitude, longitude, GeoCacheKey.NearbyDecimalsFor(radius));
         var cacheKey = StayCache.AnyNearbyKey(stayTypeId, radius, cell);
 
         var (candidates, generation) = await ReadNearbyCacheAsync(redis, cacheKey, ListingCacheKeys.StayAllGen);
         if (candidates == null)
         {
-            candidates = (await unitOfWork.Stays.GetNearbyAsync(
-                cell.CenterLat, cell.CenterLng, GeoCacheKey.CandidateRadiusKm(cell, radius), null, stayTypeId)).ToList();
+            candidates = (await unitOfWork.Stays.GetNearbyCandidatesAsync(
+                cell.CenterLat, cell.CenterLng, GeoCacheKey.CandidateRadiusKm(cell, radius), null, stayTypeId, StayLimits.NearbyCandidateMax)).ToList();
             await WriteNearbyCacheAsync(redis, cacheKey, generation, candidates, StayCache.NearbyTtl);
         }
 
@@ -324,14 +324,14 @@ public static class StayHandlers
 
         var redis = sp.GetService<IConnectionMultiplexer>();
         var isAuth = principal.Identity?.IsAuthenticated == true;
-        var cell = GeoCacheKey.Cell(latitude, longitude);
+        var cell = GeoCacheKey.Cell(latitude, longitude, GeoCacheKey.NearbyDecimalsFor(radius));
         var cacheKey = StayCache.NearbyKey(districtId, stayTypeId, radius, cell);
 
         var (candidates, generation) = await ReadNearbyCacheAsync(redis, cacheKey, StayCache.GenKey(districtId));
         if (candidates == null)
         {
-            candidates = (await unitOfWork.Stays.GetNearbyAsync(
-                cell.CenterLat, cell.CenterLng, GeoCacheKey.CandidateRadiusKm(cell, radius), districtId, stayTypeId)).ToList();
+            candidates = (await unitOfWork.Stays.GetNearbyCandidatesAsync(
+                cell.CenterLat, cell.CenterLng, GeoCacheKey.CandidateRadiusKm(cell, radius), districtId, stayTypeId, StayLimits.NearbyCandidateMax)).ToList();
             await WriteNearbyCacheAsync(redis, cacheKey, generation, candidates, StayCache.NearbyTtl);
         }
 
@@ -396,7 +396,7 @@ public static class StayHandlers
         {
             var knn = (await unitOfWork.Stays.GetNearestAsync(cell.CenterLat, cell.CenterLng, count, districtGuid, stayTypeId)).ToList();
             candidates = StayGeoRefine.NearestCandidateRadiusKm(cell, knn) is { } candidateKm
-                ? (await unitOfWork.Stays.GetNearbyAsync(cell.CenterLat, cell.CenterLng, candidateKm, districtGuid, stayTypeId)).ToList()
+                ? (await unitOfWork.Stays.GetNearbyCandidatesAsync(cell.CenterLat, cell.CenterLng, candidateKm, districtGuid, stayTypeId, StayLimits.NearbyCandidateMax)).ToList()
                 : [];
             await WriteNearbyCacheAsync(redis, cacheKey, generation, candidates, StayCache.NearestTtl);
         }
@@ -420,7 +420,7 @@ public static class StayHandlers
             var knn = (await unitOfWork.Stays.GetNearestAsync(
                 cell.CenterLat, cell.CenterLng, count, null, stayTypeId, StayGeoRefine.CentreCapKm(cell, StayLimits.NearestMaxKm))).ToList();
             candidates = StayGeoRefine.NearestCandidateRadiusKm(cell, knn) is { } candidateKm
-                ? (await unitOfWork.Stays.GetNearbyAsync(cell.CenterLat, cell.CenterLng, candidateKm, null, stayTypeId)).ToList()
+                ? (await unitOfWork.Stays.GetNearbyCandidatesAsync(cell.CenterLat, cell.CenterLng, candidateKm, null, stayTypeId, StayLimits.NearbyCandidateMax)).ToList()
                 : [];
             await WriteNearbyCacheAsync(redis, cacheKey, generation, candidates, StayCache.NearestTtl);
         }

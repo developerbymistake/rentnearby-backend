@@ -205,6 +205,18 @@ public sealed class OutingFeedReader(
             nearKeys = keys;
         }
 
+        // The event gate is decided before any page load: a refused viewer costs the head statement only.
+        if (query.Kind == OutingKinds.Event)
+        {
+            var head = await facts.HeadAsync(me, ct);
+            if (head?.Profile?.EventCityKey is not { } home) return FeedOutcome.Fail(SocialErrorTypes.LocationRequired);
+            if (home != query.CityKey)
+            {
+                var limits = seekerLimits.ComputeFrom(head);
+                if (!limits.TravelMode) return FeedOutcome.Plus(PlusFeatures.TravelMode, limits);
+            }
+        }
+
         var spec = FeedPageSpec.Of(query, nearKeys);
         var cacheable = depth <= OutingLimits.CachedFeedPages && limit == OutingLimits.PageDefault;
         var key = OutingFeedKeys.Page(query.Kind, spec.Scope, query.Who, query.CursorText, limit);
@@ -212,16 +224,6 @@ public sealed class OutingFeedReader(
 
         var rows = await OverlayRowsAsync(me, page.Ids, ct);
         var viewer = rows.Count > 0 ? rows[0] : new OverlayRow();
-
-        if (query.Kind == OutingKinds.Event)
-        {
-            if (viewer.ViewerEventCityKey is not { } home) return FeedOutcome.Fail(SocialErrorTypes.LocationRequired);
-            if (home != query.CityKey)
-            {
-                var limits = await seekerLimits.GetAsync(me, ct);
-                if (!limits.TravelMode) return FeedOutcome.Plus(PlusFeatures.TravelMode, limits);
-            }
-        }
 
         var items = await CardsOfAsync(rows, viewer);
         metrics.FeedServed(clock.GetElapsedTime(started), items.Count, page.Ids.Count);

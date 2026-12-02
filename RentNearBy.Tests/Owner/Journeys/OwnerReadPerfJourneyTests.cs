@@ -14,19 +14,21 @@ public class OwnerReadPerfJourneyTests
 {
     private static string Src(params string[] parts) => File.ReadAllText(Path.Combine([CompletionCounterGuardTests.Root(), .. parts]));
 
-    // FB-29: the page is chosen first with the exact circle; the laterals join the page only.
+    // FB-29: the page is chosen first with the exact circle; the laterals join the page only. F-15: keyset, no OFFSET.
     [Fact]
     public void City_stay_page_is_chosen_before_the_laterals()
     {
-        var src = Src("RentNearBy.Infrastructure", "Repositories", "StayListingRepository.cs");
-        var start = src.IndexOf("public async Task<IEnumerable<StayNearbyDto>> GetNearbyAsync(", StringComparison.Ordinal);
-        var body = src[start..src.IndexOf("public async Task<IEnumerable<StayNearbyDto>> GetNearestAsync(", StringComparison.Ordinal)];
-        int At(string s) => body.IndexOf(s, StringComparison.Ordinal);
-        Assert.True(At("WITH page AS") < At("ST_DWithin("));
-        Assert.True(At("ST_DWithin(") < At("LIMIT {limit}::int4 OFFSET {skip}::int4"));
-        Assert.True(At("LIMIT {limit}::int4 OFFSET {skip}::int4") < At("FROM page pg"));
-        Assert.True(At("FROM page pg") < At("LEFT JOIN LATERAL"));
-        Assert.DoesNotContain(".Where(x => x.Dist <= radiusKm)", body);
+        foreach (var knn in new[] { false, true })
+        {
+            var body = RentNearBy.Infrastructure.Repositories.StayListingRepository.NearbySql(knn);
+            int At(string s) => body.IndexOf(s, StringComparison.Ordinal);
+            Assert.True(At("WITH page AS") < At("ST_DWithin("));
+            Assert.True(At("ST_DWithin(") < At("LIMIT @limit::int4"));
+            Assert.True(At("LIMIT @limit::int4") < At("FROM page pg"));
+            Assert.True(At("FROM page pg") < At("LEFT JOIN LATERAL"));
+            Assert.DoesNotContain("OFFSET", body);
+        }
+        Assert.Contains("@afterRank", RentNearBy.Infrastructure.Repositories.StayListingRepository.NearbySql(false));
     }
 
     // FB-30: the owner graph reads split, and the hub folds hidden photos and rooms into its one facts statement.
@@ -125,8 +127,8 @@ public class OwnerReadPerfJourneyIntegrationTests(TestDatabase db) : Integration
         }
         await using var db = CreateContext();
         var repo = new StayListingRepository(db);
-        var first = (await repo.GetNearbyAsync(29.3919, 79.4542, 5, null, null, take: 5, skip: 0)).ToList();
-        var second = (await repo.GetNearbyAsync(29.3919, 79.4542, 5, null, null, take: 5, skip: 5)).ToList();
+        var first = (await repo.GetNearbyAsync(29.3919, 79.4542, 5, null, null, take: 5)).ToList();
+        var second = (await repo.GetNearbyAsync(29.3919, 79.4542, 5, null, null, take: 5, StayNearCursor.Last(first))).ToList();
         Assert.Equal(5, first.Count);
         Assert.Equal(5, second.Count);
         Assert.Empty(first.Select(s => s.Id).Intersect(second.Select(s => s.Id)));

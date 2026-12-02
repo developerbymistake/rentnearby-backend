@@ -191,7 +191,6 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
 
             e.HasIndex(r => new { r.UserId, r.RequestedAt });
             e.HasIndex(r => new { r.Status, r.RequestedAt, r.Id }).IsDescending(false, true, true);
-            e.HasIndex(r => new { r.Status, r.RequestedAt });
             e.HasIndex(r => r.UserId, "ix_rolechangerequests_user_pending")
              .IsUnique()
              .HasFilter("\"Status\" = 'PENDING'");
@@ -223,7 +222,6 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.Property(d => d.IsActive).HasDefaultValue(false);
             e.HasIndex(d => d.IsActive);
             e.Property(d => d.BusinessOnboardingEnabled).HasDefaultValue(false);
-            e.HasIndex(d => d.StateName);
             e.Property(d => d.Boundary).HasColumnType("geometry(Geometry, 4326)");
             // Partial spatial index — only active districts in the GiST tree.
             // GetContext does: WHERE IsActive = true AND ST_Contains(Boundary, point)
@@ -239,7 +237,6 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.HasKey(c => c.Id);
             e.Property(c => c.Id).HasDefaultValueSql("gen_random_uuid()");
             e.Property(c => c.CreatedAt).HasDefaultValueSql("now()");
-            e.HasIndex(c => c.DistrictId);
             // Stored, indexed lower(Name) — mirrors the Location computed-column pattern used by
             // StayListing below. Makes city-name uniqueness genuinely case-insensitive at
             // the DB level (a plain unique index on Name lets "Rishikesh" and "rishikesh" both insert
@@ -379,7 +376,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
              .OnDelete(DeleteBehavior.Cascade);
 
             // Powers cursor-based history pagination.
-            e.HasIndex(m => new { m.ConversationId, m.CreatedAt });
+            e.HasIndex(m => new { m.ConversationId, m.CreatedAt, m.Id });
 
             // Powers MarkReadBulkAsync's WHERE ConversationId=@id AND SenderId!=@me AND
             // ReadAt IS NULL — previously only benefited from the (ConversationId, CreatedAt)
@@ -1021,7 +1018,6 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
              .WithMany()
              .HasForeignKey(r => r.JobDepartmentId)
              .OnDelete(DeleteBehavior.Restrict);
-            e.HasIndex(r => r.JobDepartmentId);
             e.HasIndex(r => new { r.JobDepartmentId, r.Name }).IsUnique();
         });
 
@@ -1407,6 +1403,10 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             // Reminder run: "step already settled" probe per shortlist or enquiry row; without it the planner hashes a full scan of the table per chunk.
             e.HasIndex(x => new { x.TripId, x.StepKey }, "ix_tripenquiries_settled")
              .HasFilter("\"Status\" IN ('ConfirmedByBoth','BookedByTraveller')");
+            e.HasIndex(x => x.ContextJson, "ix_tripenquiries_context_journey")
+             .HasMethod("gin")
+             .HasOperators("jsonb_path_ops")
+             .HasFilter($"\"Kind\" = '{TripEnquiryKinds.Taxi}' AND \"TripId\" IS NOT NULL AND \"Day\" IS NOT NULL");
             e.HasIndex(x => x.ConversationId, "ix_tripenquiries_conversation")
              .HasFilter("\"ConversationId\" IS NOT NULL");
             e.HasIndex(x => new { x.TravellerUserId, x.Kind, x.ListingId }, "ix_tripenquiries_traveller_listing")

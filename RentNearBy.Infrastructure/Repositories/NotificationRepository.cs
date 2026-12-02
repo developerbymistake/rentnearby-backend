@@ -120,13 +120,6 @@ public class NotificationRepository(ApplicationDbContext context)
             """);
     }
 
-    // Retention: at most `batch` of the oldest rows per call (ix_notificationevents_created); reads cascade.
-    public async Task<int> PurgeOlderThanAsync(DateTime cutoffUtc, int batch)
-        => await _context.Database.ExecuteSqlInterpolatedAsync($"""
-            DELETE FROM "NotificationEvents"
-            WHERE "Id" IN (SELECT "Id" FROM "NotificationEvents" WHERE "CreatedAt" < {cutoffUtc} ORDER BY "CreatedAt" LIMIT {batch})
-            """);
-
     // NotificationRead rows go with their event via the cascade FK.
     public async Task<int> DeleteByActionRouteForUserAsync(Guid userId, string actionRoute)
         => await _context.NotificationEvents

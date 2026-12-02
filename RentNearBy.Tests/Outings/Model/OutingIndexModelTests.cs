@@ -380,7 +380,7 @@ public class OutingIndexModelTests
 
         var userStatus = Index<TripMember>("ix_tripmembers_user_status");
         Assert.Equal(new[] { "UserId", "Status", "JoinedAt", "TripId" }, Columns(userStatus));
-        Assert.Equal(new[] { false, false, true, false }, Descending(userStatus));
+        Assert.Equal(new[] { false, false, true, true }, Descending(userStatus));
 
         var invited = Index<TripMember>("ix_tripmembers_user_invited");
         Assert.Equal(new[] { "UserId", "InvitedAt", "Id" }, Columns(invited));
@@ -406,7 +406,9 @@ public class OutingIndexModelTests
         Assert.Contains("RequesterId", columns);
         Assert.DoesNotContain("ck_tripjoinrequests_tier", CheckNames<TripJoinRequest>());
         Assert.Contains("'Closed'", Check<TripJoinRequest>("ck_tripjoinrequests_status"));
-        Assert.DoesNotContain("ix_tripjoinrequests_trip", IndexNames<TripJoinRequest>());
+        var tripAll = Index<TripJoinRequest>("ix_tripjoinrequests_trip");
+        Assert.Equal(new[] { "TripId" }, Columns(tripAll));
+        Assert.Null(tripAll.GetFilter());
 
         var trip = Index<TripJoinRequest>("ix_tripjoinrequests_trip_waiting");
         Assert.Equal(new[] { "TripId", "CreatedAt", "Id" }, Columns(trip));
@@ -515,11 +517,10 @@ public class OutingIndexModelTests
 
         Assert.DoesNotContain("ix_userprofiles_state", IndexNames<UserProfile>());
 
-        // People Near You keeps the existing district index.
         var district = Index<UserProfile>("ix_userprofiles_district");
-        Assert.Equal(new[] { "LastDistrictId", "LastDistrictAt" }, Columns(district));
-        Assert.Equal(new[] { false, true }, Descending(district));
-        Assert.Equal("\"LastDistrictId\" IS NOT NULL", district.GetFilter());
+        Assert.Equal(new[] { "LastDistrictId", "LastDistrictAt", "UserId" }, Columns(district));
+        Assert.Equal(new[] { false, true, false }, Descending(district));
+        Assert.Equal("\"LastDistrictId\" IS NOT NULL AND " + discoverable, district.GetFilter());
     }
 
     [Fact]
@@ -553,7 +554,7 @@ public class OutingIndexModelTests
         Assert.Equal("date", views.FindProperty("ViewDate")!.GetColumnType());
         var ix = Index<ProfileView>("ix_profileviews_viewed_created");
         Assert.Equal(new[] { "ViewedUserId", "CreatedAt", "ViewerUserId" }, Columns(ix));
-        Assert.Equal(new[] { false, true, false }, Descending(ix));
+        Assert.Equal(new[] { false, true, true }, Descending(ix));
         Assert.All(views.GetForeignKeys(), fk => Assert.Equal(DeleteBehavior.Cascade, fk.DeleteBehavior));
         Assert.Equal(2, views.GetForeignKeys().Count());
 

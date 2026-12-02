@@ -32,9 +32,6 @@ public interface INotificationRepository : IRepository<NotificationEvent>
     // Deletes the user's other rows of this type whose ActionArgumentsJson carries enquiryId (one inbox row per alert).
     Task<int> DeleteSupersededAsync(Guid userId, string type, Guid enquiryId, Guid keepId);
 
-    // Deletes at most `batch` rows created before cutoffUtc, oldest first. Returns rows deleted.
-    Task<int> PurgeOlderThanAsync(DateTime cutoffUtc, int batch);
-
     Task<int> DeleteByActionRouteForUserAsync(Guid userId, string actionRoute);
 
     // Clear all: ONE DELETE of the rows targeted at this user (read rows cascade). seeker = false keeps the hidden traveller rows.

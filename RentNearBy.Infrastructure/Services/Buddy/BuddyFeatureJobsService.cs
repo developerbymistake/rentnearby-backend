@@ -10,7 +10,8 @@ using RentNearBy.Core.Models.Buddy;
 namespace RentNearBy.Infrastructure.Services.Buddy;
 
 // Contract section 6: one hosted service runs every registered IBuddyFeatureJob, one instance at a time (advisory lock),
-// each job in its own scope; a failing job logs and never stops the others.
+// each job in its own scope; a failing job logs and never stops the others. A daily job is marked done for the day only when
+// it succeeds; a failed one is tried again after DailyRetryAfter.
 public sealed class BuddyFeatureJobsService(
     IServiceScopeFactory scopes,
     DbLockConnectionString lockConnection,
@@ -22,6 +23,9 @@ public sealed class BuddyFeatureJobsService(
 
     private readonly Dictionary<string, DateTime> _lastRunUtc = new();
     private readonly Dictionary<string, DateOnly> _lastDailyIst = new();
+    private readonly Dictionary<string, DateTime> _dailyRetryUtc = new();
+
+    public static readonly TimeSpan DailyRetryAfter = TimeSpan.FromMinutes(10);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -77,19 +81,22 @@ public sealed class BuddyFeatureJobsService(
         {
             var today = IstTime.TodayIst(nowUtc);
             if (_lastDailyIst.TryGetValue(name, out var last) && last >= today) return false;
+            if (_dailyRetryUtc.TryGetValue(name, out var retryAt) && nowUtc < retryAt) return false;
             return IstTime.TimeOfDayIst(nowUtc) >= at.ToTimeSpan();
         }
         return !_lastRunUtc.TryGetValue(name, out var lastRun) || nowUtc - lastRun >= interval;
     }
 
-    private async Task RunOneAsync(string name, DateTime nowUtc, bool daily, CancellationToken ct)
+    internal async Task RunOneAsync(string name, DateTime nowUtc, bool daily, CancellationToken ct)
     {
         var sw = Stopwatch.StartNew();
+        var ok = false;
         try
         {
             using var scope = scopes.CreateScope();
             var job = scope.ServiceProvider.GetServices<IBuddyFeatureJob>().First(j => j.Name == name);
             var rows = await job.RunAsync(ct);
+            ok = true;
             logger.LogInformation("buddy.job {Name} {Rows} {Ms}", name, rows, sw.ElapsedMilliseconds);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -103,7 +110,12 @@ public sealed class BuddyFeatureJobsService(
         finally
         {
             _lastRunUtc[name] = nowUtc;
-            if (daily) _lastDailyIst[name] = IstTime.TodayIst(nowUtc);
+            if (daily && ok)
+            {
+                _lastDailyIst[name] = IstTime.TodayIst(nowUtc);
+                _dailyRetryUtc.Remove(name);
+            }
+            else if (daily) _dailyRetryUtc[name] = nowUtc + DailyRetryAfter;
         }
     }
 }

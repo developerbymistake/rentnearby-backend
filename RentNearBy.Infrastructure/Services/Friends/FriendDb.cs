@@ -33,6 +33,11 @@ internal static class FriendDb
 
     public static string Days(TimeSpan span) => $"interval '{span.TotalDays.ToString(CultureInfo.InvariantCulture)} days'";
 
+    // A sent request that has not expired. ExpiresAt = CreatedAt + RequestExpiry at the one insert, so the CreatedAt range is
+    // the same rows and bounds the scan of ix_friendrequests_from_created.
+    public static string SentLive(string alias = "") =>
+        $"""{alias}"ExpiresAt" > now() AND {alias}"CreatedAt" > now() - {Days(FriendLimits.RequestExpiry)}""";
+
     // Open, or silent (declined, or closed by a block of the sender): counts as waiting before ExpiresAt.
     public static string WaitingFilter(string alias = "") =>
         $"""({alias}"Status" = '{FriendRequestStatuses.Pending}' OR {alias}"Status" = '{FriendRequestStatuses.Declined}' OR ({alias}"Status" = '{FriendRequestStatuses.ClosedByBlock}' AND {alias}"BlockedSender"))""";

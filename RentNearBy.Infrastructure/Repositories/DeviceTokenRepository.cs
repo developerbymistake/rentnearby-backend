@@ -76,13 +76,12 @@ public class DeviceTokenRepository(ApplicationDbContext context) : IDeviceTokenR
             .Distinct()
             .CountAsync();
 
-    public async Task<IReadOnlyList<Guid>> GetValidTokenUserIdsPagedAsync(int offset, int limit)
+    public async Task<IReadOnlyList<Guid>> GetValidTokenUserIdsAfterAsync(Guid? afterUserId, int limit)
         => await context.DeviceTokens
-            .Where(d => d.IsValid)
+            .Where(d => d.IsValid && (afterUserId == null || d.UserId > afterUserId.Value))
             .Select(d => d.UserId)
             .Distinct()
             .OrderBy(id => id)
-            .Skip(offset)
             .Take(limit)
             .ToListAsync();
 

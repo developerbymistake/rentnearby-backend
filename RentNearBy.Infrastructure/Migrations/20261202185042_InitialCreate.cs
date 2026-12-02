@@ -3372,7 +3372,7 @@ namespace RentNearBy.Infrastructure.Migrations
                 name: "ix_chatmembers_list",
                 table: "ChatRoomMembers",
                 columns: new[] { "UserId", "ListBucket", "SortAt", "RoomId" },
-                descending: new[] { false, false, true, false });
+                descending: new[] { false, false, true, true });
 
             migrationBuilder.CreateIndex(
                 name: "ix_chatmembers_unread",
@@ -3395,10 +3395,22 @@ namespace RentNearBy.Infrastructure.Migrations
                 filter: "\"Kind\" = 'D'");
 
             migrationBuilder.CreateIndex(
+                name: "ix_chatrooms_pair_high",
+                table: "ChatRooms",
+                column: "PairHighId",
+                filter: "\"Kind\" = 'D'");
+
+            migrationBuilder.CreateIndex(
                 name: "ix_chatrooms_preview",
                 table: "ChatRooms",
                 column: "LastMessageAt",
                 filter: "\"LastPreview\" IS NOT NULL");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_chatrooms_trip",
+                table: "ChatRooms",
+                column: "TripId",
+                filter: "\"TripId\" IS NOT NULL");
 
             migrationBuilder.CreateIndex(
                 name: "ux_chatrooms_pair",
@@ -3432,11 +3444,6 @@ namespace RentNearBy.Infrastructure.Migrations
                 columns: new[] { "DistrictId", "NameLower" },
                 unique: true,
                 filter: "\"CityKey\" IS NULL");
-
-            migrationBuilder.CreateIndex(
-                name: "IX_Cities_DistrictId",
-                table: "Cities",
-                column: "DistrictId");
 
             migrationBuilder.CreateIndex(
                 name: "ix_conversations_last_message",
@@ -3550,11 +3557,6 @@ namespace RentNearBy.Infrastructure.Migrations
                 name: "IX_Districts_IsActive",
                 table: "Districts",
                 column: "IsActive");
-
-            migrationBuilder.CreateIndex(
-                name: "IX_Districts_StateName",
-                table: "Districts",
-                column: "StateName");
 
             migrationBuilder.CreateIndex(
                 name: "IX_Districts_StateName_Name",
@@ -3675,11 +3677,6 @@ namespace RentNearBy.Infrastructure.Migrations
                 unique: true);
 
             migrationBuilder.CreateIndex(
-                name: "IX_JobRoles_JobDepartmentId",
-                table: "JobRoles",
-                column: "JobDepartmentId");
-
-            migrationBuilder.CreateIndex(
                 name: "IX_JobRoles_JobDepartmentId_Name",
                 table: "JobRoles",
                 columns: new[] { "JobDepartmentId", "Name" },
@@ -3757,9 +3754,9 @@ namespace RentNearBy.Infrastructure.Migrations
                 filter: "\"ClientMessageId\" IS NOT NULL");
 
             migrationBuilder.CreateIndex(
-                name: "IX_Messages_ConversationId_CreatedAt",
+                name: "IX_Messages_ConversationId_CreatedAt_Id",
                 table: "Messages",
-                columns: new[] { "ConversationId", "CreatedAt" });
+                columns: new[] { "ConversationId", "CreatedAt", "Id" });
 
             migrationBuilder.CreateIndex(
                 name: "IX_Messages_ConversationId_SenderId_ReadAt",
@@ -4047,10 +4044,20 @@ namespace RentNearBy.Infrastructure.Migrations
                 descending: new[] { false, true });
 
             migrationBuilder.CreateIndex(
+                name: "ix_profileviewdays_day",
+                table: "ProfileViewDays",
+                column: "Day");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_profileviews_viewdate",
+                table: "ProfileViews",
+                column: "ViewDate");
+
+            migrationBuilder.CreateIndex(
                 name: "ix_profileviews_viewed_created",
                 table: "ProfileViews",
                 columns: new[] { "ViewedUserId", "CreatedAt", "ViewerUserId" },
-                descending: new[] { false, true, false });
+                descending: new[] { false, true, true });
 
             migrationBuilder.CreateIndex(
                 name: "IX_ProfileViews_ViewerUserId",
@@ -4083,11 +4090,6 @@ namespace RentNearBy.Infrastructure.Migrations
                 name: "IX_RoleChangeRequests_ReviewedByAdminId",
                 table: "RoleChangeRequests",
                 column: "ReviewedByAdminId");
-
-            migrationBuilder.CreateIndex(
-                name: "IX_RoleChangeRequests_Status_RequestedAt",
-                table: "RoleChangeRequests",
-                columns: new[] { "Status", "RequestedAt" });
 
             migrationBuilder.CreateIndex(
                 name: "IX_RoleChangeRequests_Status_RequestedAt_Id",
@@ -4401,6 +4403,12 @@ namespace RentNearBy.Infrastructure.Migrations
                 descending: new[] { false, true });
 
             migrationBuilder.CreateIndex(
+                name: "ix_taxibookings_offer",
+                table: "TaxiBookings",
+                column: "OfferId")
+                .Annotation("Npgsql:IndexInclude", new[] { "Status" });
+
+            migrationBuilder.CreateIndex(
                 name: "ix_taxibookings_traveller",
                 table: "TaxiBookings",
                 columns: new[] { "TravellerUserId", "BookedAt" },
@@ -4584,6 +4592,11 @@ namespace RentNearBy.Infrastructure.Migrations
                 descending: new[] { false, true });
 
             migrationBuilder.CreateIndex(
+                name: "ix_taxirequests_trip",
+                table: "TaxiRequests",
+                column: "TripId");
+
+            migrationBuilder.CreateIndex(
                 name: "ux_taxirequests_active_trip",
                 table: "TaxiRequests",
                 column: "TripId",
@@ -4669,6 +4682,14 @@ namespace RentNearBy.Infrastructure.Migrations
                 table: "TripEnquiries",
                 column: "UpdatedAt",
                 filter: "\"Status\" = 'ConfirmedByBoth'");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_tripenquiries_context_journey",
+                table: "TripEnquiries",
+                column: "ContextJson",
+                filter: "\"Kind\" = 'Taxi' AND \"TripId\" IS NOT NULL AND \"Day\" IS NOT NULL")
+                .Annotation("Npgsql:IndexMethod", "gin")
+                .Annotation("Npgsql:IndexOperators", new[] { "jsonb_path_ops" });
 
             migrationBuilder.CreateIndex(
                 name: "ix_tripenquiries_conversation",
@@ -4826,10 +4847,22 @@ namespace RentNearBy.Infrastructure.Migrations
                 descending: new[] { false, true });
 
             migrationBuilder.CreateIndex(
+                name: "ix_tripjoinrequests_requester_trip",
+                table: "TripJoinRequests",
+                columns: new[] { "RequesterId", "TripId", "CreatedAt" },
+                descending: new[] { false, false, true })
+                .Annotation("Npgsql:IndexInclude", new[] { "Status", "DecidedAt" });
+
+            migrationBuilder.CreateIndex(
                 name: "ix_tripjoinrequests_requester_waiting",
                 table: "TripJoinRequests",
                 column: "RequesterId",
                 filter: "\"Status\" = 'Waiting'");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_tripjoinrequests_trip",
+                table: "TripJoinRequests",
+                column: "TripId");
 
             migrationBuilder.CreateIndex(
                 name: "ix_tripjoinrequests_trip_waiting",
@@ -4891,7 +4924,7 @@ namespace RentNearBy.Infrastructure.Migrations
                 name: "ix_tripmembers_user_status",
                 table: "TripMembers",
                 columns: new[] { "UserId", "Status", "JoinedAt", "TripId" },
-                descending: new[] { false, false, true, false });
+                descending: new[] { false, false, true, true });
 
             migrationBuilder.CreateIndex(
                 name: "ux_tripmembers_trip_user",
@@ -5191,6 +5224,12 @@ namespace RentNearBy.Infrastructure.Migrations
                 column: "UserId");
 
             migrationBuilder.CreateIndex(
+                name: "ix_usernotices_joinrequest_ref",
+                table: "UserNotices",
+                column: "RefId",
+                filter: "\"Kind\" = 'JoinRequest'");
+
+            migrationBuilder.CreateIndex(
                 name: "ix_usernotices_trip_kind",
                 table: "UserNotices",
                 columns: new[] { "TripId", "Kind" });
@@ -5278,15 +5317,9 @@ namespace RentNearBy.Infrastructure.Migrations
             migrationBuilder.CreateIndex(
                 name: "ix_userprofiles_district",
                 table: "UserProfiles",
-                columns: new[] { "LastDistrictId", "LastDistrictAt" },
-                descending: new[] { false, true },
-                filter: "\"LastDistrictId\" IS NOT NULL");
-
-            migrationBuilder.CreateIndex(
-                name: "ix_userprofiles_interests",
-                table: "UserProfiles",
-                column: "Interests")
-                .Annotation("Npgsql:IndexMethod", "gin");
+                columns: new[] { "LastDistrictId", "LastDistrictAt", "UserId" },
+                descending: new[] { false, true, false },
+                filter: "\"LastDistrictId\" IS NOT NULL AND NOT \"IsPrivate\" AND \"GenderReviewAt\" IS NULL");
 
             migrationBuilder.CreateIndex(
                 name: "ix_userprofiles_nearby",

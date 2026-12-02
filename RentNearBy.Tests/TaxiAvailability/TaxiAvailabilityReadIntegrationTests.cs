@@ -150,7 +150,7 @@ public class TaxiAvailabilityReadIntegrationTests(TestDatabase db) : Integration
         await using var c = CreateContext();
         var repo = new TaxiListingRepository(c);
 
-        var onD = (await repo.BrowseLocalNearAsync(p.FromLat, p.FromLng, 2, false, 50, 0, s.Day)).Select(x => x.Item.Id).ToList();
+        var onD = (await repo.BrowseLocalNearAsync(p.FromLat, p.FromLng, 2, false, 50, null, s.Day)).Select(x => x.Item.Id).ToList();
         Assert.DoesNotContain(s.Off.ListingId, onD);
         Assert.DoesNotContain(s.Booked.ListingId, onD);
         Assert.Contains(s.Manual.ListingId, onD);

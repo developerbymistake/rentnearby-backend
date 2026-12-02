@@ -264,33 +264,57 @@ public class StayListingRepository(ApplicationDbContext context) : Repository<St
         return (lat - dLat, lat + dLat, lng - dLng, lng + dLng);
     }
 
-    public async Task<IEnumerable<StayNearbyDto>> GetNearbyAsync(
-        double latitude, double longitude, double radiusKm, Guid? districtId, Guid? stayTypeId, int take = 0, int skip = 0)
+    // Paging callers (city lists): keyset on (PriorityRank DESC, Id), the exact circle, no OFFSET.
+    public Task<IEnumerable<StayNearbyDto>> GetNearbyAsync(
+        double latitude, double longitude, double radiusKm, Guid? districtId, Guid? stayTypeId, int take, StayNearCursor? after = null)
     {
-        int? limit = take > 0 ? take : null;
-        var (minLat, maxLat, minLng, maxLng) = GetBoundingBox(latitude, longitude, radiusKm);
-        var today = IstTime.TodayIst(DateTime.UtcNow);
+        if (take <= 0) throw new ArgumentOutOfRangeException(nameof(take), "take must be positive");
+        return RunNearbyAsync(NearbySql(knn: false), latitude, longitude, radiusKm, districtId, stayTypeId, take, after);
+    }
 
-        // FB-29: the page is chosen first (index columns only, exact circle so the page size is exact and the paging caller never
-        // stops early), then the four laterals run for the page rows only.
-        var radiusMeters = radiusKm * 1000;
-        var box = await context.Database
-            .SqlQuery<BoxQueryResult>($"""
-                WITH page AS (
-                    SELECT s."Id", s."PriorityRank"
-                    FROM "StayListings" s
+    // Map candidates of one cache cell: the cap nearest to the point (GiST KNN), never an unbounded fetch.
+    public Task<IEnumerable<StayNearbyDto>> GetNearbyCandidatesAsync(
+        double latitude, double longitude, double radiusKm, Guid? districtId, Guid? stayTypeId, int cap)
+    {
+        if (cap <= 0) throw new ArgumentOutOfRangeException(nameof(cap), "cap must be positive");
+        return RunNearbyAsync(NearbySql(knn: true), latitude, longitude, radiusKm, districtId, stayTypeId, cap, null);
+    }
+
+    private const string NearbyFilterSql = """
                     WHERE s."Status" = 'Approved'
                       AND s."AcceptingGuests" = TRUE
                       AND s."IsDeleted" = FALSE
-                      AND ({districtId}::uuid IS NULL OR s."DistrictId" = {districtId}::uuid)
-                      AND ({stayTypeId}::uuid IS NULL OR s."StayTypeId" = {stayTypeId}::uuid)
-                      AND s."Location" && ST_MakeEnvelope({minLng}::float8, {minLat}::float8,
-                                                           {maxLng}::float8, {maxLat}::float8, 4326)::geography
-                      AND ST_DWithin(s."Location", ST_SetSRID(ST_MakePoint({longitude}::float8, {latitude}::float8), 4326)::geography,
-                                     {radiusMeters}::float8, false)
+                      AND (@districtId::uuid IS NULL OR s."DistrictId" = @districtId::uuid)
+                      AND (@stayTypeId::uuid IS NULL OR s."StayTypeId" = @stayTypeId::uuid)
+                      AND s."Location" && ST_MakeEnvelope(@minLng::float8, @minLat::float8, @maxLng::float8, @maxLat::float8, 4326)::geography
+                      AND ST_DWithin(s."Location", ST_SetSRID(ST_MakePoint(@lng::float8, @lat::float8), 4326)::geography,
+                                     @radiusMeters::float8, false)
+""";
+
+    // FB-29: the page is chosen first (index columns only), then the four laterals run for the page rows only.
+    public static string NearbySql(bool knn)
+    {
+        var page = knn
+            ? NearbyFilterSql + """
+                    ORDER BY s."Location" <-> ST_SetSRID(ST_MakePoint(@lng::float8, @lat::float8), 4326)::geography, s."Id"
+                    LIMIT @limit::int4
+"""
+            : NearbyFilterSql + """
+                      AND (@afterRank::int2 IS NULL OR s."PriorityRank" < @afterRank::int2
+                           OR (s."PriorityRank" = @afterRank::int2 AND s."Id" > @afterId::uuid))
                     ORDER BY s."PriorityRank" DESC, s."Id"
-                    LIMIT {limit}::int4 OFFSET {skip}::int4
+                    LIMIT @limit::int4
+""";
+        return """
+                WITH page AS (
+                    SELECT s."Id", s."PriorityRank"
+                    FROM "StayListings" s
+""" + page + """
                 )
+""" + NearbyOuterSql;
+    }
+
+    private const string NearbyOuterSql = """
                 SELECT
                     s."Id",
                     s."Name",
@@ -343,16 +367,39 @@ public class StayListingRepository(ApplicationDbContext context) : Repository<St
                     SELECT json_agg(json_build_object('from', sp."DateFrom", 'to', sp."DateTo", 'lower', sp."Direction" = 'Lower', 'percent', sp."Percent")
                                     ORDER BY sp."DateFrom")::text AS "RulesJson"
                     FROM "StaySpecialPrices" sp
-                    WHERE sp."StayListingId" = s."Id" AND sp."DateTo" >= {today} AND NOT sp."IsPaused" AND NOT sp."PausedByPlan"
+                    WHERE sp."StayListingId" = s."Id" AND sp."DateTo" >= @today AND NOT sp."IsPaused" AND NOT sp."PausedByPlan"
                 ) sr ON TRUE
                 LEFT JOIN LATERAL (
                     SELECT json_agg(json_build_object('from', sb."DateFrom", 'to', sb."DateTo") ORDER BY sb."DateFrom")::text AS "BlocksJson"
                     FROM "StayBlockedRanges" sb
-                    WHERE sb."StayListingId" = s."Id" AND sb."DateTo" >= {today}
+                    WHERE sb."StayListingId" = s."Id" AND sb."DateTo" >= @today
                 ) sb ON TRUE
                 ORDER BY pg."PriorityRank" DESC, pg."Id"
-                """)
-            .ToListAsync();
+""";
+
+    private async Task<IEnumerable<StayNearbyDto>> RunNearbyAsync(
+        string sql, double latitude, double longitude, double radiusKm, Guid? districtId, Guid? stayTypeId, int limit, StayNearCursor? after)
+    {
+        var (minLat, maxLat, minLng, maxLng) = GetBoundingBox(latitude, longitude, radiusKm);
+        var today = IstTime.TodayIst(DateTime.UtcNow);
+        object Db(object? v) => v ?? DBNull.Value;
+        var ps = new object[]
+        {
+            new Npgsql.NpgsqlParameter("lat", latitude),
+            new Npgsql.NpgsqlParameter("lng", longitude),
+            new Npgsql.NpgsqlParameter("minLat", minLat),
+            new Npgsql.NpgsqlParameter("maxLat", maxLat),
+            new Npgsql.NpgsqlParameter("minLng", minLng),
+            new Npgsql.NpgsqlParameter("maxLng", maxLng),
+            new Npgsql.NpgsqlParameter("radiusMeters", radiusKm * 1000),
+            new Npgsql.NpgsqlParameter("districtId", NpgsqlTypes.NpgsqlDbType.Uuid) { Value = Db(districtId) },
+            new Npgsql.NpgsqlParameter("stayTypeId", NpgsqlTypes.NpgsqlDbType.Uuid) { Value = Db(stayTypeId) },
+            new Npgsql.NpgsqlParameter("afterRank", NpgsqlTypes.NpgsqlDbType.Smallint) { Value = Db(after?.Rank) },
+            new Npgsql.NpgsqlParameter("afterId", NpgsqlTypes.NpgsqlDbType.Uuid) { Value = Db(after?.Id) },
+            new Npgsql.NpgsqlParameter("limit", limit),
+            new Npgsql.NpgsqlParameter("today", NpgsqlTypes.NpgsqlDbType.Date) { Value = today },
+        };
+        var box = await context.Database.SqlQueryRaw<BoxQueryResult>(sql, ps).ToListAsync();
 
         if (box.Count == 0)
             return Enumerable.Empty<StayNearbyDto>();

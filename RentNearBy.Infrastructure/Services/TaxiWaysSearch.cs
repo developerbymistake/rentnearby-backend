@@ -299,12 +299,14 @@ public class TaxiWaysSearch(
 
         var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         var radiusKm = o.CityResolveMeters / 1000;
-        var taxis = await CityListings.CollectAsync<(TaxiBrowseDto Item, double Lat, double Lng)>(
-            async (take, skip) => await uow.Taxis.BrowseLocalNearAsync(to.Lat, to.Lng, radiusKm, localRateOnly: true, take, skip),
+        var taxis = await CityListings.CollectAsync<(TaxiBrowseDto Item, double Lat, double Lng), TaxiNearCursor>(
+            async (after, take) => await uow.Taxis.BrowseLocalNearAsync(to.Lat, to.Lng, radiusKm, localRateOnly: true, take, after),
+            rows => TaxiNearCursor.Last(rows, x => x.Item, localRateOnly: true),
             rows => InCityAsync(snapshot, rows, x => (x.Lat, x.Lng), cityKey, o));
         block.LocalTaxis = taxis.Items.Select(x => x.Item).Take(o.MaxLocalTaxis).ToList();
-        var stays = await CityListings.CollectAsync<StayNearbyDto>(
-            async (take, skip) => (await uow.Stays.GetNearbyAsync(to.Lat, to.Lng, radiusKm, null, null, take, skip)).ToList(),
+        var stays = await CityListings.CollectAsync<StayNearbyDto, StayNearCursor>(
+            async (after, take) => (await uow.Stays.GetNearbyAsync(to.Lat, to.Lng, radiusKm, null, null, take, after)).ToList(),
+            StayNearCursor.Last,
             rows => InCityAsync(snapshot, rows, st => ((double)st.Latitude, (double)st.Longitude), cityKey, o));
         block.Stays = RentNearBy.Infrastructure.Services.Owner.Be2.StayPriceFacts.Strip(stays.Items.Take(o.MaxStays).ToList());
         if (taxis.Capped || stays.Capped) logger.LogWarning("taxi.ways.dest.capped {CityKey} {Max}", cityKey, CityListings.MaxCityFetch);

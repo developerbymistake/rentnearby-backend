@@ -18,8 +18,7 @@ namespace RentNearBy.Infrastructure.Services;
 public class StayJobPostedSeekerWorkerService : BackgroundService
 {
     private const string QueueName = StayJobPostedPublisher.SeekerQueue;
-    private const int BatchSize = 500;
-    private const int SendConcurrency = 50;
+    internal const int BatchSize = 500;
 
     private readonly IServiceScopeFactory _serviceScopeFactory;
     private readonly IFcmService _fcmService;
@@ -160,65 +159,58 @@ public class StayJobPostedSeekerWorkerService : BackgroundService
             JsonSerializer.Serialize(new { id = msg.JobId }));
         var wire = NotificationTypes.ToWireValue(NotificationTypes.StayJobPosted);
 
+        await FanOutAsync(unitOfWork.DeviceTokens, _fcmService, _logger, msg.JobId, title, body, wire, destination);
+    }
+
+    public static FcmMessageSpec SpecFor(string token, string title, string body, string wire, NotificationDestination destination)
+    {
+        var data = new Dictionary<string, string> { ["notification_type"] = wire };
+        foreach (var kv in destination.ToFcmData()) data[kv.Key] = kv.Value;
+        return new FcmMessageSpec(token, title, body, data);
+    }
+
+    // Keyset over seeker tokens; per page one SendEachAsync and one invalidation UPDATE.
+    internal static async Task FanOutAsync(
+        IDeviceTokenRepository tokens, IFcmService fcm, ILogger logger, Guid jobId,
+        string title, string body, string wire, NotificationDestination destination)
+    {
         Guid? after = null;
         var totalSent = 0;
         var totalFailed = 0;
 
         while (true)
         {
-            var batch = await unitOfWork.DeviceTokens.GetValidTokensByRoleAfterAsync(UserRoles.SeekerId, after, BatchSize);
+            var batch = await tokens.GetValidTokensByRoleAfterAsync(UserRoles.SeekerId, after, BatchSize);
             if (batch.Count == 0) break;
 
-            var sent = 0;
-            var failed = 0;
-            var deadTokens = new HashSet<string>();
+            var specs = batch.Select(t => SpecFor(t.Token, title, body, wire, destination)).ToList();
 
-            foreach (var chunk in batch.Chunk(SendConcurrency))
+            IReadOnlyList<FcmSendOutcome>? outcomes = null;
+            try
             {
-                // Sends run in parallel; invalid-token cleanup is applied sequentially below since
-                // the DbContext behind unitOfWork isn't safe for concurrent writes.
-                var results = await Task.WhenAll(chunk.Select(async t =>
-                {
-                    try
-                    {
-                        return (t.Token, ok: await _fcmService.SendAsync(t.Token, title, body, wire, destination));
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogError(ex, "StayJobPostedSeekerWorker: FCM send exception for job {JobId}", msg.JobId);
-                        return (t.Token, ok: true); // transient error, not proof the token itself is invalid
-                    }
-                }));
-
-                foreach (var (token, ok) in results)
-                {
-                    if (ok)
-                    {
-                        sent++;
-                    }
-                    else
-                    {
-                        failed++;
-                        deadTokens.Add(token);
-                    }
-                }
+                outcomes = await fcm.SendEachAsync(specs);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogError(ex, "StayJobPostedSeekerWorker: FCM batch failed for job {JobId}", jobId);
             }
 
+            var (sent, failed, deadTokens) = BroadcastWorkerService.Tally(specs, outcomes);
             if (deadTokens.Count > 0)
-                await unitOfWork.DeviceTokens.MarkInvalidManyAsync(deadTokens);
+                await tokens.MarkInvalidManyAsync(deadTokens);
 
             totalSent += sent;
             totalFailed += failed;
-            _logger.LogInformation(
-                "StayJobPostedSeekerWorker: job {JobId} batch done — tokens={Tokens}, sent={Sent}, failed={Failed}",
-                msg.JobId, batch.Count, sent, failed);
+            logger.LogInformation(
+                "StayJobPostedSeekerWorker: job {JobId} batch done, tokens={Tokens}, sent={Sent}, failed={Failed}",
+                jobId, batch.Count, sent, failed);
 
             after = batch[^1].Id;
             if (batch.Count < BatchSize) break;
         }
 
-        _logger.LogInformation(
-            "StayJobPostedSeekerWorker: job {JobId} fan-out complete — sent={Sent}, failed={Failed}",
-            msg.JobId, totalSent, totalFailed);
+        logger.LogInformation(
+            "StayJobPostedSeekerWorker: job {JobId} fan-out complete, sent={Sent}, failed={Failed}",
+            jobId, totalSent, totalFailed);
     }
 }

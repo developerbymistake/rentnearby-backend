@@ -7,5 +7,5 @@ public interface ICityRepository : IRepository<City>
 {
     Task<IEnumerable<City>> GetByDistrictIdAsync(Guid districtId);
     Task<List<CityDto>> GetDtosByDistrictIdAsync(Guid districtId);
-    Task<List<CityDto>> GetAllDtosAsync();
+    Task<List<CityDto>> GetDtosPageAsync(Guid? afterId, int limit);
 }

@@ -35,16 +35,18 @@ public static class TaxiDayOffHandlers
         if (!parsed.Ok) return OwnerHttp.Refuse(parsed.ErrorType!, parsed.Message!);
 
         var saved = false;
+        Guid? district = null;
         var result = await OwnerHttp.WriteLimitAsync(limiter, http, OwnerRateLimitKeys.Write(me), async () =>
         {
             var (ctx, fail) = await OwnerCalendarHttp.ContextAsync(me, Kind, reader, ct);
             if (ctx == null) return fail!;
+            district = ctx.DistrictId;
             var outcome = await days.SaveAsync(ctx, parsed.Changes!, ct);
             if (!outcome.Ok) return OwnerHttp.Refuse(outcome.Error!.Type, outcome.Error.Message, outcome.Error.Data);
             saved = true;
             return OkResponse(outcome.Value!);
         });
-        if (saved) await FeedCache.BumpAsync(redis, [ListingCacheKeys.TaxiAvailGen]);
+        if (saved) await TaxiCalendarHandlers.BumpAvailabilityAsync(redis, district);
         return result;
     }
 }

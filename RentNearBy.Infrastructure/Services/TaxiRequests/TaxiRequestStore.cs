@@ -44,10 +44,33 @@ public sealed class TaxiRequestStore(
 {
     // Scoped store: set when this unit moved a booking (confirm, start, complete, cancel, end with a booking).
     private bool _availabilityMoved;
+    // Districts of the moved bookings' taxis, read inside the unit (the rows may be gone after commit).
+    private readonly HashSet<Guid> _movedDistricts = [];
 
     public bool AvailabilityMoved => _availabilityMoved;
 
+    public IReadOnlyCollection<Guid> MovedDistricts => _movedDistricts;
+
     public void MarkAvailabilityMoved() => _availabilityMoved = true;
+
+    // One projected read. Outside a transaction a failed read only loses the district key (the global key is still bumped and the
+    // list heals by its TTL); inside one it is rethrown, since Postgres has already aborted that transaction.
+    internal async Task NoteDistrictAsync(ApplicationDbContext db, IQueryable<Guid?> districts, CancellationToken ct)
+    {
+        try
+        {
+            foreach (var d in await districts.Where(d => d != null).Distinct().ToListAsync(ct)) NoteDistrict(d!.Value);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && db.Database.CurrentTransaction == null)
+        {
+            logger.LogWarning(ex, "taxi.request.avail_district failed");
+        }
+    }
+
+    internal void NoteDistrict(Guid districtId) => _movedDistricts.Add(districtId);
+
+    internal Task NoteDistrictAsync(ApplicationDbContext db, Guid driverListingId, CancellationToken ct)
+        => NoteDistrictAsync(db, db.TaxiListings.AsNoTracking().Where(t => t.Id == driverListingId).Select(t => t.DistrictId), ct);
 
     public Task LockTripAsync(ApplicationDbContext db, Guid tripId, CancellationToken ct = default)
         => db.Database.ExecuteSqlRawAsync(TaxiRequestStoreSql.LockTrip, [Uuid("id", tripId)], ct);
@@ -69,7 +92,14 @@ public sealed class TaxiRequestStore(
         var rows = await db.Database.SqlQueryRaw<RequestMoveRow>(sql,
             Uuid("id", requestId), Text("endReason", endReason), Text("chip", chip)).ToListAsync(ct);
         if (rows.Count == 0) return null;
-        if (to == RequestStates.Booked) _availabilityMoved = true;
+        if (to == RequestStates.Booked)
+        {
+            _availabilityMoved = true;
+            await NoteDistrictAsync(db, db.TaxiListings.AsNoTracking()
+                .Where(t => db.Set<TaxiRequestOffer>().Any(o => o.DriverListingId == t.Id
+                    && db.Set<TaxiRequest>().Any(r => r.Id == requestId && r.SelectedOfferId == o.Id)))
+                .Select(t => t.DistrictId), ct);
+        }
         return rows[0].ToMove();
     }
 
@@ -82,7 +112,11 @@ public sealed class TaxiRequestStore(
         string? cancelledBy = null, string? chip = null, string? completedBy = null, CancellationToken ct = default)
     {
         var moved = await MoveBookingCoreAsync(db, bookingId, from, to, cancelledBy, chip, completedBy, bumpVersion: true, ct);
-        if (moved is not null) _availabilityMoved = true;
+        if (moved is not null)
+        {
+            _availabilityMoved = true;
+            await NoteDistrictAsync(db, moved.DriverListingId, ct);
+        }
         if (moved is not null && calendar is not null) await calendar.SyncTaxiBookingAsync(db, moved.BookingId, ct);
         return moved;
     }
@@ -112,7 +146,11 @@ public sealed class TaxiRequestStore(
         var bookingRows = await db.Database.SqlQueryRaw<CancelledBookingRow>(TaxiRequestStoreSql.CancelActiveBookings,
             Uuid("id", requestId), Text("cancelledBy", cancelledBy ?? BookingCancelledBy.System), Text("chip", chip)).ToListAsync(ct);
         var booking = bookingRows.Count == 0 ? null : new TaxiCancelledBooking(bookingRows[0].Id, bookingRows[0].DriverListingId, bookingRows[0].DriverUserId);
-        if (booking is not null) _availabilityMoved = true;
+        if (booking is not null)
+        {
+            _availabilityMoved = true;
+            await NoteDistrictAsync(db, booking.DriverListingId, ct);
+        }
         if (booking is not null && calendar is not null) await calendar.SyncTaxiBookingAsync(db, booking.BookingId, ct);
 
         return await FinishEndAsync(pushes, scheduler, db, move, closed, booking, cancelledBy, endReason, ct);
@@ -178,7 +216,9 @@ public sealed class TaxiRequestStore(
         if (_availabilityMoved)
         {
             _availabilityMoved = false;
-            try { await FeedCache.BumpAsync(redis, [ListingCacheKeys.TaxiAvailGen]); }
+            var keys = ListingCacheKeys.TaxiAvailBumpKeys(_movedDistricts.Select(d => (Guid?)d));
+            _movedDistricts.Clear();
+            try { await FeedCache.BumpAsync(redis, keys); }
             catch (Exception ex) { logger.LogWarning(ex, "taxi.request.after_commit failed: {Step}", "availability gen"); }
         }
         foreach (var c in result.Changes)
