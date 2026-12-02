@@ -71,21 +71,7 @@ public sealed class ProfileViewDrainJob(
         {
             await using var gate = await PgAdvisoryLock.TryAcquireAsync(jobs, LockName, ct);
             if (gate is null) return 0;
-            var raw = await redis.TryAsync(db => db.ListLeftPopAsync(ProfileViewKeys.Queue, BatchMax), Array.Empty<RedisValue>());
-            if (raw.Length == 0) return 0;
-            var items = Parse(raw);
-            try
-            {
-                await using var scope = scopes.CreateAsyncScope();
-                return await WriteAsync(scope.ServiceProvider, items, ct);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                // Put the batch back so a database blip loses nothing; the day marks keep it from doubling.
-                await redis.TryAsync(db => db.ListRightPushAsync(ProfileViewKeys.Queue, raw), 0L);
-                logger.LogWarning(ex, "profileview.drain_failed {Count}", raw.Length);
-                return 0;
-            }
+            return await DrainOnceAsync(ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -97,6 +83,31 @@ public sealed class ProfileViewDrainJob(
             return 0;
         }
     }
+
+    // One batch under the lock: pop, write, or put the batch back when the write fails.
+    internal async Task<int> DrainOnceAsync(CancellationToken ct)
+    {
+        var raw = await PopBatchAsync(redis);
+        if (raw.Length == 0) return 0;
+        var items = Parse(raw);
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            return await WriteAsync(scope.ServiceProvider, items, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Put the batch back so a database blip loses nothing; the day marks keep it from doubling.
+            await redis.TryAsync(db => db.ListRightPushAsync(ProfileViewKeys.Queue, raw), 0L);
+            logger.LogWarning(ex, "profileview.drain_failed {Count}", raw.Length);
+            return 0;
+        }
+    }
+
+    // LPOP with a count answers nil (null in StackExchange.Redis) when the queue key does not exist, i.e. an empty queue.
+    internal static async Task<RedisValue[]> PopBatchAsync(RedisGuarded redis)
+        => await redis.TryAsync(db => db.ListLeftPopAsync(ProfileViewKeys.Queue, BatchMax), Array.Empty<RedisValue>())
+           ?? Array.Empty<RedisValue>();
 
     public static IReadOnlyList<ProfileViewItem> Parse(IEnumerable<RedisValue> raw)
     {
