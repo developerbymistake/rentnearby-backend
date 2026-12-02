@@ -5,20 +5,21 @@ using RentNearBy.Api.Extensions;
 using RentNearBy.Api.Handlers;
 using RentNearBy.Api.Services;
 using RentNearBy.Core.Entities.TaxiRequests;
+using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Models.TaxiRequests;
 using RentNearBy.Infrastructure.Data;
 
 namespace RentNearBy.Api.Hubs;
 
-// Independent of ChatHub/BannerHub — no shared code, always joins the user_{id} group. Push events are scoped to the owning user; the only client-invokable
-// methods are the taxi request subscriptions, which join a per-request group only for that request's traveller.
+// The notification events (NotificationReceived, TaxiRequestChanged, PlanChanged) keep this hub as their sender type;
+// they travel on the ChatHub socket (MergedHubContext), which also carries the taxi request subscriptions.
 [Authorize]
 public class NotificationHub : Hub
 {
     public override async Task OnConnectedAsync()
     {
         if (UsersHandlers.TryGetUserId(Context.User!, out var userId))
-            await Groups.AddToGroupAsync(Context.ConnectionId, $"user_{userId}");
+            await Groups.AddToGroupAsync(Context.ConnectionId, HubGroups.User(userId));
 
         await base.OnConnectedAsync();
     }
@@ -26,16 +27,17 @@ public class NotificationHub : Hub
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
         if (UsersHandlers.TryGetUserId(Context.User!, out var userId))
-            await Groups.RemoveFromGroupAsync(Context.ConnectionId, $"user_{userId}");
+            await Groups.RemoveFromGroupAsync(Context.ConnectionId, HubGroups.User(userId));
 
         await base.OnDisconnectedAsync(exception);
     }
 
     // Contract section 9: a seeker caller and ownership are the rules; reads stay open while the master switch is off, so hints keep flowing.
-    public async Task SubscribeTaxiRequest(string requestId, ApplicationDbContext db)
+    public async Task SubscribeTaxiRequest(string requestId, ApplicationDbContext db, IRateLimitService limiter)
     {
         if (!Guid.TryParse(requestId, out var id) || !UsersHandlers.TryGetUserId(Context.User!, out var userId)) return;
         if (!SeekerGate.IsSeeker(Context.User!)) return;
+        if (!await HubGroups.ReadAllowedAsync(limiter, userId)) return;
         var aborted = Context.ConnectionAborted;
         await TaxiRequestSubscriptions.JoinIfTravellerAsync(Groups, Context.ConnectionId, userId, id,
             () => db.Set<TaxiRequest>().AsNoTracking().Where(r => r.Id == id).Select(r => (Guid?)r.TravellerUserId).FirstOrDefaultAsync(aborted));

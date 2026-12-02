@@ -137,26 +137,6 @@ public class J2ClockJourneyTests
         Assert.Empty(TripReminderPlanner.PlanHosts(Mon.AddDays(4), []));
     }
 
-    // Phone-booking nudge: every shortlist and no-reply push carries the "Mark it as booked" text and nudge=true so the app can offer
-    // Mark as booked and Choose new options; the final push is a reopen, not a nudge.
-    [Fact]
-    public void Nudge_pushes_offer_mark_as_booked_and_the_final_push_offers_new_options()
-    {
-        var s = Assert.Single(TripReminderPlanner.PlanTravellers(Mon.AddDays(1), [], [], [Row("Hill View")], []));
-        var o = Assert.Single(TripReminderPlanner.PlanTravellers(Mon.AddDays(1), [], [], [], [Row("Hill View")]));
-        foreach (var p in new[] { s, o })
-        {
-            Assert.Contains("Mark it as booked", p.Push.Body);
-            var a = JsonDocument.Parse(p.Push.ArgsJson!).RootElement;
-            Assert.True(a.GetProperty("nudge").GetBoolean());
-            Assert.False(a.GetProperty("reopen").GetBoolean());
-            Assert.Equal(UserNotificationRoutes.TripPlan, p.Push.Route);
-        }
-        var f = Assert.Single(TripReminderPlanner.PlanTravellers(Mon.AddDays(4), [Row("Hill View")], [], [], []));
-        var fa = JsonDocument.Parse(f.Push.ArgsJson!).RootElement;
-        Assert.False(fa.GetProperty("nudge").GetBoolean());
-        Assert.True(fa.GetProperty("reopen").GetBoolean());
-    }
 
     // The nudge stops once the traveller marks the step booked: the settled step leaves the row sets, so the planner returns nothing.
     // (The SQL that removes the rows is pinned by text in B3ReminderGapTests; here the planner side of the stop.)

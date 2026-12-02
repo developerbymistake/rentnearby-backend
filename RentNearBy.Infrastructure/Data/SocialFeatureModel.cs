@@ -1,11 +1,13 @@
 using Microsoft.EntityFrameworkCore;
 using RentNearBy.Core.Entities;
 using RentNearBy.Core.Entities.Social;
+using RentNearBy.Core.Models.Friends;
 using RentNearBy.Core.Models.Social;
 
 namespace RentNearBy.Infrastructure.Data;
 
-// Bakhli social (CONTRACT_SOCIAL section 1). No DbSet properties: code uses Set<T>() and raw SQL.
+// Profiles, join requests, chat and profile views. Trips live in OutingFeatureModel, the friend tables in FriendFeatureModel.
+// No DbSet properties: code uses Set<T>() and raw SQL.
 public static class SocialFeatureModel
 {
     public static void Configure(ModelBuilder modelBuilder)
@@ -18,8 +20,7 @@ public static class SocialFeatureModel
                 t.HasCheckConstraint("ck_userprofiles_birthmonth", "\"BirthMonth\" BETWEEN 1 AND 12");
                 t.HasCheckConstraint("ck_userprofiles_birthyear", $"\"BirthYear\" BETWEEN {SocialLimits.BirthYearMin} AND {SocialLimits.BirthYearMax}");
                 t.HasCheckConstraint("ck_userprofiles_messagepolicy", $"\"MessagePolicy\" IN ({MessagePolicies.SqlList})");
-                t.HasCheckConstraint("ck_userprofiles_followers", "\"FollowerCount\" >= 0");
-                t.HasCheckConstraint("ck_userprofiles_following", "\"FollowingCount\" >= 0");
+                t.HasCheckConstraint("ck_userprofiles_friendcount", $"\"FriendCount\" BETWEEN 0 AND {FriendLimits.MaxFriends}");
             });
             e.HasKey(x => x.UserId);
             e.Property(x => x.Gender).HasMaxLength(6).IsRequired();
@@ -34,27 +35,22 @@ public static class SocialFeatureModel
             e.Property(x => x.IsPrivate).HasDefaultValue(false);
             e.Property(x => x.MessagePolicy).HasMaxLength(10).HasDefaultValue(MessagePolicies.Everyone).IsRequired();
             e.Property(x => x.NotifyMessages).HasDefaultValue(true).HasSentinel(true);
-            e.Property(x => x.NotifyFollows).HasDefaultValue(true).HasSentinel(true);
-            e.Property(x => x.NotifyFollowedTrips).HasDefaultValue(true).HasSentinel(true);
-            e.Property(x => x.GuidelinesVersion).HasDefaultValue(0);
-            // Post notify (owner 2026-11-27): district id only (never coordinates), the Trips near me switch, the rolling caps.
+            e.Property(x => x.NotifyFriends).HasDefaultValue(true).HasSentinel(true);
+            e.Property(x => x.NotifyPlanUpdates).HasDefaultValue(true).HasSentinel(true);
+            e.Property(x => x.NotifyProfileViews).HasDefaultValue(true).HasSentinel(true);
             e.Property(x => x.NotifyNearbyTrips).HasDefaultValue(true).HasSentinel(true);
-            e.Property(x => x.NotifiedPostTimes).HasColumnType("timestamp with time zone[]").HasDefaultValueSql("'{}'::timestamptz[]").IsRequired();
-            e.Property(x => x.PublishTimes).HasColumnType("timestamp with time zone[]").HasDefaultValueSql("'{}'::timestamptz[]").IsRequired();
-            // The 07:00 IST nearby digest joins travellers by district (NearbyDigestJob.DigestSql).
+            e.Property(x => x.GuidelinesVersion).HasDefaultValue(0);
+            e.Property(x => x.LastActiveDate).HasColumnType("date");
+            e.Property(x => x.FriendCount).HasDefaultValue(0);
+            e.Property(x => x.ShowPlusBadge).HasDefaultValue(true).HasSentinel(true);
+            // The 07:00 IST nearby digest joins travellers by district (id only, never coordinates).
             e.HasIndex(x => new { x.LastDistrictId, x.LastDistrictAt }, "ix_userprofiles_nearby")
              .HasFilter("\"NotifyNearbyTrips\" AND \"LastDistrictId\" IS NOT NULL");
-            // Discover (DESIGN 2.1, 8): near-you by district (not tied to the notify switch), same home state, shared tags; the
-            // follow guard's durable copy (DESIGN 4.6).
             e.HasIndex(x => new { x.LastDistrictId, x.LastDistrictAt }, "ix_userprofiles_district")
              .IsDescending(false, true)
              .HasFilter("\"LastDistrictId\" IS NOT NULL");
             e.HasIndex(x => x.HomeStateName, "ix_userprofiles_state");
             e.HasIndex(x => x.Interests, "ix_userprofiles_interests").HasMethod("gin");
-            e.Property(x => x.FollowSendTimes).HasColumnType("timestamp with time zone[]").HasDefaultValueSql("'{}'::timestamptz[]").IsRequired();
-            e.Property(x => x.FollowBlockLevel).HasColumnType("smallint").HasDefaultValue((short)0);
-            e.Property(x => x.FollowerCount).HasDefaultValue(0);
-            e.Property(x => x.FollowingCount).HasDefaultValue(0);
             e.Property(x => x.CompletedAt).HasDefaultValueSql("now()");
             e.Property(x => x.UpdatedAt).HasDefaultValueSql("now()");
             e.HasOne<User>().WithOne().HasForeignKey<UserProfile>(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
@@ -79,111 +75,36 @@ public static class SocialFeatureModel
             e.HasIndex(x => new { x.UserId, x.CreatedAt }, "ix_profileidentityaudit_user").IsDescending(false, true);
         });
 
-        modelBuilder.Entity<Follow>(e =>
-        {
-            e.ToTable("Follows", t =>
-            {
-                t.HasCheckConstraint("ck_follows_status", $"\"Status\" IN ({FollowStatuses.SqlList})");
-                t.HasCheckConstraint("ck_follows_not_self", "\"FollowerId\" <> \"FolloweeId\"");
-            });
-            e.HasKey(x => new { x.FollowerId, x.FolloweeId });
-            e.Property(x => x.Status).HasColumnType("char(1)").IsRequired();
-            e.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
-            e.HasOne<User>().WithMany().HasForeignKey(x => x.FollowerId).OnDelete(DeleteBehavior.Cascade);
-            e.HasOne<User>().WithMany().HasForeignKey(x => x.FolloweeId).OnDelete(DeleteBehavior.Cascade);
-            e.HasIndex(x => new { x.FollowerId, x.CreatedAt, x.FolloweeId }, "ix_follows_following")
-             .IsDescending(false, true, false)
-             .HasFilter($"\"Status\" = '{FollowStatuses.Accepted}'");
-            e.HasIndex(x => new { x.FolloweeId, x.CreatedAt, x.FollowerId }, "ix_follows_followers")
-             .IsDescending(false, true, false)
-             .HasFilter($"\"Status\" = '{FollowStatuses.Accepted}'");
-            e.HasIndex(x => new { x.FolloweeId, x.CreatedAt, x.FollowerId }, "ix_follows_requests")
-             .IsDescending(false, true, false)
-             .HasFilter($"\"Status\" = '{FollowStatuses.Requested}'");
-            // Follows whose side effects FollowEffectsJob has not done yet (the row is the outbox item).
-            e.HasIndex(x => x.CreatedAt, "ix_follows_effects_pending").HasFilter("\"EffectsAt\" IS NULL");
-        });
-
-        modelBuilder.Entity<DiscoverHide>(e =>
-        {
-            e.ToTable("DiscoverHides", t => t.HasCheckConstraint("ck_discoverhides_not_self", "\"UserId\" <> \"HiddenUserId\""));
-            e.HasKey(x => new { x.UserId, x.HiddenUserId });
-            e.Property(x => x.HiddenAt).HasDefaultValueSql("now()");
-            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
-            e.HasOne<User>().WithMany().HasForeignKey(x => x.HiddenUserId).OnDelete(DeleteBehavior.Cascade);
-            e.HasIndex(x => x.HiddenAt, "ix_discoverhides_at");
-        });
-
-        modelBuilder.Entity<FollowCountDirty>(e =>
-        {
-            e.ToTable("FollowCountDirty");
-            e.HasKey(x => x.UserId);
-            e.Property(x => x.MarkedAt).HasDefaultValueSql("now()");
-            e.HasOne<User>().WithOne().HasForeignKey<FollowCountDirty>(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
-        });
-
-        modelBuilder.Entity<FollowPushGroup>(e =>
-        {
-            e.ToTable("FollowPushGroups", t => t.HasCheckConstraint("ck_followpushgroups_kind", $"\"Kind\" IN ({FollowStatuses.SqlList})"));
-            e.HasKey(x => new { x.ReceiverId, x.Kind });
-            e.Property(x => x.Kind).HasColumnType("char(1)").IsRequired();
-            e.HasOne<User>().WithMany().HasForeignKey(x => x.ReceiverId).OnDelete(DeleteBehavior.Cascade);
-            e.HasIndex(x => x.DueAt, "ix_followpushgroups_due").HasFilter("\"DueAt\" IS NOT NULL");
-        });
-
-        modelBuilder.Entity<Trip>(e =>
-        {
-            e.ToTable(t =>
-            {
-                t.HasCheckConstraint("ck_trips_joingender", $"\"JoinGender\" IN ({JoinGenders.SqlList})");
-                t.HasCheckConstraint("ck_trips_seats", "\"Seats\" IS NULL OR \"Seats\" BETWEEN 1 AND 11");
-                t.HasCheckConstraint("ck_trips_postdays", "\"PostDays\" IS NULL OR \"PostDays\" BETWEEN 1 AND 11");
-                t.HasCheckConstraint("ck_trips_postwindow", "\"PostWindowMonths\" IS NULL OR \"PostWindowMonths\" BETWEEN 1 AND 6");
-                t.HasCheckConstraint("ck_trips_posttravelmode", $"\"PostTravelMode\" IS NULL OR \"PostTravelMode\" IN ({PostTravelModes.SqlList})");
-                t.HasCheckConstraint("ck_trips_public_fields",
-                    "NOT \"IsPublic\" OR (\"PublishedAt\" IS NOT NULL AND \"Seats\" IS NOT NULL AND \"PostDays\" IS NOT NULL)");
-            });
-            e.Property(x => x.IsPublic).HasDefaultValue(false);
-            e.Property(x => x.PostText).HasMaxLength(SocialLimits.PostTextMax);
-            e.Property(x => x.PostDays).HasColumnType("smallint");
-            e.Property(x => x.PostWindowMonths).HasColumnType("smallint");
-            e.Property(x => x.JoinGender).HasColumnType("char(1)").HasDefaultValue(JoinGenders.Anyone).IsRequired();
-            e.Property(x => x.Seats).HasColumnType("smallint");
-            e.Property(x => x.PostCityNames).HasColumnType("text[]").HasDefaultValueSql("'{}'::text[]").IsRequired();
-            e.Property(x => x.PostStateName).HasMaxLength(SocialLimits.HomeStateMax);
-            e.Property(x => x.PostTravelMode).HasMaxLength(PostTravelModes.MaxLength);
-            e.Property(x => x.InactiveByPlan).HasDefaultValue(false);
-            e.Property(x => x.PausedByPlan).HasDefaultValue(false);
-            e.Property(x => x.NotifyNearby).HasDefaultValue(false);
-            e.HasIndex(x => new { x.PublishedAt, x.Id }, "ix_trips_public").IsDescending(true, true).HasFilter("\"IsPublic\"");
-            // Posts waiting for the 07:00 IST nearby digest (a handful a day).
-            e.HasIndex(x => x.PublishedAt, "ix_trips_nearby_pending").HasFilter("\"NotifyNearby\" AND \"NearbyNotifiedAt\" IS NULL");
-            // Discover sameTrip source: live public posts by city and start date.
-            e.HasIndex(x => new { x.CityKey, x.StartDate }, "ix_trips_public_city").HasFilter("\"IsPublic\"");
-        });
-
         modelBuilder.Entity<TripJoinRequest>(e =>
         {
             e.ToTable("TripJoinRequests", t =>
             {
                 t.HasCheckConstraint("ck_tripjoinrequests_status", $"\"Status\" IN ({JoinRequestStatuses.SqlList})");
                 t.HasCheckConstraint("ck_tripjoinrequests_not_self", "\"OwnerUserId\" <> \"RequesterId\"");
-                t.HasCheckConstraint("ck_tripjoinrequests_tier", "\"Tier\" BETWEEN 0 AND 2");
             });
             e.HasKey(x => x.Id);
             e.Property(x => x.Id).HasDefaultValueSql("gen_random_uuid()");
             e.Property(x => x.Note).HasMaxLength(SocialLimits.JoinNoteMax);
-            e.Property(x => x.Tier).HasColumnType("smallint");
+            e.Property(x => x.ViaLink).HasDefaultValue(false);
             e.Property(x => x.Status).HasMaxLength(14).IsRequired();
             e.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
+            // Status moves in place (Waiting -> ended): vacuum early.
+            e.HasAnnotation(StorageParameters.VacuumScaleFactor, StorageParameters.BusyVacuumScaleFactor);
             e.HasOne<Trip>().WithMany().HasForeignKey(x => x.TripId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne<User>().WithMany().HasForeignKey(x => x.RequesterId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => new { x.RequesterId, x.ClientRequestId }, "ux_tripjoinrequests_requester_client").IsUnique();
             e.HasIndex(x => new { x.TripId, x.RequesterId }, "ux_tripjoinrequests_live")
              .IsUnique()
              .HasFilter($"\"Status\" = '{JoinRequestStatuses.Waiting}'");
-            e.HasIndex(x => new { x.TripId, x.Tier, x.CreatedAt }, "ix_tripjoinrequests_trip")
-             .IsDescending(false, false, true)
+            // The owner's requests sheet of one outing and the 50-waiting cap.
+            e.HasIndex(x => new { x.TripId, x.CreatedAt, x.Id }, "ix_tripjoinrequests_trip_waiting")
+             .HasFilter($"\"Status\" = '{JoinRequestStatuses.Waiting}'");
+            // Requests inbox across all my outings.
+            e.HasIndex(x => new { x.OwnerUserId, x.CreatedAt, x.Id }, "ix_tripjoinrequests_owner_waiting")
+             .IsDescending(false, true, true)
+             .HasFilter($"\"Status\" = '{JoinRequestStatuses.Waiting}'");
+            // Open-request quota of the requester.
+            e.HasIndex(x => x.RequesterId, "ix_tripjoinrequests_requester_waiting")
              .HasFilter($"\"Status\" = '{JoinRequestStatuses.Waiting}'");
             e.HasIndex(x => new { x.RequesterId, x.CreatedAt }, "ix_tripjoinrequests_requester").IsDescending(false, true);
             e.HasIndex(x => x.EndedAt, "ix_tripjoinrequests_ended").HasFilter("\"EndedAt\" IS NOT NULL");
@@ -204,6 +125,7 @@ public static class SocialFeatureModel
             e.Property(x => x.Kind).HasColumnType("char(1)").IsRequired();
             e.Property(x => x.Status).HasMaxLength(10).IsRequired();
             e.Property(x => x.LastSeq).HasDefaultValue(0L);
+            e.Property(x => x.FirstLiveSeq).HasDefaultValue(1L).HasSentinel(1L);
             e.Property(x => x.OnlyOwnerSends).HasDefaultValue(false);
             e.Property(x => x.LastPreview).HasMaxLength(SocialLimits.ChatPreviewMax);
             e.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
@@ -237,6 +159,9 @@ public static class SocialFeatureModel
             e.Property(x => x.ClearedUpToSeq).HasDefaultValue(0L);
             e.Property(x => x.JoinedSeq).HasDefaultValue(0L);
             e.Property(x => x.SentCount).HasDefaultValue(0);
+            e.Property(x => x.Muted).HasDefaultValue(false);
+            // Read marks are updated in place: vacuum early.
+            e.HasAnnotation(StorageParameters.VacuumScaleFactor, StorageParameters.BusyVacuumScaleFactor);
             e.Property(x => x.SortAt).HasDefaultValueSql("now()");
             e.HasOne<ChatRoom>().WithMany().HasForeignKey(x => x.RoomId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
@@ -277,5 +202,26 @@ public static class SocialFeatureModel
         });
 
         modelBuilder.Entity<ListingReport>(e => e.Property(x => x.MessageSeq));
+
+        modelBuilder.Entity<ProfileView>(e =>
+        {
+            e.ToTable("ProfileViews", t => t.HasCheckConstraint("ck_profileviews_not_self", "\"ViewedUserId\" <> \"ViewerUserId\""));
+            e.HasKey(x => new { x.ViewedUserId, x.ViewDate, x.ViewerUserId });
+            e.Property(x => x.ViewDate).HasColumnType("date");
+            e.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.ViewedUserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.ViewerUserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.ViewedUserId, x.CreatedAt, x.ViewerUserId }, "ix_profileviews_viewed_created")
+             .IsDescending(false, true, false);
+        });
+
+        modelBuilder.Entity<ProfileViewDay>(e =>
+        {
+            e.ToTable("ProfileViewDays", t => t.HasCheckConstraint("ck_profileviewdays_count", "\"Count\" >= 0"));
+            e.HasKey(x => new { x.ViewedUserId, x.Day });
+            e.Property(x => x.Day).HasColumnType("date");
+            e.Property(x => x.Count).HasDefaultValue(0);
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.ViewedUserId).OnDelete(DeleteBehavior.Cascade);
+        });
     }
 }

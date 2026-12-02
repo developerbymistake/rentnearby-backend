@@ -16,10 +16,15 @@ public class TripTimerLoopTests
 
         await service.TickAsync(CancellationToken.None);
 
+        // The completion sweep runs first (before the switch read) and fails on its own (no database here); the reader failure
+        // that follows is still caught by the tick.
         Assert.Equal(1, reader.Calls);
-        var entry = Assert.Single(logger.Entries, e => e.Level == LogLevel.Error);
-        Assert.Equal(7004, entry.EventId.Id);
-        Assert.IsType<InvalidOperationException>(entry.Exception);
+        var errors = logger.Entries.Where(e => e.Level == LogLevel.Error).ToList();
+        Assert.Equal(2, errors.Count);
+        Assert.All(errors, e => Assert.Equal(7004, e.EventId.Id));
+        Assert.Contains("completion", errors[0].Message);
+        Assert.IsType<InvalidOperationException>(errors[1].Exception);
+        Assert.Equal("settings read failed", errors[1].Exception!.Message);
 
         await service.StartAsync(CancellationToken.None);
         await reader.Called.Task.WaitAsync(TimeSpan.FromSeconds(10));

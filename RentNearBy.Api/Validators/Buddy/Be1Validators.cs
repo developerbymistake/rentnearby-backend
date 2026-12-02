@@ -1,35 +1,27 @@
 using FluentValidation;
-using RentNearBy.Core.DTOs.Buddy;
+using RentNearBy.Core.DTOs.Friends;
 using RentNearBy.Core.Models.Buddy;
+using RentNearBy.Core.Models.Friends;
 
 namespace RentNearBy.Api.Validators.Buddy;
 
-public class FindBuddyRequestValidator : AbstractValidator<FindBuddyRequest>
+public class FindFriendRequestValidator : AbstractValidator<FindFriendRequest>
 {
-    public FindBuddyRequestValidator()
+    public FindFriendRequestValidator()
     {
         RuleFor(x => x.Query).NotEmpty().WithMessage("Enter a username.")
             .MaximumLength(BuddyLimits.FindQueryMax).WithMessage("Enter a username.");
-        RuleFor(x => x.Source).Must(s => s is null || BuddyRequestSources.All.Contains(s)).WithMessage("Invalid source.");
+        RuleFor(x => x.Source).Must(s => s is null || FriendRequestSources.FromWire(s) is not null).WithMessage("Invalid source.");
     }
 }
 
-public class SendBuddyRequestValidator : AbstractValidator<SendBuddyRequest>
+public class SendFriendRequestBodyValidator : AbstractValidator<SendFriendRequestBody>
 {
-    public SendBuddyRequestValidator()
+    public SendFriendRequestBodyValidator()
     {
         RuleFor(x => x.ToUserId).NotEmpty().WithMessage("Pick a person.");
         RuleFor(x => x.ClientRequestId).NotEmpty().WithMessage("Missing request id.");
-        RuleFor(x => x.Source).Must(s => s is null || BuddyRequestSources.All.Contains(s)).WithMessage("Invalid source.");
-    }
-}
-
-public class BuddySeenRequestValidator : AbstractValidator<BuddySeenRequest>
-{
-    public BuddySeenRequestValidator()
-    {
-        RuleFor(x => x.UserIds).NotNull().Must(ids => ids.Count is >= 1 and <= BuddyLimits.SeenIdsMax)
-            .WithMessage($"Send 1 to {BuddyLimits.SeenIdsMax} people.");
+        RuleFor(x => x.Source).Must(s => s is null || FriendRequestSources.FromWire(s) is not null).WithMessage("Invalid source.");
     }
 }
 

@@ -19,6 +19,7 @@ public static class SocialReportHandlers
         if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
         var validation = await validator.ValidateAsync(request, ct);
         if (!validation.IsValid) return SocialHttp.Invalid(validation);
+        if (await SocialHttp.AttemptAsync(limiter, http, me) is { } tooMany) return tooMany;
         return await BuddyHttp.ActionLimitAsync(limiter, http, SocialRateLimits.Report(me),
             async () => SocialHttp.From(await reports.ReportAsync(me, request, ct)));
     }

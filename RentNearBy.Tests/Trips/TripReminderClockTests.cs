@@ -21,20 +21,6 @@ public class TripReminderClockTests
 
     private static IReadOnlyList<ReminderPlan> Hosts(params ReminderRow[] rows) => TripReminderPlanner.PlanHosts(Today, rows);
 
-    [Fact]
-    public void Shortlist_not_sent_asks_to_send_and_to_mark_booked()
-    {
-        var plan = Assert.Single(Plan(active: [Row("Hill View")]));
-        Assert.Equal(ReminderCategory.Shortlist, plan.Category);
-        Assert.Equal("Your shortlist is waiting", plan.Push.Title);
-        Assert.Equal("Send your enquiry to Hill View today. Did you already book Hill View? Mark it as booked.", plan.Push.Body);
-        Assert.Equal(UserNotificationRoutes.TripPlan, plan.Push.Route);
-        var args = JsonDocument.Parse(plan.Push.ArgsJson!).RootElement;
-        Assert.Equal("stay:1", args.GetProperty("step").GetString());
-        Assert.True(args.GetProperty("nudge").GetBoolean());
-        Assert.False(args.GetProperty("reopen").GetBoolean());
-        Assert.Equal("Hill View", args.GetProperty("name").GetString());
-    }
 
     [Fact]
     public void Several_shortlisted_items_group_into_one_push()

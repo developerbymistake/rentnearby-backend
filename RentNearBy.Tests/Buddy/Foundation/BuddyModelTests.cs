@@ -50,8 +50,6 @@ public class BuddyModelTests
     }
 
     [Theory]
-    [InlineData(typeof(BuddyRequest), "BuddyRequests")]
-    [InlineData(typeof(BuddyLink), "Buddies")]
     [InlineData(typeof(TripMember), "TripMembers")]
     [InlineData(typeof(TripExpense), "TripExpenses")]
     [InlineData(typeof(TripExpenseShare), "TripExpenseShares")]
@@ -64,38 +62,12 @@ public class BuddyModelTests
         => Assert.Equal(table, Model.FindEntityType(type)!.GetTableName());
 
     [Fact]
-    public void BuddyRequests_shape()
-    {
-        AssertChecks<BuddyRequest>("ck_buddyrequests_status", "ck_buddyrequests_pair", "ck_buddyrequests_not_self", "ck_buddyrequests_source");
-        AssertIndex<BuddyRequest>("ux_buddyrequests_pair_open", ["PairLowId", "PairHighId"], unique: true, filter: "\"Status\" = 'Pending'");
-        AssertIndex<BuddyRequest>("ux_buddyrequests_from_client", ["FromUserId", "ClientRequestId"], unique: true);
-        AssertIndex<BuddyRequest>("ix_buddyrequests_to_pending", ["ToUserId", "CreatedAt", "Id"], filter: "\"Status\" = 'Pending'", descending: [false, true, true]);
-        AssertIndex<BuddyRequest>("ix_buddyrequests_to", ["ToUserId"]);
-        AssertIndex<BuddyRequest>("ix_buddyrequests_from_created", ["FromUserId", "CreatedAt", "Id"], descending: [false, true, true]);
-        AssertIndex<BuddyRequest>("ix_buddyrequests_pair_created", ["PairLowId", "PairHighId", "CreatedAt"], descending: [false, false, true]);
-        AssertIndex<BuddyRequest>("ix_buddyrequests_pending_expires", ["ExpiresAt"], filter: "\"Status\" = 'Pending'");
-        AssertIndex<BuddyRequest>("ix_buddyrequests_ended", ["EndedAt"], filter: "\"EndedAt\" IS NOT NULL");
-        Assert.Equal(20, Entity<BuddyRequest>().FindProperty("Status")!.GetMaxLength());
-        Assert.Equal(10, Entity<BuddyRequest>().FindProperty("Source")!.GetMaxLength());
-    }
-
-    [Fact]
-    public void Buddies_shape()
-    {
-        Assert.Equal(["UserId", "BuddyUserId"], Entity<BuddyLink>().FindPrimaryKey()!.Properties.Select(p => p.Name).ToArray());
-        AssertChecks<BuddyLink>("ck_buddies_not_self");
-        AssertIndex<BuddyLink>("ix_buddies_buddy", ["BuddyUserId"]);
-        AssertIndex<BuddyLink>("ix_buddies_user_unseen", ["UserId"], filter: "\"SeenAt\" IS NULL");
-    }
-
-    [Fact]
     public void TripMembers_shape()
     {
         AssertChecks<TripMember>("ck_tripmembers_status");
+        // ix_tripmembers_trip_status, user_status, user_invited and inviter_invited: OutingIndexModelTests.TripMembers_Indexes.
         AssertIndex<TripMember>("ux_tripmembers_trip_user", ["TripId", "UserId"], unique: true);
-        AssertIndex<TripMember>("ix_tripmembers_trip_status", ["TripId", "Status"]);
         AssertIndex<TripMember>("ix_tripmembers_user_joined", ["UserId", "JoinedAt", "Id"], filter: "\"Status\" = 'Joined'", descending: [false, true, true]);
-        AssertIndex<TripMember>("ix_tripmembers_user_status", ["UserId", "Status"]);
         AssertIndex<TripMember>("ix_tripmembers_invite_expires", ["InviteExpiresAt"], filter: "\"Status\" = 'Invited'");
         AssertIndex<TripMember>("ix_tripmembers_ended", ["EndedAt"], filter: "\"Status\" IN ('Declined', 'Cancelled', 'Expired')");
     }
@@ -164,7 +136,7 @@ public class BuddyModelTests
     [Fact]
     public void Changed_existing_tables()
     {
-        Assert.NotNull(Entity<User>().FindProperty("BuddyRequestsHeldUntil"));
+        Assert.NotNull(Entity<User>().FindProperty("FriendRequestsHeldUntil"));
 
         AssertChecks<UserBlock>("ck_userblocks_not_self");
         AssertIndex<UserBlock>("ix_userblocks_blocker_created", ["BlockerId", "CreatedAt", "Id"], descending: [false, true, true]);
@@ -188,29 +160,6 @@ public class BuddyModelTests
     }
 
     [Fact]
-    // CompletionCountedAt: the owner's completed-trips counter guard (FB-W1), not a Buddy column. Social adds only the listed post and plan columns.
-    public void Trips_has_no_new_column()
-    {
-        var columns = Entity<Trip>().GetProperties().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
-        string[] expected =
-        [
-            "CityKey", "CityLatitude", "CityLongitude", "CityName", "ClientTripId", "CompletedAt", "CompletionCountedAt", "CreatedAt", "DayCount",
-            "DistrictId", "EndDate", "Id", "InviteCode", "MutedAt", "NameChosen", "OwnerUserId", "PlanJson", "SpotCount",
-            "StartDate", "Status", "Title", "UpdatedAt", "xmin",
-            // CONTRACT_SOCIAL D1: a public post is the Trips row (post columns); PLAN_STATES_SOCIAL: the plan pause flags.
-            "InactiveByPlan", "IsPublic", "JoinGender", "PausedByPlan", "PostCityNames", "PostDays", "PostStartMonth", "PostStateName",
-            "PostText", "PostTravelMode", "PostWindowMonths", "PublishedAt", "Seats",
-            // post_notify SPEC "72-HOUR POST LOCK": the latest publish starts the lock window (PublishedAt keeps the feed place).
-            "LastPublishedAt",
-            // post_notify SPEC: the poster's "Notify travellers near me" toggle and the 07:00 digest pick-up stamp.
-            "NearbyNotifiedAt", "NotifiedAt", "NotifyNearby",
-            // Trip compaction (Buddy_resume/trip_compaction/SPEC.md): the archive stamp and the small summary kept after the plan is cleared.
-            "ArchivedAt", "SummaryJson",
-        ];
-        Assert.Equal(expected.OrderBy(n => n, StringComparer.Ordinal), columns);
-    }
-
-    [Fact]
     public void Exactly_one_migration_and_it_has_every_buddy_table_and_index()
     {
         using var db = NewContext();
@@ -225,15 +174,15 @@ public class BuddyModelTests
 
         string[] newTables =
         [
-            "BuddyRequests", "Buddies", "TripMembers", "TripExpenses", "TripExpenseShares", "TripExpenseRevisions",
+            "TripMembers", "TripExpenses", "TripExpenseShares", "TripExpenseRevisions",
             "TripPayments", "TripExpenseSuggestionSkips", "TripExpenseState", "UserNotices",
             // Bakhli social (in the InitialCreate regenerated at the social gate).
-            "UserProfiles", "ProfileIdentityAudit", "Follows", "TripJoinRequests", "ChatRooms", "ChatRoomMembers", "ChatMessages", "MessageSnapshots",
+            "UserProfiles", "ProfileIdentityAudit", "TripJoinRequests", "ChatRooms", "ChatRoomMembers", "ChatMessages", "MessageSnapshots",
         ];
         foreach (var t in newTables) Assert.True(tables.ContainsKey(t), $"Snapshot has no table {t}");
 
         var modelIndexNames = Model.GetEntityTypes()
-            .Where(e => e.ClrType.Namespace == typeof(BuddyLink).Namespace)
+            .Where(e => e.ClrType.Namespace == typeof(TripMember).Namespace)
             .SelectMany(e => e.GetIndexes()).Select(i => i.GetDatabaseName()!).ToList();
         string[] changedIndexes =
         [

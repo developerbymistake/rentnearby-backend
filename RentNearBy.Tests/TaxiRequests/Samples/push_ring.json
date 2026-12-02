@@ -11,10 +11,9 @@
     "ackToken": "Qk9fY2xhdWRlX3NhbXBsZQ",
     "title": "New taxi request",
     "line1": "4 days · 3 nights · 18 to 21 Dec",
-    "line2": "Kathgodam to Nainital, Ranikhet",
+    "line2": "Kathgodam to Nainital",
     "line3": "4 seater · 2 travellers",
     "sections": "pickup,sightseeing,drop",
-    "sightseeingDays": "3",
     "action_route": "/taxi-request-ring",
     "action_args_json": "{\"offerId\":\"a1b2c3d4-0001-4a00-8000-000000000001\"}",
     "driverUserId": "7c1e2f3a-0005-4b00-9000-000000000005"

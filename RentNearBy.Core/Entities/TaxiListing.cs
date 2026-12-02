@@ -12,7 +12,7 @@ public class TaxiListing
     public string? NumberPlate { get; set; }   // normalised, see TaxiPlate
     public string? PlatePhotoUrl { get; set; }
     public string? PlatePhotoPath { get; set; }
-    // Shown to travellers. PlatePhoto* above is the private proof (driver and admin only).
+    // Cover of Photos (first by PhotoOrder), written with every photo change. PlatePhoto* above is the private proof (driver and admin only).
     public string? DisplayPhotoUrl { get; set; }
     public string? DisplayPhotoPath { get; set; }
     public string? ContactPhone { get; set; }
@@ -74,4 +74,5 @@ public class TaxiListing
     public District? District { get; set; }
     public City? City { get; set; }
     public ICollection<TaxiRoute> Routes { get; set; } = new List<TaxiRoute>();
+    public ICollection<TaxiPhoto> Photos { get; set; } = new List<TaxiPhoto>();
 }

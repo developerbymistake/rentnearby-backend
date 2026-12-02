@@ -3,24 +3,29 @@ using Npgsql;
 using NpgsqlTypes;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Buddy;
+using RentNearBy.Core.Models.Outings;
 using RentNearBy.Infrastructure.Data;
 
 namespace RentNearBy.Infrastructure.Services.Buddy.Be2;
 
 // The trip row as the lock statement returns it (re-read after the wait, so the values are current).
+// OwnerUserId is null only on a tombstone (State D). Locked / hidden / State feed OutingWriteGate.Refusal.
 internal sealed class LockedTripRow
 {
     public Guid Id { get; set; }
-    public Guid OwnerUserId { get; set; }
+    public Guid? OwnerUserId { get; set; }
     public string Title { get; set; } = string.Empty;
-    public string Status { get; set; } = string.Empty;
+    public string Kind { get; set; } = OutingKinds.Plan;
+    public string State { get; set; } = OutingStates.Active;
+    public string Visibility { get; set; } = OutingVisibilities.InviteOnly;
+    public string JoinGender { get; set; } = string.Empty;
+    public short Seats { get; set; }
+    public short MemberCount { get; set; }
     public DateOnly? StartDate { get; set; }
     public DateOnly? EndDate { get; set; }
-    public int DayCount { get; set; }
-    public int SpotCount { get; set; }
+    public DateTime? LockedAt { get; set; }
+    public DateTime? HiddenByAdminAt { get; set; }
     public string OwnerName { get; set; } = string.Empty;
-    public bool InactiveByPlan { get; set; }
-    public bool PausedByPlan { get; set; }
 }
 
 // One invite row with its trip and owner (S7, S8, S9).
@@ -38,10 +43,14 @@ internal sealed class InviteRow
     public string? OwnerUsername { get; set; }
     public string? OwnerPhotoUrl { get; set; }
     public string Title { get; set; } = string.Empty;
+    public string Kind { get; set; } = OutingKinds.Plan;
+    public string State { get; set; } = OutingStates.Active;
+    public string Visibility { get; set; } = OutingVisibilities.InviteOnly;
+    public string JoinGender { get; set; } = string.Empty;
+    public DateTime? LockedAt { get; set; }
+    public DateTime? HiddenByAdminAt { get; set; }
     public DateOnly? StartDate { get; set; }
     public DateOnly? EndDate { get; set; }
-    public int DayCount { get; set; }
-    public string PlanJson { get; set; } = "{}";
     public string CityName { get; set; } = string.Empty;
     public bool Blocked { get; set; }
     public int JoinedViewers { get; set; }
@@ -54,11 +63,11 @@ internal static class Be2Sql
 
     // Trip row lock (contract 5.1 step 3) that also returns the row; counted like any statement.
     private const string LockTripSql = """
-        SELECT t."Id", t."OwnerUserId", t."Title", t."Status", t."StartDate", t."EndDate", t."DayCount", t."SpotCount",
-               COALESCE(u."Name", '') AS "OwnerName", t."InactiveByPlan", t."PausedByPlan"
-        FROM "Trips" t JOIN "Users" u ON u."Id" = t."OwnerUserId"
+        SELECT t."Id", t."OwnerUserId", t."Title", t."Kind", t."State", t."Visibility", t."JoinGender", t."Seats", t."MemberCount",
+               t."StartDate", t."EndDate", t."LockedAt", t."HiddenByAdminAt", COALESCE(u."Name", '') AS "OwnerName"
+        FROM "Trips" t LEFT JOIN "Users" u ON u."Id" = t."OwnerUserId"
         WHERE t."Id" = @trip
-        FOR UPDATE OF t
+        FOR NO KEY UPDATE OF t
         """;
 
     // A silent decline keeps looking like a waiting invite to the owner (doc Part 3 Q5) while S2/S17 still treat it as invited.
@@ -74,7 +83,8 @@ internal static class Be2Sql
         SELECT m."Id" AS "MemberId", m."TripId", m."UserId", m."Status", m."InviteExpiresAt", m."Version",
                COALESCE(iu."Name", '') AS "InviteeName",
                t."OwnerUserId", COALESCE(o."Name", '') AS "OwnerName", o."Username" AS "OwnerUsername", o."ProfilePhotoUrl" AS "OwnerPhotoUrl",
-               t."Title", t."StartDate", t."EndDate", t."DayCount",
+               t."Title", t."Kind", t."State", t."Visibility", t."JoinGender", t."LockedAt", t."HiddenByAdminAt",
+               t."StartDate", t."EndDate", t."CityName",
         """;
 
     // A trip owner whose account is no longer a seeker reads like a block: the invite has ended, nothing about him is shown.
@@ -91,21 +101,16 @@ internal static class Be2Sql
         WHERE m."Id" = @member
         """;
 
-    // S7 needs the leg cities; S8 and S9 never read the plan.
-    public const string InviteSql = InviteSelect + "\n" + """
-               t."PlanJson"::text AS "PlanJson", t."CityName",
-        """ + "\n" + InviteRest;
+    public const string InviteSql = InviteSelect + "\n" + InviteRest;
 
-    // SqlQueryRaw runs string.Format on the SQL: a literal brace pair must be doubled ('{{}}' reads '{}').
-    public const string InviteLeanSql = InviteSelect + "\n" + """
-               '{{}}'::text AS "PlanJson", ''::text AS "CityName",
-        """ + "\n" + InviteRest;
+    // One shape now (an outing has one city and no plan document); kept for the callers of the lean read.
+    public const string InviteLeanSql = InviteSql;
 
-    // Deletes the TripInvite notices of (user, trip) pairs in one statement (block participant and expiry job).
+    // Deletes the PlanInvite notices of (user, trip) pairs in one statement (block participant and expiry job).
     public const string DeleteInviteNoticesSql = """
         DELETE FROM "UserNotices" n
         USING unnest(@users, @trips) AS x(u, t)
-        WHERE n."UserId" = x.u AND n."TripId" = x.t AND n."Kind" = 'TripInvite'
+        WHERE n."UserId" = x.u AND n."TripId" = x.t AND n."Kind" = 'PlanInvite'
         """;
 
     public static NpgsqlParameter Id(string name, Guid value) => new(name, NpgsqlDbType.Uuid) { Value = value };
@@ -136,10 +141,7 @@ internal static class Be2Sql
             [Ids("users", pairs.Select(p => p.UserId)), Ids("trips", pairs.Select(p => p.TripId))], ct);
     }
 
-    // S14/S15 read-only copies for the pure row rules: only the columns those rules read (P6). The left-out enquiry columns
-    // (ContextRefreshCount, AcceptedOfferId, StepKey, ClientRequestId, RemindedOn, FinalPushedAt,
-    // CancelledByUserId, CancelReason, ConfirmedByTravellerAt, ConfirmedByOwnerAt, CancelledAt) are not
-    // read by TripViewerProjection, TripEasyRows or the rules they call.
+    // Read-only copies for the pure row rules: only the columns those rules read (P6).
     public static IQueryable<RentNearBy.Core.Entities.TripEnquiry> ViewerEnquiries(IQueryable<RentNearBy.Core.Entities.TripEnquiry> q)
         => q.AsNoTracking().Select(e => new RentNearBy.Core.Entities.TripEnquiry
         {
@@ -156,16 +158,10 @@ internal static class Be2Sql
     public static IQueryable<RentNearBy.Core.Entities.Trip> ViewerTrip(IQueryable<RentNearBy.Core.Entities.Trip> q)
         => q.AsNoTracking().Select(t => new RentNearBy.Core.Entities.Trip
         {
-            Id = t.Id, OwnerUserId = t.OwnerUserId, Title = t.Title, Status = t.Status, CityKey = t.CityKey, CityName = t.CityName,
-            CityLatitude = t.CityLatitude, CityLongitude = t.CityLongitude, DistrictId = t.DistrictId, PlanJson = t.PlanJson,
-            DayCount = t.DayCount, SpotCount = t.SpotCount, StartDate = t.StartDate, EndDate = t.EndDate, CreatedAt = t.CreatedAt, UpdatedAt = t.UpdatedAt,
-            ArchivedAt = t.ArchivedAt, SummaryJson = t.SummaryJson,
+            Id = t.Id, OwnerUserId = t.OwnerUserId, Title = t.Title, Kind = t.Kind, State = t.State, Visibility = t.Visibility,
+            CityKey = t.CityKey, CityName = t.CityName, CityLatitude = t.CityLatitude, CityLongitude = t.CityLongitude,
+            DistrictId = t.DistrictId, DateMode = t.DateMode, StartDate = t.StartDate, EndDate = t.EndDate, EventAt = t.EventAt,
+            EndsAt = t.EndsAt, MemberCount = t.MemberCount, Seats = t.Seats, LockedAt = t.LockedAt, HiddenByAdminAt = t.HiddenByAdminAt,
+            CreatedAt = t.CreatedAt, UpdatedAt = t.UpdatedAt, ArchivedAt = t.ArchivedAt, SummaryJson = t.SummaryJson,
         });
-
-    public static List<string> LegCities(string planJson, string cityName)
-    {
-        var plan = RentNearBy.Core.Models.TripPlanReader.Parse(planJson);
-        var cities = plan.Legs is { Count: > 0 } legs ? legs.Where(l => l != null).Select(l => l.CityName).ToList() : [];
-        return cities.Count > 0 ? cities : [cityName];
-    }
 }

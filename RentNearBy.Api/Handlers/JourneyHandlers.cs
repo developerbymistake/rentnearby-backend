@@ -49,22 +49,15 @@ public static class JourneyHandlers
             return TooManyRequestsResponse();
         }
 
-        // Travel between two cities of a trip: checked and answered with its trip role, but never linked here. The plan save
-        // writes the arrival and TripId together (RelinkTripAsync), so a link the app does not finish can never strand it.
-        TripLinkTarget? target = null;
-        if (request.TripId is { } requestTripId)
-        {
-            var (resolved, error) = await ResolveTargetAsync(unitOfWork, requestTripId, request, userId);
-            if (error != null) return error;
-            target = resolved;
-        }
+        // A plan has one city: no journey is travel between two of its cities any more.
+        if (request.TripId is not null) return BadRequestResponse(SaveJourneyRequestValidator.UnknownCityMessage);
 
         // A double tap runs find-then-insert twice; one save per user at a time makes the second one find the first.
         var gate = SaveGates[(userId.GetHashCode() & int.MaxValue) % SaveGates.Length];
         await gate.WaitAsync();
         try
         {
-            return await SaveLockedAsync(request, userId, journeys, unitOfWork, ways, log, target);
+            return await SaveLockedAsync(request, userId, journeys, unitOfWork, ways, log);
         }
         finally
         {
@@ -76,7 +69,7 @@ public static class JourneyHandlers
 
     private static async Task<IResult> SaveLockedAsync(
         SaveJourneyRequest request, Guid userId, ISavedJourneyRepository journeys, IUnitOfWork unitOfWork, ITaxiWaysSearch ways,
-        ILogger log, TripLinkTarget? target)
+        ILogger log)
     {
         // Same plan, date and people = the same journey; a people change is a new journey (D24). A completed one is never reused.
         var existing = await journeys.FindByPlanAsync(userId, request.PlanKey, request.Date);
@@ -84,23 +77,7 @@ public static class JourneyHandlers
             existing = (await journeys.GetLiveByUserAsync(userId))
                 .FirstOrDefault(j => j.Status != JourneyStatuses.Completed
                     && j.PlanKey == request.PlanKey && j.TravelDate == request.Date && j.People == request.People);
-        if (existing != null)
-        {
-            if (target != null)
-            {
-                if (existing.TripId is { } linkedTrip && linkedTrip != target.Trip.Id)
-                {
-                    if (await IsInPlanAsync(unitOfWork, linkedTrip, existing.Id, userId))
-                        return ErrorResponse(409, "This journey is in another trip", JourneyErrorTypes.JourneyInTrip);
-                    await journeys.SetTripAsync(existing.Id, null);
-                    existing.TripId = null;
-                }
-                if (TripJourneyLinks.Resolve(target.Plan, existing.Id) is { } link
-                    && (link.Role != TripStepRoles.Segment || link.LegIndex != target.LegIndex))
-                    return ErrorResponse(409, "This journey is already in your trip", JourneyErrorTypes.JourneyInTrip);
-            }
-            return OkResponse(await BuildSavedAsync(journeys, unitOfWork, userId, existing, log, target));
-        }
+        if (existing != null) return OkResponse(await BuildSavedAsync(journeys, unitOfWork, userId, existing, log));
 
         if (await journeys.CountLiveAsync(userId) >= JourneyRules.MaxLive)
             return ConflictResponse("Up to 20 saved journeys.", JourneyErrorTypes.JourneyLimitReached);
@@ -169,30 +146,21 @@ public static class JourneyHandlers
             log.LogError(ex, "journey.save.failed {UserId} {PlanKey} {Date} {Legs}", userId, request.PlanKey, request.Date, legs.Count);
             return ErrorResponse(409, "Could not save this journey. Please try again.", JourneyErrorTypes.ConcurrentUpdate);
         }
-        return CreatedResponse(await BuildSavedAsync(journeys, unitOfWork, userId, journey, log, target), $"/api/v1/taxis/journeys/{journey.Id}");
+        return CreatedResponse(await BuildSavedAsync(journeys, unitOfWork, userId, journey, log), $"/api/v1/taxis/journeys/{journey.Id}");
     }
 
     // The journey is committed: a failed read model never turns the save into a 500; the plain journey answers.
     private static async Task<JourneyDto> BuildSavedAsync(
-        ISavedJourneyRepository journeys, IUnitOfWork unitOfWork, Guid userId, SavedJourney journey, ILogger log, TripLinkTarget? target)
+        ISavedJourneyRepository journeys, IUnitOfWork unitOfWork, Guid userId, SavedJourney journey, ILogger log)
     {
         try
         {
-            return await BuildAsync(journeys, unitOfWork, userId, journey, new HashSet<int>(), log, target);
+            return await BuildAsync(journeys, unitOfWork, userId, journey, new HashSet<int>(), log);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             log.LogError(ex, "journey.save.build.failed {JourneyId}", journey.Id);
-            var dto = Map(journey, new Dictionary<Guid, JourneyTaxiInfo>(), new HashSet<int>());
-            if (target != null)
-            {
-                dto.TripId = target.Trip.Id;
-                dto.TripTitle = target.Trip.Title;
-                dto.TripRole = TripStepRoles.Segment;
-                dto.TripLegIndex = target.LegIndex;
-                dto.TripTravelDay = target.TravelDay;
-            }
-            return dto;
+            return Map(journey, new Dictionary<Guid, JourneyTaxiInfo>(), new HashSet<int>());
         }
     }
 
@@ -255,42 +223,6 @@ public static class JourneyHandlers
         return null;
     }
 
-    private sealed record TripLinkTarget(Trip Trip, TripPlan Plan, int LegIndex, int? TravelDay);
-
-    // Owned trip, not completed, leg, route ends. The date is the one the app computed from its plan, which may be ahead of
-    // the stored row (dates or days edited, autosave pending): it is taken as sent. The plan save links; the travel tile
-    // and the ask compare the journey's date with the saved trip (TravelDateChanged there).
-    private static async Task<(TripLinkTarget? Target, IResult? Error)> ResolveTargetAsync(
-        IUnitOfWork unitOfWork, Guid tripId, SaveJourneyRequest request, Guid userId)
-    {
-        var trip = (await unitOfWork.Trips.GetByIdsForOwnerAsync([tripId], userId)).FirstOrDefault();
-        if (trip == null) return (null, ErrorResponse(404, "Trip not found", TripErrorTypes.TripNotFound));
-        if (trip.Status == TripStatuses.Completed) return (null, BadRequestResponse("This trip is completed"));
-
-        var plan = TripPlanReader.Read(trip);
-        var legIndex = request.LegIndex ?? 0;
-        if (legIndex < 2) return (null, BadRequestResponse(SaveJourneyRequestValidator.UnknownCityMessage));
-        var legs = plan.Legs ?? new List<TripCityLeg>();
-        // A city added and not saved yet has no stored leg: nothing stored to check it against.
-        if (legIndex > legs.Count) return (new TripLinkTarget(trip, plan, legIndex, null), null);
-
-        var leg = legs[legIndex - 1];
-        var previous = legs[legIndex - 2];
-        if (GeoMath.HaversineKm(request.ToLat, request.ToLng, leg.Latitude, leg.Longitude) > RouteMatchKm
-            || GeoMath.HaversineKm(request.FromLat, request.FromLng, previous.Latitude, previous.Longitude) > RouteMatchKm)
-            return (null, BadRequestResponse("This journey is for another route", JourneyErrorTypes.RouteMismatch));
-
-        var travelDay = plan.LegStart(legIndex);
-        return (new TripLinkTarget(trip, plan, legIndex, travelDay > 0 ? travelDay : null), null);
-    }
-
-    private static async Task<bool> IsInPlanAsync(IUnitOfWork unitOfWork, Guid tripId, Guid journeyId, Guid userId)
-    {
-        var trip = (await unitOfWork.Trips.GetByIdsForOwnerAsync([tripId], userId)).FirstOrDefault();
-        return trip != null && TripJourneyLinks.Resolve(TripPlanReader.Read(trip), journeyId) != null;
-    }
-
-    private const double RouteMatchKm = 50;
 
     // ---------- GET /taxis/journeys ----------
 
@@ -304,7 +236,7 @@ public static class JourneyHandlers
         var tripRows = tripIds.Count == 0 ? Array.Empty<TripEnquiry>() : await unitOfWork.TripEnquiries.GetByTripsAsync(tripIds);
         return OkResponse(new JourneyListDto
         {
-            Items = rows.Select(j => WithTrip(Map(j, taxis, new HashSet<int>(), tripRows), j, trips, null)).ToList(),
+            Items = rows.Select(j => WithTrip(Map(j, taxis, new HashSet<int>(), tripRows), j, trips)).ToList(),
         });
     }
 
@@ -646,7 +578,7 @@ public static class JourneyHandlers
 
     private static async Task<JourneyDto> BuildAsync(
         ISavedJourneyRepository journeys, IUnitOfWork unitOfWork, Guid userId, SavedJourney journey, HashSet<int> fareChanged,
-        ILogger log, TripLinkTarget? target = null)
+        ILogger log)
     {
         // The journey is already saved when this runs: a failed read of the trip rows only drops the booking status.
         IReadOnlyList<TripEnquiry>? segmentRows = null;
@@ -659,35 +591,25 @@ public static class JourneyHandlers
             log.LogError(ex, "journey.build.segmentrows.failed {JourneyId}", journey.Id);
         }
         var dto = Map(journey, await LoadTaxisAsync(journeys, [journey]), fareChanged, segmentRows);
-        var trips = target != null
-            ? new Dictionary<Guid, (Trip Trip, TripPlan Plan)> { [target.Trip.Id] = (target.Trip, target.Plan) }
-            : await LoadTripsAsync(unitOfWork, [journey], userId);
-        return WithTrip(dto, journey, trips, target);
+        return WithTrip(dto, journey, await LoadTripsAsync(unitOfWork, [journey], userId));
     }
 
     // One owner-scoped trips query per response.
-    private static async Task<Dictionary<Guid, (Trip Trip, TripPlan Plan)>> LoadTripsAsync(
+    private static async Task<Dictionary<Guid, Trip>> LoadTripsAsync(
         IUnitOfWork unitOfWork, IEnumerable<SavedJourney> rows, Guid userId)
     {
         var ids = rows.Where(j => j.TripId != null).Select(j => j.TripId!.Value).Distinct().ToList();
-        if (ids.Count == 0) return new Dictionary<Guid, (Trip Trip, TripPlan Plan)>();
+        if (ids.Count == 0) return new Dictionary<Guid, Trip>();
         var trips = await unitOfWork.Trips.GetByIdsForOwnerAsync(ids, userId);
-        return trips.ToDictionary(t => t.Id, t => (t, TripPlanReader.Read(t)));
+        return trips.ToDictionary(t => t.Id);
     }
 
-    // A journey saved for a trip and not yet in its saved plan answers with the trip and role of the save request.
-    private static JourneyDto WithTrip(
-        JourneyDto dto, SavedJourney j, Dictionary<Guid, (Trip Trip, TripPlan Plan)> trips, TripLinkTarget? target)
+    // A journey linked to an older trip keeps the trip id and title; a plan has one city, so there is no trip role.
+    private static JourneyDto WithTrip(JourneyDto dto, SavedJourney j, Dictionary<Guid, Trip> trips)
     {
-        if ((j.TripId ?? target?.Trip.Id) is not { } tripId || !trips.TryGetValue(tripId, out var entry)) return dto;
+        if (j.TripId is not { } tripId || !trips.TryGetValue(tripId, out var trip)) return dto;
         dto.TripId = tripId;
-        dto.TripTitle = entry.Trip.Title;
-        var link = TripJourneyLinks.Resolve(entry.Plan, j.Id);
-        if (link == null && target != null && target.Trip.Id == tripId)
-            link = new TripJourneyLink(TripStepRoles.Segment, target.LegIndex, target.TravelDay);
-        dto.TripRole = link?.Role;
-        dto.TripLegIndex = link?.LegIndex;
-        dto.TripTravelDay = link?.TravelDay;
+        dto.TripTitle = trip.Title;
         return dto;
     }
 

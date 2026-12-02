@@ -306,9 +306,11 @@ public class TripCompactionRuleTests
     {
         var sql = TripCompactionStore.EligibleSql;
         Assert.Contains("t.\"ArchivedAt\" IS NULL", sql);
-        Assert.Contains("t.\"EndDate\" IS NOT NULL", sql);
-        Assert.Contains("t.\"EndDate\" < @cutoffDate", sql);
-        Assert.Contains("t.\"Status\" IN ('Completed','Planned')", sql);
+        // Only a completed outing (State C, the ix_trips_compaction filter) whose EndsAt (NOT NULL) passed Days ago.
+        Assert.Contains("t.\"State\" = 'C'", sql);
+        Assert.Contains("t.\"EndsAt\" < @cutoff", sql);
+        Assert.DoesNotContain("\"EndDate\"", sql);
+        Assert.DoesNotContain("\"Status\" IN ('Completed'", sql);
         Assert.DoesNotContain("'Draft'", sql);
         Assert.Contains("\"TripEnquiries\"", sql);
         Assert.Contains("'Asked','Offered','Countered','FareSent'", sql);
@@ -318,7 +320,7 @@ public class TripCompactionRuleTests
         // A group chat still in use (a message in the last Days) keeps the trip waiting.
         Assert.Contains("g.\"Kind\" = 'T' AND g.\"LastMessageAt\" >= @cutoff", sql);
         Assert.Contains("SKIP LOCKED", TripCompactionStore.LockSql);
-        Assert.Contains("ORDER BY t.\"EndDate\"", TripCompactionStore.NextBatchSql);
+        Assert.Contains("ORDER BY t.\"EndsAt\", t.\"Id\"", TripCompactionStore.NextBatchSql);
         Assert.Contains("LIMIT @n", TripCompactionStore.NextBatchSql);
         Assert.Contains("\"DraftsWithoutEnd\"", TripCompactionStore.CountSql);
         // Each statement is scanned on its own: joined end to end, NextBatchSql's closing "@n" ran into LockSql's "SELECT" and
@@ -350,6 +352,6 @@ public class TripCompactionRuleTests
         }
         // The archive writes exactly these Trips columns.
         var sets = System.Text.RegularExpressions.Regex.Matches(source, @"SetProperty\(t => t\.(\w+)").Select(m => m.Groups[1].Value).ToList();
-        Assert.Equal(["SummaryJson", "PlanJson", "ArchivedAt", "IsPublic", "PausedByPlan", "UpdatedAt"], sets);
+        Assert.Equal(["SummaryJson", "ArchivedAt", "UpdatedAt"], sets);
     }
 }

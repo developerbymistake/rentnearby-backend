@@ -114,11 +114,12 @@ public sealed class TaxiPushWriter(TaxiAckTokens ackTokens, TimeProvider? clock 
         _ => null,
     };
 
-    // Cities come from the stored trip snapshot: "cities" (objects with "name", or strings) or "cityNames"; keys match in any case.
+    // The city comes from the stored trip snapshot; an event adds its time and place (D18). Never a name, phone or title.
     internal static TaxiRingSnapshot SnapshotOf(TaxiRequest r)
         => new(r.DateFrom, r.DateTo, r.PickupCityName, CityNames(r.TripSnapshotJson), r.WantPickup, r.WantSightseeing, r.WantDrop,
-            CountItems(r.SightseeingDaysJson), r.Seats, r.Travellers);
+            r.Seats, r.Travellers, r.EventAt, r.EventAt is null ? null : r.DropPlaceName ?? r.DropCityName);
 
+    // "city" (a string) of the snapshot; "cities" / "cityNames" of older rows are still read. Keys match in any case.
     internal static IReadOnlyList<string> CityNames(string? snapshotJson)
     {
         if (string.IsNullOrWhiteSpace(snapshotJson)) return [];
@@ -126,6 +127,8 @@ public sealed class TaxiPushWriter(TaxiAckTokens ackTokens, TimeProvider? clock 
         {
             using var doc = JsonDocument.Parse(snapshotJson);
             if (doc.RootElement.ValueKind != JsonValueKind.Object) return [];
+            if (Property(doc.RootElement, "city") is { ValueKind: JsonValueKind.String } one && !string.IsNullOrWhiteSpace(one.GetString()))
+                return [one.GetString()!.Trim()];
             foreach (var key in new[] { "cities", "cityNames" })
             {
                 if (Property(doc.RootElement, key) is not { ValueKind: JsonValueKind.Array } arr) continue;
@@ -149,16 +152,5 @@ public sealed class TaxiPushWriter(TaxiAckTokens ackTokens, TimeProvider? clock 
         foreach (var p in obj.EnumerateObject())
             if (string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)) return p.Value;
         return null;
-    }
-
-    private static int CountItems(string? json)
-    {
-        if (string.IsNullOrWhiteSpace(json)) return 0;
-        try
-        {
-            using var doc = JsonDocument.Parse(json);
-            return doc.RootElement.ValueKind == JsonValueKind.Array ? doc.RootElement.GetArrayLength() : 0;
-        }
-        catch (JsonException) { return 0; }
     }
 }

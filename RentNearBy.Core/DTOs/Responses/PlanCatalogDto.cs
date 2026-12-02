@@ -32,8 +32,6 @@ public class PlanPriceDto
 {
     public int CycleMonths { get; set; }
     public int PriceInr { get; set; }
-    public int PerMonthInr { get; set; }
-    public int SavePercent { get; set; }
     public string? PlayBasePlanId { get; set; }
     public string? PlayTrialOfferId { get; set; }
 }

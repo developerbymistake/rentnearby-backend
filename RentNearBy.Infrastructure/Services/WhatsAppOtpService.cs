@@ -10,7 +10,7 @@ using StackExchange.Redis;
 
 namespace RentNearBy.Infrastructure.Services;
 
-public sealed class WhatsAppOtpService : IOtpService
+public sealed class WhatsAppOtpService : IOtpService, IOtpOnceService
 {
     private readonly HttpClient _http;
     private readonly IConnectionMultiplexer? _redis;
@@ -21,6 +21,7 @@ public sealed class WhatsAppOtpService : IOtpService
     private readonly string _templateName;
 
     private static readonly TimeSpan OtpTtl = TimeSpan.FromMinutes(10);
+    private static readonly object MemoryTakeLock = new();
 
     public WhatsAppOtpService(
         HttpClient http,
@@ -80,6 +81,29 @@ public sealed class WhatsAppOtpService : IOtpService
         // Delete only on successful match — wrong attempts keep OTP alive for retry
         await DeleteOtpAsync(phoneNumber, keyNamespace);
         return true;
+    }
+
+    public async Task<OtpTake> TakeOtpAsync(string phoneNumber, string otp, string keyNamespace)
+    {
+        var stored = await TakeStoredAsync(phoneNumber, keyNamespace);
+        if (stored is null) return OtpTake.Missing;
+        return FixedTimeEquals(stored, otp) ? OtpTake.Match : OtpTake.Wrong;
+    }
+
+    private async Task<string?> TakeStoredAsync(string phone, string keyNamespace)
+    {
+        var key = OtpKey(phone, keyNamespace);
+        if (_redis is not null)
+        {
+            var val = await _redis.GetDatabase().StringGetDeleteAsync(key);
+            return val.IsNull ? null : (string?)val;
+        }
+        lock (MemoryTakeLock)
+        {
+            if (!_memoryCache.TryGetValue(key, out string? held)) return null;
+            _memoryCache.Remove(key);
+            return held;
+        }
     }
 
     private static bool FixedTimeEquals(string a, string b)

@@ -47,12 +47,22 @@ public static class AdminUserPlanHandlers
         var limits = kind == null ? null : await entitlements.GetLimitsAsync(id, kind);
         var counts = kind == null ? ((RentNearBy.Core.DTOs.Owner.OwnerHiddenDto, RentNearBy.Core.DTOs.Owner.AdminPlanUsageDto)?)null
             : await ownerReads.CountsAsync(id);
+        var outings = user.RoleId == UserRoles.SeekerId
+            ? await RentNearBy.Infrastructure.Services.Outings.OutingLimitFacts.ReadCountsAsync(db, id)
+            : null;
 
         return OkResponse(new AdminUserPlansDto
         {
             Limits = limits == null ? null : RentNearBy.Infrastructure.Services.Owner.Be4.OwnerHomeShared.LimitsDto(limits),
             Hidden = counts?.Item1,
             Usage = counts?.Item2,
+            Outings = outings == null ? null : new AdminSeekerOutingsDto
+            {
+                OpenPlans = outings.OpenPlans,
+                LockedPlans = outings.LockedPlans,
+                OpenEvents = outings.OpenEvents,
+                LockedEvents = outings.LockedEvents,
+            },
             Current = current == null ? null : Map(current),
             History = history.Select(Map).ToList(),
             Purchases = await AdminPurchaseHandlers.ToDtosAsync(db, purchases),

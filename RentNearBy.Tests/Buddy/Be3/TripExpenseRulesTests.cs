@@ -84,7 +84,9 @@ public class TripExpenseRulesTests
         Assert.Equal(BuddyErrorTypes.NoteTooLong, TripExpenseRules.CheckInput(r, out _));
         r = Request(mode: "Chosen", sharers: []);
         Assert.Equal(BuddyErrorTypes.NoSharers, TripExpenseRules.CheckInput(r, out _));
-        r = Request(mode: "Chosen", sharers: Enumerable.Range(0, 21).Select(_ => Guid.NewGuid()).ToList());
+        r = Request(mode: "Chosen", sharers: Enumerable.Range(0, BuddyLimits.MaxSharers).Select(_ => Guid.NewGuid()).ToList());
+        Assert.Null(TripExpenseRules.CheckInput(r, out _));
+        r = Request(mode: "Chosen", sharers: Enumerable.Range(0, BuddyLimits.MaxSharers + 1).Select(_ => Guid.NewGuid()).ToList());
         Assert.Equal(BuddyErrorTypes.TooManySharers, TripExpenseRules.CheckInput(r, out _));
         r = Request(mode: "Custom", shares: [new() { UserId = Rahul, Share = -1 }]);
         Assert.Equal(BuddyErrorTypes.SharesDoNotAddUp, TripExpenseRules.CheckInput(r, out _));
@@ -120,6 +122,40 @@ public class TripExpenseRulesTests
         var split = TripExpenseRules.Split(input, Canonical, new HashSet<Guid> { Rahul, Priya });
         Assert.Equal(new[] { Rahul, Priya }, split.Shares.Select(s => s.UserId));
         Assert.Equal(18500, split.Shares.Sum(s => s.Share));
+    }
+
+    [Theory]
+    [InlineData(21)]
+    [InlineData(25)]
+    [InlineData(51)]
+    public void Event_split_between_everyone_above_20_saves(int people)
+    {
+        var group = Enumerable.Range(1, people).Select(i => new Guid(i, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7)).ToList();
+        var payer = group[3];
+        var request = Request(10_001, sharers: []);
+        request.PaidByUserId = payer;
+        var input = Clean(request);
+        var split = TripExpenseRules.Split(input, group, group.ToHashSet());
+        Assert.Null(split.Error);
+        Assert.Equal(group, split.Shares.Select(s => s.UserId));
+        Assert.Equal(10_001, split.Shares.Sum(s => s.Share));
+        var each = 10_001 / people;
+        var leftover = 10_001 % people;
+        Assert.Equal(leftover > 0 ? payer : null, split.LeftoverUserId);
+        Assert.All(split.Shares, s => Assert.Equal(each + (s.UserId == payer ? leftover : 0), s.Share));
+
+        var custom = Clean(Request(people * 10, "Custom", shares: group.Select(g => new ExpenseShareDto { UserId = g, Share = 10 }).ToList()));
+        var customSplit = TripExpenseRules.Split(custom, group, group.ToHashSet());
+        Assert.Null(customSplit.Error);
+        Assert.Equal(people, customSplit.Shares.Count);
+    }
+
+    [Fact]
+    public void Split_above_the_one_cap_is_too_many_sharers()
+    {
+        var group = Enumerable.Range(1, BuddyLimits.MaxSharers + 1).Select(i => new Guid(i, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8)).ToList();
+        var input = new CleanExpenseInput(5000, "Dinner", "Food", 1, null, null, group[0], "All", [], [], null);
+        Assert.Equal(BuddyErrorTypes.TooManySharers, TripExpenseRules.Split(input, group, group.ToHashSet()).Error);
     }
 
     [Fact]
@@ -208,14 +244,16 @@ public class TripExpenseRulesTests
     }
 
     [Fact]
-    public void Share_with_refuses_custom_already_sharing_and_over_20()
+    public void Share_with_refuses_custom_already_sharing_and_over_the_cap()
     {
         IReadOnlyList<SplitShare> two = [new(Rahul, 4000), new(Aman, 4000)];
         Assert.Null(TripExpenseRules.CheckShareWith("All", two, Priya));
         Assert.Equal(BuddyErrorTypes.NotEqualSplit, TripExpenseRules.CheckShareWith("Custom", two, Priya));
         Assert.Equal(BuddyErrorTypes.AlreadySharing, TripExpenseRules.CheckShareWith("Chosen", two, Aman));
-        var twenty = Enumerable.Range(0, 20).Select(_ => new SplitShare(Guid.NewGuid(), 1)).ToList();
-        Assert.Equal(BuddyErrorTypes.TooManySharers, TripExpenseRules.CheckShareWith("Chosen", twenty, Neha));
+        var belowCap = Enumerable.Range(0, BuddyLimits.MaxSharers - 1).Select(_ => new SplitShare(Guid.NewGuid(), 1)).ToList();
+        Assert.Null(TripExpenseRules.CheckShareWith("Chosen", belowCap, Neha));
+        var atCap = Enumerable.Range(0, BuddyLimits.MaxSharers).Select(_ => new SplitShare(Guid.NewGuid(), 1)).ToList();
+        Assert.Equal(BuddyErrorTypes.TooManySharers, TripExpenseRules.CheckShareWith("Chosen", atCap, Neha));
     }
 
     [Fact]

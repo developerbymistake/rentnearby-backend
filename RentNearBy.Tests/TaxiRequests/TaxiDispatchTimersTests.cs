@@ -82,7 +82,7 @@ public class TaxiDispatchTimersTests
         var body = Body(Source("RentNearBy.Infrastructure", "Services", "TaxiRequests", "TaxiRequestStore.cs"), "ReopenRequestAsync");
         Assert.DoesNotContain("EndRequestAsync", body);
         Assert.DoesNotContain("AllDriversBusy", body);
-        Assert.Contains("if (locked.Status == RequestStates.Selected) await ChooseReminders.ArmAsync(scheduler, db, requestId, locked.DateFrom, ct);", body);
+        Assert.Contains("if (locked.Status == RequestStates.Selected) await ChooseReminders.ArmAsync(scheduler, db, requestId, locked.DateFrom, locked.EventAt, ct);", body);
         Assert.Contains("await ChooseReminders.CancelAsync(scheduler, db, requestId, ct);", body);
     }
 
@@ -95,7 +95,7 @@ public class TaxiDispatchTimersTests
     public void Reminders_come_after_two_and_twenty_four_hours()
     {
         var now = new DateTime(2026, 12, 1, 4, 0, 0, DateTimeKind.Utc);
-        var times = TaxiDispatchRules.ChooseReminderTimes(now, new DateOnly(2026, 12, 20));
+        var times = TaxiDispatchRules.ChooseReminderTimes(now, new DateOnly(2026, 12, 20), null);
         Assert.Equal([(DueActionKinds.ChooseReminderFirst, now.AddHours(2)), (DueActionKinds.ChooseReminderSecond, now.AddHours(24))], times);
     }
 
@@ -103,10 +103,10 @@ public class TaxiDispatchTimersTests
     public void A_reminder_at_or_after_the_stale_expiry_is_never_created()
     {
         var dateFrom = new DateOnly(2026, 12, 20);
-        var stale = TaxiDispatchRules.StaleDueAt(dateFrom);
-        Assert.Equal([DueActionKinds.ChooseReminderFirst], TaxiDispatchRules.ChooseReminderTimes(stale.AddHours(-10), dateFrom).Select(t => t.Kind));
-        Assert.Empty(TaxiDispatchRules.ChooseReminderTimes(stale.AddHours(-2), dateFrom));
-        Assert.Empty(TaxiDispatchRules.ChooseReminderTimes(stale.AddHours(-1), dateFrom));
+        var stale = TaxiDispatchRules.StaleDueAt(dateFrom, null);
+        Assert.Equal([DueActionKinds.ChooseReminderFirst], TaxiDispatchRules.ChooseReminderTimes(stale.AddHours(-10), dateFrom, null).Select(t => t.Kind));
+        Assert.Empty(TaxiDispatchRules.ChooseReminderTimes(stale.AddHours(-2), dateFrom, null));
+        Assert.Empty(TaxiDispatchRules.ChooseReminderTimes(stale.AddHours(-1), dateFrom, null));
     }
 
     [Theory]
@@ -119,7 +119,7 @@ public class TaxiDispatchTimersTests
     public void Reminder_goes_out_only_while_the_traveller_still_has_to_choose(string state, int liveAccepted, int hoursAfterStale, bool due)
     {
         var dateFrom = new DateOnly(2026, 12, 20);
-        Assert.Equal(due, TaxiDispatchRules.ChooseReminderDue(state, liveAccepted, TaxiDispatchRules.StaleDueAt(dateFrom).AddHours(hoursAfterStale), dateFrom));
+        Assert.Equal(due, TaxiDispatchRules.ChooseReminderDue(state, liveAccepted, TaxiDispatchRules.StaleDueAt(dateFrom, null).AddHours(hoursAfterStale), dateFrom, null));
     }
 
     [Fact]
@@ -165,7 +165,7 @@ public class TaxiDispatchTimersTests
     public void First_accept_arms_and_select_cancels_the_reminders()
     {
         var accept = Source("RentNearBy.Infrastructure", "Services", "TaxiRequests", "TaxiOfferService.cs");
-        Assert.Contains("if (request.Status == RequestStates.Open) await ChooseReminders.ArmAsync(scheduler, db, request.Id, request.DateFrom, ct);", accept);
+        Assert.Contains("if (request.Status == RequestStates.Open) await ChooseReminders.ArmAsync(scheduler, db, request.Id, request.DateFrom, request.EventAt, ct);", accept);
 
         var select = Body(Source("RentNearBy.Infrastructure", "Services", "TaxiRequests", "TaxiRequestService.cs"), "SelectAsync");
         var moved = select.IndexOf("TryMoveRequestAsync(db, requestId, [RequestStates.Collecting], RequestStates.Selected", StringComparison.Ordinal);

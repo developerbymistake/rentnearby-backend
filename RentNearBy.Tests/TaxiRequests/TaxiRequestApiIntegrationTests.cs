@@ -9,6 +9,7 @@ using RentNearBy.Api.Validators;
 using RentNearBy.Core.DTOs.TaxiRequests;
 using RentNearBy.Core.Entities.TaxiRequests;
 using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Social;
 using RentNearBy.Core.Models.TaxiRequests;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Services;
@@ -45,7 +46,7 @@ public class TaxiRequestApiIntegrationTests(TestDatabase db) : IntegrationTestBa
     }
 
     private static TaxiRequestService Service(ApplicationDbContext db)
-        => new(db, null!, null!, null!, null!, null!, NullLogger<TaxiRequestService>.Instance);
+        => new(db, null!, null!, null!, null!, null!, null!, null!, NullLogger<TaxiRequestService>.Instance);
 
     private static async Task<Guid> RequestOfAsync(JourneyHarness h, Guid trip, Guid traveller)
     {
@@ -66,7 +67,7 @@ public class TaxiRequestApiIntegrationTests(TestDatabase db) : IntegrationTestBa
         await using var h = new JourneyHarness(Db);
         var owner = await h.AddSeekerAsync();
         var stranger = await h.AddSeekerAsync();
-        var trip = await h.AddTripAsync(owner, h.BuildPlan(("Nainital", 210000001, 3)));
+        var trip = await h.AddPlanAsync(owner, 3);
         var request = await RequestOfAsync(h, trip, owner);
 
         await using var s = h.NewScope();

@@ -1,0 +1,8 @@
+{
+  "type": "TripDatesRequired",
+  "status": 409,
+  "data": {
+    "dateMode": "rough",
+    "windowMonths": 2
+  }
+}

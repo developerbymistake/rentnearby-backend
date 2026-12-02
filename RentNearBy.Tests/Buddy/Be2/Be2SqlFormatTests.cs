@@ -23,11 +23,4 @@ public class Be2SqlFormatTests
             Assert.True(ex is null, name + ": " + ex?.Message);
         }
     }
-
-    [Fact]
-    public void Invite_lean_sql_keeps_the_empty_json_literal()
-    {
-        var formatted = string.Format(CultureInfo.InvariantCulture, Be2Sql.InviteLeanSql, "@member");
-        Assert.Contains("'{}'::text AS \"PlanJson\"", formatted);
-    }
 }

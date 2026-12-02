@@ -1,0 +1,8 @@
+{
+  "type": "GenderRuleRefused",
+  "status": 403,
+  "data": {
+    "joinGender": "F",
+    "reason": "men"
+  }
+}

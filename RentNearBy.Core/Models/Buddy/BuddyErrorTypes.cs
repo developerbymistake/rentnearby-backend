@@ -1,26 +1,18 @@
+using RentNearBy.Core.Models.Friends;
+
 namespace RentNearBy.Core.Models.Buddy;
 
-// Contract appendix A: type -> HTTP status and default message. The app switches on the type; messages are fallbacks.
+// Trip sharing, expense and payment types: type -> HTTP status and default message. The relationship types moved to
+// FriendErrorTypes; StatusOf / MessageOf fall through to that table.
 public static class BuddyErrorTypes
 {
-    public const string SelfRequest = "SelfRequest";
-    public const string PersonNotFound = "PersonNotFound";
-    public const string AlreadyBuddies = "AlreadyBuddies";
-    public const string TryLater = "TryLater";
-    public const string WaitingLimit = "WaitingLimit";
-    public const string BuddyLimit = "BuddyLimit";
-    public const string CannotAddNow = "CannotAddNow";
-    public const string BuddyRequestsOnHold = "BuddyRequestsOnHold";
-    public const string RequestEnded = "RequestEnded";
     public const string CannotBlockSelf = "CannotBlockSelf";
     public const string CannotReportSelf = "CannotReportSelf";
     public const string TooManyBlocks = "TooManyBlocks";
     public const string InvalidReason = "InvalidReason";
     public const string TripNotFound = "TripNotFound";
     public const string TripFull = "TripFull";
-    public const string TripLimitReached = "TripLimitReached";
     public const string TripCompleted = "TripCompleted";
-    public const string NoPlaces = "NoPlaces";
     public const string InviteEnded = "InviteEnded";
     public const string NotOnTrip = "NotOnTrip";
     public const string TripHasOpenBalances = "TripHasOpenBalances";
@@ -61,24 +53,13 @@ public static class BuddyErrorTypes
 
     private static readonly Dictionary<string, (int Status, string Message)> Table = new()
     {
-        [SelfRequest] = (400, "You cannot add yourself."),
-        [PersonNotFound] = (404, "No one found."),
-        [AlreadyBuddies] = (409, "You are already buddies."),
-        [TryLater] = (409, "You can send again later."),
-        [WaitingLimit] = (409, "You have 20 requests waiting. Cancel one to send more."),
-        [BuddyLimit] = (409, "You have 500 buddies. Remove one to add more."),
-        [CannotAddNow] = (409, "Could not add this buddy right now."),
-        [BuddyRequestsOnHold] = (403, "You cannot send requests right now."),
-        [RequestEnded] = (404, "This request is no longer open."),
         [CannotBlockSelf] = (400, "You cannot block yourself."),
         [CannotReportSelf] = (400, "You cannot report yourself."),
         [TooManyBlocks] = (409, "You have blocked too many people."),
         [InvalidReason] = (400, "Pick a reason."),
         [TripNotFound] = (404, "Trip not found"),
         [TripFull] = (409, "This trip is full."),
-        [TripLimitReached] = (409, $"You can keep {TripLimits.MaxTripsPerUser} trips. Delete one to make room."),
         [TripCompleted] = (409, "This trip is complete. Plan changes are off."),
-        [NoPlaces] = (400, "Add places to the plan first."),
         [InviteEnded] = (404, "This invite has ended."),
         [NotOnTrip] = (409, "You are no longer on this trip."),
         [TripHasOpenBalances] = (409, "Settle up first. Open payments stay with your travellers."),
@@ -99,7 +80,7 @@ public static class BuddyErrorTypes
         [SharerNotTraveller] = (422, "This person is no longer on this trip."),
         [PayerNotTraveller] = (422, "The payer is no longer on this trip."),
         [LinkNotInTrip] = (422, "This booking is not part of this trip."),
-        [TooManySharers] = (422, "Up to 20 people can share one expense."),
+        [TooManySharers] = (422, "Up to 51 people can share one expense."),
         [NotEqualSplit] = (422, "Custom splits cannot be shared this way."),
         [AlreadySharing] = (422, "Already sharing this expense."),
         [NotTraveller] = (422, "This person is not on the trip."),
@@ -116,7 +97,7 @@ public static class BuddyErrorTypes
 
     public static IReadOnlyCollection<string> All => Table.Keys;
 
-    public static int StatusOf(string type) => Table.TryGetValue(type, out var e) ? e.Status : 400;
+    public static int StatusOf(string type) => Table.TryGetValue(type, out var e) ? e.Status : FriendErrorTypes.StatusOf(type);
 
-    public static string MessageOf(string type) => Table.TryGetValue(type, out var e) ? e.Message : "Invalid request.";
+    public static string MessageOf(string type) => Table.TryGetValue(type, out var e) ? e.Message : FriendErrorTypes.MessageOf(type);
 }

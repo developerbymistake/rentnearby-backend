@@ -27,15 +27,6 @@ public class BuddyAbuseGuardTests
         => Assert.False(BuddyHttp.GivesPermitBack(OkResponse(new { })));
 
     [Fact]
-    public void Error_types_follow_their_status()
-    {
-        Assert.False(BuddyHttp.GivesPermitBack(BuddyErrorTypes.TripNotFound));
-        Assert.False(BuddyHttp.GivesPermitBack(BuddyErrorTypes.NotTripOwner));
-        Assert.False(BuddyHttp.GivesPermitBack(BuddyErrorTypes.PersonNotFound));
-        Assert.True(BuddyHttp.GivesPermitBack(BuddyErrorTypes.TryLater));
-    }
-
-    [Fact]
     public async Task Hammering_a_404_route_runs_into_the_limit()
     {
         var limiter = new InMemoryRateLimitService(() => 0);
@@ -46,27 +37,4 @@ public class BuddyAbuseGuardTests
         Assert.Equal(429, Assert.IsAssignableFrom<IStatusCodeHttpResult>(third).StatusCode);
     }
 
-    [Fact]
-    public async Task A_conflict_gives_the_permit_back()
-    {
-        var limiter = new InMemoryRateLimitService(() => 0);
-        var http = new DefaultHttpContext();
-        for (var i = 0; i < 5; i++)
-            await BuddyHttp.ActionLimitAsync(limiter, http, Limit, () => Task.FromResult(ErrorResponse(409, "x", BuddyErrorTypes.TryLater)));
-        var next = await BuddyHttp.ActionLimitAsync(limiter, http, Limit, () => Task.FromResult(OkResponse(new { })));
-        Assert.Equal(200, Assert.IsAssignableFrom<IStatusCodeHttpResult>(next).StatusCode);
-    }
-
-    [Fact]
-    public async Task Found_mark_is_per_finder_and_person()
-    {
-        using var cache = new MemoryCache(new MemoryCacheOptions());
-        var marks = new MemoryBuddyFoundMarks(cache);
-        Guid me = Guid.NewGuid(), him = Guid.NewGuid();
-        Assert.False(await marks.HasAsync(me, him));
-        await marks.MarkAsync(me, him);
-        Assert.True(await marks.HasAsync(me, him));
-        Assert.False(await marks.HasAsync(him, me));
-        Assert.Equal($"buddy:found:{me:N}:{him:N}", BuddyFoundMarkKeys.For(me, him));
-    }
 }

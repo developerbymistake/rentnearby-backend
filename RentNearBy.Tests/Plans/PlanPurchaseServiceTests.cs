@@ -29,7 +29,7 @@ public class PlanPurchaseServiceTests
             .ForUser(TestIds.User2)
             .ForFeature(ListingKinds.Taxi)
             .OnPlan(TestIds.TaxiPlus, "Taxi Plus")
-            .WithCycle(3, 90)
+            .WithCycle(1, 30)
             .WithIntent(PurchaseIntents.Switch)
             .WithProvider(PaymentProviders.Play)
             .WithAmounts(list: 799, discount: 80, credit: 50, payable: 669)
@@ -38,7 +38,7 @@ public class PlanPurchaseServiceTests
             .WithRazorpay("order_1", "pay_1", "rfnd_1")
             .WithFailure(GrantBlockedReasons.AmountMismatch, "mismatch")
             .WithTimes(createdAt, grantedAt, refundedAt)
-            .WithPlay("GPA.7", "taxi_plus", "cycle-3m", "intro", subscriptionId)
+            .WithPlay("GPA.7", "taxi_plus", "cycle-1m", "intro", subscriptionId)
             .WithChargebackReviewAt(reviewAt)
             .Build();
 
@@ -50,8 +50,8 @@ public class PlanPurchaseServiceTests
         Assert.Equal("Taxi Plus", dto.PlanName);
         Assert.Equal(ListingKinds.Taxi, dto.FeatureKey);
         Assert.Equal(PurchaseIntents.Switch, dto.Intent);
-        Assert.Equal(3, dto.CycleMonths);
-        Assert.Equal(90, dto.GrantedDays);
+        Assert.Equal(1, dto.CycleMonths);
+        Assert.Equal(30, dto.GrantedDays);
         Assert.Equal(799, dto.ListPriceInr);
         Assert.Equal(80, dto.DiscountInr);
         Assert.Equal(50, dto.CreditInr);
@@ -69,7 +69,7 @@ public class PlanPurchaseServiceTests
         Assert.Equal(refundedAt, dto.RefundedAt);
         Assert.Equal("GPA.7", dto.PlayOrderId);
         Assert.Equal("taxi_plus", dto.PlayProductId);
-        Assert.Equal("cycle-3m", dto.PlayBasePlanId);
+        Assert.Equal("cycle-1m", dto.PlayBasePlanId);
         Assert.Equal("intro", dto.PlayOfferId);
         Assert.Equal(subscriptionId, dto.PlaySubscriptionId);
         Assert.Equal(reviewAt, dto.PlayChargebackReviewAt);

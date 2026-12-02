@@ -1,0 +1,7 @@
+{
+  "type": "SeatsBelowJoined",
+  "status": 409,
+  "data": {
+    "joined": 5
+  }
+}

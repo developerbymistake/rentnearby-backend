@@ -32,17 +32,4 @@ public class SocialDtoPrivacyGuardTests
         Assert.True(hits.Count == 0, "Forbidden fields: " + string.Join(", ", hits));
     }
 
-    [Fact]
-    public void The_guard_sees_the_social_answers() => Assert.Contains(Answers(), t => t == typeof(PublicTripDto));
-
-    [Fact]
-    public void Public_trip_carries_only_the_month_projection()
-    {
-        var names = typeof(PublicTripDto).GetProperties().Select(p => p.Name).ToList();
-        Assert.Contains(nameof(PublicTripDto.When), names);
-        // I-38: Members is only a count (own post only), never a person.
-        Assert.Equal(typeof(int?), typeof(PublicTripDto).GetProperty(nameof(PublicTripDto.Members))!.PropertyType);
-        Assert.DoesNotContain(names.Where(n => n != nameof(PublicTripDto.Members)),
-            n => n.Contains("Stay") || n.Contains("Taxi") || n.Contains("Expense") || n.Contains("Member"));
-    }
 }

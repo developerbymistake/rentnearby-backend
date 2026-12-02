@@ -20,6 +20,8 @@ using RentNearBy.Infrastructure.Services.TaxiRequests.DueActions;
 using RentNearBy.Tests.Data;
 using RentNearBy.Tests.Integration;
 using RentNearBy.Tests.Integration.Journeys;
+using RentNearBy.Tests.Support.Outings;
+using RentNearBy.Tests.Support.Social;
 
 namespace RentNearBy.Tests.TaxiRequests;
 
@@ -27,6 +29,15 @@ namespace RentNearBy.Tests.TaxiRequests;
 [Trait("Category", "Integration")]
 public class AdminTaxiRequestIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
 {
+    private async Task<TaxiRequest> RequestAsync(JourneyHarness h, Guid seeker)
+    {
+        var trip = await h.AddPlanAsync(seeker, 3);
+        await using var s = h.NewScope();
+        var r = await Service(s.Db).CreateAsync(trip, seeker, Body());
+        Assert.True(r.IsOk, r.Error?.Type);
+        return r.Request!;
+    }
+
     private const long Nainital = 210000001, Kathgodam = 210000050;
 
     private sealed class Signals : IOutboxSignal, IDueActionsSignal, IMatcherSignal, ITaxiRequestEvents
@@ -63,18 +74,17 @@ public class AdminTaxiRequestIntegrationTests(TestDatabase db) : IntegrationTest
     private TaxiRequestService Service(ApplicationDbContext db)
     {
         var store = new TaxiRequestStore(_pushes, new DueActionScheduler(), _signals, _signals, _signals, _signals, NullLogger<TaxiRequestStore>.Instance);
-        return new(db, store, new TaxiPickupPlaces(db, new Resolver()), new DueActionScheduler(), _pushes, new InMemoryRateLimitService(),
-            NullLogger<TaxiRequestService>.Instance);
+        return new(db, store, new TaxiPickupPlaces(db, new Resolver()), new TaxiRequestServiceIntegrationTests.NoPlaces(), SocialTestSeams.Limits(4),
+            new DueActionScheduler(), _pushes, new InMemoryRateLimitService(), NullLogger<TaxiRequestService>.Instance);
     }
 
     private static CreateTaxiRequestDto Body() => new()
     {
         ClientRequestId = Guid.NewGuid(),
         Pickup = new CreateTaxiPickupDto { On = true, CityKey = Kathgodam },
-        Sightseeing = new CreateTaxiSightseeingDto { On = true, Days = [1, 2] },
+        Sightseeing = new CreateTaxiSightseeingDto { On = false },
         Drop = new CreateTaxiDropDto { On = true, SameAsPickup = true },
         Seats = 4,
-        DayStats = [new TaxiDayStatDto { Day = 1, Km = 25, Minutes = 300 }],
     };
 
     private static async Task<(Guid Listing, Guid User)> ReadyDriverAsync(JourneyHarness h, string name)
@@ -87,15 +97,6 @@ public class AdminTaxiRequestIntegrationTests(TestDatabase db) : IntegrationTest
         s.Db.DeviceTokens.Add(new DeviceToken { Id = Guid.NewGuid(), UserId = user, Token = "t-" + Guid.NewGuid(), IsValid = true, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow });
         await s.Db.SaveChangesAsync();
         return (listing, user);
-    }
-
-    private async Task<TaxiRequest> RequestAsync(JourneyHarness h, Guid seeker)
-    {
-        var trip = await h.AddTripAsync(seeker, h.BuildPlan(("Nainital", Nainital, 3)));
-        await using var s = h.NewScope();
-        var r = await Service(s.Db).CreateAsync(trip, seeker, Body());
-        Assert.True(r.IsOk, r.Error?.Type);
-        return r.Request!;
     }
 
     private static async Task SetAsync(JourneyHarness h, Guid requestId, string status, short accepted, DateTime createdAt, DateTime updatedAt)

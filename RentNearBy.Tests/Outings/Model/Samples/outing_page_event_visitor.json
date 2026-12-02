@@ -1,0 +1,66 @@
+{
+  "tripId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+  "kind": "event",
+  "title": "Sunset at the boat club",
+  "city": {
+    "key": 210000001,
+    "name": "Nainital",
+    "state": "Uttarakhand"
+  },
+  "when": {
+    "mode": "at",
+    "eventAt": "2026-12-07T12:30:00Z"
+  },
+  "placeName": "Tallital Boat Club",
+  "seats": 10,
+  "seatsLeft": 7,
+  "goingCount": 4,
+  "joinGender": "A",
+  "visibility": "public",
+  "owner": {
+    "userId": "11111111-1111-4111-8111-111111111111",
+    "name": "Aman Rawat",
+    "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,w_160,h_160/u/aman.jpg",
+    "initial": "A",
+    "age": 27,
+    "homeCity": "Dehradun",
+    "level": 2,
+    "plus": true,
+    "activeLine": "active today"
+  },
+  "myState": "none",
+  "status": "upcoming",
+  "readOnly": false,
+  "createdAt": "2026-12-02T06:15:00Z",
+  "about": "Tea and a walk by the lake.",
+  "point": {
+    "latitude": 29.3803,
+    "longitude": 79.4636
+  },
+  "place": {
+    "name": "Tallital Boat Club",
+    "detail": "Mall Road, Nainital"
+  },
+  "viewer": {
+    "role": "visitor",
+    "canRequest": true,
+    "canJoin": false,
+    "canCancelRequest": false
+  },
+  "goingPreview": [
+    {
+      "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,w_160,h_160/u/aman.jpg",
+      "initial": "A"
+    },
+    {
+      "photoUrl": null,
+      "initial": "N"
+    },
+    {
+      "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,w_160,h_160/u/kabir.jpg",
+      "initial": "K"
+    }
+  ],
+  "shareUrl": "https://developerbymistake.tech/go/o/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+  "version": 3
+}

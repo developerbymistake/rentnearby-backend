@@ -3,12 +3,18 @@ using Microsoft.Extensions.Logging;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Interfaces.Buddy;
 using RentNearBy.Core.Models.Buddy;
+using RentNearBy.Core.Models.Friends;
+using RentNearBy.Core.Models.Outings;
 using RentNearBy.Infrastructure.Data;
+using RentNearBy.Infrastructure.Services.Friends;
+using RentNearBy.Infrastructure.Services.Outings.Join;
 using RentNearBy.Infrastructure.Services.TaxiRequests;
 
 namespace RentNearBy.Infrastructure.Services.Buddy.Be1;
 
-// The one block of the app. Chat routes and B12/B13 call it. One transaction under the pair lock; nobody is told.
+// The one block of the app. One transaction under the pair lock: requests close, the friendship goes (FriendCount -1 both),
+// participants close invites, join requests, rooms and outing membership. Nobody is told. lock_timeout 1 s covers the pair lock
+// and the trip rows the participants lock: a wait leaves as 55P03 (429 + Retry-After by the lock-timeout middleware).
 public sealed class UserBlockService(
     ApplicationDbContext db, IEnumerable<IUserBlockParticipant> participants, ITripEnquiryClosure tripClosure,
     IBuddyLiveHints hints, ILogger<UserBlockService> logger) : IUserBlockService
@@ -25,12 +31,8 @@ public sealed class UserBlockService(
         """;
 
     private static readonly string CloseRequestsSql = $"""
-        UPDATE "BuddyRequests" SET "Status" = '{BuddyRequestStatuses.ClosedByBlock}', "BlockedSender" = ("FromUserId" = @him), "EndedAt" = now()
-        WHERE "PairLowId" = LEAST(@me, @him) AND "PairHighId" = GREATEST(@me, @him) AND "Status" = '{BuddyRequestStatuses.Pending}'
-        """;
-
-    private const string DeleteBuddiesSql = """
-        DELETE FROM "Buddies" WHERE ("UserId" = @me AND "BuddyUserId" = @him) OR ("UserId" = @him AND "BuddyUserId" = @me)
+        UPDATE {FriendSql.FriendRequests} SET "Status" = '{FriendRequestStatuses.ClosedByBlock}', "BlockedSender" = ("FromUserId" = @him), "EndedAt" = now()
+        WHERE "PairLowId" = LEAST(@me, @him) AND "PairHighId" = GREATEST(@me, @him) AND "Status" = '{FriendRequestStatuses.Pending}'
         """;
 
     private const string BlockConversationsSql = """
@@ -55,16 +57,17 @@ public sealed class UserBlockService(
         var outcome = await PgRetry.OnceAsync(db, async c =>
         {
             await using var tx = await db.Database.BeginTransactionAsync(c);
+            await LockTimeout.SetAsync(db, c);
             await BuddyLocks.LockPairAsync(db, blockerId, blockedId, c);
             var s = (await db.Database.SqlQueryRaw<BlockState>(BlockStateSql, Me(blockerId), Him(blockedId)).ToListAsync(c))[0];
             if (!s.TargetExists) return BlockOutcome.Missing;
-            if (!s.Already && s.Count >= BuddyLimits.MaxBlocks) return BlockOutcome.Full;
+            if (!s.Already && s.Count >= FriendLimits.MaxBlocks) return BlockOutcome.Full;
 
             await db.Database.ExecuteSqlRawAsync(InsertBlockSql, [Me(blockerId), Him(blockedId)], c);
             await db.Database.ExecuteSqlRawAsync(CloseRequestsSql, [Me(blockerId), Him(blockedId)], c);
-            await db.Database.ExecuteSqlRawAsync(DeleteBuddiesSql, [Me(blockerId), Him(blockedId)], c);
-            await Be1Sql.DeleteRequestNoticesAsync(db, [blockerId, blockedId], c);
-            foreach (var participant in participants) // batch-loop: one call per registered participant (BE2 invites), never per row
+            await FriendDb.DeletePairAsync(db, blockerId, blockedId, c);
+            await FriendDb.DeleteRequestNoticesAsync(db, [blockerId, blockedId], c);
+            foreach (var participant in participants) // batch-loop: one call per registered participant (invites, social, outings), never per row
                 await participant.OnBlockedAsync(blockerId, blockedId, c);
             var flipped = await db.Database.SqlQueryRaw<Guid>(BlockConversationsSql, Me(blockerId), Him(blockedId)).ToListAsync(c);
             await tx.CommitAsync(c);
@@ -83,7 +86,7 @@ public sealed class UserBlockService(
             logger.LogWarning(ex, "trip.block.closure_failed");
         }
         // Nobody is told: the blocked side picks the change up on its next normal load.
-        await hints.BuddiesChangedAsync([blockerId]);
+        await hints.PlanChangedAsync(null, OutingLive.Friends, [blockerId]);
         return outcome;
     }
 
@@ -93,6 +96,7 @@ public sealed class UserBlockService(
         return await PgRetry.OnceAsync(db, async c =>
         {
             await using var tx = await db.Database.BeginTransactionAsync(c);
+            await LockTimeout.SetAsync(db, c);
             await BuddyLocks.LockPairAsync(db, blockerId, blockedId, c);
             if (await db.Database.ExecuteSqlRawAsync(DeleteBlockSql, [Me(blockerId), Him(blockedId)], c) == 0)
             {
@@ -106,9 +110,9 @@ public sealed class UserBlockService(
         }, ct, logger);
     }
 
-    private static Npgsql.NpgsqlParameter Me(Guid id) => Be1Sql.Uuid("me", id);
+    private static Npgsql.NpgsqlParameter Me(Guid id) => FriendDb.Uuid("me", id);
 
-    private static Npgsql.NpgsqlParameter Him(Guid id) => Be1Sql.Uuid("him", id);
+    private static Npgsql.NpgsqlParameter Him(Guid id) => FriendDb.Uuid("him", id);
 
     private sealed class BlockState
     {

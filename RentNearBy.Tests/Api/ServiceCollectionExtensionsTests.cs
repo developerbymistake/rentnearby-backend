@@ -16,6 +16,7 @@ public class ServiceCollectionExtensionsTests
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["DATABASE_URL"] = "Host=localhost;Database=test;Username=test;Password=test",
+                ["Jwt:Key"] = "unit-test-signing-key-unit-test-signing-key",
             })
             .Build();
         var services = new ServiceCollection();

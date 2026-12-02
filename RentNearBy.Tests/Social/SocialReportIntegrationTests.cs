@@ -43,19 +43,15 @@ public class SocialReportIntegrationTests(TestDatabase db) : IntegrationTestBase
     }
 
     private static SocialReportService Reports(ApplicationDbContext ctx, IUserBlockService? blocks = null)
-        => new(ctx, new PublicTripReader(ctx, TimeProvider.System), blocks ?? new RecordingBlocks(), NullLogger<SocialReportService>.Instance);
+        => new(ctx, new RentNearBy.Infrastructure.Services.Outings.OutingAccessGate(ctx), blocks ?? new RecordingBlocks(), NullLogger<SocialReportService>.Instance);
 
     private static SocialChatService Chat(ApplicationDbContext ctx, bool plus = false)
     {
         var afterCommit = SocialTestSeams.AfterCommit(ctx);
         return new(ctx, SocialTestSeams.Limits(10, plus), new NoticeWriter(ctx), afterCommit, TimeProvider.System,
-            NullLogger<SocialChatService>.Instance, SocialTestSeams.GroupChat(ctx, afterCommit));
+            NullLogger<SocialChatService>.Instance, SocialTestSeams.GroupChat(ctx, afterCommit), new RentNearBy.Infrastructure.Services.InMemoryRateLimitService());
     }
 
-    private static PublicTripService Posts(ApplicationDbContext ctx) =>
-        new(ctx, new UnitOfWork(ctx), new FakeCityCatalog(), SocialTestSeams.Limits(10), new PublicTripReader(ctx, TimeProvider.System),
-            SocialTestSeams.AfterCommit(ctx), new RentNearBy.Infrastructure.Services.Buddy.Be4.NoticeWriter(ctx), TimeProvider.System,
-            NullLogger<PublicTripService>.Instance);
 
     // The admin seam of the reject route: no admin id claim, so the resolver column stays empty (no Admins row needed).
     private static Task<Microsoft.AspNetCore.Http.IResult> RejectAsync(ApplicationDbContext ctx, Guid reportId)
@@ -81,71 +77,6 @@ public class SocialReportIntegrationTests(TestDatabase db) : IntegrationTestBase
         return await ctx.ListingReports.Where(r => r.ReporterUserId == reporter && r.ListingId == listing).Select(r => r.Id).SingleAsync();
     }
 
-    [IntegrationFact]
-    public async Task Message_report_keeps_a_snapshot_with_the_reported_line_and_admin_can_read_and_reject_it()
-    {
-        var p = await PeopleAsync(2);
-        Guid room;
-        await using (var ctx = CreateContext())
-        {
-            room = (await Chat(ctx).StartAsync(p[0], p[1], Guid.NewGuid(), "Hi, going to Manali?")).Value!.Room.RoomId;
-            Assert.True((await Chat(ctx).SendAsync(p[1], room, Guid.NewGuid(), "Send me money first")).Ok);
-            Assert.True((await Chat(ctx, plus: true).SendAsync(p[0], room, Guid.NewGuid(), "No thanks")).Ok);
-            Assert.Equal(SocialErrorTypes.MessageGone,
-                (await Reports(ctx).ReportAsync(p[0], new SocialReportRequest { Scope = SocialReportTypes.Message, RoomId = room, Seq = 3, ReasonId = RudeReason })).ErrorType);
-            var blocks = new RecordingBlocks();
-            var reported = await Reports(ctx, blocks).ReportAsync(p[0],
-                new SocialReportRequest { Scope = SocialReportTypes.Message, RoomId = room, Seq = 2, ReasonId = RudeReason, AlsoBlock = true });
-            Assert.True(reported.Ok, reported.ErrorType);
-            Assert.True(reported.Value!.Blocked);
-            Assert.Equal((p[0], p[1]), Assert.Single(blocks.Blocked));
-        }
-
-        var reportId = await ReportIdAsync(p[0], room);
-        await using (var ctx = CreateContext())
-        {
-            var report = await ctx.ListingReports.AsNoTracking().SingleAsync(r => r.Id == reportId);
-            Assert.Equal((SocialReportTypes.Message, p[1], (long?)2), (report.ListingType, report.ReportedUserId, report.MessageSeq));
-            var snapshot = await Reports(ctx).AdminSnapshotAsync(Guid.NewGuid(), reportId);
-            Assert.NotNull(snapshot);
-            Assert.Equal(new long[] { 1, 2, 3 }, snapshot!.Messages.Select(m => m.Seq));
-            Assert.Equal(2, snapshot.Messages.Single(m => m.IsReported).Seq);
-
-            Assert.Equal(200, StatusOf(await RejectAsync(ctx, reportId)));
-        }
-        await using var check = CreateContext();
-        var closed = await check.ListingReports.AsNoTracking().SingleAsync(r => r.Id == reportId);
-        Assert.Equal(("Resolved", "Rejected"), (closed.Status, closed.ResolutionAction));
-        Assert.True(await check.Set<MessageSnapshot>().AnyAsync(s => s.ReportId == reportId));
-    }
-
-    [IntegrationFact]
-    public async Task Trip_post_report_files_once_and_admin_unpublish_and_reject_work()
-    {
-        var p = await PeopleAsync(2);
-        Guid tripId;
-        await using (var ctx = CreateContext())
-        {
-            tripId = (await Posts(ctx).CreateAsync(p[0], new CreatePublicTripRequest
-            {
-                ClientTripId = Guid.NewGuid(), CityKeys = [FakeCityCatalog.Nainital], WhenKind = SocialRules.WhenKindWithin, WithinMonths = 1,
-                Days = 2, JoinGender = JoinGenders.Anyone, Seats = 1, Text = "Lake walk and momos.",
-            })).Value!.TripId;
-            var request = new SocialReportRequest { Scope = SocialReportTypes.TripPost, TripId = tripId, ReasonId = RudeReason, Note = "Feels like a scam" };
-            Assert.True((await Reports(ctx).ReportAsync(p[1], request)).Ok);
-            Assert.True((await Reports(ctx).ReportAsync(p[1], request)).Ok);
-            Assert.Equal(SocialErrorTypes.TripPostNotFound, (await Reports(ctx).ReportAsync(p[0], request)).ErrorType);
-        }
-        var reportId = await ReportIdAsync(p[1], tripId);
-        await using (var ctx = CreateContext())
-        {
-            Assert.Equal(1, await ctx.ListingReports.CountAsync(r => r.ListingId == tripId && r.Status == "Pending"));
-            Assert.True((await Posts(ctx).UnpublishAsync(null, tripId)).Ok); // admin removal right after posting: never locked
-            Assert.False((await ctx.Trips.AsNoTracking().SingleAsync(t => t.Id == tripId)).IsPublic);
-            Assert.Equal(200, StatusOf(await RejectAsync(ctx, reportId)));
-            Assert.Equal(400, StatusOf(await RejectAsync(ctx, reportId)));
-        }
-    }
 
     [IntegrationFact]
     public async Task Person_report_is_rejected_without_a_takedown()

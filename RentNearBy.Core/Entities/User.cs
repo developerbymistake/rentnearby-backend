@@ -17,7 +17,8 @@ public class User
     public DateTime? RoleConfirmedAt { get; set; }
     // HMAC(PlayBilling:AccountIdSalt, Id) sent to Play as obfuscatedAccountId; written once, never changed.
     public string? PlayAccountKey { get; set; }
-    public DateTime? BuddyRequestsHeldUntil { get; set; }
+    // The ONE hold: blocks new outbound contact (friend request, join request, new chat, new public outing) until this time.
+    public DateTime? FriendRequestsHeldUntil { get; set; }
     // Written only by the raw SQL of UserPhotoHandlers and AdminUserPhotoHandlers; url null + updatedAt set = removed by the admin.
     public string? ProfilePhotoUrl { get; set; }
     public string? ProfilePhotoPath { get; set; }

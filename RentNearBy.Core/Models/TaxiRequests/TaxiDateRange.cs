@@ -12,26 +12,22 @@ public readonly record struct TaxiDateRange(DateOnly From, DateOnly To)
 
     public static bool Overlaps(DateOnly aFrom, DateOnly aTo, DateOnly bFrom, DateOnly bTo) => aFrom <= bTo && bFrom <= aTo;
 
-    // Pickup = first trip day, drop = last trip day, sightseeing = its first and last chosen plan day (1 based).
-    // Returns null when no section is on, or a sightseeing day is empty or outside 1..dayCount.
-    public static TaxiDateRange? Occupied(bool pickup, bool sightseeing, bool drop, DateOnly tripStart, int dayCount, IReadOnlyCollection<int> sightseeingDays)
+    // Pickup = the arrival day, drop = the leaving day, sightseeing = its first and last chosen date. Null when no section
+    // is on (the create rules refuse that before).
+    public static TaxiDateRange? Occupied(bool pickup, bool drop, DateOnly start, DateOnly end, IReadOnlyCollection<DateOnly> dates)
     {
-        if (dayCount < 1) return null;
-        int? first = null, last = null;
-        void Take(int day)
+        DateOnly? first = null, last = null;
+        void Take(DateOnly d)
         {
-            first = first is null ? day : Math.Min(first.Value, day);
-            last = last is null ? day : Math.Max(last.Value, day);
+            first = first is { } f && f <= d ? f : d;
+            last = last is { } l && l >= d ? l : d;
         }
-        if (pickup) Take(1);
-        if (drop) Take(dayCount);
-        if (sightseeing)
-        {
-            if (sightseeingDays.Count == 0 || sightseeingDays.Any(d => d < 1 || d > dayCount)) return null;
-            Take(sightseeingDays.Min());
-            Take(sightseeingDays.Max());
-        }
-        if (first is null || last is null) return null;
-        return new TaxiDateRange(tripStart.AddDays(first.Value - 1), tripStart.AddDays(last.Value - 1));
+        if (pickup) Take(start);
+        if (drop) Take(end);
+        foreach (var d in dates) Take(d);
+        return first is { } a && last is { } b ? new TaxiDateRange(a, b) : null;
     }
+
+    // An event taxi occupies the IST day of the event only.
+    public static TaxiDateRange Single(DateOnly day) => new(day, day);
 }

@@ -1,0 +1,192 @@
+{
+  "create": [
+    {
+      "creatorGender": "Male",
+      "joinGender": "A",
+      "hasPlus": false,
+      "allowed": true
+    },
+    {
+      "creatorGender": "Male",
+      "joinGender": "A",
+      "hasPlus": true,
+      "allowed": true
+    },
+    {
+      "creatorGender": "Male",
+      "joinGender": "M",
+      "hasPlus": false,
+      "allowed": true
+    },
+    {
+      "creatorGender": "Male",
+      "joinGender": "M",
+      "hasPlus": true,
+      "allowed": true
+    },
+    {
+      "creatorGender": "Male",
+      "joinGender": "F",
+      "hasPlus": false,
+      "allowed": false,
+      "errorType": "GenderRuleRefused",
+      "reason": "men"
+    },
+    {
+      "creatorGender": "Male",
+      "joinGender": "F",
+      "hasPlus": true,
+      "allowed": false,
+      "errorType": "GenderRuleRefused",
+      "reason": "men"
+    },
+    {
+      "creatorGender": "Female",
+      "joinGender": "A",
+      "hasPlus": false,
+      "allowed": true
+    },
+    {
+      "creatorGender": "Female",
+      "joinGender": "A",
+      "hasPlus": true,
+      "allowed": true
+    },
+    {
+      "creatorGender": "Female",
+      "joinGender": "M",
+      "hasPlus": false,
+      "allowed": false,
+      "errorType": "GenderRuleRefused",
+      "reason": "women"
+    },
+    {
+      "creatorGender": "Female",
+      "joinGender": "M",
+      "hasPlus": true,
+      "allowed": false,
+      "errorType": "GenderRuleRefused",
+      "reason": "women"
+    },
+    {
+      "creatorGender": "Female",
+      "joinGender": "F",
+      "hasPlus": false,
+      "allowed": false,
+      "errorType": "PlusRequired",
+      "feature": "womenOnly"
+    },
+    {
+      "creatorGender": "Female",
+      "joinGender": "F",
+      "hasPlus": true,
+      "allowed": true
+    },
+    {
+      "creatorGender": "Other",
+      "joinGender": "A",
+      "hasPlus": false,
+      "allowed": true
+    },
+    {
+      "creatorGender": "Other",
+      "joinGender": "A",
+      "hasPlus": true,
+      "allowed": true
+    },
+    {
+      "creatorGender": "Other",
+      "joinGender": "M",
+      "hasPlus": false,
+      "allowed": false,
+      "errorType": "GenderRuleRefused",
+      "reason": "other"
+    },
+    {
+      "creatorGender": "Other",
+      "joinGender": "M",
+      "hasPlus": true,
+      "allowed": false,
+      "errorType": "GenderRuleRefused",
+      "reason": "other"
+    },
+    {
+      "creatorGender": "Other",
+      "joinGender": "F",
+      "hasPlus": false,
+      "allowed": false,
+      "errorType": "GenderRuleRefused",
+      "reason": "other"
+    },
+    {
+      "creatorGender": "Other",
+      "joinGender": "F",
+      "hasPlus": true,
+      "allowed": false,
+      "errorType": "GenderRuleRefused",
+      "reason": "other"
+    }
+  ],
+  "join": [
+    {
+      "joinGender": "A",
+      "viewerGender": "Male",
+      "underReview": false,
+      "canJoin": true
+    },
+    {
+      "joinGender": "A",
+      "viewerGender": "Other",
+      "underReview": true,
+      "canJoin": true
+    },
+    {
+      "joinGender": "M",
+      "viewerGender": "Male",
+      "underReview": false,
+      "canJoin": true
+    },
+    {
+      "joinGender": "M",
+      "viewerGender": "Male",
+      "underReview": true,
+      "canJoin": false
+    },
+    {
+      "joinGender": "M",
+      "viewerGender": "Female",
+      "underReview": false,
+      "canJoin": false
+    },
+    {
+      "joinGender": "M",
+      "viewerGender": "Other",
+      "underReview": false,
+      "canJoin": false
+    },
+    {
+      "joinGender": "F",
+      "viewerGender": "Female",
+      "underReview": false,
+      "canJoin": true
+    },
+    {
+      "joinGender": "F",
+      "viewerGender": "Female",
+      "underReview": true,
+      "canJoin": false
+    },
+    {
+      "joinGender": "F",
+      "viewerGender": "Male",
+      "underReview": false,
+      "canJoin": false
+    },
+    {
+      "joinGender": "F",
+      "viewerGender": "Other",
+      "underReview": false,
+      "canJoin": false
+    }
+  ]
+}

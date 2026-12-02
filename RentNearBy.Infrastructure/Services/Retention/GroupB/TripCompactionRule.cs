@@ -10,6 +10,7 @@ using RentNearBy.Core.Entities.Social;
 using RentNearBy.Core.Entities.TaxiRequests;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Buddy;
+using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.Social;
 using RentNearBy.Core.Models.TaxiRequests;
 
@@ -30,8 +31,8 @@ public interface ITripCompactionStore
     Task<TripCompactionOutcome> ArchiveAsync(RetentionContext ctx, Guid tripId, CancellationToken ct);
 }
 
-// Trip compaction (owner order 2026-11-27, Buddy_resume/trip_compaction/SPEC.md): 90 days after a finished trip's end its
-// heavy PlanJson is replaced by a small summary and the leftovers with no value after the trip are deleted. It is an UPDATE
+// Trip compaction (owner order 2026-11-27, Buddy_resume/trip_compaction/SPEC.md): 90 days after a completed outing ended its
+// place list (TripPlaces) is replaced by a small summary and the leftovers with no value after the trip are deleted. It is an UPDATE
 // of Trips (never a delete of the trip). Dry run is the default until Retention:Rules:TripCompaction:DryRun is false;
 // Retention:Rules:TripCompaction:Enabled false is the kill switch. Never touches the trip's completion stamp or the
 // users' completed trip count (guarded by TripCompactionRuleTests).
@@ -142,26 +143,26 @@ public sealed class TripCompactionStore : ITripCompactionStore
     // Statuses still in negotiation: a trip with one of them waits (their own clean-up closes them first).
     public const string NegotiatingStatuses = "'Asked','Offered','Countered','FareSent'";
 
-    // The exact eligibility (alias t). Parameters: @cutoffDate = today IST minus Days (90), @cutoff = now minus Days. Drafts are
-    // never touched. A trip whose group chat is still in use (a message in the last Days) waits until the chat is idle as long,
+    // The exact eligibility (alias t, ix_trips_compaction). Parameter @cutoff = now minus Days. Only a completed outing
+    // (State C) whose end passed Days ago. A trip whose group chat is still in use (a message in the last Days) waits until the chat is idle as long,
     // the same idle rule the direct rooms follow (DirectChatRooms), so a group that still talks never loses its room.
     public static readonly string EligibleSql =
         $"""
-        t."ArchivedAt" IS NULL AND t."EndDate" IS NOT NULL AND t."EndDate" < @cutoffDate
-        AND t."Status" IN ('{TripStatuses.Completed}','{TripStatuses.Planned}')
+        t."State" = '{OutingStates.Completed}' AND t."ArchivedAt" IS NULL AND t."EndsAt" < @cutoff
         AND NOT EXISTS (SELECT 1 FROM "TripEnquiries" e WHERE e."TripId" = t."Id" AND e."Status" IN ({NegotiatingStatuses}))
         AND NOT EXISTS (SELECT 1 FROM "TaxiRequests" r WHERE r."TripId" = t."Id" AND r."Status" IN ({RequestStates.ActiveSqlList}))
         AND NOT EXISTS (SELECT 1 FROM "TaxiBookings" b WHERE b."TripId" = t."Id" AND b."Status" IN ({BookingStates.ActiveSqlList}))
         AND NOT EXISTS (SELECT 1 FROM "ChatRooms" g WHERE g."TripId" = t."Id" AND g."Kind" = '{ChatKinds.Trip}' AND g."LastMessageAt" >= @cutoff)
         AND NOT EXISTS (SELECT 1 FROM "ListingReports" p WHERE p."Status" = 'Pending' AND (
-            (p."ListingType" = '{SocialReportTypes.TripPost}' AND p."ListingId" = t."Id")
+            (p."ListingType" IN ('{SocialReportTypes.Plan}', '{SocialReportTypes.Event}') AND p."ListingId" = t."Id")
             OR (p."ListingType" = '{SocialReportTypes.Message}' AND p."ListingId" IN (SELECT c."Id" FROM "ChatRooms" c WHERE c."TripId" = t."Id"))))
         """;
 
     public static readonly string CountSql =
         $"""
-        SELECT count(*)::bigint AS "Eligible", COALESCE(sum(octet_length(t."PlanJson"::text)), 0)::bigint AS "PlanBytes",
-               (SELECT count(*)::bigint FROM "Trips" d WHERE d."ArchivedAt" IS NULL AND d."Status" = '{TripStatuses.Draft}' AND d."EndDate" IS NULL) AS "DraftsWithoutEnd"
+        SELECT count(*)::bigint AS "Eligible",
+               COALESCE(sum((SELECT sum(octet_length(p."Name") + octet_length(p."SpotId")) FROM "TripPlaces" p WHERE p."TripId" = t."Id")), 0)::bigint AS "PlanBytes",
+               0::bigint AS "DraftsWithoutEnd"
         FROM "Trips" t WHERE ({EligibleSql})
         """;
 
@@ -172,13 +173,13 @@ public sealed class TripCompactionStore : ITripCompactionStore
         $"""
         SELECT t."Id" AS "Value" FROM "Trips" t
         WHERE ({EligibleSql}) AND NOT (t."Id" = ANY(@skip))
-        ORDER BY t."EndDate", t."Id"
+        ORDER BY t."EndsAt", t."Id"
         LIMIT @n
         """;
 
     // Re-checks the eligibility under the row lock; another worker's lock skips the trip (retried next night).
     public static readonly string LockSql =
-        $"""SELECT t."Id" AS "Value" FROM "Trips" t WHERE t."Id" = @trip AND ({EligibleSql}) FOR UPDATE OF t SKIP LOCKED""";
+        $"""SELECT t."Id" AS "Value" FROM "Trips" t WHERE t."Id" = @trip AND ({EligibleSql}) FOR NO KEY UPDATE OF t SKIP LOCKED""";
 
     private sealed class CountsRow
     {
@@ -233,10 +234,11 @@ public sealed class TripCompactionStore : ITripCompactionStore
 
         var trip = await db.Trips.AsNoTracking().Where(t => t.Id == tripId).Select(t => new Trip
         {
-            Id = t.Id, Title = t.Title, Status = t.Status, CityKey = t.CityKey, CityName = t.CityName, CityLatitude = t.CityLatitude,
-            CityLongitude = t.CityLongitude, DistrictId = t.DistrictId, PlanJson = t.PlanJson, DayCount = t.DayCount, SpotCount = t.SpotCount,
-            StartDate = t.StartDate, EndDate = t.EndDate,
+            Id = t.Id, Title = t.Title, Kind = t.Kind, State = t.State, CityKey = t.CityKey, CityName = t.CityName,
+            CityLatitude = t.CityLatitude, CityLongitude = t.CityLongitude, DistrictId = t.DistrictId, StartDate = t.StartDate, EndDate = t.EndDate,
         }).SingleAsync(ct);
+        var places = await db.TripPlaces.AsNoTracking().Where(p => p.TripId == tripId)
+            .OrderBy(p => p.Position).ThenBy(p => p.Id).Select(p => new { p.Name, p.SpotId }).ToListAsync(ct);
 
         var stays = await db.TripEnquiries.AsNoTracking()
             .Where(e => e.TripId == tripId && e.Kind == TripEnquiryKinds.Stay && TripEnquiryStatuses.Booked.Contains(e.Status))
@@ -254,18 +256,14 @@ public sealed class TripCompactionStore : ITripCompactionStore
         var expenses = await db.Set<TripExpense>().AsNoTracking().Where(e => e.TripId == tripId && e.DeletedAt == null)
             .SumAsync(e => (long?)e.Amount, ct);
 
-        var summary = TripArchiveSummaryBuilder.Build(new TripArchiveInput(trip, stays, taxiBooked, members, expenses));
+        var summary = TripArchiveSummaryBuilder.Build(new TripArchiveInput(trip, places.Select(p => p.Name).ToList(), stays, taxiBooked, members, expenses));
         var summaryJson = TripArchive.Serialize(summary);
-        var emptyPlan = TripArchive.EmptyPlanJson;
 
-        // Only these columns change. The completion stamp, CompletedAt, Status and every user row stay as they are.
+        // Only these columns change. The completion stamp, CompletedAt, State and every user row stay as they are.
         // UpdatedAt moves so every cached copy (viewer ETag, app copies) refreshes and sees the archived trip.
         var updated = await db.Trips.Where(t => t.Id == tripId && t.ArchivedAt == null).ExecuteUpdateAsync(s => s
             .SetProperty(t => t.SummaryJson, summaryJson)
-            .SetProperty(t => t.PlanJson, emptyPlan)
             .SetProperty(t => t.ArchivedAt, now)
-            .SetProperty(t => t.IsPublic, false)
-            .SetProperty(t => t.PausedByPlan, false)
             .SetProperty(t => t.UpdatedAt, now), ct);
         if (updated == 0)
         {
@@ -276,12 +274,13 @@ public sealed class TripCompactionStore : ITripCompactionStore
         // Leftovers with no value after the trip. The trip group chat room goes with its members and messages (FK cascade).
         // Kept: TripMembers, invites, expenses and their shares/payments, enquiries, offers, taxi requests and bookings
         // (their own retention rules decide), problem logs, reports.
+        await db.TripPlaces.Where(p => p.TripId == tripId).ExecuteDeleteAsync(ct);
         await db.Set<ChatRoom>().Where(r => r.TripId == tripId && r.Kind == ChatKinds.Trip).ExecuteDeleteAsync(ct);
         await db.TripShortlistItems.Where(i => i.TripId == tripId).ExecuteDeleteAsync(ct);
         await db.Set<TripJoinRequest>().Where(j => j.TripId == tripId).ExecuteDeleteAsync(ct);
         await tx.CommitAsync(ct);
 
-        var saved = Encoding.UTF8.GetByteCount(trip.PlanJson ?? string.Empty) - Encoding.UTF8.GetByteCount(summaryJson);
+        var saved = places.Sum(p => Encoding.UTF8.GetByteCount(p.Name) + Encoding.UTF8.GetByteCount(p.SpotId)) - Encoding.UTF8.GetByteCount(summaryJson);
         return new TripCompactionOutcome(true, Math.Max(0, saved));
     }
 

@@ -138,26 +138,10 @@ public class JourneyWatchService(
         return (changed, sent);
     }
 
-    // Journeys of tomorrow whose eve the trip's travel-eve push covers (one trips query and one push-log query per page).
-    private static async Task<HashSet<Guid>> SegmentJourneyIdsAsync(
+    // A plan has one city, so no trip sends a travel-eve push between two cities: every journey keeps its own eve push.
+    private static Task<HashSet<Guid>> SegmentJourneyIdsAsync(
         ApplicationDbContext db, IReadOnlyList<SavedJourney> tomorrow, bool tripExecutionEnabled, DateTime now, CancellationToken ct)
-    {
-        var linked = tomorrow.Where(j => j.TripId != null).ToList();
-        if (linked.Count == 0) return new HashSet<Guid>();
-        var tripIds = linked.Select(j => j.TripId!.Value).Distinct().ToList();
-        var trips = await db.Trips.AsNoTracking().Where(t => tripIds.Contains(t.Id)).ToListAsync(ct);
-        var plans = trips.ToDictionary(t => t.Id, t => (Trip: t, Plan: TripPlanReader.Read(t)));
-        var keys = linked.Select(j => TripReminderRules.TravelEveKey(j.TripId!.Value, j.TravelDate)).Distinct().ToList();
-        var logged = (await db.TripPushLogs.AsNoTracking()
-            .Where(p => keys.Contains(p.DedupeKey)).Select(p => p.DedupeKey).ToListAsync(ct)).ToHashSet();
-        return linked
-            .Where(j => plans.TryGetValue(j.TripId!.Value, out var p)
-                && JourneyEveCover.Covered(
-                    logged.Contains(TripReminderRules.TravelEveKey(j.TripId!.Value, j.TravelDate)),
-                    tripExecutionEnabled, TripEveCovers(p.Trip, p.Plan, j), j.TravelDate, now))
-            .Select(j => j.Id)
-            .ToHashSet();
-    }
+        => Task.FromResult(new HashSet<Guid>());
 
     // Cars of trip journeys with a booked trip row, per journey (one enquiries query per pass).
     private static async Task<Dictionary<Guid, IReadOnlySet<int>>> BookedLegsAsync(
@@ -174,19 +158,6 @@ public class JourneyWatchService(
             .Where(c => c.JourneyId != null && c.LegIndex != null)
             .GroupBy(c => c.JourneyId!.Value)
             .ToDictionary(g => g.Key, g => (IReadOnlySet<int>)g.Select(c => c.LegIndex!.Value).ToHashSet());
-    }
-
-    // Mirrors TripTimerService.TravelEvePassAsync: a Planned, unmuted trip whose travel day for this segment journey
-    // falls on the journey's own date. Any other journey (Draft trip, muted, date moved) keeps its own eve push.
-    internal static bool TripEveCovers(Trip trip, TripPlan plan, SavedJourney journey)
-    {
-        if (trip.OwnerUserId != journey.UserId || trip.Status != TripStatuses.Planned || trip.MutedAt != null) return false;
-        if (trip.StartDate == null || trip.EndDate is not { } end) return false;
-        if (plan.Legs is not { Count: > 1 }) return false;
-        if (TripJourneyLinks.Resolve(plan, journey.Id) is not { Role: TripStepRoles.Segment, LegIndex: { } leg, TravelDay: { } day }
-            || !plan.IsTravelDay(day)) return false;
-        var date = TripStepDates.Expected(TripStepRoles.Segment, plan, leg);
-        return date == journey.TravelDate && date <= end;
     }
 
     // Applies availability to the legs; returns true when a leg changed.

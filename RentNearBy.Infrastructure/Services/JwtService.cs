@@ -10,6 +10,9 @@ namespace RentNearBy.Infrastructure.Services;
 
 public class JwtService(IConfiguration configuration) : IJwtService
 {
+    // Admin tokens carry their own audience; the AdminOnly policy requires it, so a user token can never pass it.
+    public const string AdminAudience = "admin";
+
     private SymmetricSecurityKey Key => new(Encoding.UTF8.GetBytes(
         configuration["Jwt:Key"] ?? throw new InvalidOperationException("JWT Key not configured")));
 
@@ -39,14 +42,14 @@ public class JwtService(IConfiguration configuration) : IJwtService
             new Claim("actor_type", "admin"),
         };
 
-        return BuildToken(claims);
+        return BuildToken(claims, AdminAudience);
     }
 
-    private string BuildToken(Claim[] claims)
+    private string BuildToken(Claim[] claims, string? audience = null)
     {
         var token = new JwtSecurityToken(
             issuer: configuration["Jwt:Issuer"],
-            audience: configuration["Jwt:Audience"],
+            audience: audience ?? configuration["Jwt:Audience"],
             claims: claims,
             expires: DateTime.UtcNow.AddDays(365),
             signingCredentials: new SigningCredentials(Key, SecurityAlgorithms.HmacSha256)

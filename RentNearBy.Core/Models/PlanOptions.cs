@@ -44,19 +44,17 @@ public static class PlanFeatures
     public static bool IsValid(string? featureKey) => featureKey != null && Purchasable.Contains(featureKey);
 }
 
+// One billing cycle for every role: 1 month. CycleMonths stays on the rows and on the wire (always 1).
 public static class PlanCycles
 {
-    public static readonly short[] All = [1, 3, 12];
+    public const short Month = 1;
+    public const string InvalidMessage = "CycleMonths must be 1";
 
-    public static bool IsValid(int months) => months is 1 or 3 or 12;
+    public static readonly short[] All = [Month];
 
-    public static int DaysOf(int months) => months switch
-    {
-        1 => 30,
-        3 => 90,
-        12 => 365,
-        _ => months * 30,
-    };
+    public static bool IsValid(int months) => months == Month;
+
+    public static int DaysOf(int months) => months == Month ? 30 : months * 30;
 }
 
 public static class PlanRules

@@ -1,0 +1,436 @@
+{
+  "typed": {
+    "admin_feedback.json": {
+      "type": "PageDto<AdminFeedbackRowDto>",
+      "role": "response"
+    },
+    "banned_member.json": {
+      "type": "BannedMemberDto",
+      "role": "response"
+    },
+    "chat_mute_request.json": {
+      "type": "ChatMuteRequest",
+      "role": "request"
+    },
+    "create_event_request.json": {
+      "type": "CreateTripRequest",
+      "role": "request"
+    },
+    "create_plan_exact_request.json": {
+      "type": "CreateTripRequest",
+      "role": "request"
+    },
+    "create_plan_rough_request.json": {
+      "type": "CreateTripRequest",
+      "role": "request"
+    },
+    "event_city.json": {
+      "type": "EventCityDto",
+      "role": "response"
+    },
+    "event_city_change_later.json": {
+      "type": "EventCityDto",
+      "role": "response"
+    },
+    "event_city_request.json": {
+      "type": "EventCityRequest",
+      "role": "request"
+    },
+    "feedback_request.json": {
+      "type": "FeedbackRequest",
+      "role": "request"
+    },
+    "friend_item.json": {
+      "type": "FriendItemDto",
+      "role": "response"
+    },
+    "friend_quota.json": {
+      "type": "FriendQuotaDto",
+      "role": "response"
+    },
+    "friend_request_created.json": {
+      "type": "FriendRequestCreatedDto",
+      "role": "response"
+    },
+    "friend_state_cooldown.json": {
+      "type": "FriendStateDto",
+      "role": "response"
+    },
+    "friend_state_none.json": {
+      "type": "FriendStateDto",
+      "role": "response"
+    },
+    "friend_state_requested.json": {
+      "type": "FriendStateDto",
+      "role": "response"
+    },
+    "friends_outing_page.json": {
+      "type": "OutingPageDto",
+      "role": "response"
+    },
+    "invite.json": {
+      "type": "InviteDto",
+      "role": "response"
+    },
+    "invite_candidate.json": {
+      "type": "InviteCandidateDto",
+      "role": "response"
+    },
+    "invite_candidate_cannot.json": {
+      "type": "InviteCandidateDto",
+      "role": "response"
+    },
+    "invite_link.json": {
+      "type": "InviteLinkDto",
+      "role": "response"
+    },
+    "invite_preview.json": {
+      "type": "InvitePreviewDto",
+      "role": "response"
+    },
+    "invite_preview_cannot.json": {
+      "type": "InvitePreviewDto",
+      "role": "response"
+    },
+    "invite_preview_request.json": {
+      "type": "InvitePreviewRequest",
+      "role": "request"
+    },
+    "invite_preview_request_mode.json": {
+      "type": "InvitePreviewDto",
+      "role": "response"
+    },
+    "join_request_body.json": {
+      "type": "JoinRequestBody",
+      "role": "request"
+    },
+    "join_request_row.json": {
+      "type": "JoinRequestRowDto",
+      "role": "response"
+    },
+    "join_result_joined.json": {
+      "type": "JoinResultDto",
+      "role": "response"
+    },
+    "join_result_requested.json": {
+      "type": "JoinResultDto",
+      "role": "response"
+    },
+    "limit_data.json": {
+      "type": "LimitData",
+      "role": "response"
+    },
+    "limit_data_event_cancelled.json": {
+      "type": "LimitData",
+      "role": "response"
+    },
+    "locked_items.json": {
+      "type": "LockedItemsDto",
+      "role": "response"
+    },
+    "member_row.json": {
+      "type": "MemberRowDto",
+      "role": "response"
+    },
+    "member_row_admin.json": {
+      "type": "MemberRowDto",
+      "role": "response"
+    },
+    "member_row_blocked.json": {
+      "type": "MemberRowDto",
+      "role": "response"
+    },
+    "nearest_city.json": {
+      "type": "NearestCityDto",
+      "role": "response"
+    },
+    "nearest_city_none.json": {
+      "type": "NearestCityDto",
+      "role": "response"
+    },
+    "nearest_city_request.json": {
+      "type": "NearestCityRequest",
+      "role": "request"
+    },
+    "notice_row.json": {
+      "type": "NoticeRowDto",
+      "role": "response"
+    },
+    "notice_row_not_visible.json": {
+      "type": "NoticeRowDto",
+      "role": "response"
+    },
+    "outing_card_event.json": {
+      "type": "OutingCardDto",
+      "role": "response"
+    },
+    "outing_card_owner.json": {
+      "type": "OutingCardDto",
+      "role": "response"
+    },
+    "outing_card_owner_locked.json": {
+      "type": "OutingCardDto",
+      "role": "response"
+    },
+    "outing_card_owner_over_limit.json": {
+      "type": "OutingCardDto",
+      "role": "response"
+    },
+    "outing_card_rough.json": {
+      "type": "OutingCardDto",
+      "role": "response"
+    },
+    "outing_card_visitor.json": {
+      "type": "OutingCardDto",
+      "role": "response"
+    },
+    "outing_card_visitor_read_only.json": {
+      "type": "OutingCardDto",
+      "role": "response"
+    },
+    "outing_page_completed_member.json": {
+      "type": "OutingPageDto",
+      "role": "response"
+    },
+    "outing_page_event_visitor.json": {
+      "type": "OutingPageDto",
+      "role": "response"
+    },
+    "outing_page_invitee.json": {
+      "type": "OutingPageDto",
+      "role": "response"
+    },
+    "outing_page_member.json": {
+      "type": "OutingPageDto",
+      "role": "response"
+    },
+    "outing_page_owner.json": {
+      "type": "OutingPageDto",
+      "role": "response"
+    },
+    "outing_page_visitor.json": {
+      "type": "OutingPageDto",
+      "role": "response"
+    },
+    "outing_page_visitor_ask_again.json": {
+      "type": "OutingPageDto",
+      "role": "response"
+    },
+    "outing_page_visitor_not_open.json": {
+      "type": "OutingPageDto",
+      "role": "response"
+    },
+    "outing_page_visitor_requested.json": {
+      "type": "OutingPageDto",
+      "role": "response"
+    },
+    "outing_places.json": {
+      "type": "OutingPlacesDto",
+      "role": "response"
+    },
+    "person_lite.json": {
+      "type": "PersonLiteDto",
+      "role": "response"
+    },
+    "person_lite_friend.json": {
+      "type": "PersonLiteDto",
+      "role": "response"
+    },
+    "place_ref.json": {
+      "type": "PlaceRefDto",
+      "role": "response"
+    },
+    "plan_changed.json": {
+      "type": "PlanChangedDto",
+      "role": "response"
+    },
+    "plan_changed_friends.json": {
+      "type": "PlanChangedDto",
+      "role": "response"
+    },
+    "plus_badge_request.json": {
+      "type": "PlusBadgeRequest",
+      "role": "request"
+    },
+    "privacy_request.json": {
+      "type": "UpdatePrivacyRequest",
+      "role": "request"
+    },
+    "profile_views_free.json": {
+      "type": "ProfileViewsDto",
+      "role": "response"
+    },
+    "profile_views_plus.json": {
+      "type": "ProfileViewsDto",
+      "role": "response"
+    },
+    "put_places_request.json": {
+      "type": "PutPlacesRequest",
+      "role": "request"
+    },
+    "received_friend_request.json": {
+      "type": "ReceivedFriendRequestDto",
+      "role": "response"
+    },
+    "redeem_invite_request.json": {
+      "type": "RedeemInviteRequest",
+      "role": "request"
+    },
+    "redeem_joined.json": {
+      "type": "JoinResultDto",
+      "role": "response"
+    },
+    "redeem_requested.json": {
+      "type": "JoinResultDto",
+      "role": "response"
+    },
+    "request_inbox_row_friend.json": {
+      "type": "RequestInboxRowDto",
+      "role": "response"
+    },
+    "request_inbox_row_invite.json": {
+      "type": "RequestInboxRowDto",
+      "role": "response"
+    },
+    "request_inbox_row_join.json": {
+      "type": "RequestInboxRowDto",
+      "role": "response"
+    },
+    "resolve_place_search_request.json": {
+      "type": "ResolvePlaceRequest",
+      "role": "request"
+    },
+    "resolve_place_spot_request.json": {
+      "type": "ResolvePlaceRequest",
+      "role": "request"
+    },
+    "send_friend_request_body.json": {
+      "type": "SendFriendRequestBody",
+      "role": "request"
+    },
+    "sent_friend_request.json": {
+      "type": "SentFriendRequestDto",
+      "role": "response"
+    },
+    "social_me.json": {
+      "type": "SocialMeDto",
+      "role": "response"
+    },
+    "travel_event_request.json": {
+      "type": "TravelRequest",
+      "role": "request"
+    },
+    "travel_exact_request.json": {
+      "type": "TravelRequest",
+      "role": "request"
+    },
+    "travel_rough_request.json": {
+      "type": "TravelRequest",
+      "role": "request"
+    },
+    "traveller_profile.json": {
+      "type": "TravellerProfileDto",
+      "role": "response"
+    },
+    "traveller_profile_private.json": {
+      "type": "TravellerProfileDto",
+      "role": "response"
+    },
+    "trips_feed.json": {
+      "type": "PageDto<OutingCardDto>",
+      "role": "response"
+    },
+    "trips_mine.json": {
+      "type": "PageDto<OutingCardDto>",
+      "role": "response"
+    },
+    "trips_mine_requested.json": {
+      "type": "PageDto<OutingCardDto>",
+      "role": "response"
+    },
+    "update_event_request.json": {
+      "type": "UpdateTripRequest",
+      "role": "request"
+    },
+    "update_trip_request.json": {
+      "type": "UpdateTripRequest",
+      "role": "request"
+    }
+  },
+  "wireOnly": [
+    "gender_rule_table.json",
+    "outing_rules.json",
+    "stay_ask_request.json",
+    "stay_enquiry_context.json",
+    "taxi_create_event_request.json",
+    "taxi_create_plan_request.json",
+    "taxi_driver_trip_view.json",
+    "taxi_pickup_places_event.json",
+    "taxi_pickup_places_plan.json"
+  ],
+  "errors": [
+    "error_AlreadyFriends.json",
+    "error_AlreadyMember.json",
+    "error_AlreadyRequested.json",
+    "error_AskAgainLater.json",
+    "error_CannotAddNow.json",
+    "error_CannotRejoin.json",
+    "error_CityCatalogUnavailable.json",
+    "error_CreateLimit.json",
+    "error_DayInPast.json",
+    "error_EventLimitReached.json",
+    "error_EventTaxiShape.json",
+    "error_EventTooSoon.json",
+    "error_FriendDailyLimit.json",
+    "error_FriendLimit.json",
+    "error_FriendRequestsOnHold.json",
+    "error_FriendResendCooldown.json",
+    "error_FriendWaitingLimit.json",
+    "error_GenderRuleRefused.json",
+    "error_IdentityLocked.json",
+    "error_InvalidPlan.json",
+    "error_ItemLockedByPlan.json",
+    "error_JoinClosed.json",
+    "error_JoinRequestGone.json",
+    "error_JoinRequestLimit.json",
+    "error_LocationRequired.json",
+    "error_NewChatLimit.json",
+    "error_NotTripOwner.json",
+    "error_OutingHidden.json",
+    "error_OutingReadOnly.json",
+    "error_PeopleInvalid.json",
+    "error_PersonNotFound.json",
+    "error_PlaceOutsideCity.json",
+    "error_PlaceRefInvalid.json",
+    "error_PlaceSearchUnavailable.json",
+    "error_PlanLimitReached.json",
+    "error_PlanLocked.json",
+    "error_PlusRequired.json",
+    "error_ProfileRequired.json",
+    "error_RemoveMembersFirst.json",
+    "error_RequestEnded.json",
+    "error_SeatsBelowJoined.json",
+    "error_SeekerOnly.json",
+    "error_SelfRequest.json",
+    "error_SightseeingDatesInvalid.json",
+    "error_SocialOnHold.json",
+    "error_StayDatesOutsideTrip.json",
+    "error_StayNotForEvents.json",
+    "error_TextNotAllowed.json",
+    "error_TextTooLong.json",
+    "error_TooManyRequests.json",
+    "error_TripCompleted.json",
+    "error_TripDatesInvalid.json",
+    "error_TripDatesLocked.json",
+    "error_TripDatesRequired.json",
+    "error_TripFull.json",
+    "error_TripGenderMismatch.json",
+    "error_TripHasOpenBalances.json",
+    "error_TripNotFound.json",
+    "error_TripNotStarted.json",
+    "error_TripRequestsFull.json",
+    "error_TripTooLong.json",
+    "error_TripVersionConflict.json",
+    "error_UseJoinRequest.json"
+  ]
+}

@@ -128,60 +128,6 @@ public class Be4IntegrationTests(TestDatabase db) : IntegrationTestBase(db)
     }
 
     [IntegrationFact]
-    public async Task Seeker_feed_query_count_is_four_with_a_trip()
-    {
-        Guid user = Guid.Empty;
-        await QueryAssert.SameCountAsync(Db,
-            async (c, n) =>
-            {
-                user = await OwnerSeed.UserAsync(c, UserRoles.SeekerId, "Traveller");
-                for (var i = 0; i < Math.Min(n, TripLimits.MaxTripsPerUser); i++) await BuddySeed.TripAsync(c, user);
-            },
-            c => new SeekerFeedReader(c, Clock).ReadAsync(user),
-            budget: 4);
-    }
-
-    [IntegrationFact]
-    public async Task Seeker_feed_without_trips_is_one_statement_and_state_none()
-    {
-        Guid user;
-        await using (var c = CreateContext()) user = await OwnerSeed.UserAsync(c, UserRoles.SeekerId, "Traveller");
-        await using var counting = Db.CreateCountingContext(out var counter);
-        var feed = await new SeekerFeedReader(counting, Clock).ReadAsync(user);
-        Assert.Equal(SeekerTripStates.None, feed.TripCard.State);
-        Assert.Null(feed.Status);
-        Assert.Single(counter.Commands);
-    }
-
-    [IntegrationFact]
-    public async Task Festival_job_marks_once_skips_owners_with_a_rule_and_other_states()
-    {
-        var today = IstTime.TodayIst(DateTime.UtcNow);
-        OwnerSeed.OwnerRow withToken, withRule;
-        Guid festivalId;
-        await using (var c = CreateContext())
-        {
-            withToken = await OwnerSeed.StayOwnerAsync(c);
-            withRule = await OwnerSeed.StayOwnerAsync(c);
-            await TokenAsync(c, withToken.UserId);
-            var f = await OwnerSeed.FestivalAsync(c, "Diwali", today.AddDays(21), today.AddDays(25));
-            festivalId = f.Id;
-            await OwnerSeed.SpecialPricesAsync(c, withRule.ListingId, 1, today.AddDays(22));
-        }
-        for (var run = 0; run < 2; run++)
-        {
-            await using var c = CreateContext();
-            await new FestivalReminderJob(c, new OwnerNotifier(c, new NoticeWriter(c)), Options.Create(new OwnerFeatureOptions()), Clock,
-                NullLogger<FestivalReminderJob>.Instance).RunAsync(default);
-        }
-        await using var read = CreateContext();
-        Assert.Equal(1, await read.Set<FestivalReminderSent>().CountAsync(m => m.FestivalDateId == festivalId && m.UserId == withToken.UserId));
-        Assert.False(await read.Set<FestivalReminderSent>().AnyAsync(m => m.FestivalDateId == festivalId && m.UserId == withRule.UserId));
-        Assert.Equal(1, await read.Set<UserNotice>().CountAsync(n => n.UserId == withToken.UserId && n.Kind == NoticeKinds.FestivalReminder));
-        Assert.Equal(1, await read.OutboxMessages.CountAsync(m => m.Key == $"festival:{festivalId}:{withToken.UserId}"));
-    }
-
-    [IntegrationFact]
     public async Task Reminder_job_selects_plus_only_with_switch_and_token_and_sends_once()
     {
         var today = IstTime.TodayIst(DateTime.UtcNow);

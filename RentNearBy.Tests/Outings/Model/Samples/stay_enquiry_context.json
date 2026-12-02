@@ -1,0 +1,13 @@
+{
+  "city": "Nainital",
+  "adults": 2,
+  "kids": 1,
+  "nights": 2,
+  "places": [
+    "Naini Lake",
+    "Snow View Point"
+  ],
+  "travellerName": "Neha",
+  "phoneShared": true,
+  "text": "Hi, we are 3 people looking for 2 nights from 12 Dec."
+}

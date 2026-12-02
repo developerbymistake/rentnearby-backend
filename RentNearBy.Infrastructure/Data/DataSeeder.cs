@@ -35,8 +35,6 @@ public static class DataSeeder
         await SeedQuestionTemplatesAsync(db);
         await SeedPlansAsync(db);
         await SeedSeekerPlansAsync(db);
-        await SyncSeekerPlusNewChatsAsync(db);
-        await SyncSeekerGroupChatAsync(db);
         await SeedDistrictsAsync(db);
         await SeedCitiesAsync(db, logger);
         await SeedAppFeatureFlagsAsync(db);
@@ -146,7 +144,7 @@ public static class DataSeeder
     }
 
     // Starting plan catalog (Play Console prices of 2026-11-27, no free trial; admin-editable). Free is the default plan of each
-    // feature (no prices); paid plans carry 1/3/12-month prices with a longer-cycle discount. Stable ids:
+    // feature (no prices); each paid plan carries one 1-month price (the only cycle). Stable ids:
     // plans b1000000-...-0000000FFNN (FF feature 03 Stay / 04 Taxi, NN 01 free / 02 paid), prices b2000000-...-0000FFCC.
     internal static async Task SeedPlansAsync(ApplicationDbContext db)
     {
@@ -202,22 +200,21 @@ public static class DataSeeder
             foreach (var key in PlanKeyCatalog.For(kind))
                 plus.Features.Add(new PlanFeature { Id = Guid.NewGuid(), Key = key.Key, Value = key.SeedFor(kind)!.Plus });
 
-            var (m1, m3, m12) = kind switch
+            // One price per paid plan: the 1 month cycle.
+            var m1 = kind switch
             {
-                ListingKinds.Stay => (500, 1400, 4800),
-                ListingKinds.Taxi => (300, 800, 2800),
+                ListingKinds.Stay => 500,
+                ListingKinds.Taxi => 300,
                 _ => throw new InvalidOperationException($"No seed prices for plan feature {kind}"),
             };
             plus.Prices.Add(new PlanPrice { Id = PriceId(index, 1), CycleMonths = 1, PriceInr = m1, IsEnabled = true, PlayBasePlanId = "cycle-1m" });
-            plus.Prices.Add(new PlanPrice { Id = PriceId(index, 3), CycleMonths = 3, PriceInr = m3, IsEnabled = true, PlayBasePlanId = "cycle-3m" });
-            plus.Prices.Add(new PlanPrice { Id = PriceId(index, 12), CycleMonths = 12, PriceInr = m12, IsEnabled = true, PlayBasePlanId = "cycle-12m" });
 
             db.Plans.AddRange(free, plus);
         }
         await db.SaveChangesAsync();
     }
 
-    // Bakhli Plus (social contract 4): the Seeker Free (default) and Plus plans, also added when listing plans already exist.
+    // Bakhli Plus: the Seeker Free (default) and Plus plans with every SeekerPlanKeys value, also added when listing plans already exist.
     internal static async Task SeedSeekerPlansAsync(ApplicationDbContext db)
     {
         if (await db.Plans.AnyAsync(p => p.FeatureKey == PlanFeatures.Seeker)) return;
@@ -238,39 +235,12 @@ public static class DataSeeder
             free.Features.Add(new PlanFeature { Id = Guid.NewGuid(), Key = key, Value = SeekerPlanKeys.FreeDefault(key) });
             plus.Features.Add(new PlanFeature { Id = Guid.NewGuid(), Key = key, Value = SeekerPlanKeys.PlusDefault(key) });
         }
-        plus.Prices.Add(new PlanPrice { Id = SeekerPlanSeed.Price1mId, CycleMonths = 1, PriceInr = SeekerPlanSeed.Price1m, IsEnabled = true, PlayBasePlanId = "cycle-1m" });
-        plus.Prices.Add(new PlanPrice { Id = SeekerPlanSeed.Price3mId, CycleMonths = 3, PriceInr = SeekerPlanSeed.Price3m, IsEnabled = true, PlayBasePlanId = "cycle-3m" });
-        plus.Prices.Add(new PlanPrice { Id = SeekerPlanSeed.Price12mId, CycleMonths = 12, PriceInr = SeekerPlanSeed.Price12m, IsEnabled = true, PlayBasePlanId = "cycle-12m" });
-        db.Plans.AddRange(free, plus);
-        await db.SaveChangesAsync();
-    }
-
-    // Owner order 2026-11-27 (spec 23.2): Bakhli Plus = 10 new chats a month. A seeded Plus plan that still holds the old seed
-    // value (15) moves to the new default on an existing database; an admin edit to any other value is left alone.
-    public const int OldSeekerPlusNewChatsSeed = 15;
-
-    internal static async Task SyncSeekerPlusNewChatsAsync(ApplicationDbContext db)
-    {
-        var row = await db.PlanFeatures.FirstOrDefaultAsync(f => f.PlanId == SeekerPlanSeed.PlusPlanId
-            && f.Key == SeekerPlanKeys.NewChatsPerMonth && f.Value == OldSeekerPlusNewChatsSeed);
-        if (row == null) return;
-        row.Value = SeekerPlanKeys.PlusDefault(SeekerPlanKeys.NewChatsPerMonth);
-        await db.SaveChangesAsync();
-    }
-
-    // Owner order 2026-11-27: trip group chat needs Plus. An existing database gets the new SeekerGroupChat key on every Seeker plan
-    // that lacks it (the seeded default: Free 0, any paid plan 1); a plan that already has it (an admin value) is left alone.
-    internal static async Task SyncSeekerGroupChatAsync(ApplicationDbContext db)
-    {
-        var plans = await db.Plans.Where(p => p.FeatureKey == PlanFeatures.Seeker
-                && !db.PlanFeatures.Any(f => f.PlanId == p.Id && f.Key == SeekerPlanKeys.GroupChat))
-            .Select(p => new { p.Id, p.IsDefault }).ToListAsync();
-        if (plans.Count == 0) return;
-        db.PlanFeatures.AddRange(plans.Select(p => new PlanFeature
+        plus.Prices.Add(new PlanPrice
         {
-            Id = Guid.NewGuid(), PlanId = p.Id, Key = SeekerPlanKeys.GroupChat,
-            Value = p.IsDefault ? SeekerPlanKeys.FreeDefault(SeekerPlanKeys.GroupChat) : SeekerPlanKeys.PlusDefault(SeekerPlanKeys.GroupChat),
-        }));
+            Id = SeekerPlanSeed.Price1mId, CycleMonths = SeekerPlanSeed.CycleMonths, PriceInr = SeekerPlanSeed.Price1m, IsEnabled = true,
+            PlayBasePlanId = SeekerPlanSeed.PlayBasePlanId,
+        });
+        db.Plans.AddRange(free, plus);
         await db.SaveChangesAsync();
     }
 
@@ -324,10 +294,10 @@ public static class DataSeeder
     {
         var changes = new (int Feature, int Cycle, int Old, int New)[]
         {
-            (3, 1, 399, 500), (3, 3, 1077, 1400), (3, 12, 3830, 4800),
-            (3, 1, 400, 500), (3, 3, 1100, 1400), (3, 12, 3800, 4800),
-            (4, 1, 149, 300), (4, 3, 402, 800), (4, 12, 1430, 2800),
-            (4, 1, 150, 300), (4, 3, 400, 800), (4, 12, 1400, 2800),
+            (3, 1, 399, 500),
+            (3, 1, 400, 500),
+            (4, 1, 149, 300),
+            (4, 1, 150, 300),
         };
         static Guid PriceId(int feature, int cycle) => new($"b2000000-0000-0000-0000-00000000{feature:D2}{cycle:D2}");
 
@@ -582,6 +552,8 @@ public static class DataSeeder
             new ReportReason { Id = Guid.Parse("c2000000-0000-0000-0000-000000000008"), Scope = ReportScopes.User, Name = "Rude or unsafe",      SortOrder = 8, CreatedAt = DateTime.UtcNow },
             new ReportReason { Id = Guid.Parse("c2000000-0000-0000-0000-000000000009"), Scope = ReportScopes.User, Name = "Inappropriate photo", SortOrder = 9, CreatedAt = DateTime.UtcNow },
             new ReportReason { Id = Guid.Parse("c2000000-0000-0000-0000-000000000010"), Scope = ReportScopes.User, Name = "Seems under 18",      SortOrder = 10, CreatedAt = DateTime.UtcNow },
+            // Filed against a member of a women-only or men-only outing; the server sets UserProfiles.GenderReviewAt from it.
+            new ReportReason { Id = SocialReportReasons.WrongGenderId, Scope = ReportScopes.User, Name = SocialReportReasons.WrongGenderName, SortOrder = 11, CreatedAt = DateTime.UtcNow },
         };
 
         var toAdd = reasons.Where(r => !existingIds.Contains(r.Id) && !existingNames.Contains(r.Scope + "|" + r.Name.ToLowerInvariant())).ToList();

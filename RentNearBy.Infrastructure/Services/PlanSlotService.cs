@@ -5,7 +5,8 @@ using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Models;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Services.Owner.Be3;
-using RentNearBy.Infrastructure.Services.Social;
+using RentNearBy.Core.Interfaces.Outings;
+using RentNearBy.Infrastructure.Services.Outings;
 
 // Interpolated parts are table names from the fixed Table() whitelist and catalog-typed values; every
 // user-controlled value is a positional parameter.
@@ -18,7 +19,7 @@ namespace RentNearBy.Infrastructure.Services;
 // input) with the state predicate repeated in the UPDATE.
 public class PlanSlotService(
     ApplicationDbContext db, IPlanEntitlementService entitlements, IPlanCatalogCache catalog, IPaymentFeatureReader payment,
-    PlanLimitsReconcile planRows, SeekerPlanReconcile? seekerPlans = null)
+    PlanLimitsReconcile planRows, OutingLockReconcile? seekerPlans = null)
     : ILiveSlotService
 {
     private sealed class DistrictRow
@@ -37,7 +38,8 @@ public class PlanSlotService(
     {
         if (db.Database.CurrentTransaction == null)
             throw new InvalidOperationException("LockOwnerAsync requires an open transaction.");
-        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Users\" WHERE \"Id\" = {userId} FOR UPDATE");
+        // NO KEY: child inserts that reference the user (FOR KEY SHARE) are not blocked by the plan pipeline.
+        await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Users\" WHERE \"Id\" = {userId} FOR NO KEY UPDATE");
     }
 
     public async Task<int> SetRankAsync(Guid userId, string kind, short rank, bool featured)
@@ -68,7 +70,7 @@ public class PlanSlotService(
 
     public async Task ApplyGrantEffectsAsync(Guid userId, string featureKey)
     {
-        // Bakhli Plus has no listing effects (rank, featured, hidden rows); it brings back the trips and posts the plan took off.
+        // Bakhli Plus has no listing effects (rank, featured, hidden rows); it unlocks plans and events up to the paid limit.
         if (featureKey == PlanFeatures.Seeker)
         {
             await SeekerPlansAsync(userId);
@@ -82,9 +84,9 @@ public class PlanSlotService(
 
     public async Task<ExpireEffectsResult> ExpireEffectsAsync(Guid userId, string featureKey)
     {
-        // Bakhli Plus (PLAN_STATES_SOCIAL 1): the last trips and posts stay, older ones go inactive or paused, never deleted.
+        // Bakhli Plus: the newest plans and events of the Free limit stay open, the rest lock; on hold or paused nothing locks.
         if (featureKey == PlanFeatures.Seeker)
-            return new ExpireEffectsResult((await SeekerPlansAsync(userId)).Lost, 0, 0);
+            return new ExpireEffectsResult((await SeekerPlansAsync(userId)).Locked, 0, 0);
         var limits = await entitlements.GetLimitsAsync(userId, featureKey);
         var reranked = await SetRankAsync(userId, featureKey, limits.PriorityRank, limits.IsFeatured, limits.RingWeight);
         var rows = await planRows.ApplyForOwnerAsync(userId, featureKey, limits);
@@ -93,12 +95,12 @@ public class PlanSlotService(
     }
 
     // Inside the caller's transaction (the normal plan paths hold it with the owner lock); a caller without one gets the lazy path.
-    private async Task<SeekerPlanEffect> SeekerPlansAsync(Guid userId)
+    private async Task<OutingLockResult> SeekerPlansAsync(Guid userId)
     {
-        if (seekerPlans == null) return SeekerPlanEffect.None;
+        if (seekerPlans == null) return OutingLockResult.None;
         if (db.Database.CurrentTransaction != null) return await seekerPlans.ApplyAsync(userId);
         await seekerPlans.EnsureAsync(userId);
-        return SeekerPlanEffect.None;
+        return OutingLockResult.None;
     }
 
     public async Task AfterCommitAsync()

@@ -24,6 +24,7 @@ public static class ProfileHandlers
         if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
         var validation = await validator.ValidateAsync(request, ct);
         if (!validation.IsValid) return SocialHttp.Invalid(validation);
+        if (await SocialHttp.AttemptAsync(limiter, http, me) is { } tooMany) return tooMany;
         return await BuddyHttp.ActionLimitAsync(limiter, http, SocialRateLimits.ProfileEdit(me),
             async () => SocialHttp.From(await profiles.OnboardAsync(me, request, ct)));
     }

@@ -5,7 +5,7 @@ using RentNearBy.Core.Entities;
 namespace RentNearBy.Core.Models;
 
 // Trip compaction (owner order 2026-11-27, Buddy_resume/trip_compaction/SPEC.md + CONTRACT.md): 90 days after its end a
-// finished trip keeps only this small summary (Trips.SummaryJson, under 2 KB); PlanJson becomes "{}".
+// finished outing keeps only this small summary (Trips.SummaryJson, under 2 KB); its TripPlaces rows are deleted.
 // Serialized with TripJson.Options (camelCase, nulls omitted): a missing piece is simply not written.
 public sealed class TripArchiveSummary
 {
@@ -36,9 +36,10 @@ public sealed class TripArchiveCity
     public List<string> Stays { get; set; } = new();
 }
 
-// What the builder reads besides the trip row: booked stay enquiries, whether a taxi was booked, joined members, expenses.
+// What the builder reads besides the trip row: its place names (TripPlaces, display order), booked stay enquiries, whether a
+// taxi was booked, joined members, expenses.
 public sealed record TripArchiveInput(
-    Trip Trip, IReadOnlyList<TripEnquiry> BookedStays, bool TaxiBooked, int JoinedMembers, long? ExpensesTotal);
+    Trip Trip, IReadOnlyList<string> PlaceNames, IReadOnlyList<TripEnquiry> BookedStays, bool TaxiBooked, int JoinedMembers, long? ExpensesTotal);
 
 public static class TripArchive
 {
@@ -49,8 +50,6 @@ public static class TripArchive
     public const int MaxCities = 8;
     public const int NameMax = 60;
     public const string ArchivedMessage = "This trip is archived. Only its summary is kept.";
-    // What PlanJson holds after compaction.
-    public const string EmptyPlanJson = "{}";
 
     public static bool IsArchived(Trip trip) => trip.ArchivedAt != null;
 
@@ -81,17 +80,6 @@ public static class TripArchive
 
     public static int Bytes(TripArchiveSummary summary) => Encoding.UTF8.GetByteCount(Serialize(summary));
 
-    // The route line of every list and card: the summary's cities for an archived trip (never empty), else the plan's legs.
-    public static List<string> LegCities(Trip trip, TripPlan plan, TripArchiveSummary? summary)
-    {
-        if (IsArchived(trip))
-        {
-            var names = summary?.Cities.Select(c => c.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToList() ?? new List<string>();
-            return names.Count > 0 ? names : [trip.CityName];
-        }
-        return plan.Legs is { Count: > 0 } ? plan.LegCities : [trip.CityName];
-    }
-
     internal static string? Cut(string? text, int max)
     {
         var t = text?.Trim();
@@ -100,39 +88,38 @@ public static class TripArchive
     }
 }
 
-// Pure: never throws on a bad plan (TripPlanReader falls back to the row's city), never reads anything but its input.
+// Pure: never reads anything but its input. One city per outing.
 public static class TripArchiveSummaryBuilder
 {
     public static TripArchiveSummary Build(TripArchiveInput input)
     {
         var trip = input.Trip;
-        var plan = TripPlanReader.Read(trip);
-        var legs = (plan.Legs ?? new List<TripCityLeg>()).Take(TripArchive.MaxCities).ToList();
-        var stayByLeg = StaysByLeg(input.BookedStays, plan, trip.StartDate);
-
+        var spots = input.PlaceNames
+            .Select(n => TripArchive.Cut(n, TripArchive.NameMax))
+            .Where(n => n != null)
+            .Select(n => n!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var stays = input.BookedStays
+            .Where(e => e != null)
+            .OrderBy(e => e.CheckIn).ThenBy(e => e.CreatedAt)
+            .Select(e => TripArchive.Cut(e.ListingName, TripArchive.NameMax))
+            .Where(n => n != null)
+            .Select(n => n!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(TripArchive.MaxStaysPerCity)
+            .ToList();
+        var nights = trip.StartDate is { } start && trip.EndDate is { } end ? Math.Max(0, end.DayNumber - start.DayNumber) : 0;
         var cities = new List<TripArchiveCity>();
-        foreach (var leg in legs)
-        {
-            var name = TripArchive.Cut(leg.CityName, TripArchive.NameMax) ?? (leg.Index == 1 ? TripArchive.Cut(trip.CityName, TripArchive.NameMax) : null);
-            if (name == null) continue;
-            var days = plan.DaysOf(leg.Index).OrderBy(d => d.Day).ToList();
-            var spots = days
-                .SelectMany(d => d.Spots ?? new List<TripSpot>())
-                .Where(s => s != null)
-                .Select(s => TripArchive.Cut(s.Name, TripArchive.NameMax))
-                .Where(s => s != null)
-                .Select(s => s!)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
+        if (TripArchive.Cut(trip.CityName, TripArchive.NameMax) is { } city)
             cities.Add(new TripArchiveCity
             {
-                Name = name,
-                Nights = days.Count,
+                Name = city,
+                Nights = nights,
                 Spots = spots.Take(TripArchive.MaxSpotsPerCity).ToList(),
                 SpotCount = spots.Count > 0 ? spots.Count : null,
-                Stays = stayByLeg.TryGetValue(leg.Index, out var stays) ? stays.Take(TripArchive.MaxStaysPerCity).ToList() : new List<string>(),
+                Stays = stays,
             });
-        }
 
         var summary = new TripArchiveSummary
         {
@@ -140,8 +127,8 @@ public static class TripArchiveSummaryBuilder
             Title = TripArchive.Cut(trip.Title, TripTitles.MaxLength),
             StartDate = trip.StartDate,
             EndDate = trip.EndDate,
-            DayCount = trip.DayCount > 0 ? trip.DayCount : null,
-            SpotCount = trip.SpotCount > 0 ? trip.SpotCount : null,
+            DayCount = trip.StartDate is not null && trip.EndDate is not null ? nights + 1 : null,
+            SpotCount = spots.Count > 0 ? spots.Count : null,
             Cities = cities,
             TaxiBooked = input.TaxiBooked ? true : null,
             MemberCount = 1 + Math.Max(0, input.JoinedMembers),
@@ -161,25 +148,5 @@ public static class TripArchiveSummaryBuilder
         while (summary.Cities.Count > 1 && TripArchive.Bytes(summary) > TripArchive.MaxBytes)
             summary.Cities.RemoveAt(summary.Cities.Count - 1);
         if (TripArchive.Bytes(summary) > TripArchive.MaxBytes) summary.Title = null;
-    }
-
-    // A booked stay belongs to the leg its context city names; else the leg of its check-in day; else leg 1 on a one-city trip.
-    private static Dictionary<int, List<string>> StaysByLeg(IReadOnlyList<TripEnquiry> stays, TripPlan plan, DateOnly? start)
-    {
-        var map = new Dictionary<int, List<string>>();
-        var legCount = plan.Legs?.Count ?? 1;
-        foreach (var e in stays.Where(e => e != null).OrderBy(e => e.CheckIn).ThenBy(e => e.CreatedAt))
-        {
-            var name = TripArchive.Cut(e.ListingName, TripArchive.NameMax);
-            if (name == null) continue;
-            var leg = TripLegRules.HomeLegIndex(e, plan) is { } home && home >= 1 ? home : 0;
-            if (leg == 0 && start is { } s && e.CheckIn is { } ci && TripLegRules.DayOf(s, ci, Math.Max(1, plan.Days?.Count ?? 0)) is { } day)
-                leg = plan.LegIndexOf(day);
-            if (leg == 0 && legCount == 1) leg = 1;
-            if (leg == 0) continue;
-            if (!map.TryGetValue(leg, out var list)) map[leg] = list = new List<string>();
-            if (!list.Contains(name, StringComparer.OrdinalIgnoreCase)) list.Add(name);
-        }
-        return map;
     }
 }

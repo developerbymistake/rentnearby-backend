@@ -545,24 +545,6 @@ public class TripMapPackServiceTests
         Assert.Contains("WriteAsync(redis, packKey, gzip, TripMapPackKeys.PackTtl)", src);
     }
 
-    [Fact]
-    public async Task Consumer_InvalidatesPacksOnce_AfterTheThreeExistingCalls()
-    {
-        var order = new List<string>();
-        var spots = new OrderSpots(order);
-        var road = new OrderRoad(order);
-        var catalog = new OrderCatalog(order);
-        var packs = new RecordingMapPacks { OnInvalidate = () => order.Add("packs") };
-        var config = new ConfigurationBuilder()
-            .AddInMemoryCollection([new KeyValuePair<string, string?>("RABBITMQ_URL", "amqp://u:p@localhost:5672")])
-            .Build();
-        var worker = new AtlasCityChangedWorkerService(spots, road, catalog, packs, config, NullLogger<AtlasCityChangedWorkerService>.Instance);
-
-        await worker.InvalidateCityAsync(210000001L);
-
-        Assert.Equal(1, packs.Invalidated);
-        Assert.Equal(new[] { "spots", "road", "catalog", "packs" }, order);
-    }
 
     private sealed class OrderSpots(List<string> order) : ITripSpotCache
     {
@@ -577,15 +559,4 @@ public class TripMapPackServiceTests
         public Task InvalidateAsync() { order.Add("catalog"); return Task.CompletedTask; }
     }
 
-    private sealed class OrderRoad(List<string> order) : ITripRoadCache
-    {
-        public Task<CityRoadMatrix?> GetCityMatrixAsync(long cityKey, CancellationToken ct = default) => throw new NotSupportedException();
-        public Task<CityRoadMatrix?> PeekCityMatrixAsync(long cityKey, CancellationToken ct = default) => throw new NotSupportedException();
-        public Task<CityRoadMatrix?> ReadCityMatrixAsync(long cityKey, CancellationToken ct = default) => throw new NotSupportedException();
-        public Task InvalidateAsync(long cityKey) { order.Add("road"); return Task.CompletedTask; }
-        public Task<System.Text.Json.JsonElement?> GetRouteGeometryAsync(IReadOnlyList<(double Lat, double Lon)> points, CancellationToken ct = default)
-            => throw new NotSupportedException();
-        public Task<System.Text.Json.JsonElement?[]> GetRouteGeometriesAsync(IReadOnlyList<IReadOnlyList<(double Lat, double Lon)>> routes, CancellationToken ct = default)
-            => throw new NotSupportedException();
-    }
 }

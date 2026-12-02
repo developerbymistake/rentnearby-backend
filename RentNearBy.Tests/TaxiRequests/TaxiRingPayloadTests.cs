@@ -15,8 +15,8 @@ public class TaxiRingPayloadTests
         => sample.GetProperty("data").EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString()!);
 
     private static TaxiRingSnapshot Snapshot() => new(
-        new DateOnly(2026, 12, 18), new DateOnly(2026, 12, 21), "Kathgodam", ["Nainital", "Ranikhet"],
-        true, true, true, 3, 4, 2);
+        new DateOnly(2026, 12, 18), new DateOnly(2026, 12, 21), "Kathgodam", ["Nainital"],
+        true, true, true, 4, 2);
 
     private static Dictionary<string, string> Ring(TaxiRingSnapshot? snapshot = null) => TaxiRingPayload.Build(
         OfferId, RequestId, new DateTime(2026, 12, 10, 9, 46, 7, DateTimeKind.Utc), new DateTime(2026, 12, 10, 9, 41, 8, DateTimeKind.Utc),
@@ -98,8 +98,8 @@ public class TaxiRingPayloadTests
     [Fact]
     public void Sections_list_only_the_wanted_parts()
     {
-        var data = Ring(Snapshot() with { Sightseeing = false, SightseeingDayCount = 0 });
+        var data = Ring(Snapshot() with { Sightseeing = false });
         Assert.Equal("pickup,drop", data["sections"]);
-        Assert.Equal("0", data["sightseeingDays"]);
+        Assert.False(data.ContainsKey("sightseeingDays"));
     }
 }

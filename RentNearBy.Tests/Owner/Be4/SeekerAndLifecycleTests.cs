@@ -61,26 +61,6 @@ public class SeekerStatusRulesTests
         Assert.Null(SeekerStatusRules.Choose([ended], t => t.Start, t => t.End, t => t.Id, Be4Facts.Today));
     }
 
-    [Fact]
-    public void Today_block_lists_the_day_places_and_never_a_seen_count()
-    {
-        var trip = new Trip { Id = Guid.NewGuid(), Title = "Nainital trip", CityName = "Nainital", StartDate = new DateOnly(2026, 11, 20), EndDate = new DateOnly(2026, 11, 23) };
-        var plan = new TripPlan
-        {
-            Days =
-            [
-                new TripDay { Day = 1, Spots = [new TripSpot { Id = "a", Name = "Naini Lake" }] },
-                new TripDay { Day = 2, Spots = [new TripSpot { Id = "b", Name = "Snow View" }, new TripSpot { Id = "c", Name = "Mall Road" }] },
-            ],
-        };
-        var today = SeekerFeedReader.Today(plan, trip, trip.StartDate!.Value, Be4Facts.Today)!;
-        Assert.Equal(2, today.DayNumber);
-        Assert.Equal(4, today.TotalDays);
-        Assert.Equal(2, today.PlaceCount);
-        Assert.Equal(["Snow View", "Mall Road"], today.Places.Select(p => p.Name));
-        Assert.Null(today.PlacesSeen);
-        Assert.Equal("Nainital", today.CityName);
-    }
 
     [Fact]
     public void Status_reads_only_stay_enquiries()
@@ -135,22 +115,6 @@ public class AccountDeletionBlockMappingTests
     public void Host_open_enquiry_opens_the_new_bucket()
         => Assert.Equal("New", Args(B(AccountDeletionReasons.OpenStayEnquiry, AccountDeletionSides.Host)).GetProperty("bucket").GetString());
 
-    [Fact]
-    public void Taxi_rows_route_by_side_and_lead()
-    {
-        Assert.Equal(UserNotificationRoutes.TaxiBookings, B(AccountDeletionReasons.ActiveTaxiBooking, AccountDeletionSides.Driver).Route);
-        Assert.Equal(UserNotificationRoutes.TripLeads, B(AccountDeletionReasons.ActiveTaxiBooking, AccountDeletionSides.Driver, lead: true).Route);
-        var traveller = B(AccountDeletionReasons.ActiveTaxiBooking, AccountDeletionSides.Traveller);
-        Assert.Equal((AccountDeletionActions.OpenTaxiStatus, UserNotificationRoutes.TripTaxiStatus), (traveller.Action, traveller.Route));
-        var lead = B(AccountDeletionReasons.ActiveTaxiBooking, AccountDeletionSides.Traveller, lead: true);
-        Assert.Equal((UserNotificationRoutes.TripPlan, Trip), (lead.Route, lead.TargetId!.Value));
-        var offer = B(AccountDeletionReasons.SelectedTaxiOffer, AccountDeletionSides.Driver);
-        Assert.Equal((AccountDeletionActions.OpenTaxiOffer, UserNotificationRoutes.TaxiRequestDetail), (offer.Action, offer.Route));
-        var request = B(AccountDeletionReasons.OpenTaxiRequest, AccountDeletionSides.Traveller);
-        Assert.Equal((AccountDeletionActions.OpenTaxiStatus, Id), (request.Action, request.TargetId!.Value));
-        var leadRequest = B(AccountDeletionReasons.OpenTaxiRequest, AccountDeletionSides.Traveller, lead: true);
-        Assert.Equal((AccountDeletionActions.OpenTrip, Trip), (leadRequest.Action, leadRequest.TargetId!.Value));
-    }
 
     [Fact]
     public void Live_listing_means_go_offline_on_home()

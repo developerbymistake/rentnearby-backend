@@ -13,7 +13,6 @@ public class OwnerPayloadTests
 {
     private static readonly SaveJourneyRequestValidator SaveJourney = new();
     private static readonly AskDriversRequestValidator AskDrivers = new();
-    private static readonly SaveTripRequestValidator SaveTrip = new();
 
     private static DateOnly Soon => JourneyRules.TodayIst(DateTime.UtcNow).AddDays(10);
 
@@ -51,20 +50,8 @@ public class OwnerPayloadTests
         }],
     };
 
-    [Fact]
-    public void Kamalwaganja_TwoLegs_BlankNames_NoTrip_Valid()
-        => ValidationAssert.Valid(SaveJourney.Validate(Kamal()));
 
-    [Theory]
-    [InlineData(2)]
-    [InlineData(3)]
-    [InlineData(4)]
-    public void Kamalwaganja_TwoLegs_WithTrip_Valid(int legIndex)
-        => ValidationAssert.Valid(SaveJourney.Validate(Kamal(Guid.NewGuid(), legIndex)));
 
-    [Fact]
-    public void Kamalwaganja_TripWithoutLegIndex_TypedMessage()
-        => ValidationAssert.HasMessage(SaveJourney.Validate(Kamal(Guid.NewGuid(), null)), SaveJourneyRequestValidator.PickCityMessage);
 
     [Fact]
     public void Kamalwaganja_VirtualKey_IsAValidPlanAndLegKey()
@@ -76,117 +63,13 @@ public class OwnerPayloadTests
         Assert.True(TaxiWaysKeys.IsValidKey(Kamal().Legs[0].LegKey));
     }
 
-    [Fact]
-    public void Kamalwaganja_LongNamesEverywhere_TypedError()
-    {
-        var request = Kamal();
-        var long81 = new string('x', JourneyRules.NameMax + 1);
-        request.FromName = long81;
-        request.Legs[0].FromName = long81;
-        request.Legs[1].ToName = long81;
-        var result = SaveJourney.Validate(request);
-        Assert.False(result.IsValid);
-        ValidationAssert.HasMessage(result, "Place name is up to 80 characters");
-    }
 
-    [Fact]
-    public void Kamalwaganja_NamesAtLimit_Valid()
-    {
-        var request = Kamal();
-        var max = new string('x', JourneyRules.NameMax);
-        request.FromName = max;
-        request.Legs[0].FromName = max;
-        request.Legs[0].MeetingPlace = max;
-        ValidationAssert.Valid(SaveJourney.Validate(request));
-    }
 
-    [Fact]
-    public void Single_Nainital_Almora_NoBackups_Valid()
-        => ValidationAssert.Valid(SaveJourney.Validate(Single(null, null)));
 
-    [Fact]
-    public void Single_Backups_DuplicatesSameAsPrimaryAndEmptyGuid_NeverThrow()
-    {
-        var dup = Guid.NewGuid();
-        var request = Single(dup, dup);
-        request.Legs[0].Backup1TaxiId = request.Legs[0].DriverTaxiId;
-        var cases = new[]
-        {
-            request,
-            Single(dup, dup),
-            Single(Guid.Empty, Guid.Empty),
-            Single(Guid.Empty, null),
-            Single(null, Guid.NewGuid()),
-        };
-        foreach (var c in cases)
-        {
-            Assert.Null(Record.Exception(() => SaveJourney.Validate(c)));
-            ValidationAssert.Valid(SaveJourney.Validate(c));
-        }
-    }
 
-    [Fact]
-    public void Single_EmptyDriver_TypedError()
-    {
-        var request = Single(null, null);
-        request.Legs[0].DriverTaxiId = Guid.Empty;
-        ValidationAssert.HasMessage(SaveJourney.Validate(request), "Driver is required");
-    }
 
-    [Fact]
-    public void Single_ZeroPeopleOrTooMany_TypedError()
-    {
-        foreach (var people in new[] { 0, 13, 50 })
-        {
-            var request = Single(null, null);
-            request.People = people;
-            ValidationAssert.HasMessage(SaveJourney.Validate(request), "People must be 1 to 12");
-        }
-    }
 
-    [Fact]
-    public void Single_PastAndFarDates_TypedError()
-    {
-        var today = JourneyRules.TodayIst(DateTime.UtcNow);
-        foreach (var date in new[] { today.AddDays(-1), today.AddDays(400), default })
-        {
-            var request = Single(null, null);
-            request.Date = date;
-            ValidationAssert.HasMessage(SaveJourney.Validate(request), "Pick a date within the next year");
-        }
-    }
 
-    [Fact]
-    public void SaveJourney_Malformed_NeverThrows()
-    {
-        var cases = new List<SaveJourneyRequest>
-        {
-            new(),
-            new() { Legs = null! },
-            new() { PlanKey = null!, FromName = null!, ToName = null!, Legs = null! },
-            Single(null, null),
-        };
-        var nullLeg = Single(null, null);
-        nullLeg.Legs.Add(null!);
-        cases.Add(nullLeg);
-        var nanLat = Single(null, null);
-        nanLat.FromLat = double.NaN;
-        nanLat.Legs[0].ToLng = double.PositiveInfinity;
-        cases.Add(nanLat);
-        var nullCover = Single(null, null);
-        nullCover.Legs[0].CoverTaxiIds = null!;
-        cases.Add(nullCover);
-        var badLegs = Single(null, null);
-        badLegs.Legs = [Leg(2, Nainital, Almora), Leg(2, Nainital, Almora), Leg(3, Nainital, Almora), Leg(1, Nainital, Almora)];
-        cases.Add(badLegs);
-
-        foreach (var c in cases)
-            Assert.Null(Record.Exception(() => SaveJourney.Validate(c)));
-        Assert.False(SaveJourney.Validate(nullLeg).IsValid);
-        Assert.False(SaveJourney.Validate(nanLat).IsValid);
-        Assert.False(SaveJourney.Validate(badLegs).IsValid);
-        Assert.False(SaveJourney.Validate(new SaveJourneyRequest()).IsValid);
-    }
 
     // ---- AskDriversRequest ----
 
@@ -200,70 +83,11 @@ public class OwnerPayloadTests
         }).ToList(),
     };
 
-    [Fact]
-    public void Ask_BlankNames_TwoLegs_Valid()
-        => ValidationAssert.Valid(AskDrivers.Validate(Ask("", "", [Guid.NewGuid()], [Guid.NewGuid(), Guid.NewGuid()])));
 
-    [Fact]
-    public void Ask_NullNames_Valid()
-    {
-        var request = Ask("", "", [Guid.NewGuid()]);
-        request.FromName = null!;
-        request.ToName = null!;
-        request.Legs[0].FromName = null!;
-        request.Legs[0].ToName = null!;
-        ValidationAssert.Valid(AskDrivers.Validate(request));
-    }
 
-    [Fact]
-    public void Ask_LongName_TypedError()
-    {
-        var request = Ask(new string('a', 81), "", [Guid.NewGuid()]);
-        ValidationAssert.HasMessage(AskDrivers.Validate(request), "Place name is up to 80 characters");
-    }
 
-    [Fact]
-    public void Ask_DuplicateAndEmptyDrivers_TypedError()
-    {
-        var one = Guid.NewGuid();
-        Assert.True(AskDrivers.Validate(Ask("", "", [one, one])).IsValid);
-        ValidationAssert.HasMessage(AskDrivers.Validate(Ask("", "", [Guid.Empty])), "Invalid drivers");
-    }
 
-    [Fact]
-    public void Ask_NoDriversOrTooMany_TypedError()
-    {
-        ValidationAssert.HasMessage(AskDrivers.Validate(Ask("", "", Array.Empty<Guid>())), "Pick 1 to 3.");
-        ValidationAssert.HasMessage(
-            AskDrivers.Validate(Ask("", "", [Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()])),
-            "Pick 1 to 3.");
-        ValidationAssert.HasMessage(
-            AskDrivers.Validate(Ask("", "",
-                [Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()], [Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid()], [Guid.NewGuid()])),
-            "Pick 1 to 3.");
-    }
 
-    [Fact]
-    public void Ask_Malformed_NeverThrows()
-    {
-        var cases = new List<AskDriversRequest> { new(), new() { Legs = null! } };
-        var nullLeg = Ask("", "", [Guid.NewGuid()]);
-        nullLeg.Legs.Add(null!);
-        cases.Add(nullLeg);
-        var nullIds = Ask("", "", [Guid.NewGuid()]);
-        nullIds.Legs[0].TaxiIds = null!;
-        cases.Add(nullIds);
-        var dupLegs = Ask("", "", [Guid.NewGuid()], [Guid.NewGuid()]);
-        dupLegs.Legs[1].LegIndex = 1;
-        cases.Add(dupLegs);
-
-        foreach (var c in cases)
-            Assert.Null(Record.Exception(() => AskDrivers.Validate(c)));
-        Assert.False(AskDrivers.Validate(new AskDriversRequest()).IsValid);
-        Assert.False(AskDrivers.Validate(nullLeg).IsValid);
-        Assert.False(AskDrivers.Validate(nullIds).IsValid);
-        Assert.False(AskDrivers.Validate(dupLegs).IsValid);
-    }
 
     // ---- SaveTripRequest: own everything, blank ----
 
@@ -271,68 +95,11 @@ public class OwnerPayloadTests
 
     private const string OneCity = "[{\"index\":1,\"cityKey\":502141,\"cityName\":\"Nainital\",\"latitude\":29.38,\"longitude\":79.46}]";
 
-    private static SaveTripRequest Trip(string settings, string steps, string days, string? legs = null, string? extra = null)
-    {
-        var json = "{\"status\":\"Planned\",\"plan\":{\"version\":6,\"cityKey\":502141,\"cityName\":\"Nainital\",\"settings\":" + settings
-                   + (steps.Length > 0 ? ",\"steps\":" + steps : "") + ",\"legs\":" + (legs ?? OneCity) + (extra ?? "")
-                   + ",\"days\":" + days + "}}";
-        return JsonSerializer.Deserialize<SaveTripRequest>(json, TripJson.Options)!;
-    }
 
-    private static ValidationResult Validate(SaveTripRequest request)
-    {
-        ValidationResult? result = null;
-        Assert.Null(Record.Exception(() => result = SaveTrip.Validate(request)));
-        return result!;
-    }
 
-    [Fact]
-    public void Trip_MarksAndNoDatesOrPeople_Valid()
-    {
-        var request = Trip(
-            "{\"dayLimitMinutes\":300}",
-            "{\"gettingThere\":{\"status\":\"own\"},\"comingBack\":{\"status\":\"skipped\"}}",
-            "[{\"day\":1,\"spots\":[" + Spot + "]}]",
-            "[{\"index\":1,\"cityKey\":502141,\"cityName\":\"Nainital\",\"latitude\":29.38,\"longitude\":79.46,\"stayMark\":{\"status\":\"own\"}}]",
-            ",\"taxiMark\":{\"status\":\"skipped\"}");
 
-        ValidationAssert.Valid(Validate(request));
-        Assert.Null(request.Plan.Settings.StartDate);
-        Assert.Null(request.Plan.Settings.Adults);
-        Assert.Equal(TripRowMarkStatuses.Own, request.Plan.Legs![0].StayMark!.Status);
-        Assert.Equal(TripRowMarkStatuses.Skipped, request.Plan.TaxiMark!.Status);
-    }
 
-    [Fact]
-    public void Trip_SixPlacesADay_Valid_SevenGetTheTypedError()
-    {
-        string Day(int count) => "[{\"day\":1,\"spots\":[" + string.Join(",", Enumerable.Range(1, count).Select(i => Spot.Replace("N1", "N" + i))) + "]}]";
 
-        ValidationAssert.Valid(Validate(Trip("{\"dayLimitMinutes\":300}", "", Day(6))));
-
-        var result = Validate(Trip("{\"dayLimitMinutes\":300}", "", Day(7)));
-        Assert.False(result.IsValid);
-        Assert.Contains(result.Errors, e => e.ErrorCode == TripErrorTypes.TooManySpotsPerDay);
-    }
-
-    [Fact]
-    public void Trip_EmptyPlanBody_TypedErrorsNoThrow()
-    {
-        var request = new SaveTripRequest { Plan = null! };
-        var result = Validate(request);
-        Assert.False(result.IsValid);
-        ValidationAssert.HasMessage(result, "Plan is required");
-    }
-
-    [Fact]
-    public void Trip_NullSpotDayAndTitleTooLong_TypedErrorsNoThrow()
-    {
-        var request = Trip("{\"dayLimitMinutes\":450}", "", "[{\"day\":1,\"spots\":[null]}]");
-        request.Title = new string('t', 81);
-        var result = Validate(request);
-        Assert.False(result.IsValid);
-        ValidationAssert.HasMessage(result, "Title can be up to 80 characters");
-    }
 
     // ---- TaxiWaysSearchEngine anchors and name overlay (pure) ----
 

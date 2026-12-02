@@ -122,10 +122,10 @@ public sealed class TripReminderRunner(ILogger logger)
 {
     public const int ChunkUsers = 2000;
 
-    private const string TripOk = """t."MutedAt" IS NULL AND t."Status" <> 'Completed' AND (t."StartDate" IS NULL OR t."StartDate" > {0})""";
+    private const string TripOk = """t."MutedAt" IS NULL AND t."State" = 'A' AND (t."StartDate" IS NULL OR t."StartDate" > {0})""";
     // Mute silences the traveller's reminders only: a host with an unanswered enquiry is still reminded (hence no MutedAt here).
     // Hosts are reminded about trip-less enquiries too (LEFT JOIN Trips): no trip row means nothing to stop on.
-    private const string HostTripOk = """(t."Id" IS NULL OR (t."Status" <> 'Completed' AND (t."StartDate" IS NULL OR t."StartDate" > {0})))""";
+    private const string HostTripOk = """(t."Id" IS NULL OR (t."State" = 'A' AND (t."StartDate" IS NULL OR t."StartDate" > {0})))""";
     private const string HostFrom = """FROM "TripEnquiries" e LEFT JOIN "Trips" t ON t."Id" = e."TripId" """;
     // A step with a confirmed or booked enquiry is settled: no reminder and no final push, whatever its other rows say.
     private const string StepSettled = """NOT EXISTS (SELECT 1 FROM "TripEnquiries" c WHERE c."TripId" = {0} AND c."StepKey" = {1} AND c."Status" IN ('ConfirmedByBoth','BookedByTraveller'))""";
@@ -435,7 +435,7 @@ public static class TripStayNudgeRunner
                 .Where(e => e.Kind == TripEnquiryKinds.Stay && e.Status == TripEnquiryStatuses.Asked && e.ExpiresAt > nowUtc
                     && e.OwnerUserId != null && e.CreatedAt <= newest && e.CreatedAt > oldest && e.Id.CompareTo(after) > 0
                     && !db.TripOffers.Any(o => o.TripEnquiryId == e.Id && o.Status == TripOfferStatuses.Expired)
-                    && (e.TripId == null || db.Trips.Any(t => t.Id == e.TripId && t.Status != TripStatuses.Completed
+                    && (e.TripId == null || db.Trips.Any(t => t.Id == e.TripId && t.State == RentNearBy.Core.Models.Outings.OutingStates.Active
                         && (t.StartDate == null || t.StartDate > today)))
                     && !db.TripEnquiries.Any(c => c.TripId == e.TripId && c.StepKey == e.StepKey
                         && (c.Status == TripEnquiryStatuses.ConfirmedByBoth || c.Status == TripEnquiryStatuses.BookedByTraveller)))
@@ -474,7 +474,7 @@ public static class TripStayNudgeRunner
     private static IQueryable<TripEnquiry> TravellerOpen(ApplicationDbContext db)
         => db.TripEnquiries.AsNoTracking()
             .Where(e => e.Kind == TripEnquiryKinds.Stay && e.TripId != null && e.TravellerUserId != null
-                && db.Trips.Any(t => t.Id == e.TripId && t.MutedAt == null && t.Status != TripStatuses.Completed)
+                && db.Trips.Any(t => t.Id == e.TripId && t.MutedAt == null && t.State == RentNearBy.Core.Models.Outings.OutingStates.Active)
                 && !db.TripEnquiries.Any(c => c.TripId == e.TripId && c.StepKey == e.StepKey
                     && (c.Status == TripEnquiryStatuses.ConfirmedByBoth || c.Status == TripEnquiryStatuses.BookedByTraveller)));
 

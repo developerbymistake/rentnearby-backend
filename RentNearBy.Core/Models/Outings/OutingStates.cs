@@ -1,0 +1,278 @@
+namespace RentNearBy.Core.Models.Outings;
+
+internal static class OutingSqlList
+{
+    public static string List(IEnumerable<string> values) => string.Join(", ", values.Select(v => $"'{v}'"));
+}
+
+// Trips.Kind. Wire: "plan" | "event".
+public static class OutingKinds
+{
+    public const string Plan = "P";
+    public const string Event = "E";
+    public const string WirePlan = "plan";
+    public const string WireEvent = "event";
+
+    public static readonly IReadOnlyList<string> All = [Plan, Event];
+    public static readonly string SqlList = OutingSqlList.List(All);
+
+    public static string ToWire(string code) => code == Event ? WireEvent : WirePlan;
+
+    public static string? FromWire(string? wire) => wire switch
+    {
+        WirePlan => Plan,
+        WireEvent => Event,
+        _ => null,
+    };
+}
+
+// Trips.State. D is a tombstone and is never sent.
+public static class OutingStates
+{
+    public const string Active = "A";
+    public const string Completed = "C";
+    public const string Deleted = "D";
+
+    public static readonly IReadOnlyList<string> All = [Active, Completed, Deleted];
+    public static readonly string SqlList = OutingSqlList.List(All);
+}
+
+// Trips.Visibility. Wire: "public" | "friends" | "private". Immutable after insert.
+public static class OutingVisibilities
+{
+    public const string Public = "P";
+    public const string Friends = "F";
+    public const string InviteOnly = "I";
+    public const string WirePublic = "public";
+    public const string WireFriends = "friends";
+    public const string WirePrivate = "private";
+
+    public static readonly IReadOnlyList<string> All = [Public, Friends, InviteOnly];
+    public static readonly string SqlList = OutingSqlList.List(All);
+
+    public static string ToWire(string code) => code switch
+    {
+        Public => WirePublic,
+        Friends => WireFriends,
+        _ => WirePrivate,
+    };
+
+    public static string? FromWire(string? wire) => wire switch
+    {
+        WirePublic => Public,
+        WireFriends => Friends,
+        WirePrivate => InviteOnly,
+        _ => null,
+    };
+}
+
+// Trips.DateMode (plans only; NULL for an event). Wire "exact" | "rough"; a card also uses "at" for an event.
+public static class OutingDateModes
+{
+    public const string Exact = "X";
+    public const string Rough = "R";
+    public const string WireExact = "exact";
+    public const string WireRough = "rough";
+    public const string WireAt = "at";
+
+    public static readonly IReadOnlyList<string> All = [Exact, Rough];
+    public static readonly string SqlList = OutingSqlList.List(All);
+
+    public static string? FromWire(string? wire) => wire switch
+    {
+        WireExact => Exact,
+        WireRough => Rough,
+        _ => null,
+    };
+}
+
+// OutingCardDto.status.
+public static class OutingWireStatuses
+{
+    public const string Upcoming = "upcoming";
+    public const string Live = "live";
+    public const string Completed = "completed";
+
+    // Live = an exact plan with StartDate <= todayIst <= EndDate.
+    public static string Of(string state, string kind, string? dateMode, DateOnly? startDate, DateOnly? endDate, DateOnly todayIst)
+    {
+        if (state != OutingStates.Active) return Completed;
+        return kind == OutingKinds.Plan && dateMode == OutingDateModes.Exact
+               && startDate is { } s && endDate is { } e && s <= todayIst && todayIst <= e
+            ? Live
+            : Upcoming;
+    }
+}
+
+// OutingCardDto.myState.
+public static class OutingMyStates
+{
+    public const string None = "none";
+    public const string Owner = "owner";
+    public const string Member = "member";
+    public const string Invited = "invited";
+    public const string Requested = "requested";
+    public const string NotOpen = "notOpen";
+
+    public static readonly IReadOnlyList<string> All = [None, Owner, Member, Invited, Requested, NotOpen];
+}
+
+// OutingPageDto.viewer.role.
+public static class OutingViewerRoles
+{
+    public const string Owner = "owner";
+    public const string Member = "member";
+    public const string Invitee = "invitee";
+    public const string Visitor = "visitor";
+
+    public static readonly IReadOnlyList<string> All = [Owner, Member, Invitee, Visitor];
+}
+
+// OutingPageDto.viewer.notOpenReason.
+public static class OutingNotOpenReasons
+{
+    public const string Full = "full";
+    public const string Gender = "gender";
+    public const string RequestsFull = "requestsFull";
+    public const string Closed = "closed";
+    public const string AskAgainLater = "askAgainLater";
+    public const string CannotRejoin = "cannotRejoin";
+
+    public static readonly IReadOnlyList<string> All = [Full, Gender, RequestsFull, Closed, AskAgainLater, CannotRejoin];
+}
+
+// lockReason of an owner card and of ItemLockedByPlan.
+public static class OutingLockReasons
+{
+    public const string Plan = "plan";
+    public const string OverLimit = "overLimit";
+
+    public static readonly IReadOnlyList<string> All = [Plan, OverLimit];
+}
+
+// GET /trips/mine?tab=.
+public static class OutingMineTabs
+{
+    public const string Mine = "mine";
+    public const string Joined = "joined";
+    public const string Past = "past";
+    public const string Requested = "requested";
+
+    public static readonly IReadOnlyList<string> All = [Mine, Joined, Past, Requested];
+}
+
+// Results of join, friend direct join and link redeem.
+public static class OutingJoinStates
+{
+    public const string Requested = "requested";
+    public const string Joined = "joined";
+}
+
+// InvitePreviewDto.redeemMode.
+public static class InviteRedeemModes
+{
+    public const string Join = "join";
+    public const string Request = "request";
+}
+
+// InviteCandidateDto.state.
+public static class InviteCandidateStates
+{
+    public const string None = "none";
+    public const string Invited = "invited";
+    public const string Member = "member";
+    public const string Requested = "requested";
+    public const string Cannot = "cannot";
+
+    public static readonly IReadOnlyList<string> All = [None, Invited, Member, Requested, Cannot];
+}
+
+// MemberRowDto.role.
+public static class OutingMemberRoles
+{
+    public const string Admin = "admin";
+    public const string Member = "member";
+}
+
+// PlusRequired.feature and the app's PlusGate features.
+public static class PlusFeatures
+{
+    public const string WomenOnly = "womenOnly";
+    public const string NearMe = "nearMe";
+    public const string TravelMode = "travelMode";
+    public const string ProfileViews = "profileViews";
+    public const string GroupChat = "groupChat";
+
+    public static readonly IReadOnlyList<string> All = [WomenOnly, NearMe, TravelMode, ProfileViews, GroupChat];
+}
+
+// Hub (ChatHub) server event PlanChanged {tripId, scope}; ids only. Friend changes use tripId null.
+public static class OutingLive
+{
+    public const string Event = "PlanChanged";
+    public const string WatchMethod = "WatchOuting";
+    public const string UnwatchMethod = "UnwatchOuting";
+    public const string JoinDistrictMethod = "JoinDistrict";
+
+    public const string Requests = "requests";
+    public const string Members = "members";
+    public const string Page = "page";
+    public const string Places = "places";
+    public const string Limits = "limits";
+    public const string Friends = "friends";
+    public const string FriendRequests = "friendRequests";
+
+    public static readonly IReadOnlyList<string> Scopes = [Requests, Members, Page, Places, Limits, Friends, FriendRequests];
+    // Sent only to the outing_{id} watch group.
+    public static readonly IReadOnlyList<string> WatchGroupScopes = [Page, Places];
+    // Sent only to the affected user, tripId null.
+    public static readonly IReadOnlyList<string> UserScopes = [Limits, Friends, FriendRequests];
+
+    public static string WatchGroup(Guid tripId) => $"outing_{tripId}";
+}
+
+// GET /notices?tab=.
+public static class NoticeTabs
+{
+    public const string All = "all";
+    public const string Requests = "requests";
+    public const string Plans = "plans";
+
+    public static readonly IReadOnlyList<string> Values = [All, Requests, Plans];
+}
+
+// RequestInboxRowDto.kind.
+public static class RequestInboxKinds
+{
+    public const string Friend = "friend";
+    public const string Join = "join";
+    public const string Invite = "invite";
+}
+
+// AdminAuditLog.Action / TargetType.
+public static class AdminAuditActions
+{
+    public const string OutingHide = "OutingHide";
+    public const string OutingUnhide = "OutingUnhide";
+    public const string SocialHold = "SocialHold";
+    public const string IdentityChange = "IdentityChange";
+    public const string ReportSnapshotRead = "ReportSnapshotRead";
+    public const string LoginFailed = "LoginFailed";
+    public const string PasswordResetSent = "PasswordResetSent";
+    public const string PasswordResetFailed = "PasswordResetFailed";
+    public const string PasswordReset = "PasswordReset";
+
+    public const int ActionMax = 40;
+    public const int TargetTypeMax = 20;
+    public const int ReasonMin = 3;
+    public const int ReasonMax = 200;
+
+    public const string TargetTrip = "Trip";
+    public const string TargetUser = "User";
+    public const string TargetReport = "Report";
+    public const string TargetAdmin = "Admin";
+
+    // A reason of at least ReasonMin characters is a DB rule for these.
+    public static readonly IReadOnlyList<string> ReasonRequired = [OutingHide, SocialHold];
+    public static readonly string ReasonRequiredSqlList = OutingSqlList.List(ReasonRequired);
+}

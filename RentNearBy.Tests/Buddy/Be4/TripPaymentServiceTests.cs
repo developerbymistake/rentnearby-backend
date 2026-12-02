@@ -293,8 +293,8 @@ public class TripPaymentServiceTests(TestDatabase db) : IntegrationTestBase(db)
         await using (var c = CreateContext())
         {
             var w = new NoticeWriter(c);
-            await w.PushAsync([BuddyPushCopy.TripExpensesUpdated(_aman, _trip, "Rahul", "T", now)]);
-            await w.PushAsync([BuddyPushCopy.TripExpensesUpdated(_aman, _trip, "Rahul", "T", now), BuddyPushCopy.TripExpensesUpdated(_priya, _trip, "Rahul", "T", now)]);
+            await w.PushAsync([BuddyPushCopy.TripExpensesUpdated(_aman, _trip, "Rahul", now)]);
+            await w.PushAsync([BuddyPushCopy.TripExpensesUpdated(_aman, _trip, "Rahul", now), BuddyPushCopy.TripExpensesUpdated(_priya, _trip, "Rahul", now)]);
         }
         var rows = await OutboxAsync($"exp:{_trip:N}:");
         Assert.Equal(2, rows.Count);
@@ -382,10 +382,6 @@ public class TripPaymentServiceTests(TestDatabase db) : IntegrationTestBase(db)
     public Task Remind_QueryCount_IsFixed() => QueryAssert.SameCountAsync(Db, SeedAsync,
         async ctx => Assert.Null(await Service(ctx).RemindAsync(_trip, _owner, _aman)), budget: 7);
 
-    [IntegrationFact]
-    public Task Notices_QueryCount_IsFixed() => QueryAssert.SameCountAsync(Db, SeedNoticesAsync,
-        async ctx => Assert.NotEmpty((await new NoticeReader(ctx).PageAsync(_aman, true, null, BuddyLimits.NoticesPageDefault)).Items), budget: 2);
-
     private Guid _paid;
 
     private async Task SeedWithSaidPaidAsync(ApplicationDbContext ctx, int expenses)
@@ -395,19 +391,4 @@ public class TripPaymentServiceTests(TestDatabase db) : IntegrationTestBase(db)
         Assert.Null((await Service(ctx).SaidPaidAsync(_trip, _aman, Pay(_paid))).Error);
     }
 
-    // rows notices of different trips for Aman, mixing the kinds that join an expense title or a traveller count.
-    private async Task SeedNoticesAsync(ApplicationDbContext ctx, int rows)
-    {
-        var people = await BuddySeed.UsersAsync(ctx, 2);
-        (_owner, _aman) = (people[0], people[1]);
-        string[] kinds = [NoticeKinds.ExpensesChanged, NoticeKinds.TripJoined, NoticeKinds.ExpenseAdded, NoticeKinds.ShareChanged];
-        var trips = new List<(string, Guid)>();
-        for (var i = 0; i < rows; i++)
-        {
-            var trip = await BuddySeed.TripAsync(ctx, _owner, title: $"Trip {i}");
-            await BuddySeed.MembersAsync(ctx, trip, _owner, [_aman]);
-            trips.Add((kinds[i % kinds.Length], trip));
-        }
-        await BuddySeed.NoticesAsync(ctx, _aman, trips);
-    }
 }

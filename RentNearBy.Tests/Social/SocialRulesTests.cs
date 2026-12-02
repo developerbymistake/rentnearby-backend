@@ -42,19 +42,6 @@ public class SocialRulesTests
         Assert.Equal("You can change your name once every 14 days.", SocialErrorTypes.MessageOf(SocialErrorTypes.NameChangeTooSoon));
     }
 
-    [Fact]
-    public void Live_post_twin_of_the_sql_rule()
-    {
-        var now = new DateTime(2026, 11, 26, 6, 0, 0, DateTimeKind.Utc);
-        var published = now.AddDays(-10);
-        Assert.True(SocialRules.IsLivePost(true, TripStatuses.Draft, null, 2, published, now));
-        Assert.True(SocialRules.IsLivePost(true, TripStatuses.Planned, new DateOnly(2026, 11, 26), null, published, now));
-        Assert.False(SocialRules.IsLivePost(false, TripStatuses.Draft, null, null, published, now));
-        Assert.False(SocialRules.IsLivePost(true, TripStatuses.Completed, null, null, published, now));
-        Assert.False(SocialRules.IsLivePost(true, TripStatuses.Draft, new DateOnly(2026, 11, 25), null, published, now));
-        Assert.False(SocialRules.IsLivePost(true, TripStatuses.Draft, null, 1, now.AddMonths(-2), now));
-    }
-
     [Theory]
     [InlineData("Male", "M")]
     [InlineData("Female", "F")]
@@ -131,21 +118,6 @@ public class SocialRulesTests
     [InlineData(11, 4, 7)]
     public void Seats_left_floor_at_zero(int seats, int joined, int left) => Assert.Equal(left, SocialRules.SeatsLeft(seats, joined));
 
-    [Theory]
-    [InlineData(1, true)]
-    [InlineData(3, true)]
-    [InlineData(4, false)]
-    [InlineData(11, true)]
-    public void Seats_choices(int seats, bool valid) => Assert.Equal(valid, SocialRules.IsValidSeats(seats));
-
-    [Fact]
-    public void Join_tier_buddies_then_followers_then_others()
-    {
-        Assert.Equal(0, SocialRules.Tier(true, true));
-        Assert.Equal(1, SocialRules.Tier(false, true));
-        Assert.Equal(2, SocialRules.Tier(false, false));
-    }
-
     [Fact]
     public void Names_on_bubbles_and_initials()
     {
@@ -176,11 +148,9 @@ public class SocialRulesTests
     [Fact]
     public void Message_policy()
     {
-        Assert.True(SocialChatServiceProbe.Allows(MessagePolicies.Everyone, false, false));
-        Assert.False(SocialChatServiceProbe.Allows(MessagePolicies.Following, false, true));
-        Assert.True(SocialChatServiceProbe.Allows(MessagePolicies.Following, true, false));
-        Assert.False(SocialChatServiceProbe.Allows(MessagePolicies.Buddies, true, false));
-        Assert.True(SocialChatServiceProbe.Allows(MessagePolicies.Buddies, false, true));
+        Assert.True(SocialChatServiceProbe.Allows(MessagePolicies.Everyone, false));
+        Assert.False(SocialChatServiceProbe.Allows(MessagePolicies.Friends, false));
+        Assert.True(SocialChatServiceProbe.Allows(MessagePolicies.Friends, true));
     }
 
     [Fact]
@@ -199,8 +169,8 @@ public class SocialRulesTests
 
     private static class SocialChatServiceProbe
     {
-        public static bool Allows(string policy, bool heFollowsMe, bool inHisBuddies)
-            => RentNearBy.Infrastructure.Services.Social.SocialChatService.PolicyAllows(policy, heFollowsMe, inHisBuddies);
+        public static bool Allows(string policy, bool areFriends)
+            => RentNearBy.Infrastructure.Services.Social.SocialChatService.PolicyAllows(policy, areFriends);
 
         public static string Lock(string kind, string status, bool iStarted, long lastSeq, bool left, bool isPlus, int sentCount = 0)
             => RentNearBy.Infrastructure.Services.Social.SocialChatService.LockOf(kind, status, iStarted, lastSeq, left, isPlus, true, sentCount);

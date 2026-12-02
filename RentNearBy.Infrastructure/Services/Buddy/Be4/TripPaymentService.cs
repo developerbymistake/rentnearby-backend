@@ -8,6 +8,7 @@ using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Buddy;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Services.Buddy.Be3;
+using RentNearBy.Infrastructure.Services.Outings.Join;
 using RentNearBy.Infrastructure.Services.TaxiRequests;
 
 namespace RentNearBy.Infrastructure.Services.Buddy.Be4;
@@ -38,7 +39,7 @@ public sealed class TripPaymentService(
                OR (NOT @ownerOnly AND EXISTS (SELECT 1 FROM "TripMembers" m
                                              WHERE m."TripId" = t."Id" AND m."UserId" = @caller
                                                AND m."Status" IN ('Joined', 'Left', 'Removed'))))
-        FOR UPDATE OF t
+        FOR NO KEY UPDATE OF t
         """;
 
     internal const string InsertSaidPaidSql = """
@@ -120,9 +121,9 @@ public sealed class TripPaymentService(
 
             var pushes = new List<PushSpec>();
             if (TripPaymentRules.SaidPaidNoticeToOwner(owner, callerId))
-                pushes.Add(BuddyPushCopy.PaymentSaidPaid(owner, req.OpId, tripId, payerName, req.Amount, facts.Title, facts.Owner.Name, toOwner: true));
+                pushes.Add(BuddyPushCopy.PaymentSaidPaid(owner, req.OpId, tripId, payerName, req.Amount, facts.Owner.Name, toOwner: true));
             if (TripPaymentRules.SaidPaidCopyToReceiver(owner, callerId, req.ToUserId) && Find(facts, req.ToUserId) is not null)
-                pushes.Add(BuddyPushCopy.PaymentSaidPaid(req.ToUserId, req.OpId, tripId, payerName, req.Amount, facts.Title, facts.Owner.Name, toOwner: false));
+                pushes.Add(BuddyPushCopy.PaymentSaidPaid(req.ToUserId, req.OpId, tripId, payerName, req.Amount, facts.Owner.Name, toOwner: false));
             var deletes = ReminderCleanup(after, facts);
             deletes.Add((NoticeKinds.SettleReminder, callerId));
             deletes.Add((NoticeKinds.PaymentNotReceived, callerId));
@@ -171,9 +172,9 @@ public sealed class TripPaymentService(
             var payerName = NameOf(facts, row.FromUserId);
             var pushes = new List<PushSpec>();
             if (TripPaymentRules.WithdrawnPushToOwner(owner, row.FromUserId))
-                pushes.Add(BuddyPushCopy.PaymentWithdrawn(owner, paymentId, tripId, payerName, row.Amount, facts.Title));
+                pushes.Add(BuddyPushCopy.PaymentWithdrawn(owner, paymentId, tripId, payerName, row.Amount));
             if (TripPaymentRules.WithdrawnPushToReceiver(owner, row.FromUserId, row.ToUserId) && Find(facts, row.ToUserId) is not null)
-                pushes.Add(BuddyPushCopy.PaymentWithdrawn(row.ToUserId, paymentId, tripId, payerName, row.Amount, facts.Title));
+                pushes.Add(BuddyPushCopy.PaymentWithdrawn(row.ToUserId, paymentId, tripId, payerName, row.Amount));
             await notices.DeletePairsAsync(tripId, SaidPaidCleanup(after, facts), c);
             await notices.PushAsync(pushes, c);
             var reminded = await reader.RemindedSinceAsync(tripId, DayStart(), c);
@@ -222,30 +223,33 @@ public sealed class TripPaymentService(
         var now = clock.GetUtcNow().UtcDateTime;
         var total = TripPaymentRules.ClampAmount(rows.Sum(r => (long)r.Amount));
         var owed = rows.Select(r => (NameOf(travellers, r.ToUserId), (long)r.Amount)).ToList();
-        var sent = await PgRetry.OnceAsync(db, async c =>
+        var sent = await LockTimeout.RunAsync(() => PgRetry.OnceAsync<bool?>(db, async c =>
         {
             await using var tx = await db.Database.BeginTransactionAsync(c);
+            await LockTimeout.SetAsync(db, c);
             var written = await notices.UpsertIfOlderAsync(
                 new NoticeUpsert(payerId, NoticeKinds.SettleReminder, tripId, callerId, null, total), TripPaymentRules.IstDayStartUtc(now), c);
             if (!written) return false;
-            await notices.PushAsync([BuddyPushCopy.ManualReminder(payerId, tripId, info.Title, owed, IstTime.TodayIst(now))], c);
+            await notices.PushAsync([BuddyPushCopy.ManualReminder(payerId, tripId, owed, IstTime.TodayIst(now))], c);
             await tx.CommitAsync(c);
             return true;
-        }, ct, logger);
-        if (!sent) return BuddyErrorTypes.ReminderAlreadySent;
+        }, ct, logger), null);
+        if (sent is null) return BuddyErrorTypes.TooManyRequests;
+        if (sent == false) return BuddyErrorTypes.ReminderAlreadySent;
         notices.Wake();
         return null;
     }
 
     private async Task<PaymentResult> RunAsync(Func<CancellationToken, Task<Unit>> body, Guid tripId, CancellationToken ct)
     {
-        var unit = await PgRetry.OnceAsync(db, async c =>
+        var unit = await LockTimeout.RunAsync(() => PgRetry.OnceAsync(db, async c =>
         {
             await using var tx = await db.Database.BeginTransactionAsync(c);
+            await LockTimeout.SetAsync(db, c);
             var u = await body(c);
             if (u.HintUsers is not null) await tx.CommitAsync(c);
             return u;
-        }, ct, logger);
+        }, ct, logger), new Unit(PaymentResult.Fail(BuddyErrorTypes.TooManyRequests)));
         if (unit.HintUsers is not null)
         {
             notices.Wake();

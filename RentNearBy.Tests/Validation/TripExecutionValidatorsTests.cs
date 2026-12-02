@@ -34,7 +34,7 @@ public class TripExecutionValidatorsTests
 
     private static Dictionary<string, object?> CreateBody() => new()
     {
-        ["kind"] = "Stay", ["day"] = 1, ["listingIds"] = new[] { Guid.NewGuid() }, ["allNights"] = false,
+        ["kind"] = "Stay", ["listingIds"] = new[] { Guid.NewGuid() }, ["checkIn"] = "2026-12-06", ["checkOut"] = "2026-12-08", ["stepKey"] = "stay",
     };
 
     [Fact]
@@ -46,20 +46,34 @@ public class TripExecutionValidatorsTests
     [Theory]
     [InlineData("")]
     [InlineData("Room")]
-    public void Create_bad_kind_fails(string kind) => Fails(Create, Req<CreateTripEnquiryRequest>(CreateBody(), ("kind", kind)), "Kind");
+    [InlineData("Taxi")]
+    public void Create_kind_other_than_stay_fails(string kind) => Fails(Create, Req<CreateTripEnquiryRequest>(CreateBody(), ("kind", kind)), "Kind");
 
     [Theory]
-    [InlineData(0)]
-    [InlineData(6)]
-    [InlineData(15)]
-    [InlineData(-1)]
-    public void Create_day_out_of_range_fails(int day) => Fails(Create, Req<CreateTripEnquiryRequest>(CreateBody(), ("day", day)), "Day");
+    [InlineData("checkIn")]
+    [InlineData("checkOut")]
+    public void Create_without_a_date_fails(string field)
+        => Fails(Create, Req<CreateTripEnquiryRequest>(CreateBody(), (field, null)), char.ToUpperInvariant(field[0]) + field[1..]);
 
-    // Every day has a night, so day 5 of a 5-day trip (I-41 cap) is a valid night.
     [Theory]
-    [InlineData(1)]
-    [InlineData(5)]
-    public void Create_day_edges_pass(int day) => Passes(Create, Req<CreateTripEnquiryRequest>(CreateBody(), ("day", day)));
+    [InlineData("2026-12-08", "2026-12-08")]
+    [InlineData("2026-12-08", "2026-12-06")]
+    [InlineData("2026-12-06", "2026-12-12")]
+    public void Create_empty_reversed_or_over_five_nights_fails(string checkIn, string checkOut)
+        => Assert.False(Run(Create, Req<CreateTripEnquiryRequest>(CreateBody(), ("checkIn", checkIn), ("checkOut", checkOut))).IsValid);
+
+    [Fact]
+    public void Create_five_nights_pass()
+        => Passes(Create, Req<CreateTripEnquiryRequest>(CreateBody(), ("checkIn", "2026-12-06"), ("checkOut", "2026-12-11")));
+
+    [Theory]
+    [InlineData("stay:1")]
+    [InlineData("taxi")]
+    public void Create_step_other_than_stay_fails(string step) => Fails(Create, Req<CreateTripEnquiryRequest>(CreateBody(), ("stepKey", step)), "StepKey");
+
+    [Fact]
+    public void Create_day_keyed_members_are_refused_as_unknown()
+        => Assert.Throws<JsonException>(() => Req<CreateTripEnquiryRequest>(CreateBody(), ("day", 1)));
 
     [Fact]
     public void Create_no_listings_fails() => Fails(Create, Req<CreateTripEnquiryRequest>(CreateBody(), ("listingIds", Array.Empty<Guid>())), "ListingIds");
@@ -139,12 +153,12 @@ public class TripExecutionValidatorsTests
     }
 
     [Fact]
-    // I-41: trip days went to 5, stay nights stay 14.
-    public void Offer_14_nights_pass_15_fail()
+    // 07 D2: a plan is 5 nights at most, so an offer is too.
+    public void Offer_5_nights_pass_6_fail()
     {
-        Passes(Offer, Req<SendTripOfferRequest>(OfferBody(), ("checkOut", "2026-11-15")));
-        var result = Run(Offer, Req<SendTripOfferRequest>(OfferBody(), ("checkOut", "2026-11-16")));
-        result.ShouldHaveValidationErrorFor("CheckOut").WithErrorMessage("Nights must be at most 14");
+        Passes(Offer, Req<SendTripOfferRequest>(OfferBody(), ("checkOut", "2026-11-06")));
+        var result = Run(Offer, Req<SendTripOfferRequest>(OfferBody(), ("checkOut", "2026-11-07")));
+        result.ShouldHaveValidationErrorFor("CheckOut").WithErrorMessage("Nights must be at most 5");
     }
 
     [Fact]
@@ -235,204 +249,6 @@ public class TripExecutionValidatorsTests
     [InlineData(1)]
     [InlineData(50)]
     public void OwnerList_page_size_edges_pass(int size) => Passes(OwnerList, Req<TripOwnerListQuery>(ListBody(), ("pageSize", size)));
-
-    // CreateTripEnquiryRequest, taxi
-    private static Dictionary<string, object?> TaxiLeadBody() => new()
-    {
-        ["kind"] = "Taxi", ["days"] = new[] { 1, 2 }, ["listingIds"] = new[] { Guid.NewGuid() }, ["pickupTime"] = "08:30", ["pickupPlace"] = "Mallital",
-    };
-
-    [Fact]
-    public void Taxi_lead_valid_passes() => Passes(Create, Req<CreateTripEnquiryRequest>(TaxiLeadBody()));
-
-    [Fact]
-    public void Taxi_lead_does_not_need_a_stay_day() =>
-        Passes(Create, Req<CreateTripEnquiryRequest>(TaxiLeadBody(), ("day", 0)));
-
-    [Fact]
-    public void Taxi_lead_without_days_fails() =>
-        Fails(Create, Req<CreateTripEnquiryRequest>(TaxiLeadBody(), ("days", null)), "Days");
-
-    [Fact]
-    public void Taxi_lead_empty_days_fails() =>
-        Fails(Create, Req<CreateTripEnquiryRequest>(TaxiLeadBody(), ("days", Array.Empty<int>())), "Days");
-
-    [Fact]
-    public void Taxi_lead_fifteen_days_fails() =>
-        Fails(Create, Req<CreateTripEnquiryRequest>(TaxiLeadBody(), ("days", Enumerable.Range(1, 15).ToArray())), "Days");
-
-    // A whole-trip lead covers every day of a 5-day trip (I-41).
-    [Fact]
-    public void Taxi_lead_five_days_pass() =>
-        Passes(Create, Req<CreateTripEnquiryRequest>(TaxiLeadBody(), ("days", Enumerable.Range(1, 5).ToArray())));
-
-    [Fact]
-    public void Taxi_lead_duplicate_days_fail() =>
-        Fails(Create, Req<CreateTripEnquiryRequest>(TaxiLeadBody(), ("days", new[] { 2, 2 })), "Days");
-
-    [Theory]
-    [InlineData(0)]
-    [InlineData(6)]
-    public void Taxi_lead_day_out_of_range_fails(int day) =>
-        Fails(Create, Req<CreateTripEnquiryRequest>(TaxiLeadBody(), ("days", new[] { day })), "Days");
-
-    [Fact]
-    public void Taxi_lead_day_5_passes() =>
-        Passes(Create, Req<CreateTripEnquiryRequest>(TaxiLeadBody(), ("days", new[] { 5 })));
-
-    [Theory]
-    [InlineData("8:30")]
-    [InlineData("24:00")]
-    [InlineData("08:60")]
-    [InlineData("0830")]
-    [InlineData("")]
-    public void Taxi_lead_bad_pickup_time_fails(string time) =>
-        Fails(Create, Req<CreateTripEnquiryRequest>(TaxiLeadBody(), ("pickupTime", time)), "PickupTime");
-
-    [Theory]
-    [InlineData("00:00")]
-    [InlineData("08:30")]
-    [InlineData("23:59")]
-    public void Taxi_lead_pickup_time_edges_pass(string time) =>
-        Passes(Create, Req<CreateTripEnquiryRequest>(TaxiLeadBody(), ("pickupTime", time)));
-
-    [Fact]
-    public void Taxi_lead_pickup_is_optional() =>
-        Passes(Create, Req<CreateTripEnquiryRequest>(TaxiLeadBody(), ("pickupTime", null), ("pickupPlace", null)));
-
-    [Fact]
-    public void Taxi_lead_pickup_place_length() =>
-        Fails(Create, Req<CreateTripEnquiryRequest>(TaxiLeadBody(), ("pickupPlace", new string('a', 81))), "PickupPlace");
-
-    [Fact]
-    public void Taxi_lead_pickup_place_edge_passes() =>
-        Passes(Create, Req<CreateTripEnquiryRequest>(TaxiLeadBody(), ("pickupPlace", new string('a', 80))));
-
-    [Fact]
-    public void Taxi_lead_four_drivers_fail() =>
-        Fails(Create, Req<CreateTripEnquiryRequest>(TaxiLeadBody(), ("listingIds", Enumerable.Range(0, 4).Select(_ => Guid.NewGuid()).ToArray())), "ListingIds");
-
-    // CreateTaxiBookingRequest
-    private static readonly CreateTaxiBookingRequestValidator TaxiBooking = new();
-
-    private static Dictionary<string, object?> TaxiBookingBody() => new()
-    {
-        ["taxiId"] = Guid.NewGuid(), ["days"] = new[] { 1, 2 }, ["agreedFare"] = 3800, ["tollExtra"] = true, ["pickupTime"] = "08:30",
-        ["pickupPlace"] = "Mallital", ["note"] = null, ["closeOthers"] = true, ["replaceEnquiryId"] = null,
-    };
-
-    [Fact]
-    public void TaxiBooking_valid_passes() => Passes(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody()));
-
-    [Fact]
-    public void TaxiBooking_empty_taxi_fails() =>
-        Fails(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(), ("taxiId", Guid.Empty)), "TaxiId");
-
-    [Fact]
-    public void TaxiBooking_no_days_fails() =>
-        Fails(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(), ("days", Array.Empty<int>())), "Days");
-
-    [Fact]
-    public void TaxiBooking_duplicate_days_fail() =>
-        Fails(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(), ("days", new[] { 1, 1 })), "Days");
-
-    [Fact]
-    public void TaxiBooking_five_days_pass() =>
-        Passes(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(), ("days", Enumerable.Range(1, 5).ToArray())));
-
-    [Fact]
-    public void TaxiBooking_six_days_fail() =>
-        Fails(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(), ("days", Enumerable.Range(1, 6).ToArray())), "Days");
-
-    [Theory]
-    [InlineData(99)]
-    [InlineData(0)]
-    [InlineData(9_900_001)]
-    public void TaxiBooking_fare_out_of_range_fails(int fare) =>
-        Fails(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(), ("agreedFare", fare)), "AgreedFare");
-
-    [Theory]
-    [InlineData(100)]
-    [InlineData(9_900_000)]
-    public void TaxiBooking_fare_edges_pass(int fare) =>
-        Passes(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(), ("agreedFare", fare)));
-
-    [Theory]
-    [InlineData("")]
-    [InlineData("8:30")]
-    [InlineData("25:00")]
-    public void TaxiBooking_pickup_time_required_and_shaped(string time) =>
-        Fails(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(), ("pickupTime", time)), "PickupTime");
-
-    [Theory]
-    [InlineData("")]
-    [InlineData("   ")]
-    [InlineData(null)]
-    public void TaxiBooking_pickup_place_optional(string? place) =>
-        Passes(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(), ("pickupPlace", place)));
-
-    [Fact]
-    public void TaxiBooking_fare_optional() =>
-        Passes(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(), ("agreedFare", null)));
-
-    [Fact]
-    public void TaxiBooking_replace_ids_rules()
-    {
-        var a = Guid.NewGuid();
-        Passes(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(), ("replaceEnquiryIds", new[] { a })));
-        Fails(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(), ("replaceEnquiryIds", Array.Empty<Guid>())), "ReplaceEnquiryIds");
-        Fails(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(), ("replaceEnquiryIds", new[] { a, a })), "ReplaceEnquiryIds");
-        Fails(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(), ("replaceEnquiryIds", Enumerable.Range(0, 7).Select(_ => Guid.NewGuid()).ToArray())), "ReplaceEnquiryIds");
-    }
-
-    [Fact]
-    public void TaxiBooking_note_length() =>
-        Fails(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(), ("note", new string('a', 301))), "Note");
-
-    [Fact]
-    public void TaxiBooking_note_edge_passes() =>
-        Passes(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(), ("note", new string('a', 300))));
-
-    [Fact]
-    public void TaxiBooking_empty_replace_id_fails() =>
-        Fails(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(), ("replaceEnquiryId", Guid.Empty)), "ReplaceEnquiryId");
-
-    // Journey car between two cities (CONTRACT_MCB D6)
-    [Theory]
-    [InlineData(1)]
-    [InlineData(3)]
-    public void TaxiBooking_journey_car_with_no_days_passes(int car) =>
-        Passes(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(),
-            ("journeyId", Guid.NewGuid()), ("journeyLegIndex", car), ("days", Array.Empty<int>())));
-
-    [Fact]
-    public void TaxiBooking_journey_car_with_the_travel_day_passes() =>
-        Passes(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(),
-            ("journeyId", Guid.NewGuid()), ("journeyLegIndex", 1), ("days", new[] { 3 })));
-
-    [Fact]
-    public void TaxiBooking_journey_car_with_two_days_fails() =>
-        Fails(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(),
-            ("journeyId", Guid.NewGuid()), ("journeyLegIndex", 1), ("days", new[] { 2, 3 })), "Days");
-
-    [Theory]
-    [InlineData(0)]
-    [InlineData(4)]
-    public void TaxiBooking_journey_car_out_of_range_fails(int car) =>
-        Fails(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(),
-            ("journeyId", Guid.NewGuid()), ("journeyLegIndex", car), ("days", Array.Empty<int>())), "JourneyLegIndex");
-
-    [Fact]
-    public void TaxiBooking_journey_without_car_fails() =>
-        Fails(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(), ("journeyId", Guid.NewGuid())), "JourneyId");
-
-    [Fact]
-    public void TaxiBooking_car_without_journey_fails() =>
-        Fails(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(), ("journeyLegIndex", 1)), "JourneyLegIndex");
-
-    [Fact]
-    public void TaxiBooking_empty_journey_id_fails() =>
-        Fails(TaxiBooking, Req<CreateTaxiBookingRequest>(TaxiBookingBody(), ("journeyId", Guid.Empty), ("journeyLegIndex", 1)), "JourneyId");
 
     // DriverFareRequest
     private static readonly DriverFareRequestValidator DriverFare = new();
@@ -607,25 +423,16 @@ public class TripExecutionValidatorsTests
     }
 
     [Fact]
-    public void Change_nights_limit_is_14()
+    public void Change_nights_limit_is_5()
     {
-        Passes(Change, Req<ChangeRequestRequest>(ChangeBody(), ("checkOut", "2026-11-22")));
-        Fails(Change, Req<ChangeRequestRequest>(ChangeBody(), ("checkOut", "2026-11-23")), "CheckOut");
+        Passes(Change, Req<ChangeRequestRequest>(ChangeBody(), ("checkOut", "2026-11-13")));
+        Run(Change, Req<ChangeRequestRequest>(ChangeBody(), ("checkOut", "2026-11-14")))
+            .ShouldHaveValidationErrorFor("CheckOut").WithErrorMessage("Nights must be at most 5");
     }
 
     [Fact]
-    // I-41: trip day 1 to 5, stay nights still at most 14.
-    public void Day_says_5_and_nights_say_14()
-    {
-        Run(Create, Req<CreateTripEnquiryRequest>(CreateBody(), ("day", 6)))
-            .ShouldHaveValidationErrorFor("Day").WithErrorMessage("Day must be 1 to 5");
-        Run(Change, Req<ChangeRequestRequest>(ChangeBody(), ("checkOut", "2026-11-23")))
-            .ShouldHaveValidationErrorFor("CheckOut").WithErrorMessage("Nights must be at most 14");
-    }
-
-    [Fact]
-    public void Revised_fourteen_nights_pass() =>
-        Passes(Revised, Req<RevisedOfferRequest>(RevisedBody(), ("checkOut", "2026-11-15")));
+    public void Revised_five_nights_pass() =>
+        Passes(Revised, Req<RevisedOfferRequest>(RevisedBody(), ("checkOut", "2026-11-06")));
 
     [Theory]
     [InlineData("adults", 0, false)]

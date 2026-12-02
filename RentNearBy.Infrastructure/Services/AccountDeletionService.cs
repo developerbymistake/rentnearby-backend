@@ -58,7 +58,7 @@ public class AccountDeletionService(
 
         var user = await context.Users.AsNoTracking()
             .Where(u => u.Id == userId)
-            .Select(u => new { u.PhoneNumber, u.Name, u.CreatedAt, u.RoleId, u.Username })
+            .Select(u => new { u.PhoneNumber, u.Name, u.CreatedAt, u.RoleId, u.Username, u.FriendRequestsHeldUntil })
             .FirstOrDefaultAsync();
 
         // Owner rule O17: nothing is deleted while anything is active. Read without row locks; a commitment that
@@ -88,6 +88,11 @@ public class AccountDeletionService(
                 .Select(s => new { s.RegistrationTypeName, s.RegistrationOtherName, s.RegistrationNumber, s.Gstin })
                 .FirstOrDefaultAsync();
 
+            // ARCH 5.20: what a returning phone gets back (identity, hold, gender review, blockers, bans, recent creates), in one
+            // statement; with no profile row it is what the phone's previous record held (carried forward).
+            var carry = (await context.Database.SqlQueryRaw<CarryOverRow>(CarryOverSql,
+                new Npgsql.NpgsqlParameter("user", NpgsqlTypes.NpgsqlDbType.Uuid) { Value = userId }).ToListAsync()).FirstOrDefault();
+
             context.DeletedAccountRecords.Add(new DeletedAccountRecord
             {
                 Id = Guid.NewGuid(),
@@ -104,6 +109,14 @@ public class AccountDeletionService(
                 StayRegistrationOtherName = stay?.RegistrationOtherName,
                 StayRegistrationNumber = stay?.RegistrationNumber,
                 StayGstin = stay?.Gstin,
+                Gender = carry?.Gender,
+                BirthMonth = carry?.BirthMonth,
+                BirthYear = carry?.BirthYear,
+                FriendRequestsHeldUntil = CarriedHold(user.FriendRequestsHeldUntil, carry?.PreviousHeldUntil, DateTime.UtcNow),
+                GenderReviewAt = carry?.GenderReviewAt is { } review ? DateTime.SpecifyKind(review, DateTimeKind.Utc) : null,
+                BlockedByUserIds = carry?.BlockedBy ?? [],
+                BannedTripIds = carry?.BannedFrom ?? [],
+                CreatesLast24h = (short)Math.Min(carry?.CreatesLast24h ?? 0, short.MaxValue),
             });
             await context.SaveChangesAsync();
         }
@@ -211,6 +224,56 @@ public class AccountDeletionService(
         // Never inline (NFR 4.2): photo files go after the commit, best effort; a failure only orphans files.
         await listingPurgeService.DeleteAllUserPhotosBestEffortAsync(userId);
         return AccountDeletionResult.Done;
+    }
+
+    // The later of the account's own hold and the hold of the phone's previous record, while it still runs.
+    internal static DateTime? CarriedHold(DateTime? own, DateTime? previous, DateTime now)
+    {
+        var until = own is { } a && previous is { } b ? (a > b ? a : b) : own ?? previous;
+        return until is { } held && held > now ? DateTime.SpecifyKind(held, DateTimeKind.Utc) : null;
+    }
+
+    // Blockers capped at the column CHECK (1000); bans only of outings still live (a banned row on an ended outing means nothing).
+    // An account with no profile row never ran ReturningAccount (it runs at onboarding), so nothing of the phone's previous
+    // deletion record was put back on it: "prev" (the newest record of the phone, read only then) is carried into the new
+    // record, so identity, gender review, hold, blockers and bans survive any number of deletions.
+    internal static readonly string CarryOverSql = $"""
+        SELECT COALESCE(p."Gender", prev."Gender") AS "Gender", COALESCE(p."BirthMonth", prev."BirthMonth") AS "BirthMonth",
+               COALESCE(p."BirthYear", prev."BirthYear") AS "BirthYear",
+               COALESCE(p."GenderReviewAt", prev."GenderReviewAt") AS "GenderReviewAt",
+               prev."FriendRequestsHeldUntil" AS "PreviousHeldUntil",
+               ARRAY(SELECT x.id FROM (
+                       SELECT b."BlockerId" AS id, b."CreatedAt" AS ts FROM "UserBlocks" b WHERE b."BlockedId" = @user
+                       UNION ALL
+                       SELECT o.id, NULL::timestamptz FROM unnest(prev."BlockedByUserIds") AS o(id)
+                       WHERE NOT EXISTS (SELECT 1 FROM "UserBlocks" b WHERE b."BlockedId" = @user AND b."BlockerId" = o.id)) x
+                     ORDER BY x.ts DESC NULLS LAST LIMIT {Core.Models.Outings.OutingLimits.DeletedAccountBlockersMax}) AS "BlockedBy",
+               ARRAY(SELECT m."TripId" FROM "TripMembers" m JOIN "Trips" t ON t."Id" = m."TripId"
+                     WHERE m."UserId" = @user AND m."Status" = '{Core.Models.Buddy.TripMemberStatuses.Removed}'
+                       AND {Core.Models.Outings.OutingSql.Active("t")}
+                     UNION
+                     SELECT t."Id" FROM "Trips" t
+                     WHERE t."Id" = ANY(prev."BannedTripIds") AND {Core.Models.Outings.OutingSql.Active("t")}) AS "BannedFrom",
+               (SELECT count(*) FROM "Trips" t WHERE t."OwnerUserId" = @user AND t."CreatedAt" > now() - interval '24 hours')::int AS "CreatesLast24h"
+        FROM "Users" u
+        LEFT JOIN "UserProfiles" p ON p."UserId" = u."Id"
+        LEFT JOIN LATERAL (SELECT r."Gender", r."BirthMonth", r."BirthYear", r."GenderReviewAt", r."FriendRequestsHeldUntil",
+                                  r."BlockedByUserIds", r."BannedTripIds"
+                           FROM "DeletedAccountRecords" r WHERE r."PhoneNumber" = u."PhoneNumber"
+                           ORDER BY r."DeletedAt" DESC LIMIT 1) prev ON p."UserId" IS NULL
+        WHERE u."Id" = @user
+        """;
+
+    internal sealed class CarryOverRow
+    {
+        public string? Gender { get; set; }
+        public short? BirthMonth { get; set; }
+        public short? BirthYear { get; set; }
+        public DateTime? GenderReviewAt { get; set; }
+        public DateTime? PreviousHeldUntil { get; set; }
+        public Guid[] BlockedBy { get; set; } = [];
+        public Guid[] BannedFrom { get; set; } = [];
+        public int CreatesLast24h { get; set; }
     }
 
     // AU-2: the seven checks of O17 in ONE statement, each branch the oldest item of its kind and side with the count of that kind and

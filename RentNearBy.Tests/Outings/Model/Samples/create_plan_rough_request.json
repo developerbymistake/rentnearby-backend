@@ -1,0 +1,14 @@
+{
+  "clientTripId": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+  "kind": "plan",
+  "title": "Spiti in spring",
+  "about": "",
+  "seats": 3,
+  "joinGender": "F",
+  "visibility": "friends",
+  "cityKey": 210000003,
+  "when": {
+    "mode": "rough",
+    "months": 2
+  }
+}

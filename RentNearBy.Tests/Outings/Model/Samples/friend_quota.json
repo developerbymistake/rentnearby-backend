@@ -1,0 +1,11 @@
+{
+  "used": 2,
+  "max": 2,
+  "availableAt": "2026-12-02T17:44:00Z",
+  "waiting": 5,
+  "waitingMax": 20,
+  "waitingFreesAt": "2026-12-10T08:00:00Z",
+  "canUpgrade": true,
+  "heldUntil": null,
+  "serverNow": "2026-12-02T06:15:00Z"
+}

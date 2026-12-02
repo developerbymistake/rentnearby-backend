@@ -135,9 +135,12 @@ public class TravelLevelsTests
         Assert.Contains("RETURNING u.\"Id\", u.\"CompletedTripsCount\"", TripCompletionCounter.TripSql);
         Assert.DoesNotContain("RETURNING u.", TripCompletionCounter.HostsSql);
         Assert.DoesNotContain("RETURNING u.", TripCompletionCounter.TaxiBookingSql);
+        Assert.Contains("RETURNING u.\"Id\", u.\"CompletedTripsCount\"", TripCompletionCounter.TripsBatchSql);
+        Assert.DoesNotContain("RETURNING u.", TripCompletionCounter.HostsBatchSql);
+        // Two seeker writers: one trip at completion (CountTripInTxAsync) and the batch sweep (CountCompletedTripsInTxAsync).
         var src = File.ReadAllText(Path.Combine(RentNearBy.Tests.Trips.CompletionCounterGuardTests.Root(), "RentNearBy.Infrastructure", "Services", "TripCompletionCounter.cs"));
-        Assert.Equal(1, Count(src, "LevelUpNotice.WriteInTxAsync"));
-        Assert.Contains("UserRoles.SeekerId", src);
+        Assert.Equal(2, Count(src, "LevelUpNotice.WriteInTxAsync"));
+        Assert.Equal(2, Count(src, "r.RoleId == UserRoles.SeekerId"));
     }
 
     // ---------- source guards: every level DTO reads Users.CompletedTripsCount ----------
@@ -146,50 +149,26 @@ public class TravelLevelsTests
         => (string)t.GetField(name, BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static)!.GetValue(null)!;
 
     [Fact]
-    public void My_profile_and_traveller_profile_select_the_completed_trips_count()
+    public void My_profile_reads_the_completed_trips_count_and_the_traveller_profile_shows_no_count()
     {
-        Assert.Contains("u.\"CompletedTripsCount\"", Field(typeof(SocialProfileService), "MeSql"));
-        Assert.Contains("u.\"CompletedTripsCount\"", Field(typeof(SocialProfileService), "TravellerSql"));
+        Assert.Contains("u.\"CompletedTripsCount\" AS \"CompletedTrips\"", Field(typeof(SocialProfileService), "MyProfileSql"));
+        Assert.DoesNotContain("CompletedTripsCount", Field(typeof(SocialProfileService), "TravellerSql"));
+        var facts = File.ReadAllText(Path.Combine(RentNearBy.Tests.Trips.CompletionCounterGuardTests.Root(), "RentNearBy.Infrastructure", "Services", "Outings", "OutingLimitFacts.cs"));
+        Assert.Contains("u.CompletedTripsCount", facts);
     }
-
-    [Fact]
-    public void Public_trip_owner_selects_the_completed_trips_count()
-    {
-        var select = typeof(PublicTripReader).GetMethod("SelectSql", BindingFlags.NonPublic | BindingFlags.Static)!;
-        var sql = (string)select.Invoke(null, ["TRUE", "ORDER BY 1"])!;
-        Assert.Contains("o.\"CompletedTripsCount\" AS \"OwnerCompletedTrips\"", sql);
-    }
-
-    [Fact]
-    public void Join_request_list_selects_the_requester_completed_trips_count()
-        => Assert.Contains("u.\"CompletedTripsCount\" AS \"CompletedTrips\"", Field(typeof(JoinRequestService), "ListSql"));
 
     [Fact]
     public void Profile_trips_counter_is_completed_trips_only()
     {
         var src = File.ReadAllText(Path.Combine(RentNearBy.Tests.Trips.CompletionCounterGuardTests.Root(), "RentNearBy.Infrastructure", "Services", "Social", "SocialProfileService.cs"));
-        Assert.Contains("Trips = row.CompletedTripsCount, Followers", src);
-        Assert.Contains("Trips = r.CompletedTripsCount, Followers", src);
+        Assert.Contains("CompletedTrips = Math.Max(0, completedTrips), Level = TravelLevels.Level(completedTrips)", src);
+        Assert.Contains("head.CompletedTripsCount, profile, Now", src);
+        Assert.Contains("u.CompletedTrips, profile, Now", src);
         Assert.DoesNotContain("CompletedTripsCount + ", src);
-    }
-
-    [Fact]
-    public void Person_level_fields_are_left_out_when_not_filled_and_filled_together()
-    {
-        var web = new JsonSerializerOptions(JsonSerializerDefaults.Web);
-        var bare = JsonSerializer.Serialize(new SocialPersonDto { Name = "A" }, web);
-        Assert.DoesNotContain("completedTrips", bare);
-        Assert.DoesNotContain("\"level\"", bare);
-
-        var filled = SocialSql.WithLevel(new PersonRowDto { Name = "A" }, 30);
-        Assert.Equal(30, filled.CompletedTrips);
-        Assert.Equal(3, filled.Level);
-        var json = JsonSerializer.Serialize<SocialPersonDto>(filled, web);
-        Assert.Contains("\"completedTrips\":30", json);
-        Assert.Contains("\"level\":3", json);
-        var negative = SocialSql.WithLevel(new SocialPersonDto(), -1);
-        Assert.Equal(0, negative.CompletedTrips);
-        Assert.Equal(0, negative.Level);
+        Assert.DoesNotContain("Followers", src);
+        Assert.Null(typeof(MyProfileDto).GetProperty("Followers"));
+        Assert.Null(typeof(TravellerProfileDto).GetProperty("Followers"));
+        Assert.Null(typeof(TravellerProfileDto).GetProperty("CompletedTrips"));
     }
 
     [Fact]

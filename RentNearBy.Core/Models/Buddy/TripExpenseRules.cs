@@ -50,6 +50,10 @@ public static class TripExpenseRules
 
     public static int MaxDay(int dayCount) => Math.Max(1, dayCount);
 
+    // Start to leaving day, both counted (an event: 1); 0 without both dates (rough plan).
+    public static int DayCount(DateOnly? startDate, DateOnly? endDate)
+        => startDate is { } s && endDate is { } e && e >= s ? e.DayNumber - s.DayNumber + 1 : 0;
+
     // Shape checks of E2 (validator and service share them). null = fine.
     public static string? CheckInput(SaveExpenseRequestDto r, out CleanExpenseInput? clean)
     {

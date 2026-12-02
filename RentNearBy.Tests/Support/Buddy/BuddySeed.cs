@@ -1,10 +1,13 @@
 using RentNearBy.Core.Entities.Buddy;
 using RentNearBy.Core.Models.Buddy;
 using RentNearBy.Infrastructure.Data;
+using RentNearBy.Core.Models.Outings;
+using RentNearBy.Tests.Support.Outings;
 
 namespace RentNearBy.Tests.Support.Buddy;
 
 // Seed builders for query-count and integration tests. Use a plain context (never the counting one). Fresh ids every call.
+// Friend pairs and friend requests are seeded by FriendSeed.
 public static class BuddySeed
 {
     private static int _phone = Random.Shared.Next(10_000_000, 80_000_000);
@@ -29,51 +32,13 @@ public static class BuddySeed
         return ids;
     }
 
-    public static async Task BuddiesAsync(ApplicationDbContext db, Guid a, IEnumerable<Guid> others, bool seen = true)
+    // An exact-date plan of the owner (private, 12 seats): days = calendar days, so nights = days - 1.
+    public static Task<Guid> TripAsync(ApplicationDbContext db, Guid owner, int days = 3, DateOnly? start = null, string title = "Uttarakhand Hills Trip")
     {
-        var now = DateTime.UtcNow;
-        foreach (var b in others)
-        {
-            db.Set<BuddyLink>().Add(new BuddyLink { UserId = a, BuddyUserId = b, CreatedAt = now, SeenAt = seen ? now : null });
-            db.Set<BuddyLink>().Add(new BuddyLink { UserId = b, BuddyUserId = a, CreatedAt = now, SeenAt = seen ? now : null });
-        }
-        await db.SaveChangesAsync();
-    }
-
-    public static async Task<List<Guid>> RequestsAsync(
-        ApplicationDbContext db, Guid from, IEnumerable<Guid> to, string status = BuddyRequestStatuses.Pending, TimeSpan? age = null)
-    {
-        var created = DateTime.UtcNow - (age ?? TimeSpan.Zero);
-        var ids = new List<Guid>();
-        foreach (var t in to)
-        {
-            var (low, high) = BuddyPairs.Order(from, t);
-            var id = Guid.NewGuid();
-            db.Set<BuddyRequest>().Add(new BuddyRequest
-            {
-                Id = id, FromUserId = from, ToUserId = t, PairLowId = low, PairHighId = high, Status = status,
-                Source = BuddyRequestSources.Search, ClientRequestId = Guid.NewGuid(), CreatedAt = created,
-                ExpiresAt = created + BuddyLimits.RequestExpiry,
-                EndedAt = status == BuddyRequestStatuses.Pending || status == BuddyRequestStatuses.Accepted ? null : created,
-            });
-            ids.Add(id);
-        }
-        await db.SaveChangesAsync();
-        return ids;
-    }
-
-    public static async Task<Guid> TripAsync(ApplicationDbContext db, Guid owner, int days = 3, DateOnly? start = null, string title = "Uttarakhand Hills Trip")
-    {
-        var id = Guid.NewGuid();
-        var first = start ?? IstTime.TodayIst(DateTime.UtcNow).AddDays(10);
-        db.Trips.Add(new Trip
-        {
-            Id = id, OwnerUserId = owner, CityKey = 210000001, CityName = "Nainital", Title = title, Status = TripStatuses.Planned,
-            PlanJson = "{}", DayCount = days, SpotCount = days, StartDate = first, EndDate = first.AddDays(days - 1),
-            InviteCode = Guid.NewGuid(), CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow,
-        });
-        await db.SaveChangesAsync();
-        return id;
+        var today = IstTime.TodayIst(DateTime.UtcNow);
+        var first = start ?? today.AddDays(10);
+        return OutingSeed.PlanAsync(db, owner, OutingVisibilities.InviteOnly, seats: 12, startInDays: first.DayNumber - today.DayNumber,
+            nights: days - 1, title: title);
     }
 
     public static async Task<List<Guid>> MembersAsync(ApplicationDbContext db, Guid trip, Guid owner, IEnumerable<Guid> viewers, string status = TripMemberStatuses.Joined)
@@ -97,6 +62,7 @@ public static class BuddySeed
             i++;
         }
         await db.SaveChangesAsync();
+        await OutingSeed.SyncMemberCountAsync(db, trip);
         return ids;
     }
 

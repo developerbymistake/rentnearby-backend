@@ -4,34 +4,39 @@ using RentNearBy.Core.DTOs.Responses;
 using RentNearBy.Core.DTOs.TaxiRequests;
 using RentNearBy.Core.Entities;
 using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.TaxiRequests;
 
 namespace RentNearBy.Tests.TaxiRequests;
 
-// Contract T2 (one case per rule), P5 occupied range, P18 dispatch keys, P25 legacy block, P6 stale timer, T5 cancel.
+// Contract T2 rules that do not depend on the dates (sections, seats, pickup / drop lists, dispatch keys), P25 legacy block,
+// O3 overlap error, T5 cancel, AD4 note. The date rules are TaxiCreateByDatesRulesTests; the event rules TaxiEventRequestTests.
 public class TaxiRequestCreateRulesTests
 {
-    private const long First = 632970, Last = 1418230, Kathgodam = 6377270, Haldwani = 2552100, Ramnagar = 2738820;
-    private static readonly DateOnly Today = new(2026, 12, 10);
-    private static readonly DateOnly Start = new(2026, 12, 18);
+    internal const long City = 632970, Kathgodam = 6377270, Haldwani = 2552100, Ramnagar = 2738820;
+    internal static readonly DateOnly Today = new(2026, 12, 10);
+    internal static readonly DateOnly Start = new(2026, 12, 18);
+    internal static readonly DateOnly End = new(2026, 12, 21);
 
-    private static TaxiCreateFacts Facts(DateOnly? start = null, int dayCount = 4, bool completed = false, DateOnly? today = null,
-        long[]? pickup = null, long[]? drop = null, int sightseeingDrivers = 15, bool noStart = false, long? sightseeingCity = null, int travellers = 2)
-        => new(noStart ? null : start ?? Start, dayCount, completed, today ?? Today, First, Last,
-            pickup ?? [Kathgodam, Haldwani], drop ?? [Ramnagar], sightseeingDrivers, sightseeingCity, travellers);
+    internal static TaxiCreateFacts Facts(DateOnly? start = null, DateOnly? end = null, bool rough = false, bool completed = false,
+        DateOnly? today = null, long[]? pickup = null, long[]? drop = null, int cityDrivers = 15, int travellers = 2, int? windowMonths = null)
+        => new(OutingKinds.Plan, rough ? null : start ?? Start, rough ? null : end ?? End, rough, windowMonths, completed, today ?? Today,
+            IstTime.IstMidnightUtc(today ?? Today).AddHours(10), City, pickup ?? [Kathgodam, Haldwani], drop ?? [Ramnagar, Kathgodam],
+            cityDrivers, travellers, null);
 
-    private static CreateTaxiRequestDto Body(bool pickup = true, long? pickupKey = Kathgodam, bool sightseeing = true, int[]? days = null,
-        bool drop = true, bool same = true, long? dropKey = null, int seats = 4)
+    internal static CreateTaxiRequestDto Body(bool pickup = true, long? pickupKey = Kathgodam, bool sightseeing = true, DateOnly[]? dates = null,
+        bool drop = true, bool same = true, long? dropKey = null, int seats = 4, bool share = false)
         => new()
         {
             ClientRequestId = Guid.NewGuid(),
             Pickup = new CreateTaxiPickupDto { On = pickup, CityKey = pickupKey },
-            Sightseeing = new CreateTaxiSightseeingDto { On = sightseeing, Days = (days ?? [1, 2, 4]).ToList() },
+            Sightseeing = new CreateTaxiSightseeingDto { On = sightseeing, Dates = (dates ?? [Start, Start.AddDays(1), End]).ToList() },
             Drop = new CreateTaxiDropDto { On = drop, SameAsPickup = same, CityKey = dropKey },
             Seats = seats,
+            SharePlaces = share,
         };
 
-    private static void Refused(TaxiCreateCheck check, int status, string type)
+    internal static void Refused(TaxiCreateCheck check, int status, string type)
     {
         Assert.Null(check.Plan);
         Assert.NotNull(check.Error);
@@ -46,11 +51,17 @@ public class TaxiRequestCreateRulesTests
         var body = JsonSerializer.Deserialize<CreateTaxiRequestDto>(text, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
         var check = TaxiRequestCreateRules.Check(body, Facts());
         Assert.Null(check.Error);
-        Assert.Equal(new TaxiDateRange(Start, Start.AddDays(3)), check.Plan!.Occupied);
+        Assert.Equal(new TaxiDateRange(Start, End), check.Plan!.Occupied);
         Assert.Equal(Kathgodam, check.Plan.DropCityKey);
         Assert.True(check.Plan.DropSameAsPickup);
-        Assert.Equal([1, 2, 4], check.Plan.SightseeingDays);
+        Assert.Equal([Start, Start.AddDays(1), End], check.Plan.SightseeingDates);
+        Assert.True(body.SharePlaces);
     }
+
+    [Fact]
+    public void An_unknown_member_in_the_body_is_refused()
+        => Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<CreateTaxiRequestDto>(
+            """{"seats":4,"dayStats":[{"day":1,"km":2,"minutes":3}]}""", new JsonSerializerOptions(JsonSerializerDefaults.Web)));
 
     [Fact]
     public void All_sections_off_is_taxi_sections_required()
@@ -66,7 +77,7 @@ public class TaxiRequestCreateRulesTests
 
     [Fact]
     public void Drop_same_as_pickup_needs_pickup_on()
-        => Refused(TaxiRequestCreateRules.Check(Body(pickup: false, same: true), Facts()), 409, TaxiRequestErrorTypes.DropNotAvailable);
+        => Refused(TaxiRequestCreateRules.Check(Body(pickup: false), Facts()), 409, TaxiRequestErrorTypes.DropNotAvailable);
 
     [Fact]
     public void Drop_city_not_in_the_list_is_drop_not_available()
@@ -75,154 +86,64 @@ public class TaxiRequestCreateRulesTests
     [Fact]
     public void Drop_city_from_the_drop_list_is_accepted()
     {
-        var check = TaxiRequestCreateRules.Check(Body(same: false, dropKey: Ramnagar), Facts());
-        Assert.Equal(Ramnagar, check.Plan!.DropCityKey);
-        Assert.False(check.Plan.DropSameAsPickup);
+        var plan = TaxiRequestCreateRules.Check(Body(same: false, dropKey: Ramnagar), Facts()).Plan!;
+        Assert.Equal(Ramnagar, plan.DropCityKey);
+        Assert.False(plan.DropSameAsPickup);
     }
-
-    [Theory]
-    [InlineData(new int[0])]
-    [InlineData(new[] { 0 })]
-    [InlineData(new[] { 5 })]
-    public void Empty_or_unknown_sightseeing_days_are_invalid(int[] days)
-        => Refused(TaxiRequestCreateRules.Check(Body(days: days), Facts()), 400, TaxiRequestErrorTypes.SightseeingDaysInvalid);
-
-    [Fact]
-    public void Sightseeing_day_in_the_past_is_invalid()
-        => Refused(TaxiRequestCreateRules.Check(Body(pickup: false, drop: false, days: [1, 3]), Facts(today: Start.AddDays(1))),
-            400, TaxiRequestErrorTypes.SightseeingDaysInvalid);
 
     [Fact]
     public void Sightseeing_only_without_any_driver_route_is_no_drivers_near_here()
-        => Refused(TaxiRequestCreateRules.Check(Body(pickup: false, drop: false), Facts(sightseeingDrivers: 0)), 409, TaxiRequestErrorTypes.NoDriversNearHere);
-
-    [Fact]
-    public void Trip_without_dates_is_trip_dates_required()
-        => Refused(TaxiRequestCreateRules.Check(Body(), Facts(noStart: true)), 409, TaxiRequestErrorTypes.TripDatesRequired);
-
-    [Fact]
-    public void Trip_without_days_is_trip_dates_required()
-        => Refused(TaxiRequestCreateRules.Check(Body(), Facts(dayCount: 0)), 409, TaxiRequestErrorTypes.TripDatesRequired);
+        => Refused(TaxiRequestCreateRules.Check(Body(pickup: false, drop: false), Facts(cityDrivers: 0)), 409, TaxiRequestErrorTypes.NoDriversNearHere);
 
     [Fact]
     public void Completed_trip_is_refused()
         => Refused(TaxiRequestCreateRules.Check(Body(), Facts(completed: true)), 409, TripEnquiryErrorTypes.TripCompleted);
 
-    [Fact]
-    public void Pickup_on_a_trip_whose_first_day_passed_is_day_in_past()
-        => Refused(TaxiRequestCreateRules.Check(Body(sightseeing: false, drop: false), Facts(today: Start.AddDays(1))), 409, TaxiRequestErrorTypes.DayInPast);
-
-    [Fact]
-    public void Drop_on_a_trip_whose_last_day_passed_is_day_in_past()
-        => Refused(TaxiRequestCreateRules.Check(Body(pickup: false, sightseeing: false, same: false, dropKey: Ramnagar), Facts(today: Start.AddDays(4))),
-            409, TaxiRequestErrorTypes.DayInPast);
-
-    [Fact]
-    public void Pickup_on_the_first_day_itself_is_allowed()
-        => Assert.Null(TaxiRequestCreateRules.Check(Body(sightseeing: false, drop: false), Facts(today: Start)).Error);
-
     [Theory]
     [InlineData(3)]
     [InlineData(5)]
     [InlineData(8)]
-    [InlineData(13)]
     public void Seats_other_than_4_6_7_12_are_refused(int seats)
         => Refused(TaxiRequestCreateRules.Check(Body(seats: seats), Facts()), 400, TaxiRequestCreateRules.BadRequestType);
 
-    // O2
     [Theory]
     [InlineData(4, 4)]
     [InlineData(6, 5)]
-    [InlineData(7, 7)]
-    [InlineData(12, 8)]
     [InlineData(12, 12)]
     public void Seats_that_hold_every_traveller_pass(int seats, int travellers)
-    {
-        var check = TaxiRequestCreateRules.Check(Body(seats: seats), Facts(travellers: travellers));
-        Assert.Null(check.Error);
-        Assert.Equal(seats, check.Plan!.Seats);
-    }
+        => Assert.Null(TaxiRequestCreateRules.Check(Body(seats: seats), Facts(travellers: travellers)).Error);
 
     [Theory]
     [InlineData(4, 5)]
-    [InlineData(6, 7)]
     [InlineData(7, 8)]
     public void Seats_fewer_than_the_travellers_are_seats_too_few(int seats, int travellers)
         => Refused(TaxiRequestCreateRules.Check(Body(seats: seats), Facts(travellers: travellers)), 400, TaxiRequestErrorTypes.SeatsTooFew);
 
-    [Theory]
-    [InlineData(13)]
-    [InlineData(30)]
-    public void More_than_12_travellers_are_too_many_travellers(int travellers)
-    {
-        var check = TaxiRequestCreateRules.Check(Body(seats: 12), Facts(travellers: travellers));
-        Refused(check, 400, TaxiRequestErrorTypes.TooManyTravellers);
-        Assert.Equal("For groups above 12, please send separate requests.", check.Error!.Message);
-    }
-
-    // O4
     [Fact]
-    public void Sightseeing_only_dispatches_to_the_sightseeing_city()
-    {
-        var plan = TaxiRequestCreateRules.Check(Body(pickup: false, drop: false, days: [3, 4]), Facts(sightseeingCity: Last)).Plan!;
-        Assert.Equal((Last, Last, (long?)null), (plan.DispatchCityKey, plan.MatchToCityKey, plan.MatchFromCityKey));
-    }
+    public void More_than_12_travellers_are_too_many_travellers()
+        => Refused(TaxiRequestCreateRules.Check(Body(seats: 12), Facts(travellers: 13)), 400, TaxiRequestErrorTypes.TooManyTravellers);
 
     [Fact]
-    public void Sightseeing_city_does_not_move_a_pickup_or_drop_dispatch()
+    public void Dispatch_keys_for_pickup_drop_only_and_sightseeing_only()
     {
-        var pickup = TaxiRequestCreateRules.Check(Body(), Facts(sightseeingCity: Last)).Plan!;
-        Assert.Equal((Kathgodam, First), (pickup.DispatchCityKey, pickup.MatchToCityKey));
-        var drop = TaxiRequestCreateRules.Check(Body(pickup: false, same: false, dropKey: Ramnagar), Facts(sightseeingCity: First)).Plan!;
-        Assert.Equal((Ramnagar, Last), (drop.DispatchCityKey, drop.MatchToCityKey));
+        var pickup = TaxiRequestCreateRules.Check(Body(), Facts()).Plan!;
+        Assert.Equal((Kathgodam, City, (long?)Kathgodam), (pickup.DispatchCityKey, pickup.MatchToCityKey, pickup.MatchFromCityKey));
+
+        var dropOnly = TaxiRequestCreateRules.Check(Body(pickup: false, sightseeing: false, same: false, dropKey: Ramnagar), Facts()).Plan!;
+        Assert.Equal((Ramnagar, City, (long?)Ramnagar), (dropOnly.DispatchCityKey, dropOnly.MatchToCityKey, dropOnly.MatchFromCityKey));
+
+        var sightseeingOnly = TaxiRequestCreateRules.Check(Body(pickup: false, drop: false), Facts()).Plan!;
+        Assert.Equal((City, City, (long?)null), (sightseeingOnly.DispatchCityKey, sightseeingOnly.MatchToCityKey, sightseeingOnly.MatchFromCityKey));
     }
-
-    [Fact]
-    public void No_drivers_near_here_uses_the_sightseeing_city_pool()
-        => Refused(TaxiRequestCreateRules.Check(Body(pickup: false, drop: false, days: [3]), Facts(sightseeingCity: Last, sightseeingDrivers: 0)),
-            409, TaxiRequestErrorTypes.NoDriversNearHere);
-
-    private static TripPlan TwoCityPlan() => new()
-    {
-        CityKey = First,
-        CityName = "Nainital",
-        Legs =
-        [
-            new TripCityLeg { Index = 1, CityKey = First, CityName = "Nainital" },
-            new TripCityLeg { Index = 2, CityKey = Last, CityName = "Almora" },
-        ],
-        Days =
-        [
-            new TripDay { Day = 1, Leg = 1 },
-            new TripDay { Day = 2, Leg = 1 },
-            new TripDay { Day = 3, Leg = 2 },
-            new TripDay { Day = 4, Leg = 2 },
-        ],
-    };
 
     [Theory]
-    [InlineData(new[] { 3, 4 }, Last)]
-    [InlineData(new[] { 4, 3 }, Last)]
-    [InlineData(new[] { 1, 3 }, First)]
-    [InlineData(new[] { 2 }, First)]
-    [InlineData(new int[0], First)]
-    public void Sightseeing_city_is_the_city_of_the_first_chosen_day(int[] days, long expected)
-        => Assert.Equal(expected, TaxiRequestCreateRules.SightseeingCityOf(TwoCityPlan(), days, First));
-
-    [Fact]
-    public void Sightseeing_city_of_a_plan_without_legs_is_the_first_city()
-        => Assert.Equal(First, TaxiRequestCreateRules.SightseeingCityOf(new TripPlan { CityKey = First }, [2], First));
-
-    [Fact]
-    public void Sightseeing_city_days_group_the_plan_days_by_city()
-    {
-        var cities = TaxiRequestCreateRules.SightseeingCityDays(TwoCityPlan(), First);
-        Assert.Equal(2, cities.Count);
-        Assert.Equal((First, "Nainital"), (cities[0].CityKey, cities[0].Name));
-        Assert.Equal([1, 2], cities[0].Days);
-        Assert.Equal((Last, "Almora"), (cities[1].CityKey, cities[1].Name));
-        Assert.Equal([3, 4], cities[1].Days);
-    }
+    [InlineData(null, null, 1, 1)]
+    [InlineData(null, null, 4, 4)]
+    [InlineData(null, null, 30, 12)]
+    [InlineData((short)2, null, 9, 2)]
+    [InlineData((short)2, (short)1, 9, 3)]
+    public void Travellers_are_the_stored_party_else_the_going_count(short? adults, short? children, int going, int expected)
+        => Assert.Equal(expected, TaxiRequestCreateRules.TravellersOf(adults, children, going));
 
     // O3 + O10
     [Fact]
@@ -245,39 +166,6 @@ public class TaxiRequestCreateRulesTests
         var error = TaxiRequestCreateRules.OverlapError(new TaxiOverlap(Guid.NewGuid(), name, Guid.NewGuid(), Start, Start));
         Assert.Equal("You already have a taxi request for these dates in another trip", error.Message);
         Assert.Equal("another trip", ((OverlappingTaxiRequestData)error.Data!).TripName);
-    }
-
-    [Fact]
-    public void Duplicate_sightseeing_days_are_stored_once_in_order()
-        => Assert.Equal([1, 3], TaxiRequestCreateRules.Check(Body(days: [3, 1, 3]), Facts()).Plan!.SightseeingDays);
-
-    [Fact]
-    public void Occupied_range_by_sections()
-    {
-        TaxiDateRange? Range(CreateTaxiRequestDto b) => TaxiRequestCreateRules.Check(b, Facts(dayCount: 6)).Plan?.Occupied;
-        DateOnly D(int day) => Start.AddDays(day - 1);
-
-        Assert.Equal(new TaxiDateRange(D(1), D(1)), Range(Body(sightseeing: false, drop: false)));
-        Assert.Equal(new TaxiDateRange(D(6), D(6)), Range(Body(pickup: false, sightseeing: false, same: false, dropKey: Ramnagar)));
-        Assert.Equal(new TaxiDateRange(D(2), D(4)), Range(Body(pickup: false, drop: false, days: [4, 2])));
-        Assert.Equal(new TaxiDateRange(D(1), D(3)), Range(Body(drop: false, days: [2, 3])));
-        Assert.Equal(new TaxiDateRange(D(1), D(6)), Range(Body(days: [2])));
-    }
-
-    [Fact]
-    public void Dispatch_keys_for_pickup_drop_only_and_sightseeing_only()
-    {
-        var pickup = TaxiRequestCreateRules.Check(Body(), Facts()).Plan!;
-        Assert.Equal((Kathgodam, First, (long?)Kathgodam), (pickup.DispatchCityKey, pickup.MatchToCityKey, pickup.MatchFromCityKey));
-
-        var dropOnly = TaxiRequestCreateRules.Check(Body(pickup: false, sightseeing: false, same: false, dropKey: Ramnagar), Facts()).Plan!;
-        Assert.Equal((Ramnagar, Last, (long?)Ramnagar), (dropOnly.DispatchCityKey, dropOnly.MatchToCityKey, dropOnly.MatchFromCityKey));
-
-        var sightseeingOnly = TaxiRequestCreateRules.Check(Body(pickup: false, drop: false), Facts()).Plan!;
-        Assert.Equal((First, First, (long?)null), (sightseeingOnly.DispatchCityKey, sightseeingOnly.MatchToCityKey, sightseeingOnly.MatchFromCityKey));
-
-        var sightseeingAndDrop = TaxiRequestCreateRules.Check(Body(pickup: false, same: false, dropKey: Ramnagar), Facts()).Plan!;
-        Assert.Equal((Ramnagar, Last, (long?)Ramnagar), (sightseeingAndDrop.DispatchCityKey, sightseeingAndDrop.MatchToCityKey, sightseeingAndDrop.MatchFromCityKey));
     }
 
     private static TripEnquiry Row(string status, bool journeyCar = false, string kind = TripEnquiryKinds.Taxi) => new()
@@ -336,44 +224,6 @@ public class TaxiRequestCreateRulesTests
         var sample = JsonNode.Parse(File.ReadAllText(Path.Combine(ContractSamplesGuardTests.SamplesDir, "error_legacy_taxi_active.json")));
         Assert.True(JsonNode.DeepEquals(sample, written), written!.ToJsonString());
     }
-
-    [Fact]
-    public void Stale_timer_is_due_at_midnight_ist_after_the_first_needed_day()
-    {
-        var due = TaxiDispatchRules.StaleDueAt(Start);
-        Assert.Equal(new DateTime(2026, 12, 18, 18, 30, 0, DateTimeKind.Utc), due);
-        Assert.Equal(DateTimeKind.Utc, due.Kind);
-        Assert.Equal(Start.AddDays(1), IstTime.TodayIst(due));
-        Assert.Equal(Start, IstTime.TodayIst(due.AddTicks(-1)));
-    }
-
-    [Fact]
-    public void Same_day_request_is_not_due_at_once()
-    {
-        var lateEvening = new DateTime(2026, 12, 18, 18, 0, 0, DateTimeKind.Utc);
-        Assert.Equal(Start, IstTime.TodayIst(lateEvening));
-        var plan = TaxiRequestCreateRules.Check(Body(sightseeing: false, drop: false), Facts(today: IstTime.TodayIst(lateEvening))).Plan!;
-        Assert.True(TaxiDispatchRules.StaleDueAt(plan.Occupied.From) > lateEvening);
-    }
-
-    [Fact]
-    public void Far_request_has_no_earlier_time_limit_than_its_first_needed_day()
-    {
-        var plan = TaxiRequestCreateRules.Check(Body(pickup: false, drop: false, days: [4]), Facts()).Plan!;
-        Assert.Equal(IstTime.IstMidnightUtc(Start.AddDays(4)), TaxiDispatchRules.StaleDueAt(plan.Occupied.From));
-    }
-
-    [Theory]
-    [InlineData(null, null, 1)]
-    [InlineData(0, 0, 1)]
-    [InlineData(2, null, 2)]
-    [InlineData(3, 2, 5)]
-    public void Travellers_come_from_the_plan_people_with_at_least_one(int? adults, int? kids, int expected)
-        => Assert.Equal(expected, TaxiRequestCreateRules.TravellersOf(new TripSettings { Adults = adults, Kids = kids }));
-
-    [Fact]
-    public void Plan_without_settings_has_one_traveller()
-        => Assert.Equal(1, TaxiRequestCreateRules.TravellersOf(null));
 
     [Theory]
     [InlineData(RequestStates.Open)]

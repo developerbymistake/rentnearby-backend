@@ -1,0 +1,11 @@
+{
+  "name": "Traveller",
+  "initial": "T",
+  "role": "member",
+  "joinedVia": "Link",
+  "friend": {
+    "state": "none"
+  },
+  "age": null,
+  "homeCity": null
+}

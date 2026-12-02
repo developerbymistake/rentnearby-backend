@@ -1,3 +1,5 @@
+using RentNearBy.Core.Models.Outings;
+
 namespace RentNearBy.Core.DTOs.Social;
 
 public class SocialReportRequest
@@ -43,5 +45,6 @@ public class ReportTripPostDto
     public string Title { get; set; } = string.Empty;
     public List<string> CityNames { get; set; } = [];
     public string Text { get; set; } = string.Empty;
-    public bool IsPublic { get; set; }
+    // OutingVisibilities wire value: public | friends | private.
+    public string Visibility { get; set; } = OutingVisibilities.WirePrivate;
 }

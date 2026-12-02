@@ -1,50 +1,64 @@
 namespace RentNearBy.Core.Models.Social;
 
-// PlanFeatures keys of the Seeker plans (contract 4). Not part of PlanFeatureKeys / PlanKeyCatalog (listing keys).
+// PlanFeatures keys of the Seeker plans. Not part of PlanFeatureKeys / PlanKeyCatalog (listing keys).
 public static class SeekerPlanKeys
 {
-    public const string ActiveTrips = "SeekerActiveTrips";
-    public const string PublicTrips = "SeekerPublicTrips";
-    public const string JoinRequestsPerMonth = "SeekerJoinRequestsPerMonth";
-    public const string NewChatsPerMonth = "SeekerNewChatsPerMonth";
+    // Owned OPEN plans / events at one time (active and not locked). Joined outings never count.
+    public const string Plans = "SeekerPlans";
+    public const string Events = "SeekerEvents";
+    // Friend requests sent per rolling 24 h (counted in SQL from FriendRequests.CreatedAt).
+    public const string FriendRequestsPerDay = "SeekerFriendRequestsPerDay";
+    // Waiting join requests of the requester at one time.
+    public const string OpenJoinRequests = "SeekerOpenJoinRequests";
+    // New chats with non-friends per rolling 24 h.
+    public const string NewChatsPerDay = "SeekerNewChatsPerDay";
     public const string GenderOnlyTrips = "SeekerGenderOnlyTrips";
     public const string NearMe = "SeekerNearMe";
-    // Owner 2026-11-27: sending in a trip group chat needs this switch (Free 0, Plus 1); reading, membership and pushes do not.
+    // Events of another city than the stored event city.
+    public const string TravelMode = "SeekerTravelMode";
+    // Who viewed my profile (people, not only the count).
+    public const string ProfileViews = "SeekerProfileViews";
+    // Sending in a trip group chat (Free 0: one message per room, Plus 1); reading, membership and pushes do not need it.
     public const string GroupChat = "SeekerGroupChat";
 
     public static readonly IReadOnlyList<string> All =
-        [ActiveTrips, PublicTrips, JoinRequestsPerMonth, NewChatsPerMonth, GenderOnlyTrips, NearMe, GroupChat];
+        [Plans, Events, FriendRequestsPerDay, OpenJoinRequests, NewChatsPerDay, GenderOnlyTrips, NearMe, TravelMode, ProfileViews, GroupChat];
 
     private static readonly Dictionary<string, (int Free, int Plus)> Seeds = new()
     {
-        [ActiveTrips] = (2, 6), // owner 2026-11-29 (I-4): Free 2 (was 1); posts not counted, Plus 6
-        [PublicTrips] = (1, 3),
-        [JoinRequestsPerMonth] = (1, 5),
-        [NewChatsPerMonth] = (3, 10), // spec 23.2 (2026-11-27): Plus 10 a month, was 15
+        [Plans] = (4, 10),
+        [Events] = (2, 6),
+        [FriendRequestsPerDay] = (2, 10),
+        [OpenJoinRequests] = (3, 10),
+        [NewChatsPerDay] = (3, 10),
         [GenderOnlyTrips] = (0, 1),
         [NearMe] = (0, 1),
+        [TravelMode] = (0, 1),
+        [ProfileViews] = (0, 1),
         [GroupChat] = (0, 1),
     };
+
+    // Wire strings that must not come back.
+    public static readonly IReadOnlyList<string> Removed =
+        ["SeekerActiveTrips", "SeekerPublicTrips", "SeekerJoinRequests" + "PerMonth", "SeekerNewChats" + "PerMonth"];
 
     public static int FreeDefault(string key) => Seeds.TryGetValue(key, out var v) ? v.Free : 0;
 
     public static int PlusDefault(string key) => Seeds.TryGetValue(key, out var v) ? v.Plus : 0;
 }
 
-// Seeded Seeker plans (contract 4): stable ids, Play product and prices.
+// Seeded Seeker plans: stable ids, Play product and the ONE price (1 month).
 public static class SeekerPlanSeed
 {
     public static readonly Guid FreePlanId = new("b1000000-0000-0000-0000-000000000501");
     public static readonly Guid PlusPlanId = new("b1000000-0000-0000-0000-000000000502");
     public static readonly Guid Price1mId = new("b2000000-0000-0000-0000-000000000501");
-    public static readonly Guid Price3mId = new("b2000000-0000-0000-0000-000000000503");
-    public static readonly Guid Price12mId = new("b2000000-0000-0000-0000-000000000512");
     public const string FreeCode = "SEEKER_FREE";
     public const string PlusCode = "SEEKER_PLUS";
     public const string PlusName = "Bakhli Plus";
-    public const string PlusTagline = "Join more trips";
+    public const string PlusTagline = "More plans and events";
     public const string PlayProductId = "seeker_plus";
+    public const string PlayBasePlanId = "cycle-1m";
+    public const int CycleMonths = 1;
     public const int Price1m = 200;
-    public const int Price3m = 500;
-    public const int Price12m = 1800;
 }

@@ -509,9 +509,9 @@ public class PlayBillingSyncService(
             }
             if (await ExpirePlayRowInTxAsync(ownedPlan, sub.Id, snapshot.State, now))
             {
-                var n = paused
+                var n = PlanNotifications.ForSeekerHold(paused
                     ? PlanNotifications.Paused(userId, ownedPlan.FeatureKey, planName, snapshot.PausedAutoResumeTime)
-                    : PlanNotifications.OnHold(userId, ownedPlan.FeatureKey, planName);
+                    : PlanNotifications.OnHold(userId, ownedPlan.FeatureKey, planName), ownedPlan.FeatureKey);
                 db.NotificationEvents.Add(n);
                 var expired = new Applied
                 {
@@ -527,9 +527,9 @@ public class PlayBillingSyncService(
         if (prevState != snapshot.State)
         {
             var planName = cat.GetPlan(ownedPlan?.PlanId ?? mapping.Plan.Id)?.Name ?? mapping.Plan.Name;
-            var n = paused
+            var n = PlanNotifications.ForSeekerHold(paused
                 ? PlanNotifications.Paused(userId, feature, planName, snapshot.PausedAutoResumeTime)
-                : PlanNotifications.OnHold(userId, feature, planName);
+                : PlanNotifications.OnHold(userId, feature, planName), feature);
             db.NotificationEvents.Add(n);
             var pushed = new Applied { Result = applied.Result with { Notification = n } };
             pushed.Notifications.Add(n);
@@ -580,15 +580,19 @@ public class PlayBillingSyncService(
             return done;
         }
 
-        // Hold/pause ended without recovery: the row is already Expired, only the push is owed (once).
+        // Hold/pause ended without recovery: the row is already Expired. The expiry effects run once more on this transition:
+        // a Seeker's shield ends here, so the locks apply now (listing kinds find nothing to change). The push is owed once.
         if (ownedPlan is { Status: UserPlanStatuses.Expired } && prevState is PlayStates.OnHold or PlayStates.Paused)
         {
+            await db.SaveChangesAsync();
+            await slots.ExpireEffectsAsync(userId, ownedPlan.FeatureKey);
             var planName = cat.GetPlan(ownedPlan.PlanId)?.Name ?? mapping.Plan.Name;
             var n = PlanNotifications.Ended(userId, ownedPlan.FeatureKey, planName, await LatestChargeRefundedAsync(sub, snapshot));
             await PlanNotifications.ForSeekerEndAsync(db, n, ownedPlan.FeatureKey, userId);
             db.NotificationEvents.Add(n);
             var pushed = new Applied { Result = applied.Result with { UserPlanId = ownedPlan.Id, Notification = n } };
             pushed.Notifications.Add(n);
+            pushed.Bust = (userId, ownedPlan.FeatureKey);
             return pushed;
         }
         return applied;
@@ -606,6 +610,8 @@ public class PlayBillingSyncService(
                 .SetProperty(u => u.UpdatedAt, now));
         db.Entry(row).State = EntityState.Detached;
         if (claimed == 0) return false;
+        // The subscription's new state is written first: the Seeker lock shield reads it (on hold or paused locks nothing).
+        await db.SaveChangesAsync();
         await slots.ExpireEffectsAsync(row.UserId, row.FeatureKey);
         return true;
     }
@@ -622,6 +628,8 @@ public class PlayBillingSyncService(
                 .SetProperty(u => u.UpdatedAt, now));
         db.Entry(row).State = EntityState.Detached;
         if (claimed == 0) return false;
+        // The subscription's new state is written first: the Seeker lock shield reads it (on hold or paused locks nothing).
+        await db.SaveChangesAsync();
         await slots.ExpireEffectsAsync(row.UserId, row.FeatureKey);
         return true;
     }

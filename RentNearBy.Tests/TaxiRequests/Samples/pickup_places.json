@@ -1,16 +1,23 @@
 {
   "paused": false,
-  "firstCity": { "cityKey": 632970, "name": "Nainital" },
-  "lastCity": { "cityKey": 1418230, "name": "Ranikhet" },
+  "kind": "plan",
+  "city": { "cityKey": 632970, "name": "Nainital" },
+  "dateFrom": "2026-12-18",
+  "dateTo": "2026-12-21",
+  "eventAt": null,
+  "eventPlace": null,
   "pickup": [
     { "cityKey": 6377270, "name": "Kathgodam", "drivers": 6 },
     { "cityKey": 2552100, "name": "Haldwani", "drivers": 9 }
   ],
   "drop": [
-    { "cityKey": 2738820, "name": "Ramnagar", "drivers": 5 },
-    { "cityKey": 1525290, "name": "Kashipur", "drivers": 7 }
+    { "cityKey": 6377270, "name": "Kathgodam", "drivers": 6 },
+    { "cityKey": 2552100, "name": "Haldwani", "drivers": 9 }
   ],
   "sightseeingDrivers": 15,
   "travellers": 2,
-  "suggestedSeats": 4
+  "suggestedSeats": 4,
+  "placesCount": 4,
+  "seatOptions": [4, 6, 7, 12],
+  "maxTravellers": 12
 }

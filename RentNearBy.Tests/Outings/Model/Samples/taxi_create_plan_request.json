@@ -1,0 +1,21 @@
+{
+  "clientRequestId": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+  "pickup": {
+    "on": true,
+    "cityKey": 77
+  },
+  "sightseeing": {
+    "on": true,
+    "dates": [
+      "2026-12-12",
+      "2026-12-13"
+    ]
+  },
+  "drop": {
+    "on": true,
+    "sameAsPickup": true,
+    "cityKey": null
+  },
+  "seats": 6,
+  "sharePlaces": true
+}

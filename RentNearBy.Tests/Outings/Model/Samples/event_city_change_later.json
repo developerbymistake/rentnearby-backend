@@ -1,0 +1,9 @@
+{
+  "eventCity": {
+    "key": 210000001,
+    "name": "Nainital"
+  },
+  "available": true,
+  "withinGuard": true,
+  "changeAvailableAt": "2026-12-02T12:15:00Z"
+}

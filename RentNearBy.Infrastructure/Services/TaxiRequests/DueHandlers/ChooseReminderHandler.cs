@@ -18,7 +18,7 @@ public abstract class ChooseReminderHandler(TaxiRequestStore store, ITaxiPushWri
         if (request is null) return DueOutcome.Skipped;
         var live = await store.GetLiveCountsAsync(db, request.Id, ct);
         var now = DateTime.SpecifyKind(await db.Database.SqlQueryRaw<DateTime>("SELECT now() AS \"Value\"").SingleAsync(ct), DateTimeKind.Utc);
-        if (!TaxiDispatchRules.ChooseReminderDue(request.Status, live.Accepted, now, request.DateFrom)) return DueOutcome.Skipped;
+        if (!TaxiDispatchRules.ChooseReminderDue(request.Status, live.Accepted, now, request.DateFrom, request.EventAt)) return DueOutcome.Skipped;
 
         await pushes.NotifyAsync(db, new TaxiNotice(TaxiNoticeKind.ChooseDriver, request.TravellerUserId, request.TripId, request.Id, Count: live.Accepted), ct);
         return DueOutcome.Done;

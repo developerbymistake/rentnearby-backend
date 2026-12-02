@@ -101,30 +101,6 @@ public class B2BulkShortlistRulesTests
         Assert.True(TripBulkRules.HostInLegArea(null, null));
     }
 
-    [Fact]
-    public void Leg_district_is_the_legs_own_in_a_multi_city_plan_and_the_trips_in_a_single_city_plan()
-    {
-        var home = Guid.NewGuid();
-        var second = Guid.NewGuid();
-        var trip = new Trip { DistrictId = home };
-        var single = new TripPlan();
-        for (var d = 1; d <= 2; d++) single.Days.Add(new TripDay { Day = d });
-        Assert.Equal(home, TripEnquiryHandlers.LegDistrict(trip, single, 1));
-
-        var multi = new TripPlan
-        {
-            Legs =
-            [
-                new TripCityLeg { Index = 1, CityName = "Nainital", DistrictId = home },
-                new TripCityLeg { Index = 2, CityName = "Almora", DistrictId = second },
-            ],
-        };
-        for (var d = 1; d <= 4; d++) multi.Days.Add(new TripDay { Day = d, Leg = d <= 2 ? 1 : 2 });
-        Assert.Equal(home, TripEnquiryHandlers.LegDistrict(trip, multi, 2));
-        Assert.Equal(second, TripEnquiryHandlers.LegDistrict(trip, multi, 3));
-        multi.Legs![1].DistrictId = null;
-        Assert.Null(TripEnquiryHandlers.LegDistrict(trip, multi, 4));
-    }
 
     [Fact]
     public void Names_come_from_the_server_in_the_same_form_as_the_enquiry_rows()
@@ -140,23 +116,6 @@ public class B2BulkShortlistRulesTests
 
     // ---- RM-3 (l): the server rejects days of two cities, so a lead only ever holds days of one area ----
 
-    [Fact]
-    public void Days_of_two_cities_are_not_one_leg_so_a_lead_never_holds_them()
-    {
-        var plan = new TripPlan
-        {
-            Legs =
-            [
-                new TripCityLeg { Index = 1, CityName = "Nainital" },
-                new TripCityLeg { Index = 2, CityName = "Almora" },
-            ],
-        };
-        for (var d = 1; d <= 4; d++) plan.Days.Add(new TripDay { Day = d, Leg = d <= 2 ? 1 : 2 });
-        Assert.True(TripLegRules.DaysInOneLeg(plan, [1, 2]));
-        Assert.True(TripLegRules.DaysInOneLeg(plan, [3, 4]));
-        Assert.False(TripLegRules.DaysInOneLeg(plan, [1, 2, 3, 4]));
-        Assert.False(TripLegRules.DaysInOneLeg(plan, [2, 3]));
-    }
 
     // ---- (h) the window ----
 

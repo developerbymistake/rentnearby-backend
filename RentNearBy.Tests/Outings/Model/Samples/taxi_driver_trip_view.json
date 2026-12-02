@@ -1,0 +1,31 @@
+{
+  "name": "Nainital with friends",
+  "kind": "plan",
+  "city": "Nainital",
+  "adults": 2,
+  "children": 1,
+  "eventAt": null,
+  "pickup": {
+    "name": "Kathgodam railway station",
+    "date": "2026-12-12",
+    "time": null
+  },
+  "drop": {
+    "name": "Kathgodam railway station",
+    "sameAsPickup": true,
+    "date": "2026-12-14",
+    "time": null,
+    "eventPlace": false
+  },
+  "days": [
+    {
+      "date": "2026-12-12",
+      "taxi": true,
+      "places": []
+    }
+  ],
+  "places": [
+    "Naini Lake",
+    "Snow View Point"
+  ]
+}

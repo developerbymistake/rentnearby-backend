@@ -33,7 +33,8 @@ public static class TaxiRequestModel
             e.Property(x => x.DropCityName).HasMaxLength(120);
             e.Property(x => x.DateFrom).HasColumnType("date");
             e.Property(x => x.DateTo).HasColumnType("date");
-            e.Property(x => x.SightseeingDaysJson).HasColumnType("jsonb").IsRequired();
+            e.Property(x => x.SightseeingDatesJson).HasColumnType("jsonb").IsRequired();
+            e.Property(x => x.DropPlaceName).HasMaxLength(120);
             e.Property(x => x.TripSnapshotJson).HasColumnType("jsonb").IsRequired();
             // Sentinel = the entity default, so an explicit other value is still sent on insert.
             e.Property(x => x.AcceptTarget).HasDefaultValue((short)TaxiDispatchRules.DefaultAcceptTarget)

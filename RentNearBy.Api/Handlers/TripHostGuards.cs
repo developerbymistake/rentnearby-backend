@@ -10,7 +10,6 @@ namespace RentNearBy.Api.Handlers;
 // Host-side gates of the trip journey (owner D): pure rules plus the admin take-down closure.
 public static class TripHostGuards
 {
-    public const string OfferOutsideLegType = "OfferOutsideLeg";
 
     // The window or the check-in day is over: the host cannot answer even before the timer sweeps the row.
     public static bool EnquiryOver(string status, DateTime expiresAt, DateOnly? checkIn, DateTime nowUtc, DateOnly today)
@@ -34,18 +33,6 @@ public static class TripHostGuards
         var seats = lines.Sum(l => roomCaps != null && l.RoomName != null && roomCaps.TryGetValue(l.RoomName.Trim(), out var cap)
             ? (long)l.Units * cap : l.Guests);
         return seats >= party;
-    }
-
-    // The nights sit inside the city (leg) of the enquiry's day; no plan or an empty leg means no check.
-    public static bool OfferInsideLeg(TripPlan? plan, DateOnly start, int? enquiryDay, DateOnly checkIn, DateOnly checkOut)
-    {
-        if (plan == null || enquiryDay is not { } day || plan.Legs is not { Count: > 0 }) return true;
-        var leg = plan.LegIndexOf(day);
-        int first = plan.LegStart(leg), last = plan.LegEnd(leg);
-        if (first == 0 || last == 0) return true;
-        var firstNight = TripExecutionRules.DayOf(start, checkIn);
-        var lastNight = TripExecutionRules.DayOf(start, checkOut) - 1;
-        return firstNight >= first && lastNight <= last;
     }
 
     // Seats of the stay's rooms by trimmed room name (largest when a name repeats).

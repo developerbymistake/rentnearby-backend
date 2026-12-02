@@ -1,0 +1,13 @@
+{
+  "count": 9,
+  "plus": false,
+  "items": [
+    {
+      "viewedAt": "2026-12-02T05:10:00Z"
+    },
+    {
+      "viewedAt": "2026-12-01T14:40:00Z"
+    }
+  ],
+  "nextCursor": null
+}

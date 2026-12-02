@@ -26,7 +26,7 @@ public sealed class SettleReminderJob(
     internal const string BatchSql = """
         SELECT t."Id", t."Title", t."EndDate", t."OwnerUserId"
         FROM "Trips" t JOIN "TripExpenseState" s ON s."TripId" = t."Id"
-        WHERE t."EndDate" = ANY(@dates) AND s."OpenPayments" > 0 AND t."Id" > @after
+        WHERE t."EndDate" = ANY(@dates) AND s."OpenPayments" > 0 AND t."Id" > @after AND t."State" <> 'D'
         ORDER BY t."Id"
         LIMIT @n
         """;
@@ -102,7 +102,7 @@ public sealed class SettleReminderJob(
                 var total = TripPaymentRules.ClampAmount(owed.Sum(o => o.Item2));
                 result.Add(new Reminder(
                     new NoticeUpsert(payer.Key, NoticeKinds.SettleReminder, trip.Id, trip.OwnerUserId, null, total),
-                    BuddyPushCopy.AutoReminder(payer.Key, trip.Id, trip.Title, owed, day)));
+                    BuddyPushCopy.AutoReminder(payer.Key, trip.Id, owed, day)));
             }
         }
         return result;

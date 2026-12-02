@@ -113,7 +113,7 @@ public class TaxiMatcherPassIntegrationTests(TestDatabase db) : IntegrationTestB
     private async Task<Guid> RequestAsync(Ctx c, long dispatchCity, long toCity, DateTime? createdAt = null)
     {
         var seeker = await c.H.AddSeekerAsync();
-        var tripId = await c.H.AddTripAsync(seeker, c.H.BuildPlan(("Nainital", 210000001, 3)));
+        var tripId = await c.H.AddPlanAsync(seeker, 3);
         var id = Guid.NewGuid();
         await using var db = CreateContext();
         db.Set<TaxiRequest>().Add(new TaxiRequest

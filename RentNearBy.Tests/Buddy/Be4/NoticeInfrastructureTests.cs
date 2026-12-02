@@ -15,13 +15,12 @@ public class NoticeInfrastructureTests
     private static readonly Guid User = Guid.Parse("22222222-2222-4222-8222-222222222222");
 
     [Theory]
-    [InlineData(NoticeKinds.BuddyRequest, "/buddies", "tab", "requests")]
+    [InlineData(NoticeKinds.PlanJoined, "/outing", "tripId", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")]
     [InlineData(NoticeKinds.PaymentSaidPaid, "/trip-expenses", "tab", "balances")]
     [InlineData(NoticeKinds.SettleReminder, "/trip-expenses", "tripId", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")]
     [InlineData(NoticeKinds.PaymentNotReceived, "/trip-expenses", "tripId", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")]
     [InlineData(NoticeKinds.ExpensesChanged, "/trip-expenses", "tripId", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")]
-    [InlineData(NoticeKinds.TripRemoved, "/trip-view", "tripId", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")]
-    [InlineData(NoticeKinds.TripDeleted, "/my-trips", "deletedTripId", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")]
+    [InlineData(NoticeKinds.PlanUpdated, "/outing", "tripId", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")]
     public void Every_stored_kind_has_its_route(string kind, string route, string argKey, string argValue)
     {
         var r = NoticeRoutes.For(kind, Trip, null);
@@ -30,13 +29,13 @@ public class NoticeInfrastructureTests
     }
 
     [Fact]
-    public void Trip_invite_routes_to_the_member_id()
+    public void Plan_invite_routes_to_the_outing_with_the_member_id()
     {
         var member = Guid.NewGuid();
-        var r = NoticeRoutes.For(NoticeKinds.TripInvite, Trip, member);
-        Assert.Equal("/trip-invite", r.Route);
+        var r = NoticeRoutes.For(NoticeKinds.PlanInvite, Trip, member);
+        Assert.Equal("/outing", r.Route);
         Assert.Equal(member.ToString(), r.Args["memberId"]);
-        Assert.Single(r.Args);
+        Assert.Equal(Trip.ToString(), r.Args["tripId"]);
     }
 
     [Fact]
@@ -81,7 +80,7 @@ public class NoticeInfrastructureTests
     [Fact]
     public void Push_payload_has_no_inbox_row_and_carries_kind_route_and_collapse()
     {
-        var spec = BuddyPushCopy.TripExpensesUpdated(User, Trip, "Rahul", "Uttarakhand Hills Trip", new DateTime(2026, 5, 19, 4, 0, 0, DateTimeKind.Utc));
+        var spec = BuddyPushCopy.TripExpensesUpdated(User, Trip, "Rahul", new DateTime(2026, 5, 19, 4, 0, 0, DateTimeKind.Utc));
         var payload = JsonSerializer.Deserialize<OutboxPushPayload>(NoticeWriter.Payload(spec), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
         Assert.Null(payload.NotificationId);
         Assert.Equal(NotificationTypes.TripExpensesUpdated, payload.Kind);
@@ -99,9 +98,9 @@ public class NoticeInfrastructureTests
         var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         PushSpec[] mustArrive =
         [
-            BuddyPushCopy.ManualReminder(User, Trip, "T", [("Rahul", 100L)], new DateOnly(2026, 5, 19)),
-            BuddyPushCopy.AutoReminder(User, Trip, "T", [("Rahul", 100L)], 3),
-            BuddyPushCopy.PaymentSaidPaid(User, Guid.NewGuid(), Trip, "Aman", 100, "T", "Rahul", toOwner: true),
+            BuddyPushCopy.ManualReminder(User, Trip, [("Rahul", 100L)], new DateOnly(2026, 5, 19)),
+            BuddyPushCopy.AutoReminder(User, Trip, [("Rahul", 100L)], 3),
+            BuddyPushCopy.PaymentSaidPaid(User, Guid.NewGuid(), Trip, "Aman", 100, "Rahul", toOwner: true),
             BuddyPushCopy.PaymentNotReceived(User, Guid.NewGuid(), Trip, "Rahul", 100),
         ];
         Assert.All(mustArrive, spec =>
@@ -114,16 +113,16 @@ public class NoticeInfrastructureTests
         Assert.DoesNotContain(NotificationTypes.TripSettleReminder, NoticeWriter.CollapsingKinds);
         Assert.DoesNotContain(NotificationTypes.TripPaymentSaidPaid, NoticeWriter.CollapsingKinds);
         Assert.DoesNotContain(NotificationTypes.TripInvite, NoticeWriter.CollapsingKinds);
-        Assert.DoesNotContain(NotificationTypes.BuddyRequestReceived, NoticeWriter.CollapsingKinds);
+        Assert.DoesNotContain(NotificationTypes.FriendRequestReceived, NoticeWriter.CollapsingKinds);
     }
 
     [Fact]
     public void Expense_pushes_coalesce_per_10_minute_bucket()
     {
         var t0 = new DateTime(2026, 5, 19, 4, 0, 0, DateTimeKind.Utc);
-        var a = BuddyPushCopy.TripExpensesUpdated(User, Trip, "Rahul", "T", t0);
-        var b = BuddyPushCopy.TripExpensesUpdated(User, Trip, "Rahul", "T", t0.AddMinutes(9));
-        var c = BuddyPushCopy.TripExpensesUpdated(User, Trip, "Rahul", "T", t0.AddMinutes(10));
+        var a = BuddyPushCopy.TripExpensesUpdated(User, Trip, "Rahul", t0);
+        var b = BuddyPushCopy.TripExpensesUpdated(User, Trip, "Rahul", t0.AddMinutes(9));
+        var c = BuddyPushCopy.TripExpensesUpdated(User, Trip, "Rahul", t0.AddMinutes(10));
         Assert.Equal(a.Key, b.Key);
         Assert.NotEqual(a.Key, c.Key);
         Assert.Equal(TimeSpan.FromSeconds(60), a.Delay);
@@ -135,12 +134,12 @@ public class NoticeInfrastructureTests
         var now = DateTime.UtcNow;
         var dto = NoticeReader.ToDto(new NoticeReader.Row
         {
-            Id = Guid.NewGuid(), Kind = NoticeKinds.BuddyRequest, TripId = NoticeKinds.NoTrip, ActorName = "Neha", Count = 2,
+            Id = Guid.NewGuid(), Kind = NoticeKinds.FriendRequest, TripId = NoticeKinds.NoTrip, ActorName = "Neha", Count = 2,
             CreatedAt = now, UpdatedAt = now, ReadAt = null,
         });
         Assert.Null(dto.TripId);
         Assert.False(dto.IsRead);
-        Assert.Equal("/buddies", dto.Route);
+        Assert.Equal("/friend-requests", dto.Route);
         Assert.Equal(2, dto.Count);
         Assert.Equal(DateTimeKind.Utc, dto.UpdatedAt.Kind);
     }

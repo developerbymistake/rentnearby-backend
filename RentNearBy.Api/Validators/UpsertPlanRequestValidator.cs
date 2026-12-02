@@ -62,7 +62,7 @@ public class UpsertPlanRequestValidator : AbstractValidator<UpsertPlanRequest>
 
         RuleForEach(x => x.Prices).ChildRules(p =>
         {
-            p.RuleFor(v => v.CycleMonths).Must(PlanCycles.IsValid).WithMessage("CycleMonths must be 1, 3 or 12");
+            p.RuleFor(v => v.CycleMonths).Must(PlanCycles.IsValid).WithMessage(PlanCycles.InvalidMessage);
             p.RuleFor(v => v.PriceInr).InclusiveBetween(1, 1_000_000);
             p.RuleFor(v => v.RazorpayPlanId).MaximumLength(64);
             p.RuleFor(v => v.PlayBasePlanId).Matches(PlayBasePlanIdPattern)

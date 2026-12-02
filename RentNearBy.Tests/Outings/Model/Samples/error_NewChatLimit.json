@@ -1,0 +1,11 @@
+{
+  "type": "NewChatLimit",
+  "status": 429,
+  "data": {
+    "limit": 3,
+    "used": 3,
+    "canUpgrade": true,
+    "availableAt": "2026-12-02T17:44:00Z",
+    "serverNow": "2026-12-02T06:15:00Z"
+  }
+}

@@ -85,6 +85,7 @@ public static class ListingRemoval
             taxi.DisplayPhotoUrl = null;
             taxi.DisplayPhotoPath = null;
             taxi.UpdatedAt = now;
+            await db.Database.ExecuteSqlRawAsync("DELETE FROM \"TaxiPhotos\" WHERE \"TaxiListingId\" = {0}", taxi.Id);
             await unitOfWork.SaveChangesAsync();
             await ownerPurge.PurgeAsync(ListingKinds.Taxi, [taxi.Id]);
             await unitOfWork.CommitTransactionAsync();

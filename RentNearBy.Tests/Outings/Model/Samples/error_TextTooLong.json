@@ -1,0 +1,8 @@
+{
+  "type": "TextTooLong",
+  "status": 400,
+  "data": {
+    "field": "title",
+    "max": 60
+  }
+}

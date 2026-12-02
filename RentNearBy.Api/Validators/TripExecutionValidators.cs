@@ -1,14 +1,15 @@
 using FluentValidation;
 using RentNearBy.Core.DTOs.Requests;
 using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Outings;
 
 namespace RentNearBy.Api.Validators;
 
 public static class TripExecutionValidation
 {
-    public const int MaxDay = TripLimits.MaxDays;
-    // Stay nights keep their own cap (I-41: only trip days went to 5).
-    public const int MaxNights = 14;
+    public const int MaxDay = OutingLimits.MaxDayNumber;
+    // A stay ask covers at most the nights of one plan (07 D2: 5).
+    public const int MaxNights = OutingLimits.MaxNights;
     public const string PhonePattern = @"^[6-9]\d{9}$";
     public const string PhoneMessage = "Enter a 10 digit phone";
 
@@ -25,37 +26,23 @@ public class CreateTripEnquiryRequestValidator : AbstractValidator<CreateTripEnq
 {
     public CreateTripEnquiryRequestValidator()
     {
+        // Taxi goes through the taxi request (POST /trips/{id}/taxi-request); this route asks stays only.
         RuleFor(x => x.Kind)
-            .Must(k => TripEnquiryKinds.All.Contains(k))
-            .WithMessage("Kind must be Stay or Taxi");
+            .Must(k => k == TripEnquiryKinds.Stay)
+            .WithMessage("Kind must be Stay");
 
-        RuleFor(x => x.Day)
-            .InclusiveBetween(1, TripExecutionValidation.MaxDay)
-            .When(x => x.Kind != TripEnquiryKinds.Taxi)
-            .WithMessage($"Day must be 1 to {TripExecutionValidation.MaxDay}");
+        RuleFor(x => x.CheckIn)
+            .NotNull()
+            .WithMessage("Pick the check-in date");
 
-        RuleFor(x => x.Nights)
-            .InclusiveBetween(1, TripExecutionValidation.MaxNights)
-            .When(x => x.Nights != null && x.Kind != TripEnquiryKinds.Taxi)
-            .WithMessage($"Nights must be 1 to {TripExecutionValidation.MaxNights}");
+        RuleFor(x => x.CheckOut)
+            .NotNull()
+            .WithMessage("Pick the check-out date");
 
-        RuleFor(x => x.Days)
-            .Must(d => d != null && d.Count is >= 1 and <= TripLeadRules.MaxLeadDays)
-            .WithMessage($"Pick 1 to {TripLeadRules.MaxLeadDays} days")
-            .Must(d => d == null || d.Distinct().Count() == d.Count)
-            .WithMessage("Days must be different")
-            .Must(d => d == null || d.All(v => v is >= 1 and <= TripLimits.MaxDays))
-            .WithMessage($"Day must be 1 to {TripLimits.MaxDays}")
-            .When(x => x.Kind == TripEnquiryKinds.Taxi);
-
-        RuleFor(x => x.PickupTime)
-            .Matches(TripLeadRules.PickupTimePattern)
-            .When(x => x.PickupTime != null)
-            .WithMessage("Pickup time must be HH:mm");
-
-        RuleFor(x => x.PickupPlace)
-            .Must(v => v == null || v.Trim().Length <= TripLeadRules.PickupPlaceMax)
-            .WithMessage($"Pickup place must be at most {TripLeadRules.PickupPlaceMax} characters");
+        RuleFor(x => x)
+            .Must(x => x.CheckIn < x.CheckOut && TripStayDates.Nights(x.CheckIn!.Value, x.CheckOut!.Value) <= TripExecutionValidation.MaxNights)
+            .When(x => x.CheckIn != null && x.CheckOut != null)
+            .WithMessage($"Pick 1 to {TripExecutionValidation.MaxNights} nights");
 
         RuleFor(x => x.ListingIds)
             .NotNull()
@@ -65,7 +52,7 @@ public class CreateTripEnquiryRequestValidator : AbstractValidator<CreateTripEnq
             .WithMessage("Listing id must not be empty");
 
         RuleFor(x => x.StepKey)
-            .Must(TripStepKeys.IsValid)
+            .Must(TripStayDates.IsStepKey)
             .When(x => x.StepKey != null)
             .WithMessage("Invalid step");
 
@@ -209,12 +196,12 @@ public class CreateTaxiBookingRequestValidator : AbstractValidator<CreateTaxiBoo
         RuleFor(x => x.Days)
             .Must((r, d) => r.JourneyId != null
                 ? d == null || d.Count <= 1
-                : d != null && d.Count is >= 1 and <= TripLimits.MaxDays)
-            .WithMessage(r => r.JourneyId != null ? "Journey cars travel on the travel day" : $"Pick 1 to {TripLimits.MaxDays} days")
+                : d != null && d.Count is >= 1 and <= OutingLimits.MaxDayNumber)
+            .WithMessage(r => r.JourneyId != null ? "Journey cars travel on the travel day" : $"Pick 1 to {OutingLimits.MaxDayNumber} days")
             .Must(d => d == null || d.Distinct().Count() == d.Count)
             .WithMessage("Days must be different")
-            .Must(d => d == null || d.All(v => v is >= 1 and <= TripLimits.MaxDays))
-            .WithMessage($"Day must be 1 to {TripLimits.MaxDays}");
+            .Must(d => d == null || d.All(v => v is >= 1 and <= OutingLimits.MaxDayNumber))
+            .WithMessage($"Day must be 1 to {OutingLimits.MaxDayNumber}");
 
         RuleFor(x => x.AgreedFare)
             .Must(f => f is >= TaxiLimits.MinFare and <= TaxiLimits.MaxFare)

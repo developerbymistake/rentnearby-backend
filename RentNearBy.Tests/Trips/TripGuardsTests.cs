@@ -1,5 +1,7 @@
 using RentNearBy.Api.Handlers;
 using RentNearBy.Core.Entities;
+using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Outings;
 
 namespace RentNearBy.Tests.Trips;
 
@@ -7,12 +9,6 @@ namespace RentNearBy.Tests.Trips;
 public class TripGuardsTests
 {
     private static readonly DateTime Now = new(2026, 11, 12, 6, 0, 0, DateTimeKind.Utc);
-
-    private static TripPlan TwoCityPlan() => new()
-    {
-        Legs = [new TripCityLeg { Index = 1, CityName = "A" }, new TripCityLeg { Index = 2, CityName = "B" }],
-        Days = [new TripDay { Day = 1, Leg = 1 }, new TripDay { Day = 2, Leg = 1 }, new TripDay { Day = 3, Leg = 2 }],
-    };
 
     private static TripEnquiry Row(Guid trip, string kind, string? step, string status = TripEnquiryStatuses.Asked, double ageHours = 1)
         => new() { Id = Guid.NewGuid(), TripId = trip, Kind = kind, StepKey = step, Status = status, ListingId = Guid.NewGuid(), CreatedAt = Now.AddHours(-ageHours) };
@@ -73,75 +69,15 @@ public class TripGuardsTests
 
     // ----- step key vs kind vs day (M2) -----
 
+    // One city per plan: the stay step is the constant "stay"; per-city and planner steps are gone.
     [Fact]
-    public void Real_steps_pass()
+    public void Only_the_stay_step_fits_a_stay()
     {
-        var plan = TwoCityPlan();
-        Assert.Null(TripGuards.StepMismatch(plan, "stay:1", TripShortlistKinds.Stay, 1));
-        Assert.Null(TripGuards.StepMismatch(plan, "stay:2", TripShortlistKinds.Stay, 3));
-        Assert.Null(TripGuards.StepMismatch(plan, "taxi", TripShortlistKinds.Taxi));
-        Assert.Null(TripGuards.StepMismatch(plan, "gettingThere", TripShortlistKinds.Car));
-        Assert.Null(TripGuards.StepMismatch(plan, "between:2", TripShortlistKinds.Car));
-    }
-
-    [Fact]
-    public void Taxi_under_a_stay_step_is_a_mismatch() => Assert.NotNull(TripGuards.StepMismatch(TwoCityPlan(), "stay:1", TripShortlistKinds.Taxi));
-
-    [Fact]
-    public void Stay_under_a_travel_step_is_a_mismatch() => Assert.NotNull(TripGuards.StepMismatch(TwoCityPlan(), "gettingThere", TripShortlistKinds.Stay));
-
-    [Fact]
-    public void Stay_step_of_another_city_than_the_day_is_a_mismatch()
-    {
-        Assert.NotNull(TripGuards.StepMismatch(TwoCityPlan(), "stay:2", TripShortlistKinds.Stay, 1));
-        Assert.NotNull(TripGuards.StepMismatch(TwoCityPlan(), "stay:1", TripShortlistKinds.Stay, 3));
-    }
-
-    [Fact]
-    public void Step_not_in_the_plan_is_a_mismatch()
-    {
-        Assert.NotNull(TripGuards.StepMismatch(TwoCityPlan(), "stay:9", TripShortlistKinds.Stay));
-        Assert.NotNull(TripGuards.StepMismatch(TwoCityPlan(), "between:3", TripShortlistKinds.Car));
-        Assert.NotNull(TripGuards.StepMismatch(TwoCityPlan(), null, TripShortlistKinds.Stay));
-    }
-
-    // ----- closed step -----
-
-    [Fact]
-    public void Own_or_skipped_steps_are_closed()
-    {
-        var plan = TwoCityPlan();
-        Assert.False(TripGuards.StepClosed(plan, "taxi"));
-        plan.TaxiMark = new TripRowMark { Status = TripRowMarkStatuses.Own };
-        plan.Legs![1].StayMark = new TripRowMark { Status = TripRowMarkStatuses.Skipped };
-        plan.Guide = new TripGuide { Choices = new() { ["stay:1"] = TripGuideChoices.Skip, ["between:2"] = TripGuideChoices.Find } };
-        Assert.True(TripGuards.StepClosed(plan, "taxi"));
-        Assert.True(TripGuards.StepClosed(plan, "stay:2"));
-        Assert.True(TripGuards.StepClosed(plan, "stay:1"));
-        Assert.False(TripGuards.StepClosed(plan, "between:2"));
-    }
-
-    // Audit BREAK: a shortlist send on a city settled by Complete my plan (skipped) or an old build (own) reopens only that city.
-    [Fact]
-    public void Reopen_stay_step_clears_only_the_sent_city()
-    {
-        var plan = TwoCityPlan();
-        plan.TaxiMark = new TripRowMark { Status = TripRowMarkStatuses.Skipped };
-        plan.Legs![0].StayMark = new TripRowMark { Status = TripRowMarkStatuses.Own };
-        plan.Legs[1].StayMark = new TripRowMark { Status = TripRowMarkStatuses.Skipped };
-        plan.Guide = new TripGuide { Choices = new() { ["stay:1"] = TripGuideChoices.Own, ["stay:2"] = TripGuideChoices.Skip } };
-
-        Assert.True(TripGuards.ReopenStayStep(plan, "stay:1"));
-        Assert.False(TripGuards.StepClosed(plan, "stay:1"));
-        Assert.Null(plan.Legs[0].StayMark);
-        Assert.True(TripGuards.StepClosed(plan, "stay:2"));
-        Assert.True(TripGuards.StepClosed(plan, "taxi"));
-        Assert.False(TripGuards.ReopenStayStep(plan, "stay:1"));
-
-        Assert.True(TripGuards.ReopenStayStep(plan, "stay:2"));
-        Assert.False(TripGuards.StepClosed(plan, "stay:2"));
-        Assert.False(TripGuards.ReopenStayStep(plan, "taxi"));
-        Assert.False(TripGuards.ReopenStayStep(plan, "stay:9"));
+        Assert.Null(TripGuards.StepMismatch("stay", TripShortlistKinds.Stay));
+        Assert.NotNull(TripGuards.StepMismatch("stay:1", TripShortlistKinds.Stay));
+        Assert.NotNull(TripGuards.StepMismatch(null, TripShortlistKinds.Stay));
+        Assert.NotNull(TripGuards.StepMismatch("stay", TripShortlistKinds.Taxi));
+        Assert.NotNull(TripGuards.StepMismatch("taxi", TripShortlistKinds.Taxi));
     }
 
     [Fact]
@@ -184,8 +120,9 @@ public class TripGuardsTests
     [Fact]
     public void Completed_trip_is_refused_and_a_live_trip_is_not()
     {
-        Assert.NotNull(TripGuards.TripNotCompleted(new Trip { Status = TripStatuses.Completed }));
-        Assert.Null(TripGuards.TripNotCompleted(new Trip { Status = TripStatuses.Planned }));
+        Assert.NotNull(TripGuards.TripNotCompleted(new Trip { State = OutingStates.Completed }));
+        Assert.NotNull(TripGuards.TripNotCompleted(new Trip { State = OutingStates.Deleted }));
+        Assert.Null(TripGuards.TripNotCompleted(new Trip { State = OutingStates.Active }));
     }
 
     [Theory]

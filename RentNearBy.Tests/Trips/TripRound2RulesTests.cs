@@ -55,7 +55,8 @@ public class TripRound2RulesTests
     public void Outside_window_tests_the_whole_range_with_the_night_rule()
     {
         var end = Start.AddDays(2);
-        Assert.False(TripDateRules.OutsideWindow(Start, end, Start, end.AddDays(1)));
+        Assert.False(TripDateRules.OutsideWindow(Start, end, Start, end));
+        Assert.True(TripDateRules.OutsideWindow(Start, end, Start, end.AddDays(1)));
         Assert.True(TripDateRules.OutsideWindow(Start.AddDays(1), end, Start, Start.AddDays(2)));
         Assert.True(TripDateRules.OutsideWindow(Start, end, end, end.AddDays(2)));
         Assert.True(TripDateRules.OutsideWindow(null, null, Start, Start.AddDays(1)));

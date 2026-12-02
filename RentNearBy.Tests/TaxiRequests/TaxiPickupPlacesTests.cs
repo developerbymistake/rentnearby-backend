@@ -1,6 +1,8 @@
 using RentNearBy.Core.DTOs.TaxiRequests;
+using RentNearBy.Core.Entities;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.TaxiRequests;
 using RentNearBy.Infrastructure.Services.TaxiRequests;
 
@@ -10,6 +12,16 @@ namespace RentNearBy.Tests.TaxiRequests;
 public class TaxiPickupPlacesTests
 {
     private static readonly TaxiPickupLists NoLists = new([], [], 0);
+
+    internal static Trip Plan(string kind = OutingKinds.Plan) => new()
+    {
+        Id = Guid.NewGuid(), Kind = kind, CityKey = 210000001, CityName = "Nainital",
+        DateMode = kind == OutingKinds.Plan ? OutingDateModes.Exact : null,
+        StartDate = kind == OutingKinds.Plan ? new DateOnly(2026, 12, 12) : new DateOnly(2026, 12, 7),
+        EndDate = kind == OutingKinds.Plan ? new DateOnly(2026, 12, 14) : new DateOnly(2026, 12, 7),
+        EventAt = kind == OutingKinds.Event ? new DateTime(2026, 12, 7, 12, 30, 0, DateTimeKind.Utc) : null,
+        PlaceName = kind == OutingKinds.Event ? "Tallital Boat Club" : null,
+    };
 
     private sealed class Resolver(params (long Key, string Name, double Lat, double Lng)[] cities) : ICityResolver
     {
@@ -49,7 +61,7 @@ public class TaxiPickupPlacesTests
     [InlineData(12, 12)]
     public void Suggested_seats_by_travellers(int travellers, int seats)
     {
-        var dto = TaxiPickupPlaces.ToDto(NoLists, null, null, true, travellers);
+        var dto = TaxiPickupPlaces.ToDto(NoLists, Plan(), true, travellers, 0);
         Assert.Equal(seats, dto.SuggestedSeats);
         Assert.Equal(travellers, dto.Travellers);
     }
@@ -65,7 +77,7 @@ public class TaxiPickupPlacesTests
     [InlineData(true, false)]
     [InlineData(false, true)]
     public void Paused_flag_follows_the_switch(bool switchOn, bool paused)
-        => Assert.Equal(paused, TaxiPickupPlaces.ToDto(NoLists, null, null, switchOn, 2).Paused);
+        => Assert.Equal(paused, TaxiPickupPlaces.ToDto(NoLists, Plan(), switchOn, 2, 0).Paused);
 
     [Theory]
     [InlineData("RingReadyAt")]
@@ -108,30 +120,42 @@ public class TaxiPickupPlacesTests
         => await TaxiPickupPlaces.BumpAsync(null);
 
     [Fact]
-    public void Dto_carries_both_lists_the_cities_and_the_sightseeing_count()
+    public void Plan_dto_carries_the_city_the_dates_both_lists_and_the_places_count()
     {
-        var lists = new TaxiPickupLists([new TaxiPickupPlace(1, "Kathgodam", 6)], [new TaxiPickupPlace(2, "Ramnagar", 5)], 15);
-        var dto = TaxiPickupPlaces.ToDto(lists, new TaxiCityRefDto { CityKey = 9, Name = "Nainital" }, new TaxiCityRefDto { CityKey = 8, Name = "Ranikhet" }, true, 2);
+        var lists = new TaxiPickupLists([new TaxiPickupPlace(1, "Kathgodam", 6)], [new TaxiPickupPlace(1, "Kathgodam", 6)], 15);
+        var dto = TaxiPickupPlaces.ToDto(lists, Plan(), true, 3, 2);
+        Assert.Equal(("plan", 210000001L, "Nainital"), (dto.Kind, dto.City.CityKey, dto.City.Name));
+        Assert.Equal((new DateOnly(2026, 12, 12), new DateOnly(2026, 12, 14)), (dto.DateFrom, dto.DateTo));
         Assert.Equal(("Kathgodam", 6), (dto.Pickup[0].Name, dto.Pickup[0].Drivers));
-        Assert.Equal(("Ramnagar", 5), (dto.Drop[0].Name, dto.Drop[0].Drivers));
-        Assert.Equal(15, dto.SightseeingDrivers);
-        Assert.Equal("Nainital", dto.FirstCity!.Name);
-        Assert.Equal("Ranikhet", dto.LastCity!.Name);
-    }
-
-    // O2 + O4: the T1 body carries the seat choices, the group limit and the sightseeing pool of each plan city.
-    [Fact]
-    public void Dto_carries_seat_options_max_travellers_and_sightseeing_cities()
-    {
-        var cities = new List<TaxiSightseeingCityDto> { new() { CityKey = 9, Name = "Nainital", Days = [1, 2], Drivers = 15 }, new() { CityKey = 8, Name = "Almora", Days = [3], Drivers = 0 } };
-        var dto = TaxiPickupPlaces.ToDto(NoLists, null, null, true, 2, cities);
+        Assert.Single(dto.Drop);
+        Assert.Equal((15, 2), (dto.SightseeingDrivers, dto.PlacesCount));
+        Assert.Null(dto.EventAt);
         Assert.Equal([4, 6, 7, 12], dto.SeatOptions);
         Assert.Equal(12, dto.MaxTravellers);
-        Assert.Same(cities, dto.SightseeingCities);
+    }
 
-        var json = System.Text.Json.JsonSerializer.SerializeToNode(dto, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
-        Assert.Equal(0, (int)json["sightseeingCities"]![1]!["drivers"]!);
-        Assert.Equal(3, (int)json["sightseeingCities"]![1]!["days"]![0]!);
+    [Fact]
+    public void Event_dto_has_no_drop_list_and_carries_the_time_and_place()
+    {
+        var lists = new TaxiPickupLists([new TaxiPickupPlace(1, "Kathgodam", 3)], [new TaxiPickupPlace(1, "Kathgodam", 3)], 5);
+        var dto = TaxiPickupPlaces.ToDto(lists, Plan(OutingKinds.Event), true, 4, 3);
+        Assert.Equal("event", dto.Kind);
+        Assert.Empty(dto.Drop);
+        Assert.Equal((0, 0), (dto.SightseeingDrivers, dto.PlacesCount));
+        Assert.Equal((new DateOnly(2026, 12, 7), new DateOnly(2026, 12, 7)), (dto.DateFrom, dto.DateTo));
+        Assert.Equal(("Tallital Boat Club", (DateTime?)new DateTime(2026, 12, 7, 12, 30, 0, DateTimeKind.Utc)), (dto.EventPlace, dto.EventAt));
+    }
+
+    [Fact]
+    public void Plan_dto_equals_the_contract_sample()
+    {
+        var lists = new TaxiPickupLists([new TaxiPickupPlace(6377270, "Kathgodam", 6), new TaxiPickupPlace(2552100, "Haldwani", 9)],
+            [new TaxiPickupPlace(6377270, "Kathgodam", 6), new TaxiPickupPlace(2552100, "Haldwani", 9)], 15);
+        var trip = Plan();
+        trip.CityKey = 632970;
+        trip.StartDate = new DateOnly(2026, 12, 18);
+        trip.EndDate = new DateOnly(2026, 12, 21);
+        TaxiDriverViewsTests.AssertEqualsSample("pickup_places.json", TaxiPickupPlaces.ToDto(lists, trip, true, 2, 4));
     }
 
     [Fact]

@@ -1,0 +1,5 @@
+{
+  "type": "TripTooLong",
+  "status": 400,
+  "data": null
+}

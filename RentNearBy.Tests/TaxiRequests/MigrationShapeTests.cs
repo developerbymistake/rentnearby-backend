@@ -45,7 +45,6 @@ public class MigrationShapeTests
 
     private static readonly (string Table, string Column)[] NewColumns =
     [
-        ("Trips", "NameChosen"),
         ("Trips", "InviteCode"),
         ("TaxiRoutes", "FromCityKey"),
         ("TaxiRoutes", "ToCityKey"),
@@ -112,9 +111,31 @@ public class MigrationShapeTests
         foreach (var (table, column) in NewColumns)
             Assert.NotNull(tables[table].FindColumn(column));
 
+        // Trips.NameChosen went with the simple plans (DECISION 2026-12-02).
+        Assert.Null(tables["Trips"].FindColumn("NameChosen"));
+
         Assert.True(tables["Trips"].Indexes.Single(i => i.Name == "ux_trips_invite_code").IsUnique);
         Assert.Equal("\"Status\" = 'Ringing'",
             tables["TaxiRequestOffers"].Indexes.Single(i => i.Name == "ux_taxioffers_driver_ringing").Filter);
+    }
+
+    [Fact]
+    public void InitialCreate_builds_the_unique_invite_code_and_the_ringing_index()
+    {
+        using var db = NewContext();
+        var indexes = TheMigration(db).UpOperations.OfType<CreateIndexOperation>().ToList();
+
+        var invite = Assert.Single(indexes, o => o.Name == "ux_trips_invite_code");
+        Assert.Equal("Trips", invite.Table);
+        Assert.Equal(new[] { "InviteCode" }, invite.Columns);
+        Assert.True(invite.IsUnique);
+        Assert.Null(invite.Filter);
+
+        var ringing = Assert.Single(indexes, o => o.Name == "ux_taxioffers_driver_ringing");
+        Assert.Equal("TaxiRequestOffers", ringing.Table);
+        Assert.Equal(new[] { "DriverListingId" }, ringing.Columns);
+        Assert.True(ringing.IsUnique);
+        Assert.Equal("\"Status\" = 'Ringing'", ringing.Filter);
     }
 
     [Fact]

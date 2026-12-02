@@ -1,14 +1,48 @@
+using RentNearBy.Core.Interfaces.Outings;
+
 namespace RentNearBy.Core.Interfaces.Social;
 
-// GroupChat (owner 2026-11-27): may send in trip group chats (SeekerGroupChat switch).
-public sealed record SeekerLimits(bool IsPlus, bool CanUpgrade, int ActiveTrips, int PublicTrips, int JoinRequestsPerMonth, int NewChatsPerMonth, bool GenderOnlyTrips, bool NearMe,
-    bool GroupChat);
+// The seeker's plan numbers and switches (SeekerPlanKeys), with what the limit sheet needs beside them.
+// Plans / Events = OPEN owned outings allowed at one time; FreePlans .. PaidEvents = the two catalog values of each key;
+// PlanState = an OwnerPlanCardStates value; EndsAt = when the entitlement ends (null on Free).
+public sealed record SeekerLimits(
+    bool IsPlus,
+    bool CanUpgrade,
+    int Plans,
+    int Events,
+    int FriendRequestsPerDay,
+    int OpenJoinRequests,
+    int NewChatsPerDay,
+    bool GenderOnlyTrips,
+    bool NearMe,
+    bool TravelMode,
+    bool ProfileViews,
+    bool GroupChat,
+    string PlanState,
+    DateTime? EndsAt,
+    int FreePlans,
+    int PaidPlans,
+    int FreeEvents,
+    int PaidEvents)
+{
+    public int Limit(string kind) => kind == RentNearBy.Core.Models.Outings.OutingKinds.Event ? Events : Plans;
 
-// The seeker's plan numbers (contract 4), read from the Seeker plans of the catalog.
+    public int FreeLimit(string kind) => kind == RentNearBy.Core.Models.Outings.OutingKinds.Event ? FreeEvents : FreePlans;
+
+    public int PaidLimit(string kind) => kind == RentNearBy.Core.Models.Outings.OutingKinds.Event ? PaidEvents : PaidPlans;
+}
+
+// Scoped. ONE entitlement SQL per request: the first read is kept in a field of the scoped instance (a memo, not a cache),
+// so a request never reads the entitlement twice. No Redis copy.
 public interface ISeekerLimits
 {
+    // Creation, women-only and every Plus switch. A held account and an account on hold or paused get the Free numbers.
     Task<SeekerLimits> GetAsync(Guid userId, CancellationToken ct = default);
 
-    // The plan numbers alone, without the social hold (PLAN_STATES_SOCIAL): what the plan reconcile keeps active.
-    Task<SeekerLimits> GetPlanAsync(Guid userId, CancellationToken ct = default) => GetAsync(userId, ct);
+    // What the lock reconcile keeps open: the plan numbers alone (the social hold is ignored); on hold or paused the numbers
+    // of the plan the subscription is held for, so nothing locks until the hold ends as Expired.
+    Task<SeekerLimits> GetLockLimitsAsync(Guid userId, CancellationToken ct = default);
+
+    // Pure: the same answer as GetAsync from the head row GET /social/me already read (no further SQL).
+    SeekerLimits ComputeFrom(MeHead head);
 }

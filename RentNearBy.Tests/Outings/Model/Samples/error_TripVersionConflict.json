@@ -1,0 +1,7 @@
+{
+  "type": "TripVersionConflict",
+  "status": 409,
+  "data": {
+    "version": 4
+  }
+}

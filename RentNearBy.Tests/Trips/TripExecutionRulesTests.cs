@@ -214,10 +214,4 @@ public class TripExecutionRulesTests
             Assert.Equal(TripEnquiryStatuses.IsOpen(s), TripEnquiryStatuses.OpenSqlList.Contains($"'{s}'"));
     }
 
-    [Fact]
-    public void Completed_is_not_part_of_the_savable_trip_statuses()
-    {
-        Assert.Equal("Completed", TripStatuses.Completed);
-        Assert.DoesNotContain(TripStatuses.Completed, TripStatuses.Savable);
-    }
 }

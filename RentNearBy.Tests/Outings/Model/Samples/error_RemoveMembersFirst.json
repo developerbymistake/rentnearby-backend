@@ -1,0 +1,7 @@
+{
+  "type": "RemoveMembersFirst",
+  "status": 409,
+  "data": {
+    "count": 2
+  }
+}

@@ -8,14 +8,6 @@ namespace RentNearBy.Tests.Social;
 // Mock frames C8c and E13b: data the rows need, without a database.
 public class SocialVisualDataTests
 {
-    [Fact]
-    public void Buddy_list_reads_gender_and_counts_only_joined_trips()
-    {
-        Assert.Contains("gp.\"Gender\"", BuddyListService.BuddiesSql);
-        Assert.Contains("AS \"TripsTogether\"", BuddyListService.BuddiesSql);
-        Assert.Contains($"\"Status\" = '{TripMemberStatuses.Joined}'", BuddyListService.BuddiesSql);
-        Assert.Contains("LIMIT @take)", BuddyListService.BuddiesSql);
-    }
 
     [Fact]
     public void Trip_room_sends_initials_in_photo_order_and_the_city_key()

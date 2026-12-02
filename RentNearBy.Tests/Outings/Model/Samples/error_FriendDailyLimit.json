@@ -1,0 +1,11 @@
+{
+  "type": "FriendDailyLimit",
+  "status": 429,
+  "data": {
+    "used": 2,
+    "max": 2,
+    "availableAt": "2026-12-02T17:44:00Z",
+    "serverNow": "2026-12-02T06:15:00Z",
+    "canUpgrade": true
+  }
+}

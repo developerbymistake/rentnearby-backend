@@ -8,9 +8,9 @@ public static class TripRetentionSql
     public static string ClosedEnquiry(string a) =>
         $"""({a}."Status" IN ('NotAvailable','Expired','Declined','CancelledByTraveller','CancelledByOwner','Closed') OR ({a}."Status" = 'Failed' AND {a}."FailReason" IN ('DriverDenied','ListingRemoved')))""";
 
-    // The trip row is gone, Completed, or ended before today. EndDate NULL on an uncompleted trip counts as running.
+    // The trip row is gone, completed or deleted, or its end has passed (Trips.EndsAt: every outing ends).
     public static string TripNotRunning(string tripIdExpr) =>
-        $"""NOT EXISTS (SELECT 1 FROM "Trips" tr WHERE tr."Id" = {tripIdExpr} AND tr."Status" <> 'Completed' AND (tr."EndDate" IS NULL OR tr."EndDate" >= @today))""";
+        $"""NOT EXISTS (SELECT 1 FROM "Trips" tr WHERE tr."Id" = {tripIdExpr} AND tr."State" = 'A' AND tr."EndsAt" > now())""";
 
     public static string EnquiryDeletable(string e) =>
         $"""

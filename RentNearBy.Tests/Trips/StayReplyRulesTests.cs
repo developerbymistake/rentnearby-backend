@@ -42,14 +42,6 @@ public class TripSimilarStaysTests
     };
 
     [Theory]
-    [InlineData("stay:1", 1)]
-    [InlineData("stay:12", 12)]
-    [InlineData("taxi", null)]
-    [InlineData("between:2", null)]
-    [InlineData("stay:0", null)]
-    public void Only_stay_steps_have_a_leg(string key, int? leg) => Assert.Equal(leg, TripSimilarStays.LegOfStep(key));
-
-    [Theory]
     [InlineData(2800, 2000, true)]
     [InlineData(2800, 3640, true)]
     [InlineData(2800, 1950, false)]

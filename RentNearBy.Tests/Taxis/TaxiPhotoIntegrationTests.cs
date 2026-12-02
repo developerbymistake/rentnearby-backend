@@ -69,7 +69,34 @@ public class TaxiPhotoIntegrationTests(TestDatabase db) : IntegrationTestBase(db
     private async Task<IResult> DisplayAsync(Guid userId, IPhotoService photos, IFormFile? file = null, IConnectionMultiplexer? redis = null)
     {
         await using var c = CreateContext();
-        return await TaxiHandlers.UploadDisplayPhoto(file ?? Upload(Jpeg), JourneyHarness.Principal(userId), c, photos, Services(redis));
+        return await TaxiHandlers.UploadPhoto(file ?? Upload(Jpeg), JourneyHarness.Principal(userId), c, photos, Services(redis));
+    }
+
+    private async Task<IResult> DeleteAsync(Guid userId, Guid photoId, IPhotoService photos)
+    {
+        await using var c = CreateContext();
+        return await TaxiHandlers.DeletePhoto(photoId, JourneyHarness.Principal(userId), c, photos, Services());
+    }
+
+    private async Task<IResult> CoverAsync(Guid userId, Guid photoId)
+    {
+        await using var c = CreateContext();
+        return await TaxiHandlers.MakeCoverPhoto(photoId, JourneyHarness.Principal(userId), c, Services());
+    }
+
+    private async Task<List<TaxiPhoto>> PhotosAsync(Guid taxiId)
+    {
+        await using var c = CreateContext();
+        return await c.TaxiPhotos.AsNoTracking().Where(p => p.TaxiListingId == taxiId).OrderBy(p => p.PhotoOrder).ToListAsync();
+    }
+
+    private async Task SeedPhotosAsync(Guid taxiId, int count)
+    {
+        await using var c = CreateContext();
+        for (var i = 0; i < count; i++)
+            c.TaxiPhotos.Add(new TaxiPhoto { Id = Guid.NewGuid(), TaxiListingId = taxiId, PhotoUrl = $"https://p{i}", FilePath = $"p{i}", PhotoOrder = i, UploadedAt = DateTime.UtcNow });
+        await c.SaveChangesAsync();
+        await c.Database.ExecuteSqlRawAsync(TaxiHandlers.SyncCoverSql, new Npgsql.NpgsqlParameter("id", NpgsqlTypes.NpgsqlDbType.Uuid) { Value = taxiId });
     }
 
     [IntegrationFact]
@@ -180,32 +207,122 @@ public class TaxiPhotoIntegrationTests(TestDatabase db) : IntegrationTestBase(db
     }
 
     [IntegrationFact]
-    public async Task Display_upload_sets_columns_keeps_status_and_deletes_old_file()
+    public async Task First_upload_becomes_cover_second_is_appended_status_untouched()
     {
         await using var c = CreateContext();
         var driver = await OwnerSeed.TaxiDriverAsync(c, TaxiStatuses.Approved);
-        await SetAsync(driver.ListingId, t => { t.DisplayPhotoPath = "old-face"; t.DisplayPhotoUrl = "https://old"; });
         var outboxBefore = await c.OutboxMessages.CountAsync();
         var photos = new RecordingPhotoService();
 
-        var result = await DisplayAsync(driver.UserId, photos);
+        Assert.Equal(201, Status(await DisplayAsync(driver.UserId, photos)));
+        var cover = (await ReadAsync(driver.ListingId)).DisplayPhotoUrl;
+        Assert.Equal(201, Status(await DisplayAsync(driver.UserId, photos)));
 
-        Assert.Equal(201, Status(result));
         var row = await ReadAsync(driver.ListingId);
+        var list = await PhotosAsync(driver.ListingId);
+        Assert.Equal(2, list.Count);
+        Assert.Equal(cover, row.DisplayPhotoUrl);
+        Assert.Equal(list[0].PhotoUrl, row.DisplayPhotoUrl);
+        Assert.Equal(list[0].FilePath, row.DisplayPhotoPath);
         Assert.Equal(TaxiStatuses.Approved, row.Status);
         Assert.Null(row.SubmittedAt);
-        Assert.Equal(photos.Saved.Single(), row.DisplayPhotoPath);
-        Assert.EndsWith(".jpg", row.DisplayPhotoUrl);
-        Assert.Equal(["old-face"], photos.Deleted.ToArray());
+        Assert.Empty(photos.Deleted);
         Assert.Equal(outboxBefore, await c.OutboxMessages.CountAsync());
     }
 
     [IntegrationFact]
-    public async Task Display_upload_on_deleted_taxi_is_404_and_deletes_new_file()
+    public async Task Seventh_photo_is_409_TaxiPhotoLimit_and_uploads_nothing()
+    {
+        await using var c = CreateContext();
+        var driver = await OwnerSeed.TaxiDriverAsync(c, TaxiStatuses.Draft);
+        await SeedPhotosAsync(driver.ListingId, TaxiPhotoRules.MaxPhotos);
+        var photos = new RecordingPhotoService();
+
+        var result = await DisplayAsync(driver.UserId, photos);
+
+        Assert.Equal(409, Status(result));
+        Assert.Equal(TaxiErrorTypes.TaxiPhotoLimit, ErrorType(result));
+        Assert.Empty(photos.Saved);
+        Assert.Equal(TaxiPhotoRules.MaxPhotos, (await PhotosAsync(driver.ListingId)).Count);
+    }
+
+    [IntegrationFact]
+    public async Task Two_uploads_in_parallel_at_one_below_the_limit_give_one_201_one_409_and_delete_the_loser_file()
     {
         await using var c = CreateContext();
         var driver = await OwnerSeed.TaxiDriverAsync(c, TaxiStatuses.Approved);
-        // Deleted between the projected read (Q1) and the swap (Q2).
+        await SeedPhotosAsync(driver.ListingId, TaxiPhotoRules.MaxPhotos - 1);
+        var photos = new RecordingPhotoService();
+
+        var results = await Task.WhenAll(DisplayAsync(driver.UserId, photos), DisplayAsync(driver.UserId, photos));
+
+        Assert.Equal([201, 409], results.Select(Status).Order().ToArray());
+        Assert.Equal(TaxiPhotoRules.MaxPhotos, (await PhotosAsync(driver.ListingId)).Count);
+        Assert.Single(photos.Saved.Except(photos.Deleted));
+    }
+
+    [IntegrationFact]
+    public async Task Make_cover_moves_the_photo_first_and_rewrites_the_cover_columns()
+    {
+        await using var c = CreateContext();
+        var driver = await OwnerSeed.TaxiDriverAsync(c, TaxiStatuses.Approved);
+        await SeedPhotosAsync(driver.ListingId, 3);
+        var third = (await PhotosAsync(driver.ListingId))[2];
+
+        Assert.Equal(200, Status(await CoverAsync(driver.UserId, third.Id)));
+
+        var list = await PhotosAsync(driver.ListingId);
+        Assert.Equal(third.Id, list[0].Id);
+        Assert.Equal([0, 1, 2], list.Select(p => p.PhotoOrder).ToArray());
+        Assert.Equal(["p0", "p1"], list.Skip(1).Select(p => p.FilePath).ToArray());
+        var row = await ReadAsync(driver.ListingId);
+        Assert.Equal(third.PhotoUrl, row.DisplayPhotoUrl);
+        Assert.Equal(third.FilePath, row.DisplayPhotoPath);
+        Assert.Equal(404, Status(await CoverAsync(driver.UserId, Guid.NewGuid())));
+    }
+
+    [IntegrationFact]
+    public async Task Delete_cover_promotes_the_next_photo_and_deleting_the_last_clears_the_cover()
+    {
+        await using var c = CreateContext();
+        var driver = await OwnerSeed.TaxiDriverAsync(c, TaxiStatuses.Approved);
+        await SeedPhotosAsync(driver.ListingId, 2);
+        var list = await PhotosAsync(driver.ListingId);
+        var photos = new RecordingPhotoService();
+
+        Assert.Equal(200, Status(await DeleteAsync(driver.UserId, list[0].Id, photos)));
+        Assert.Equal(list[1].PhotoUrl, (await ReadAsync(driver.ListingId)).DisplayPhotoUrl);
+        Assert.Equal([list[0].FilePath], photos.Deleted.ToArray());
+        Assert.Equal(404, Status(await DeleteAsync(driver.UserId, list[0].Id, photos)));
+
+        Assert.Equal(200, Status(await DeleteAsync(driver.UserId, list[1].Id, photos)));
+        var row = await ReadAsync(driver.ListingId);
+        Assert.Null(row.DisplayPhotoUrl);
+        Assert.Null(row.DisplayPhotoPath);
+        Assert.Empty(await PhotosAsync(driver.ListingId));
+        Assert.Equal(TaxiStatuses.Approved, row.Status);
+    }
+
+    [IntegrationFact]
+    public async Task Another_drivers_photo_id_is_404_for_delete_and_cover()
+    {
+        await using var c = CreateContext();
+        var first = await OwnerSeed.TaxiDriverAsync(c, TaxiStatuses.Approved);
+        var second = await OwnerSeed.TaxiDriverAsync(c, TaxiStatuses.Approved);
+        await SeedPhotosAsync(first.ListingId, 1);
+        var theirs = (await PhotosAsync(first.ListingId))[0];
+
+        Assert.Equal(404, Status(await DeleteAsync(second.UserId, theirs.Id, new RecordingPhotoService())));
+        Assert.Equal(404, Status(await CoverAsync(second.UserId, theirs.Id)));
+        Assert.Single(await PhotosAsync(first.ListingId));
+    }
+
+    [IntegrationFact]
+    public async Task Upload_on_deleted_taxi_is_404_and_deletes_new_file()
+    {
+        await using var c = CreateContext();
+        var driver = await OwnerSeed.TaxiDriverAsync(c, TaxiStatuses.Approved);
+        // Deleted between the projected read and the lock.
         var raced = new RacingPhotoService(() => SetAsync(driver.ListingId, t => t.IsDeleted = true));
 
         var result = await DisplayAsync(driver.UserId, raced);
@@ -213,26 +330,30 @@ public class TaxiPhotoIntegrationTests(TestDatabase db) : IntegrationTestBase(db
         Assert.Equal(404, Status(result));
         Assert.Equal(raced.Inner.Saved.ToArray(), raced.Inner.Deleted.ToArray());
         Assert.Null((await ReadAsync(driver.ListingId)).DisplayPhotoPath);
+        Assert.Empty(await PhotosAsync(driver.ListingId));
     }
 
     [IntegrationFact]
-    public async Task Display_upload_two_in_parallel_leave_exactly_one_file()
+    public async Task Admin_remove_clears_the_whole_list_and_deletes_every_file()
     {
-        await using var c = CreateContext();
-        var driver = await OwnerSeed.TaxiDriverAsync(c, TaxiStatuses.Approved);
+        await using var seed = CreateContext();
+        var driver = await OwnerSeed.TaxiDriverAsync(seed, TaxiStatuses.Approved);
+        await SeedPhotosAsync(driver.ListingId, 3);
         var photos = new RecordingPhotoService();
 
-        var results = await Task.WhenAll(DisplayAsync(driver.UserId, photos), DisplayAsync(driver.UserId, photos));
+        await using (var c = CreateContext())
+            Assert.Equal(204, Status(await AdminTaxiHandlers.RemoveDisplayPhoto(driver.ListingId, new UnitOfWork(c), c, photos, Services(),
+                new NullHubContext(), new RecordingPublisher())));
 
-        Assert.All(results, r => Assert.Equal(201, Status(r)));
-        var kept = (await ReadAsync(driver.ListingId)).DisplayPhotoPath;
-        Assert.Equal([kept!], photos.Saved.Except(photos.Deleted).ToList());
+        Assert.Empty(await PhotosAsync(driver.ListingId));
+        Assert.Null((await ReadAsync(driver.ListingId)).DisplayPhotoUrl);
+        Assert.Equal(["p0", "p1", "p2"], photos.Deleted.Order().ToArray());
     }
 
     [IntegrationTheory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Display_upload_wrong_bytes_or_over_10MB_is_400_and_saves_nothing(bool tooBig)
+    public async Task Upload_wrong_bytes_or_over_10MB_is_400_and_saves_nothing(bool tooBig)
     {
         await using var c = CreateContext();
         var driver = await OwnerSeed.TaxiDriverAsync(c, TaxiStatuses.Approved);
@@ -248,7 +369,7 @@ public class TaxiPhotoIntegrationTests(TestDatabase db) : IntegrationTestBase(db
     [IntegrationTheory]
     [InlineData(TaxiStatuses.Approved, true)]
     [InlineData(TaxiStatuses.Draft, false)]
-    public async Task Display_upload_bumps_taxi_cache_generation_only_when_approved(string status, bool bumped)
+    public async Task Upload_bumps_taxi_cache_generation_only_when_approved(string status, bool bumped)
     {
         await using var c = CreateContext();
         var driver = await OwnerSeed.TaxiDriverAsync(c, status);

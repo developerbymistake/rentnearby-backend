@@ -297,7 +297,7 @@ public static class AdminTripHandlers
         var trips = await db.Trips.AsNoTracking().Where(t => tripIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id);
         var enquiryIds = logs.Where(l => l.TripEnquiryId != null).Select(l => l.TripEnquiryId!.Value).Distinct().ToList();
         var enquiries = await db.TripEnquiries.AsNoTracking().Where(e => enquiryIds.Contains(e.Id)).ToDictionaryAsync(e => e.Id);
-        var userIds = trips.Values.Select(t => t.OwnerUserId)
+        var userIds = trips.Values.Where(t => t.OwnerUserId != null).Select(t => t.OwnerUserId!.Value)
             .Concat(enquiries.Values.Where(e => e.OwnerUserId != null).Select(e => e.OwnerUserId!.Value))
             .Distinct().ToList();
         var parties = await unitOfWork.TripEnquiries.LoadPartiesAsync(userIds);
@@ -307,7 +307,7 @@ public static class AdminTripHandlers
         {
             trips.TryGetValue(log.TripId, out var trip);
             TripEnquiry? e = log.TripEnquiryId is { } eid && enquiries.TryGetValue(eid, out var row) ? row : null;
-            var traveller = trip != null && parties.TryGetValue(trip.OwnerUserId, out var tp) ? tp : null;
+            var traveller = trip?.OwnerUserId is { } tid && parties.TryGetValue(tid, out var tp) ? tp : null;
             var owner = e?.OwnerUserId is { } oid && parties.TryGetValue(oid, out var op) ? op : null;
             var failReason = TripProblemKinds.FailReasonOf(log.Kind);
 

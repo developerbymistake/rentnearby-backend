@@ -54,7 +54,7 @@ public class TaxiRequestClosureIntegrationTests(TestDatabase db) : IntegrationTe
 
     private static async Task<(Guid RequestId, Guid TripId)> AddRequestAsync(JourneyHarness h, Guid travellerId, string status, int acceptedCount = 0)
     {
-        var tripId = await h.AddTripAsync(travellerId, h.BuildPlan(("Nainital", 210000001, 3)));
+        var tripId = await h.AddPlanAsync(travellerId, 3);
         var requestId = Guid.NewGuid();
         await using var s = h.NewScope();
         s.Db.Set<TaxiRequest>().Add(new TaxiRequest

@@ -96,7 +96,7 @@ public class TaxiRequestNotificationsTests
         {
             Id = Request, TripId = Trip, TravellerUserId = Guid.NewGuid(), DateFrom = new DateOnly(2026, 12, 18), DateTo = new DateOnly(2026, 12, 21),
             PickupCityName = "Kathgodam", WantPickup = true, WantSightseeing = true, WantDrop = true, Seats = 4, Travellers = 2,
-            SightseeingDaysJson = "[2,3,4]", TripSnapshotJson = "{\"cityNames\":[\"Nainital\",\"Ranikhet\"]}",
+            SightseeingDatesJson = "[\"2026-12-19\",\"2026-12-20\"]", TripSnapshotJson = "{\"city\":\"Nainital\"}",
         });
         await writer.RingAsync(db, new RingPush(Offer, Request, driver, new DateTime(2026, 12, 10, 9, 46, 7, DateTimeKind.Utc)));
         var ring = System.Text.Json.JsonSerializer.Deserialize<OutboxPushPayload>(
@@ -105,8 +105,8 @@ public class TaxiRequestNotificationsTests
         Assert.Equal(driver, ring.UserId);
         Assert.Equal(NotificationTypes.TaxiRequestRing, ring.Kind);
         Assert.Equal(new DateTime(2026, 12, 10, 9, 46, 7, DateTimeKind.Utc), ring.ExpiresAtUtc);
-        Assert.Equal("Kathgodam to Nainital, Ranikhet", ring.Data!["line2"]);
-        Assert.Equal("3", ring.Data["sightseeingDays"]);
+        Assert.Equal("Kathgodam to Nainital", ring.Data!["line2"]);
+        Assert.False(ring.Data.ContainsKey("sightseeingDays"));
         Assert.True(new TaxiAckTokens("test-signing-key-test-signing-key-123").IsValid(Offer, ring.Data["ackToken"]));
 
         Assert.Single(db.ChangeTracker.Entries<NotificationEvent>());
@@ -225,6 +225,10 @@ public class TaxiRequestNotificationsTests
     [InlineData("{\"cities\":[\"Nainital\",\"Ranikhet\",\"\"]}")]
     public void City_names_read_every_snapshot_shape(string json)
         => Assert.Equal(["Nainital", "Ranikhet"], TaxiPushWriter.CityNames(json));
+
+    [Fact]
+    public void The_one_city_of_a_date_keyed_snapshot_is_read()
+        => Assert.Equal(["Nainital"], TaxiPushWriter.CityNames("{\"name\":\"Trip\",\"city\":\" Nainital \",\"days\":[]}"));
 
     [Theory]
     [InlineData("")]

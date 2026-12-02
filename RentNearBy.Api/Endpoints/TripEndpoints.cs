@@ -1,5 +1,6 @@
 using RentNearBy.Api.Extensions;
 using RentNearBy.Api.Handlers;
+using RentNearBy.Api.Handlers.Trips;
 
 namespace RentNearBy.Api.Endpoints;
 
@@ -7,24 +8,27 @@ public static class TripEndpoints
 {
     public static RouteGroupBuilder MapTripEndpoints(this RouteGroupBuilder group)
     {
+        // Atlas catalog (kept): any signed-in role, except the spot list and supply (traveller pages).
         group.MapGet("/cities", TripHandlers.GetCities).RequireAuthorization();
-        group.MapGet("/cities/nearest", TripHandlers.GetNearestCity).RequireAuthorization();
+        group.MapPost("/cities/nearest", TripHandlers.NearestCity).RequireAuthorization();
         group.MapGet("/cities/version", TripHandlers.GetCitiesVersion).RequireAuthorization();
         group.MapGet("/cities/{cityKey:long}/spots", TripHandlers.GetCitySpots).SeekerOnly();
         group.MapGet("/cities/{cityKey:long}/spots/{spotId}", TripHandlers.GetCitySpot).RequireAuthorization();
-        group.MapPost("/cities/{cityKey:long}/spots/minutes", TripHandlers.GetSpotMinutes).SeekerOnly();
         group.MapGet("/cities/{cityKey:long}/supply", TripHandlers.GetCitySupply).SeekerOnly();
         group.MapGet("/map-packs/{stateId:guid}/{version}", TripMapPackHandlers.GetMapPack).RequireAuthorization();
-        group.MapPost("/plan", TripHandlers.Plan).SeekerOnly();
 
-        group.MapGet("/", TripHandlers.GetMine).SeekerOnly();
-        group.MapPost("/", TripHandlers.Create).SeekerOnly();
-        group.MapGet("/{id:guid}", TripHandlers.GetById).SeekerOnly();
-        group.MapGet("/{id:guid}/invite", TripHandlers.GetInvite).SeekerOnly();
-        group.MapPut("/{id:guid}", TripHandlers.Update).SeekerOnly();
-        group.MapPost("/{id:guid}/complete-plan", TripHandlers.CompletePlan).SeekerOnly();
-        group.MapDelete("/{id:guid}", TripHandlers.Delete).SeekerOnly();
+        // Plans and events.
+        group.MapPost("/places/resolve", TripPlaceRefHandlers.Resolve).SeekerOnly();
+        group.MapGet("/mine", TripItemHandlers.Mine).SeekerOnly();
+        group.MapGet("/locked", TripItemHandlers.Locked).SeekerOnly();
+        group.MapPost("/", TripItemHandlers.Create).SeekerOnly();
+        group.MapGet("/{id:guid}", TripItemHandlers.GetById).SeekerOnly();
+        group.MapPut("/{id:guid}", TripItemHandlers.Update).SeekerOnly();
+        group.MapDelete("/{id:guid}", TripItemHandlers.Delete).SeekerOnly();
+        group.MapGet("/{id:guid}/places", TripPlacesHandlers.Get).SeekerOnly();
+        group.MapPut("/{id:guid}/places", TripPlacesHandlers.Put).SeekerOnly();
 
+        // POST /{id}/complete stays in the trip execution table (TripLifecycleHandlers.Complete -> OutingService.CompleteAsync).
         group.MapTripExecutionEndpoints();
 
         return group;

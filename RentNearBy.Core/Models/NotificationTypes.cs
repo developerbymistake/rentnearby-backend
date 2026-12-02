@@ -76,9 +76,9 @@ public static class NotificationTypes
     public const string TaxiChooseDriver = "TaxiChooseDriver";
     public const string TaxiRequestRing = "TaxiRequestRing";
     public const string TaxiRequestRingEnded = "TaxiRequestRingEnded";
-    // Buddies, trip sharing and expenses: push-only (outbox, NotificationId null); stored rows live in UserNotices.
-    public const string BuddyRequestReceived = "BuddyRequestReceived";
-    public const string BuddyRequestAccepted = "BuddyRequestAccepted";
+    // Friends, plans and events, expenses: push-only (outbox, NotificationId null); stored rows live in UserNotices.
+    public const string FriendRequestReceived = "FriendRequestReceived";
+    public const string FriendRequestAccepted = "FriendRequestAccepted";
     public const string TripInvite = "TripInvite";
     public const string TripMemberJoined = "TripMemberJoined";
     public const string TripPlanUpdated = "TripPlanUpdated";
@@ -91,18 +91,19 @@ public static class NotificationTypes
     public const string TripPaymentWithdrawn = "TripPaymentWithdrawn";
     public const string TripPaymentNotReceived = "TripPaymentNotReceived";
     // Bakhli social (contract 3.6, 5): outbox pushes only; the stored rows live in UserNotices. Chat pushes have no inbox row.
-    public const string SocialFollowRequest = "SocialFollowRequest";
-    public const string SocialNewFollower = "SocialNewFollower";
-    public const string SocialFollowAccepted = "SocialFollowAccepted";
     public const string SocialJoinRequest = "SocialJoinRequest";
     public const string SocialJoinAccepted = "SocialJoinAccepted";
     public const string SocialChatMessage = "SocialChatMessage";
     public const string SocialTripChatMessage = "SocialTripChatMessage";
-    // Post notify (owner 2026-11-27): a followed traveller posted a trip (immediate), the 07:00 IST nearby digest, and the one
-    // push to a host whose post reached 50 waiting requests.
-    public const string SocialTripPosted = "SocialTripPosted";
+    // The 07:00 IST nearby digest, and the one push to an owner whose outing reached 50 waiting requests.
     public const string SocialNearbyTrips = "SocialNearbyTrips";
     public const string SocialJoinRequestsFull = "SocialJoinRequestsFull";
+    // Plans and events: admin hide, a member joined with the invite link, a friend of the owner joined directly.
+    public const string PlanHidden = "PlanHidden";
+    public const string LinkJoined = "LinkJoined";
+    public const string FriendJoined = "FriendJoined";
+    // One coalesced "Someone viewed your profile." push a day (Plus, NotifyProfileViews).
+    public const string ProfileViewed = "ProfileViewed";
     // Travel levels (spec C): Notifications inbox row + outbox push, once per reached level (key levelup:{user}:{level}).
     public const string TravelLevelUp = "TravelLevelUp";
     // Owner roles (contract 5.3, R-0): outbox pushes with NotificationId null; the stored ones live in UserNotices.
@@ -127,11 +128,11 @@ public static class NotificationTypes
 
     public static readonly IReadOnlyList<string> BuddyPushKinds =
     [
-        BuddyRequestReceived, BuddyRequestAccepted, TripInvite, TripMemberJoined, TripPlanUpdated, TripMemberRemoved,
+        FriendRequestReceived, FriendRequestAccepted, TripInvite, TripMemberJoined, TripPlanUpdated, TripMemberRemoved,
         TripDeletedForViewer, TripExpensesUpdated, TripSettleReminder, TripPaymentSaidPaid, TripPaymentReceived,
         TripPaymentWithdrawn, TripPaymentNotReceived,
-        SocialFollowRequest, SocialNewFollower, SocialFollowAccepted, SocialJoinRequest, SocialJoinAccepted, SocialChatMessage,
-        SocialTripChatMessage, SocialTripPosted, SocialNearbyTrips, SocialJoinRequestsFull,
+        SocialJoinRequest, SocialJoinAccepted, SocialChatMessage,
+        SocialTripChatMessage, SocialNearbyTrips, SocialJoinRequestsFull, PlanHidden, LinkJoined, FriendJoined, ProfileViewed,
     ];
 
     // The lowercase-snake value sent as the FCM data payload's "notification_type" key — kept
@@ -203,8 +204,8 @@ public static class NotificationTypes
         [TaxiChooseDriver] = "taxi_choose_driver",
         [TaxiRequestRing] = "taxi_request_ring",
         [TaxiRequestRingEnded] = "taxi_request_ring_ended",
-        [BuddyRequestReceived] = "buddy_request_received",
-        [BuddyRequestAccepted] = "buddy_request_accepted",
+        [FriendRequestReceived] = "friend_request_received",
+        [FriendRequestAccepted] = "friend_request_accepted",
         [TripInvite] = "trip_invite",
         [TripMemberJoined] = "trip_member_joined",
         [TripPlanUpdated] = "trip_plan_updated",
@@ -216,16 +217,16 @@ public static class NotificationTypes
         [TripPaymentReceived] = "trip_payment_received",
         [TripPaymentWithdrawn] = "trip_payment_withdrawn",
         [TripPaymentNotReceived] = "trip_payment_not_received",
-        [SocialFollowRequest] = "social_follow_request",
-        [SocialNewFollower] = "social_new_follower",
-        [SocialFollowAccepted] = "social_follow_accepted",
         [SocialJoinRequest] = "social_join_request",
         [SocialJoinAccepted] = "social_join_accepted",
         [SocialChatMessage] = "social_chat_message",
         [SocialTripChatMessage] = "social_trip_chat_message",
-        [SocialTripPosted] = "social_trip_posted",
         [SocialNearbyTrips] = "social_nearby_trips",
         [SocialJoinRequestsFull] = "social_join_requests_full",
+        [PlanHidden] = "plan_hidden",
+        [LinkJoined] = "link_joined",
+        [FriendJoined] = "friend_joined",
+        [ProfileViewed] = "profile_viewed",
         [TravelLevelUp] = "travel_level_up",
         [StayEditApproved] = "stay_edit_approved",
         [StayEditRejected] = "stay_edit_rejected",

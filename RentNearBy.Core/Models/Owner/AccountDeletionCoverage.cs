@@ -1,3 +1,5 @@
+using RentNearBy.Core.Models.Friends;
+
 namespace RentNearBy.Core.Models.Owner;
 
 [Flags]
@@ -39,6 +41,8 @@ public static class AccountDeletionCoverage
         new("StayPhotos", DeletionModes.Purge | DeletionModes.Cascade, "ListingPurgeService deletes every row, hidden ones too (IgnoreQueryFilters); StayListings cascade."),
         new("StayRooms", DeletionModes.Purge | DeletionModes.Cascade, "ListingPurgeService deletes every row, hidden ones too (IgnoreQueryFilters); StayListings cascade."),
         new("TaxiRoutes", DeletionModes.Purge | DeletionModes.Cascade, "ListingPurgeService deletes every row, hidden ones too (IgnoreQueryFilters); TaxiListings cascade."),
+        new("TaxiPhotos", DeletionModes.Purge | DeletionModes.Cascade,
+            "TaxiListings cascade when ListingPurgeService deletes the taxi rows; a soft taxi delete deletes the rows itself (ListingRemoval). The files go with the listing prefix delete."),
         new("StayJobs", DeletionModes.Purge, "ListingPurgeService deletes the owner's jobs by UserId."),
 
         new("Sessions", DeletionModes.Purge | DeletionModes.Cascade, "Deleted first by AccountDeletionService; Users cascade."),
@@ -50,13 +54,18 @@ public static class AccountDeletionCoverage
         new("RoleChangeRequests", DeletionModes.Cascade, "Users cascade."),
         new("SavedJourneys", DeletionModes.Cascade, "Users cascade."),
         new("UserPlans", DeletionModes.Cascade, "Active rows are cancelled first, then the Users cascade deletes them."),
-        new("Trips", DeletionModes.Cascade, "His own trips close (owners are told) and go with the Users cascade; an archived trip's SummaryJson (title, cities, place and stay names, counts) goes with its row."),
+        new("Trips", DeletionModes.Participant | DeletionModes.Anonymised,
+            "OutingDeletionParticipant turns each owned outing into a tombstone (members removed, State D, owner set null by the foreign key); the 30-day purge deletes the row."),
+        new("TripPlaces", DeletionModes.Anonymised,
+            "Stay on the tombstone of an owned outing and go with it at the 30-day purge (Trips cascade); AddedByUserId is set null by its foreign key."),
         new("TaxiRequests", DeletionModes.Cascade, "Users cascade on TravellerUserId; open requests are blockers before that."),
-        new("Buddies", DeletionModes.Cascade | DeletionModes.Participant, "Users cascade on both ends; BuddyAccountDeletion runs first."),
-        new("BuddyRequests", DeletionModes.Cascade | DeletionModes.Participant, "Users cascade on both ends; BuddyAccountDeletion runs first."),
-        new("TripMembers", DeletionModes.Cascade | DeletionModes.Participant, "Users cascade on UserId; TripSharingAccountDeletion tells the other viewers."),
+        new(FriendSql.FriendshipsTable, DeletionModes.Cascade | DeletionModes.Participant,
+            "Users cascade on both ends; FriendAccountDeletion runs first and lowers the other side's FriendCount."),
+        new(FriendSql.FriendRequestsTable, DeletionModes.Cascade | DeletionModes.Participant, "Users cascade on both ends; FriendAccountDeletion runs first."),
+        new("TripMembers", DeletionModes.Cascade | DeletionModes.Participant, "Users cascade on UserId; OutingDeletionParticipant tells the members."),
 
-        new("DeletedAccountRecords", DeletionModes.Anonymised, "The deletion record itself (OriginalUserId), kept for the legal window by its own purge."),
+        new("DeletedAccountRecords", DeletionModes.Anonymised,
+            "The deletion record itself (OriginalUserId) with the seeker carry-over (gender, birth month and year, hold, blocker ids, banned trip ids), kept for the legal window by its own purge."),
         new("PlanPurchases", DeletionModes.Anonymised, "Financial record: UserId set null and AnonymisedAt stamped."),
         new("PlaySubscriptions", DeletionModes.Anonymised, "Kept detached and anonymised; stopped on Google's side by the reconciler."),
         new("CouponRedemptions", DeletionModes.Anonymised, "Financial record: UserId nulled by its SetNull foreign key."),
@@ -80,15 +89,15 @@ public static class AccountDeletionCoverage
         // Bakhli social (CONTRACT_SOCIAL 1.10); SocialDeletionParticipant.
         new("UserProfiles", DeletionModes.Cascade, "Users cascade."),
         new("ProfileIdentityAudit", DeletionModes.Cascade, "Users cascade."),
-        new("Follows", DeletionModes.Cascade | DeletionModes.Participant, "SocialDeletionParticipant deletes both directions and lowers the other side's counters set-based; Users cascade."),
         new("TripJoinRequests", DeletionModes.Cascade | DeletionModes.Participant, "His waiting requests end Cancelled first (owners' lists refresh); Users and Trips cascade."),
         new("ChatRooms", DeletionModes.Participant, "His direct rooms are deleted; a trip room goes with the trip and his member row with the Users cascade."),
         new("ChatRoomMembers", DeletionModes.Cascade | DeletionModes.Participant, "Users cascade and the room delete."),
         new("ChatMessages", DeletionModes.Participant, "His direct rooms are deleted with their messages (room cascade); trip room messages expire in 24 hours."),
         new("MessageSnapshots", DeletionModes.Anonymised, "Kept to PurgeAt for the report; ids kept, his name replaced by Deleted account."),
-        new("DiscoverHides", DeletionModes.Cascade, "Users cascade on both sides (hider and hidden)."),
-        new("FollowCountDirty", DeletionModes.Cascade, "Users cascade."),
-        new("FollowPushGroups", DeletionModes.Cascade, "Users cascade (receiver)."),
+        new("ProfileViews", DeletionModes.Cascade, "Users cascade on both sides (viewer and viewed)."),
+        new("ProfileViewDays", DeletionModes.Cascade, "Users cascade (viewed); counts only."),
+        new("UserFeedback", DeletionModes.Cascade, "Users cascade."),
+        new("AdminAuditLog", DeletionModes.Anonymised, "Moderation record: action, target id and reason only, no copy of the person."),
 
         // Stay quotation (ARCHITECTURE 2, 9.4): no guest data anywhere; images go with the user prefix delete (both delivery types).
         new("StayQuoteProfiles", DeletionModes.Cascade | DeletionModes.Purge,

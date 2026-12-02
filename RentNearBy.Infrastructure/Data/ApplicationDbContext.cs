@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore.Metadata;
 using RentNearBy.Core.Entities;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Buddy;
+using RentNearBy.Core.Models.Outings;
 
 namespace RentNearBy.Infrastructure.Data;
 
@@ -27,6 +28,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<TaxiVehicleType> TaxiVehicleTypes { get; set; }
     public DbSet<TaxiListing> TaxiListings { get; set; }
     public DbSet<TaxiRoute> TaxiRoutes { get; set; }
+    public DbSet<TaxiPhoto> TaxiPhotos { get; set; }
     public DbSet<JobDepartment> JobDepartments { get; set; }
     public DbSet<JobRole> JobRoles { get; set; }
     public DbSet<JobType> JobTypes { get; set; }
@@ -61,6 +63,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<Role> Roles { get; set; }
     public DbSet<RoleChangeRequest> RoleChangeRequests { get; set; }
     public DbSet<Trip> Trips { get; set; }
+    public DbSet<TripPlace> TripPlaces { get; set; }
     public DbSet<TripEnquiry> TripEnquiries { get; set; }
     public DbSet<TripOffer> TripOffers { get; set; }
     public DbSet<TripPushLog> TripPushLogs { get; set; }
@@ -78,6 +81,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.HasKey(a => a.Id);
             e.Property(a => a.Id).HasDefaultValueSql("gen_random_uuid()");
             e.HasIndex(a => a.PhoneNumber).IsUnique();
+            e.Property(a => a.FailedLogins).HasDefaultValue(0);
             e.Property(a => a.CreatedAt).HasDefaultValueSql("now()");
             e.Property(a => a.UpdatedAt).HasDefaultValueSql("now()");
         });
@@ -537,7 +541,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
              .HasFilter("\"PlayBasePlanId\" IS NOT NULL");
             e.ToTable(t =>
             {
-                t.HasCheckConstraint("ck_planprices_cycle", "\"CycleMonths\" IN (1, 3, 12)");
+                t.HasCheckConstraint("ck_planprices_cycle", "\"CycleMonths\" = 1");
                 t.HasCheckConstraint("ck_planprices_price", "\"PriceInr\" >= 1");
                 t.HasCheckConstraint("ck_planprices_trial_offer", "\"PlayTrialOfferId\" IS NULL OR \"PlayBasePlanId\" IS NOT NULL");
             });
@@ -563,6 +567,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.Property(u => u.CarryOverDays).HasDefaultValue(0);
             e.Property(u => u.CreatedAt).HasDefaultValueSql("now()");
             e.Property(u => u.UpdatedAt).HasDefaultValueSql("now()");
+            // The lock drift sweep reads plan rows that changed in the last hours.
+            e.HasIndex(u => u.UpdatedAt, "ix_userplans_updated");
 
             e.HasOne<User>()
              .WithMany()
@@ -988,6 +994,20 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.HasIndex(p => p.StayListingId);
         });
 
+        modelBuilder.Entity<TaxiPhoto>(e =>
+        {
+            e.HasKey(p => p.Id);
+            e.Property(p => p.Id).HasDefaultValueSql("gen_random_uuid()");
+            e.Property(p => p.UploadedAt).HasDefaultValueSql("now()");
+            e.Property(p => p.PhotoUrl).IsRequired().HasMaxLength(500);
+            e.Property(p => p.FilePath).IsRequired().HasMaxLength(500);
+            e.HasOne<TaxiListing>()
+             .WithMany(t => t.Photos)
+             .HasForeignKey(p => p.TaxiListingId)
+             .OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(p => new { p.TaxiListingId, p.PhotoOrder }, "ix_taxiphotos_listing_order");
+        });
+
         // ---- Stay Jobs ----
 
         ConfigureJobLookup<JobDepartment>(modelBuilder, uniqueName: true);
@@ -1309,44 +1329,6 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
              .OnDelete(DeleteBehavior.Cascade);
         });
 
-        modelBuilder.Entity<Trip>(e =>
-        {
-            e.HasKey(t => t.Id);
-            e.Property(t => t.Id).HasDefaultValueSql("gen_random_uuid()");
-            e.Property<uint>("xmin").IsRowVersion(); // see the matching comment on UserPlan above
-            e.Property(t => t.CreatedAt).HasDefaultValueSql("now()");
-            e.Property(t => t.UpdatedAt).HasDefaultValueSql("now()");
-            e.ToTable(t => t.HasCheckConstraint("ck_trips_citykey_positive", "\"CityKey\" > 0"));
-            e.Property(t => t.CityKey).IsRequired();
-            e.Property(t => t.CityName).HasMaxLength(120);
-            e.Property(t => t.Title).HasMaxLength(80);
-            e.Property(t => t.NameChosen).HasDefaultValue(false);
-            e.Property(t => t.InviteCode).HasDefaultValueSql("gen_random_uuid()");
-            e.HasIndex(t => t.InviteCode, "ux_trips_invite_code").IsUnique();
-            e.Property(t => t.Status).HasMaxLength(16).HasDefaultValue(TripStatuses.Draft);
-            e.Property(t => t.PlanJson).HasColumnType("jsonb");
-            e.Property(t => t.SummaryJson).HasColumnType("jsonb");
-            e.Property(t => t.ArchivedAt);
-            e.HasIndex(t => new { t.OwnerUserId, t.UpdatedAt }).HasDatabaseName("ix_trips_owner_updated");
-            e.Property(t => t.StartDate).HasColumnType("date");
-            e.Property(t => t.EndDate).HasColumnType("date");
-            e.Property(t => t.CompletionCountedAt).Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
-            // Idempotent create: a retry with the same client id finds this row instead of inserting a second one.
-            e.HasIndex(t => new { t.OwnerUserId, t.ClientTripId }, "ix_trips_owner_client")
-             .IsUnique()
-             .HasFilter("\"ClientTripId\" IS NOT NULL");
-            e.HasIndex(t => t.StartDate, "ix_trips_startdate").HasFilter("\"StartDate\" IS NOT NULL");
-            e.HasIndex(t => t.EndDate, "ix_trips_enddate").HasFilter("\"EndDate\" IS NOT NULL");
-            e.HasOne(t => t.User)
-             .WithMany()
-             .HasForeignKey(t => t.OwnerUserId)
-             .OnDelete(DeleteBehavior.Cascade);
-            e.HasOne<District>()
-             .WithMany()
-             .HasForeignKey(t => t.DistrictId)
-             .OnDelete(DeleteBehavior.Restrict);
-        });
-
         modelBuilder.Entity<TripEnquiry>(e =>
         {
             const string open = "\"Status\" IN " + TripEnquiryStatuses.OpenSqlList;
@@ -1398,14 +1380,14 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
              .IsRequired(false)
              .OnDelete(DeleteBehavior.SetNull);
 
-            // One open row per (trip, kind, listing, night): stays carry Day, taxi rows do not.
-            e.HasIndex(x => new { x.TripId, x.Kind, x.ListingId, x.Day }, "ix_tripenquiries_open_unique")
+            // One open stay ask per (trip, stay): stay rows are keyed by check-in / check-out dates and never write Day.
+            e.HasIndex(x => new { x.TripId, x.ListingId }, TripEnquiryIndexes.OpenStay)
              .IsUnique()
-             .HasFilter(open + " AND \"Day\" IS NOT NULL");
+             .HasFilter(open + $" AND \"Kind\" = '{TripEnquiryKinds.Stay}'");
             // One open local row per (trip, driver, city leg); every local lead writes CityLeg (NULL is distinct in Postgres).
-            e.HasIndex(x => new { x.TripId, x.Kind, x.ListingId, x.CityLeg }, "ix_tripenquiries_open_taxi_unique")
+            e.HasIndex(x => new { x.TripId, x.Kind, x.ListingId, x.CityLeg }, TripEnquiryIndexes.OpenTaxi)
              .IsUnique()
-             .HasFilter(open + " AND \"Day\" IS NULL");
+             .HasFilter(open + $" AND \"Kind\" = '{TripEnquiryKinds.Taxi}' AND \"Day\" IS NULL");
             e.HasIndex(x => new { x.OwnerUserId, x.Status, x.CreatedAt }, "ix_tripenquiries_owner_status")
              .IsDescending(false, false, true);
             e.HasIndex(x => new { x.TravellerUserId, x.CreatedAt }, "ix_tripenquiries_traveller")
@@ -1504,6 +1486,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.Property(x => x.Payload).HasColumnType("text").IsRequired();
             e.Property(x => x.LastError).HasMaxLength(300);
             e.Property(x => x.Attempts).HasDefaultValue((short)0);
+            // Rows are claimed and stamped in place: vacuum early.
+            e.HasAnnotation(StorageParameters.VacuumScaleFactor, StorageParameters.BusyVacuumScaleFactor);
             e.HasIndex(x => x.Key, "ux_outbox_key").IsUnique();
             e.HasIndex(x => new { x.NextAttemptAt, x.Id }, "ix_outbox_due").HasFilter("\"PublishedAt\" IS NULL");
             e.HasIndex(x => x.PublishedAt, "ix_outbox_published").HasFilter("\"PublishedAt\" IS NOT NULL");
@@ -1653,10 +1637,21 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.Property(r => r.StayGstin).HasMaxLength(StayRegistrationRules.GstinLength);
             e.Property(r => r.Username).HasMaxLength(Usernames.MaxLength);
             e.HasIndex(r => r.Username, "ix_deletedaccountrecords_username").HasFilter("\"Username\" IS NOT NULL");
+            // Seeker carry-over for a returning phone (IReturningAccount).
+            e.Property(r => r.Gender).HasMaxLength(6);
+            e.Property(r => r.BirthMonth).HasColumnType("smallint");
+            e.Property(r => r.BirthYear).HasColumnType("smallint");
+            e.Property(r => r.BlockedByUserIds).HasColumnType("uuid[]").HasDefaultValueSql("'{}'::uuid[]").IsRequired();
+            e.Property(r => r.BannedTripIds).HasColumnType("uuid[]").HasDefaultValueSql("'{}'::uuid[]").IsRequired();
+            e.Property(r => r.CreatesLast24h).HasColumnType("smallint").HasDefaultValue((short)0);
+            e.ToTable(t => t.HasCheckConstraint("ck_deletedaccountrecords_blockers",
+                $"cardinality(\"BlockedByUserIds\") <= {OutingLimits.DeletedAccountBlockersMax}"));
         });
 
         TaxiWaysModel.Configure(modelBuilder);
         TaxiRequestModel.Configure(modelBuilder);
+        OutingFeatureModel.Configure(modelBuilder);
+        FriendFeatureModel.Configure(modelBuilder);
         BuddyFeatureModel.Configure(modelBuilder);
         SocialFeatureModel.Configure(modelBuilder);
         modelBuilder.Entity<PopularRoute>(e =>

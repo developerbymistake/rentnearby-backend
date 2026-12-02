@@ -1,0 +1,5 @@
+{
+  "type": "TooManyRequests",
+  "status": 429,
+  "data": null
+}

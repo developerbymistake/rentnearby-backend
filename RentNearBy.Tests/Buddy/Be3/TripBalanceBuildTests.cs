@@ -1,6 +1,7 @@
 using System.Text.Json;
 using RentNearBy.Core.DTOs.Buddy;
 using RentNearBy.Core.Models.Buddy;
+using RentNearBy.Core.Models.Outings;
 using RentNearBy.Infrastructure.Services.Buddy.Be3;
 
 namespace RentNearBy.Tests.Buddy.Be3;
@@ -34,7 +35,7 @@ public class TripBalanceBuildTests
     ];
 
     private static TripAccessInfo Access(TripAccessLevel level, DateOnly? end = null) => new(
-        TripId, Rahul, "Rahul", "Uttarakhand Hills Trip", "Planned", new DateOnly(2026, 5, 16), end ?? new DateOnly(2026, 5, 22), 7, 7, null, T0,
+        TripId, Rahul, "Rahul", "Uttarakhand Hills Trip", OutingStates.Active, new DateOnly(2026, 5, 16), end ?? new DateOnly(2026, 5, 22), 7, null, T0,
         level, null, null, level == TripAccessLevel.Former ? "Left" : null);
 
     private static TripLedgerSnapshot Snapshot(TripLedgerPerson[] money, IReadOnlyList<TripLedgerPaymentRow>? payments = null, DateTime? reopened = null)

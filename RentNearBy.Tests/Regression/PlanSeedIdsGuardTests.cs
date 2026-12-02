@@ -34,8 +34,8 @@ public class PlanSeedIdsGuardTests(TestDatabase db) : IntegrationTestBase(db)
         AssertPrices(plans, "b1000000-0000-0000-0000-000000000402", "04");
 
         // Owner decision 2026-11-27: Play Console prices, no trial on any plan.
-        AssertAmounts(plans, "b1000000-0000-0000-0000-000000000302", 500, 1400, 4800);
-        AssertAmounts(plans, "b1000000-0000-0000-0000-000000000402", 300, 800, 2800);
+        AssertAmounts(plans, "b1000000-0000-0000-0000-000000000302", 500);
+        AssertAmounts(plans, "b1000000-0000-0000-0000-000000000402", 300);
         Assert.All(plans.Where(p => p.FeatureKey is ListingKinds.Stay or ListingKinds.Taxi), p => Assert.Equal(0, p.TrialDays));
         Assert.All(plans.SelectMany(p => p.Prices), x => Assert.Null(x.PlayTrialOfferId));
 
@@ -54,19 +54,17 @@ public class PlanSeedIdsGuardTests(TestDatabase db) : IntegrationTestBase(db)
         Assert.Equal(product, plan.PlayProductId);
     }
 
-    private static void AssertAmounts(List<Plan> plans, string planId, int m1, int m3, int m12)
+    private static void AssertAmounts(List<Plan> plans, string planId, int m1)
     {
         var plan = Assert.Single(plans, p => p.Id == new Guid(planId));
-        Assert.Equal(new[] { m1, m3, m12 }, plan.Prices.OrderBy(p => p.CycleMonths).Select(p => p.PriceInr));
+        Assert.Equal(new[] { m1 }, plan.Prices.OrderBy(p => p.CycleMonths).Select(p => p.PriceInr));
     }
 
     private static void AssertPrices(List<Plan> plans, string planId, string feature)
     {
         var plan = Assert.Single(plans, p => p.Id == new Guid(planId));
-        Assert.Equal(
-            new[] { $"b2000000-0000-0000-0000-00000000{feature}01", $"b2000000-0000-0000-0000-00000000{feature}03", $"b2000000-0000-0000-0000-00000000{feature}12" }
-                .Select(s => new Guid(s)),
-            plan.Prices.OrderBy(p => p.CycleMonths).Select(p => p.Id));
-        Assert.Equal(new short[] { 1, 3, 12 }, plan.Prices.OrderBy(p => p.CycleMonths).Select(p => p.CycleMonths));
+        // One price per paid plan: the 1 month cycle keeps its id.
+        Assert.Equal(new[] { new Guid($"b2000000-0000-0000-0000-00000000{feature}01") }, plan.Prices.Select(p => p.Id));
+        Assert.Equal(new short[] { 1 }, plan.Prices.Select(p => p.CycleMonths));
     }
 }

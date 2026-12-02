@@ -1,0 +1,15 @@
+{
+  "clientTripId": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+  "kind": "plan",
+  "title": "Nainital with friends",
+  "about": "Lake walk, cafe hopping and a slow weekend.",
+  "seats": 6,
+  "joinGender": "A",
+  "visibility": "public",
+  "cityKey": 210000001,
+  "when": {
+    "mode": "exact",
+    "startDate": "2026-12-12",
+    "endDate": "2026-12-14"
+  }
+}

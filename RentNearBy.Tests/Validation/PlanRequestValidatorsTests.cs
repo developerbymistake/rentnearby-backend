@@ -11,8 +11,8 @@ public class PlanRequestValidatorsTests
 
     [Theory]
     [InlineData(1, true)]
-    [InlineData(3, true)]
-    [InlineData(12, true)]
+    [InlineData(3, false)]
+    [InlineData(12, false)]
     [InlineData(2, false)]
     [InlineData(0, false)]
     public void Quote_CycleMonths(int months, bool valid)
@@ -20,7 +20,7 @@ public class PlanRequestValidatorsTests
         var result = Quote.TestValidate(new QuoteRequest(TestIds.StayPlus, months, null));
 
         if (valid) result.ShouldNotHaveValidationErrorFor(x => x.CycleMonths);
-        else result.ShouldHaveValidationErrorFor(x => x.CycleMonths).WithErrorMessage("CycleMonths must be 1, 3 or 12");
+        else result.ShouldHaveValidationErrorFor(x => x.CycleMonths).WithErrorMessage(PlanCycles.InvalidMessage);
     }
 
     [Fact]
@@ -40,11 +40,18 @@ public class PlanRequestValidatorsTests
 
     [Fact]
     public void Quote_NullCoupon_Valid()
-        => Quote.TestValidate(new QuoteRequest(TestIds.StayPlus, 12, null, UseTrial: true)).ShouldNotHaveAnyValidationErrors();
+        => Quote.TestValidate(new QuoteRequest(TestIds.StayPlus, 1, null, UseTrial: true)).ShouldNotHaveAnyValidationErrors();
+
+    [Fact]
+    public void Quote_TwelveMonths_Invalid_EvenWithTrial()
+        => Quote.TestValidate(new QuoteRequest(TestIds.StayPlus, 12, null, UseTrial: true))
+            .ShouldHaveValidationErrorFor(x => x.CycleMonths).WithErrorMessage(PlanCycles.InvalidMessage);
 
     [Theory]
     [InlineData(2, 10, false)]
-    [InlineData(12, 32, true)]
+    [InlineData(1, 32, true)]
+    [InlineData(3, 32, false)]
+    [InlineData(12, 32, false)]
     [InlineData(1, 33, false)]
     public void CreateOrder_CycleAndCoupon(int months, int couponLength, bool valid)
     {

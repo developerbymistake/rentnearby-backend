@@ -6,6 +6,7 @@ using RentNearBy.Core.Interfaces.Buddy;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Buddy;
 using RentNearBy.Infrastructure.Data;
+using RentNearBy.Infrastructure.Services.Outings.Join;
 using RentNearBy.Infrastructure.Services.TaxiRequests;
 using static RentNearBy.Infrastructure.Services.Buddy.Be3.Be3Sql;
 
@@ -147,10 +148,11 @@ public sealed class TripExpenseService(
         if (inputError is not null) return ExpenseResult<SaveExpenseResponseDto>.Fail(inputError);
 
         Committed? done = null;
-        var result = await PgRetry.OnceAsync(db, async c =>
+        var result = await LockTimeout.RunAsync(() => PgRetry.OnceAsync(db, async c =>
         {
             done = null;
             await using var tx = await db.Database.BeginTransactionAsync(c);
+            await LockTimeout.SetAsync(db, c);
             if (!await BuddyLocks.LockOwnedTripAsync(db, tripId, callerId, c))
                 return ExpenseResult<SaveExpenseResponseDto>.Fail(NotOwnerError(await access.GetAsync(tripId, callerId, c)));
             var trip = await access.GetAsync(tripId, callerId, c);
@@ -217,7 +219,7 @@ public sealed class TripExpenseService(
             var version = snapshot?.Version ?? probe.StateVersion;
             done = new Committed(tripId, version, travellers, callerId, moneyChanges);
             return ExpenseResult<SaveExpenseResponseDto>.Ok(new SaveExpenseResponseDto { Expense = detail, BalancesVersion = version, Created = isCreate }, isCreate);
-        }, ct, logger);
+        }, ct, logger), ExpenseResult<SaveExpenseResponseDto>.Fail(BuddyErrorTypes.TooManyRequests));
 
         await AfterCommitAsync(done);
         return result;
@@ -228,10 +230,11 @@ public sealed class TripExpenseService(
         Guid tripId, Guid expenseId, Guid callerId, int baseVersion, Guid opId, bool paymentsAcknowledged, CancellationToken ct = default)
     {
         Committed? done = null;
-        var result = await PgRetry.OnceAsync(db, async c =>
+        var result = await LockTimeout.RunAsync(() => PgRetry.OnceAsync(db, async c =>
         {
             done = null;
             await using var tx = await db.Database.BeginTransactionAsync(c);
+            await LockTimeout.SetAsync(db, c);
             if (!await BuddyLocks.LockOwnedTripAsync(db, tripId, callerId, c))
                 return ExpenseResult<BalancesVersionDto>.Fail(NotOwnerError(await access.GetAsync(tripId, callerId, c)));
             var trip = await access.GetAsync(tripId, callerId, c);
@@ -262,7 +265,7 @@ public sealed class TripExpenseService(
             await tx.CommitAsync(c);
             done = new Committed(tripId, snapshot.Version, travellers, callerId, true);
             return ExpenseResult<BalancesVersionDto>.Ok(new BalancesVersionDto { BalancesVersion = snapshot.Version });
-        }, ct, logger);
+        }, ct, logger), ExpenseResult<BalancesVersionDto>.Fail(BuddyErrorTypes.TooManyRequests));
 
         await AfterCommitAsync(done);
         return result;
@@ -274,10 +277,11 @@ public sealed class TripExpenseService(
     {
         var items = (request.Items ?? []).GroupBy(i => i.ExpenseId).Select(g => g.First()).ToList();
         Committed? done = null;
-        var result = await PgRetry.OnceAsync(db, async c =>
+        var result = await LockTimeout.RunAsync(() => PgRetry.OnceAsync(db, async c =>
         {
             done = null;
             await using var tx = await db.Database.BeginTransactionAsync(c);
+            await LockTimeout.SetAsync(db, c);
             if (!await BuddyLocks.LockOwnedTripAsync(db, tripId, callerId, c))
                 return ExpenseResult<ShareWithResponseDto>.Fail(NotOwnerError(await access.GetAsync(tripId, callerId, c)));
             var trip = await access.GetAsync(tripId, callerId, c);
@@ -357,7 +361,7 @@ public sealed class TripExpenseService(
                 BalancesVersion = snapshot.Version,
                 Notified = Recipients(affected, travellers, trip.OwnerUserId),
             });
-        }, ct, logger);
+        }, ct, logger), ExpenseResult<ShareWithResponseDto>.Fail(BuddyErrorTypes.TooManyRequests));
 
         await AfterCommitAsync(done);
         return result;
@@ -406,7 +410,7 @@ public sealed class TripExpenseService(
             var ownerName = owner is null ? trip.OwnerName : MoneyPeople.PushName(owner, travellers);
             var nowUtc = time.GetUtcNow().UtcDateTime;
             await notices.UpsertAsync(TripExpenseRules.MoneyNotices(trip.TripId, trip.OwnerUserId, recipients, changes), ct);
-            await notices.PushAsync(recipients.Select(u => BuddyPushCopy.TripExpensesUpdated(u, trip.TripId, ownerName, trip.Title, nowUtc)).ToList(), ct);
+            await notices.PushAsync(recipients.Select(u => BuddyPushCopy.TripExpensesUpdated(u, trip.TripId, ownerName, nowUtc)).ToList(), ct);
         }
         var payers = snapshot.Open.Select(o => o.FromUserId).ToHashSet();
         var clear = travellers.Select(t => t.UserId).Where(id => !payers.Contains(id)).Distinct().ToList();

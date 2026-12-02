@@ -7,45 +7,39 @@ public class TaxiDateRangeTests
     private static readonly DateOnly Start = new(2026, 12, 18);
     private static DateOnly D(int day) => Start.AddDays(day - 1);
 
+    private static readonly DateOnly End = D(9);
+
     [Fact]
     public void All_sections_cover_the_whole_trip_with_sightseeing_inside()
-        => Assert.Equal(new TaxiDateRange(D(1), D(4)), TaxiDateRange.Occupied(true, true, true, Start, 4, [1, 2, 4]));
+        => Assert.Equal(new TaxiDateRange(D(1), D(9)), TaxiDateRange.Occupied(true, true, Start, End, [D(2), D(4)]));
 
     [Fact]
-    public void Pickup_only_occupies_the_first_day_only()
-        => Assert.Equal(new TaxiDateRange(D(1), D(1)), TaxiDateRange.Occupied(true, false, false, Start, 9, []));
+    public void Pickup_only_occupies_the_arrival_day_only()
+        => Assert.Equal(new TaxiDateRange(D(1), D(1)), TaxiDateRange.Occupied(true, false, Start, End, []));
 
     [Fact]
-    public void Drop_only_occupies_the_last_day_only()
-        => Assert.Equal(new TaxiDateRange(D(9), D(9)), TaxiDateRange.Occupied(false, false, true, Start, 9, []));
+    public void Drop_only_occupies_the_leaving_day_only()
+        => Assert.Equal(new TaxiDateRange(D(9), D(9)), TaxiDateRange.Occupied(false, true, Start, End, []));
 
     [Fact]
-    public void Sightseeing_only_runs_from_its_first_to_its_last_chosen_day()
-        => Assert.Equal(new TaxiDateRange(D(2), D(5)), TaxiDateRange.Occupied(false, true, false, Start, 9, [5, 2, 3]));
+    public void Sightseeing_only_runs_from_its_first_to_its_last_chosen_date()
+        => Assert.Equal(new TaxiDateRange(D(2), D(5)), TaxiDateRange.Occupied(false, false, Start, End, [D(5), D(2), D(3)]));
 
     [Fact]
-    public void Pickup_and_sightseeing_run_from_day_one_to_the_last_chosen_day()
-        => Assert.Equal(new TaxiDateRange(D(1), D(3)), TaxiDateRange.Occupied(true, true, false, Start, 9, [2, 3]));
+    public void Pickup_and_sightseeing_run_from_the_arrival_day_to_the_last_chosen_date()
+        => Assert.Equal(new TaxiDateRange(D(1), D(3)), TaxiDateRange.Occupied(true, false, Start, End, [D(2), D(3)]));
 
     [Fact]
-    public void Sightseeing_and_drop_run_from_the_first_chosen_day_to_the_last_day()
-        => Assert.Equal(new TaxiDateRange(D(4), D(9)), TaxiDateRange.Occupied(false, true, true, Start, 9, [4, 6]));
+    public void Sightseeing_and_drop_run_from_the_first_chosen_date_to_the_leaving_day()
+        => Assert.Equal(new TaxiDateRange(D(4), D(9)), TaxiDateRange.Occupied(false, true, Start, End, [D(4), D(6)]));
 
     [Fact]
     public void Sections_off_have_no_range()
-        => Assert.Null(TaxiDateRange.Occupied(false, false, false, Start, 4, [1]));
-
-    [Theory]
-    [InlineData(new int[0])]
-    [InlineData(new[] { 0 })]
-    [InlineData(new[] { 5 })]
-    [InlineData(new[] { 1, 9 })]
-    public void Sightseeing_days_empty_or_outside_the_plan_have_no_range(int[] days)
-        => Assert.Null(TaxiDateRange.Occupied(true, true, true, Start, 4, days));
+        => Assert.Null(TaxiDateRange.Occupied(false, false, Start, End, []));
 
     [Fact]
-    public void A_plan_without_days_has_no_range()
-        => Assert.Null(TaxiDateRange.Occupied(true, false, true, Start, 0, []));
+    public void An_event_occupies_its_day()
+        => Assert.Equal(new TaxiDateRange(D(3), D(3)), TaxiDateRange.Single(D(3)));
 
     [Fact]
     public void Days_counts_both_ends() => Assert.Equal(4, new TaxiDateRange(D(1), D(4)).Days);

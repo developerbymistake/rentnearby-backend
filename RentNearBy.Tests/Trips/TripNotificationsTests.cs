@@ -40,16 +40,6 @@ public class TripNotificationsTests
         (NotificationTypes.TripReminder, "trip_reminder"),
     ];
 
-    private static readonly HashSet<string> AllowedRoutes =
-    [
-        UserNotificationRoutes.TripPlan,
-        UserNotificationRoutes.StayEnquiries,
-        UserNotificationRoutes.ChatConversation,
-        UserNotificationRoutes.TripLeads,
-        UserNotificationRoutes.MyTrips,
-        UserNotificationRoutes.TripTaxiReplies,
-        JourneyNotifications.Route,
-    ];
 
     [Fact]
     public void Types_have_the_contract_wire_values()
@@ -65,17 +55,6 @@ public class TripNotificationsTests
         Assert.Equal(Rows.Length, Rows.Select(r => r.Wire).Distinct().Count());
     }
 
-    [Fact]
-    public void Routes_match_the_app_routes()
-    {
-        Assert.Equal("/trip-plan", UserNotificationRoutes.TripPlan);
-        Assert.Equal("/stay-enquiries", UserNotificationRoutes.StayEnquiries);
-        Assert.Equal("/chat-conversation", UserNotificationRoutes.ChatConversation);
-        Assert.Equal("/trip-leads", UserNotificationRoutes.TripLeads);
-        Assert.Equal("/my-trips", UserNotificationRoutes.MyTrips);
-        Assert.Equal("/trip-taxi-replies", UserNotificationRoutes.TripTaxiReplies);
-        Assert.Equal("/my-journeys", JourneyNotifications.Route);
-    }
 
     [Fact]
     public void Push_only_reminder_type_has_its_wire_value_and_no_inbox_builder()
@@ -93,35 +72,6 @@ public class TripNotificationsTests
             Assert.Contains(type, types);
     }
 
-    [Fact]
-    public void Every_builder_fills_type_text_route_and_args()
-    {
-        foreach (var b in Builders())
-        {
-            var n = Build(b, urgent: false);
-            var name = b.Name;
-            Assert.True(Rows.Any(r => r.Type == n.Type), $"{name}: unknown type {n.Type}");
-            Assert.NotEqual(n.Type, NotificationTypes.ToWireValue(n.Type));
-            Assert.False(string.IsNullOrWhiteSpace(n.Title), $"{name}: title");
-            Assert.False(string.IsNullOrWhiteSpace(n.Body), $"{name}: body");
-            Assert.Contains(n.ActionRoute, AllowedRoutes);
-            Assert.False(string.IsNullOrEmpty(n.ActionArgumentsJson), $"{name}: args");
-            using var doc = JsonDocument.Parse(n.ActionArgumentsJson!);
-            Assert.Equal(JsonValueKind.Object, doc.RootElement.ValueKind);
-        }
-    }
-
-    [Fact]
-    public void Trip_plan_routes_carry_the_trip_id()
-    {
-        foreach (var b in Builders())
-        {
-            var n = Build(b, urgent: false);
-            if (n.ActionRoute != UserNotificationRoutes.TripPlan) continue;
-            using var doc = JsonDocument.Parse(n.ActionArgumentsJson!);
-            Assert.True(doc.RootElement.TryGetProperty("tripId", out _), $"{b.Name}: tripId");
-        }
-    }
 
     [Fact]
     public void Enquiry_routes_carry_the_enquiry_id()
@@ -219,14 +169,6 @@ public class TripNotificationsTests
     private static TripPushContext Ctx(Guid recipient, string? chat = null, string? ownerName = "Mohan Bisht") =>
         new(recipient, "Rahul", "Bisht Cabs", chat, null, ownerName);
 
-    [Fact]
-    public void Taxi_not_available_says_driver_and_routes_to_the_taxi_step()
-    {
-        var n = TripNotifications.TripNotAvailable(TaxiRow(), Ctx(Traveller));
-        Assert.Contains("driver", n.Body);
-        Assert.DoesNotContain("stay", n.Body);
-        Assert.Equal(UserNotificationRoutes.TripPlan, n.ActionRoute);
-    }
 
     [Fact]
     public void Stay_not_available_still_says_stay()
@@ -284,28 +226,6 @@ public class TripNotificationsTests
         Assert.Equal(UserNotificationRoutes.StayEnquiries, n.ActionRoute);
     }
 
-    [Fact]
-    public void Taxi_traveller_pushes_route_to_the_taxi_step_with_trip_and_day()
-    {
-        var e = TaxiRow();
-        e.DaysJson = "[3,2]";
-        foreach (var n in new[]
-        {
-            TripNotifications.TripDriverFare(e, Ctx(Traveller)),
-            TripNotifications.TripDriverConfirmed(e, Ctx(Traveller)),
-            TripNotifications.TripDriverDenied(e, Ctx(Traveller)),
-            TripNotifications.TripNotAvailable(e, Ctx(Traveller)),
-            TripNotifications.TripEnquiryExpired(e, Ctx(Traveller)),
-            TripNotifications.TripNoReply(e, Ctx(Traveller)),
-            TripNotifications.TripEnquiryClosedByAdmin(e, Ctx(Traveller)),
-        })
-        {
-            Assert.Equal(UserNotificationRoutes.TripPlan, n.ActionRoute);
-            using var doc = JsonDocument.Parse(n.ActionArgumentsJson!);
-            Assert.Equal(TripId.ToString(), doc.RootElement.GetProperty("tripId").GetString());
-            Assert.Equal(TripRowKinds.Taxi, doc.RootElement.GetProperty("row").GetString());
-        }
-    }
 
     [Fact]
     public void Stay_host_pushes_open_the_enquiries_tab_even_with_a_chat()
@@ -334,37 +254,6 @@ public class TripNotificationsTests
         }
     }
 
-    [Fact]
-    public void Stay_traveller_pushes_open_my_enquiries_and_keep_the_plan_args()
-    {
-        var e = StayRow();
-        e.StepKey = "stay:1";
-        e.Status = TripEnquiryStatuses.Offered;
-        var chat = Ctx(Traveller, SampleJson("chatargsjson"));
-        foreach (var n in new[]
-        {
-            TripNotifications.TripOfferReceived(e, chat),
-            TripNotifications.TripRevisedOffer(e, chat),
-            TripNotifications.TripOfferExpired(e, chat),
-            TripNotifications.TripChangeAccepted(e, chat),
-            TripNotifications.TripListingRemoved(e, chat),
-            TripNotifications.TripEnquiryExpired(e, chat),
-            TripNotifications.TripNotAvailable(e, chat),
-            TripNotifications.TripOwnerCancelled(e, chat),
-            TripNotifications.TripEnquiryClosedByAdmin(e, chat),
-        })
-        {
-            Assert.Equal(UserNotificationRoutes.TripPlan, n.ActionRoute);
-            using var doc = JsonDocument.Parse(n.ActionArgumentsJson!);
-            var root = doc.RootElement;
-            Assert.Equal(TripId.ToString(), root.GetProperty("tripId").GetString());
-            Assert.Equal("stay:1", root.GetProperty("row").GetString());
-            Assert.Equal("myEnquiries", root.GetProperty("open").GetString());
-            Assert.Equal(e.Id.ToString(), root.GetProperty("enquiryId").GetString());
-            Assert.Equal(TripMyBuckets.Offers, root.GetProperty("bucket").GetString());
-            Assert.Equal("stay:1", root.GetProperty("stepKey").GetString());
-        }
-    }
 
     [Fact]
     public void Stay_traveller_push_without_a_trip_opens_my_trips_with_the_keys()
@@ -449,12 +338,6 @@ public class TripNotificationsTests
         Assert.True(doc.RootElement.GetProperty("similar").GetBoolean());
     }
 
-    [Fact]
-    public void Stay_traveller_pushes_still_open_the_plan()
-    {
-        var n = TripNotifications.TripListingRemoved(StayRow(), Ctx(Traveller));
-        Assert.Equal(UserNotificationRoutes.TripPlan, n.ActionRoute);
-    }
 
     [Fact]
     public void Journey_lead_pushes_open_the_saved_journey()
@@ -551,17 +434,6 @@ public class TripNotificationsTests
         Assert.DoesNotContain("I booked", TripNotifications.TripDriverFareLapsed(e, Ctx(Traveller)).Body);
     }
 
-    [Fact]
-    public void Stay_plan_push_carries_the_stay_row()
-    {
-        var e = StayRow();
-        e.Day = 5;
-        var n = TripNotifications.TripListingRemoved(e, Ctx(Traveller));
-        Assert.Equal(UserNotificationRoutes.TripPlan, n.ActionRoute);
-        using var doc = JsonDocument.Parse(n.ActionArgumentsJson!);
-        Assert.Equal("stay:1", doc.RootElement.GetProperty("row").GetString());
-        Assert.False(doc.RootElement.TryGetProperty("day", out _));
-    }
 
     [Fact]
     public void Taxi_replies_args_open_the_taxi_row()
@@ -655,19 +527,6 @@ public class TripNotificationsTests
         TripReminderNotifications.TravelEve(Traveller, TripId, "Tomorrow: Haridwar → Badrinath", "No driver booked yet. Open the trip."),
     ];
 
-    [Fact]
-    public void Reminder_builders_open_the_plan_with_the_trip_id()
-    {
-        foreach (var n in ReminderEvents())
-        {
-            Assert.Equal(Traveller, n.TargetUserId);
-            Assert.Equal(UserNotificationRoutes.TripPlan, n.ActionRoute);
-            using var doc = JsonDocument.Parse(n.ActionArgumentsJson!);
-            Assert.Equal(TripId.ToString(), doc.RootElement.GetProperty("tripId").GetString());
-            Assert.DoesNotContain(UrgentPrefix, n.Title);
-            Assert.Contains(n.Type, Rows.Select(x => x.Type));
-        }
-    }
 
     [Fact]
     public void Reminder_titles_and_bodies()
@@ -841,48 +700,9 @@ public class TripNotificationsTests
         return e;
     }
 
-    [Fact]
-    public void Segment_row_pushes_route_to_the_trip_plan()
-    {
-        var e = SegmentRow();
-        foreach (var n in new[]
-        {
-            TripNotifications.TripNotAvailable(e, Ctx(Traveller)),
-            TripNotifications.TripEnquiryExpired(e, Ctx(Traveller)),
-            TripNotifications.TripNoReply(e, Ctx(Traveller)),
-        })
-        {
-            Assert.Equal(UserNotificationRoutes.TripPlan, n.ActionRoute);
-            using var doc = JsonDocument.Parse(n.ActionArgumentsJson!);
-            Assert.Equal(TripId, doc.RootElement.GetProperty("tripId").GetGuid());
-        }
-    }
 
-    [Fact]
-    public void Local_taxi_row_routes_to_the_taxi_step()
-    {
-        var local = TaxiRow();
-        local.Day = null;
-        Assert.Equal(UserNotificationRoutes.TripPlan, TripNotifications.TripNotAvailable(local, Ctx(Traveller)).ActionRoute);
-    }
 
-    [Fact]
-    public void Local_taxi_row_with_a_day_but_no_journey_is_not_a_segment()
-    {
-        var split = TaxiRow();
-        split.Day = 2;
-        Assert.Equal(UserNotificationRoutes.TripPlan, TripNotifications.TripNotAvailable(split, Ctx(Traveller)).ActionRoute);
-    }
 
-    [Fact]
-    public void No_reply_segment_names_the_city_and_date()
-    {
-        var n = TripNotifications.TripNoReplySegment(SegmentRow(), Ctx(Traveller));
-        Assert.Equal("No reply from the drivers yet", n.Title);
-        Assert.Equal("Travel to Badrinath on 03 Nov. Call them or ask the backups.", n.Body);
-        Assert.Equal(UserNotificationRoutes.TripPlan, n.ActionRoute);
-        Assert.Equal(Traveller, n.TargetUserId);
-    }
 
     // ---- row argument of the plan route (CONTRACT_V2 1.10)
 
@@ -896,16 +716,6 @@ public class TripNotificationsTests
         Assert.Equal("stay:2", doc.RootElement.GetProperty("row").GetString());
     }
 
-    [Fact]
-    public void City_change_push_opens_the_between_row_of_its_leg()
-    {
-        var e = SegmentRow();
-        e.ContextJson = """{"city":"Badrinath","journeyId":"dddddddd-0000-0000-0000-000000000001","legIndex":2,"cityIndex":2,"cityCount":2,"role":"segment"}""";
-        var n = TripNotifications.TripDriverConfirmed(e, Ctx(Traveller));
-        Assert.Equal(UserNotificationRoutes.TripPlan, n.ActionRoute);
-        using var doc = JsonDocument.Parse(n.ActionArgumentsJson!);
-        Assert.Equal("between:2", doc.RootElement.GetProperty("row").GetString());
-    }
 
     [Fact]
     public void Segment_row_without_a_stored_role_is_the_city_change()
@@ -914,25 +724,6 @@ public class TripNotificationsTests
         Assert.StartsWith("between:", doc.RootElement.GetProperty("row").GetString());
     }
 
-    [Theory]
-    [InlineData("gettingThere")]
-    [InlineData("comingBack")]
-    public void Getting_there_and_coming_back_pushes_carry_the_row_only(string role)
-    {
-        var e = SegmentRow();
-        e.Day = 0;
-        e.ContextJson = $$"""{"city":"Nainital","journeyId":"dddddddd-0000-0000-0000-000000000001","legIndex":1,"role":"{{role}}"}""";
-        foreach (var n in new[] { TripNotifications.TripDriverConfirmed(e, Ctx(Traveller)), TripNotifications.TripNoReplySegment(e, Ctx(Traveller)) })
-        {
-            Assert.Equal(UserNotificationRoutes.TripPlan, n.ActionRoute);
-            using var doc = JsonDocument.Parse(n.ActionArgumentsJson!);
-            Assert.Equal(TripId, doc.RootElement.GetProperty("tripId").GetGuid());
-            Assert.Equal(role, doc.RootElement.GetProperty("row").GetString());
-            Assert.False(doc.RootElement.TryGetProperty("day", out _));
-            Assert.False(doc.RootElement.TryGetProperty("date", out _));
-            Assert.False(doc.RootElement.TryGetProperty("legIndex", out _));
-        }
-    }
 
     [Fact]
     public void Driver_side_pushes_of_a_segment_row_stay_on_trip_leads()

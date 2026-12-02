@@ -16,6 +16,8 @@ public class ChatRoom
     // Trip rooms only: true = only the trip owner sends (I-39), false = everyone.
     public bool OnlyOwnerSends { get; set; }
     public long LastSeq { get; set; }
+    // Seq of the oldest message still stored; moved up by the purge in the statement that deletes expired messages.
+    public long FirstLiveSeq { get; set; } = 1;
     public string? LastPreview { get; set; }
     public DateTime? LastMessageAt { get; set; }
     public DateTime CreatedAt { get; set; }

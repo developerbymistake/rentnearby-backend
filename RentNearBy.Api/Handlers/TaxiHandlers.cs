@@ -642,72 +642,192 @@ public static class TaxiHandlers
         return CreatedResponse(new { photoUrl = url, status = taxi.Status }, url);
     }
 
-    public const string SetDisplayPhotoSql = """
-        WITH old AS (
-            SELECT "Id", "DisplayPhotoPath", "DistrictId", "Status"
-            FROM "TaxiListings"
-            WHERE "Id" = @id AND "UserId" = @user AND NOT "IsDeleted"
-            FOR UPDATE
+    // Traveller photos (up to TaxiPhotoRules.MaxPhotos, lowest PhotoOrder = cover). Every change runs under the taxi row lock and
+    // rewrites TaxiListings.DisplayPhotoUrl/Path (the cover) in the same transaction; no review, the taxi stays as it is.
+    public const string AddPhotoSql = """
+        WITH cnt AS (
+            SELECT count(*)::int AS c, COALESCE(max("PhotoOrder"), -1) AS m FROM "TaxiPhotos" WHERE "TaxiListingId" = @id
+        ), ins AS (
+            INSERT INTO "TaxiPhotos" ("Id", "TaxiListingId", "PhotoUrl", "FilePath", "PhotoOrder", "UploadedAt")
+            SELECT @pid, @id, @url, @path, cnt.m + 1, now() FROM cnt WHERE cnt.c < @max
+            RETURNING "Id"
         )
-        UPDATE "TaxiListings" t
-        SET "DisplayPhotoUrl" = @url, "DisplayPhotoPath" = @path, "UpdatedAt" = now()
-        FROM old
-        WHERE t."Id" = old."Id"
-        RETURNING old."DisplayPhotoPath" AS "OldPath", old."DistrictId" AS "DistrictId", old."Status" AS "Status"
+        SELECT (SELECT c FROM cnt) AS "Count", EXISTS (SELECT 1 FROM ins) AS "Added"
         """;
 
-    private sealed class DisplayPhotoSwapRow
+    public const string DeletePhotoSql = """
+        DELETE FROM "TaxiPhotos" WHERE "Id" = @pid AND "TaxiListingId" = @id RETURNING "FilePath"
+        """;
+
+    public const string MakeCoverSql = """
+        WITH r AS (
+            SELECT "Id", row_number() OVER (ORDER BY ("Id" = @pid) DESC, "PhotoOrder", "UploadedAt") - 1 AS n
+            FROM "TaxiPhotos"
+            WHERE "TaxiListingId" = @id AND EXISTS (SELECT 1 FROM "TaxiPhotos" WHERE "Id" = @pid AND "TaxiListingId" = @id)
+        )
+        UPDATE "TaxiPhotos" p SET "PhotoOrder" = r.n::int FROM r WHERE p."Id" = r."Id"
+        """;
+
+    public const string SyncCoverSql = """
+        UPDATE "TaxiListings" t
+        SET "DisplayPhotoUrl" = (SELECT "PhotoUrl" FROM "TaxiPhotos" WHERE "TaxiListingId" = t."Id" ORDER BY "PhotoOrder", "UploadedAt" LIMIT 1),
+            "DisplayPhotoPath" = (SELECT "FilePath" FROM "TaxiPhotos" WHERE "TaxiListingId" = t."Id" ORDER BY "PhotoOrder", "UploadedAt" LIMIT 1),
+            "UpdatedAt" = now()
+        WHERE t."Id" = @id
+        """;
+
+    private sealed class AddPhotoRow
     {
-        public string? OldPath { get; set; }
-        public Guid? DistrictId { get; set; }
-        public string Status { get; set; } = string.Empty;
+        public int Count { get; set; }
+        public bool Added { get; set; }
     }
 
-    // Display photo: shown to travellers, changeable in any status, no review, the taxi stays live.
-    public static async Task<IResult> UploadDisplayPhoto(
+    private sealed class PhotoRow
+    {
+        public Guid Id { get; set; }
+        public string PhotoUrl { get; set; } = string.Empty;
+    }
+
+    private sealed class PathRow
+    {
+        public string FilePath { get; set; } = string.Empty;
+    }
+
+    private static NpgsqlParameter Uuid(string name, Guid value) => new(name, NpgsqlDbType.Uuid) { Value = value };
+
+    private static async Task<object> PhotosBodyAsync(ApplicationDbContext db, Guid taxiId, object? created = null)
+    {
+        var rows = await db.Database.SqlQueryRaw<PhotoRow>(
+                "SELECT \"Id\", \"PhotoUrl\" FROM \"TaxiPhotos\" WHERE \"TaxiListingId\" = {0} ORDER BY \"PhotoOrder\", \"UploadedAt\"", taxiId)
+            .ToListAsync();
+        var photos = rows.Select(r => new TaxiPhotoDto { Id = r.Id, Url = r.PhotoUrl }).ToList();
+        return new { photos, displayPhotoUrl = photos.Count > 0 ? photos[0].Url : null, created };
+    }
+
+    private sealed record OwnedTaxi(Guid Id, string Status, Guid? DistrictId, int Count);
+
+    private static Task<OwnedTaxi?> OwnedTaxiAsync(ApplicationDbContext db, Guid userId)
+        => db.TaxiListings.AsNoTracking()
+            .Where(t => t.UserId == userId && !t.IsDeleted)
+            .Select(t => new OwnedTaxi(t.Id, t.Status, t.DistrictId, t.Photos.Count))
+            .FirstOrDefaultAsync();
+
+    private static IResult PhotoLimitReached() =>
+        ConflictResponse($"You can add up to {TaxiPhotoRules.MaxPhotos} taxi photos.", TaxiErrorTypes.TaxiPhotoLimit);
+
+    // POST /taxis/me/photos: adds one photo (any status, no review). The count is checked again under the taxi lock, so two phones
+    // at the limit get one 201 and one 409 (whose file is deleted).
+    public static async Task<IResult> UploadPhoto(
         IFormFile photo, ClaimsPrincipal principal, ApplicationDbContext db, IPhotoService photoService, IServiceProvider sp)
     {
         if (!UsersHandlers.TryGetUserId(principal, out var userId))
             return UnauthorizedResponse();
 
-        var owned = await db.TaxiListings.AsNoTracking()
-            .Where(t => t.UserId == userId && !t.IsDeleted)
-            .Select(t => new { t.Id })
-            .FirstOrDefaultAsync();
+        var owned = await OwnedTaxiAsync(db, userId);
         if (owned == null) return NotFoundResponse(TaxiNotFound);
-        var taxiId = owned.Id;
+        if (owned.Count >= TaxiPhotoRules.MaxPhotos) return PhotoLimitReached();
         if (PhotoUpload.Check(photo, PhotoNotImage, PhotoTooBig) is { } bad) return bad;
 
         using var stream = photo.OpenReadStream();
         var logger = PhotoCleanup.Logger(sp);
-        var (url, filePath) = await photoService.SavePhotoAsync(stream, photo.FileName, userId, taxiId);
+        var (url, filePath) = await photoService.SavePhotoAsync(stream, photo.FileName, userId, owned.Id);
 
-        DisplayPhotoSwapRow? swapped;
+        var photoId = Guid.NewGuid();
+        IResult? refused = null;
+        await using var tx = await db.Database.BeginTransactionAsync();
         try
         {
-            swapped = (await db.Database.SqlQueryRaw<DisplayPhotoSwapRow>(SetDisplayPhotoSql,
-                    new NpgsqlParameter("id", NpgsqlDbType.Uuid) { Value = taxiId },
-                    new NpgsqlParameter("user", NpgsqlDbType.Uuid) { Value = userId },
-                    new NpgsqlParameter("url", NpgsqlDbType.Varchar) { Value = url },
-                    new NpgsqlParameter("path", NpgsqlDbType.Varchar) { Value = filePath })
-                .ToListAsync()).FirstOrDefault();
+            if (!await OwnerLocks.LockTaxiAsync(db, owned.Id)) refused = NotFoundResponse(TaxiNotFound);
+            else
+            {
+                var row = (await db.Database.SqlQueryRaw<AddPhotoRow>(AddPhotoSql,
+                        Uuid("id", owned.Id), Uuid("pid", photoId),
+                        new NpgsqlParameter("url", NpgsqlDbType.Varchar) { Value = url },
+                        new NpgsqlParameter("path", NpgsqlDbType.Varchar) { Value = filePath },
+                        new NpgsqlParameter("max", NpgsqlDbType.Integer) { Value = TaxiPhotoRules.MaxPhotos })
+                    .ToListAsync())[0];
+                if (!row.Added) refused = PhotoLimitReached();
+                else await db.Database.ExecuteSqlRawAsync(SyncCoverSql, Uuid("id", owned.Id));
+            }
+            if (refused != null) await tx.RollbackAsync();
+            else await tx.CommitAsync();
         }
         catch
         {
             await PhotoCleanup.TryDeleteAsync(photoService, filePath, logger);
+            try { await tx.RollbackAsync(); } catch { /* the original error is rethrown */ }
             throw;
         }
-        if (swapped == null)
+        if (refused != null)
         {
             await PhotoCleanup.TryDeleteAsync(photoService, filePath, logger);
-            return NotFoundResponse(TaxiNotFound);
+            return refused;
         }
 
-        if (swapped.OldPath != filePath) await PhotoCleanup.TryDeleteAsync(photoService, swapped.OldPath, logger);
-        if (swapped.Status == TaxiStatuses.Approved)
-            await TaxiCache.InvalidateAsync(sp.GetService<IConnectionMultiplexer>(), swapped.DistrictId);
+        if (owned.Status == TaxiStatuses.Approved)
+            await TaxiCache.InvalidateAsync(sp.GetService<IConnectionMultiplexer>(), owned.DistrictId);
+        return CreatedResponse(await PhotosBodyAsync(db, owned.Id, new { photoId, photoUrl = url }), url);
+    }
 
-        return CreatedResponse(new { displayPhotoUrl = url }, url);
+    // DELETE /taxis/me/photos/{photoId}: the file goes after the commit; the next photo becomes the cover.
+    public static async Task<IResult> DeletePhoto(
+        Guid photoId, ClaimsPrincipal principal, ApplicationDbContext db, IPhotoService photoService, IServiceProvider sp)
+    {
+        if (!UsersHandlers.TryGetUserId(principal, out var userId))
+            return UnauthorizedResponse();
+        var owned = await OwnedTaxiAsync(db, userId);
+        if (owned == null) return NotFoundResponse(TaxiNotFound);
+
+        string? path = null;
+        IResult? refused = null;
+        await using (var tx = await db.Database.BeginTransactionAsync())
+        {
+            if (!await OwnerLocks.LockTaxiAsync(db, owned.Id)) refused = NotFoundResponse(TaxiNotFound);
+            else
+            {
+                var gone = await db.Database.SqlQueryRaw<PathRow>(DeletePhotoSql, Uuid("pid", photoId), Uuid("id", owned.Id)).ToListAsync();
+                if (gone.Count == 0) refused = NotFoundResponse("Photo not found");
+                else
+                {
+                    path = gone[0].FilePath;
+                    await db.Database.ExecuteSqlRawAsync(SyncCoverSql, Uuid("id", owned.Id));
+                }
+            }
+            if (refused != null) await tx.RollbackAsync();
+            else await tx.CommitAsync();
+        }
+        if (refused != null) return refused;
+
+        await PhotoCleanup.TryDeleteAsync(photoService, path, PhotoCleanup.Logger(sp));
+        if (owned.Status == TaxiStatuses.Approved)
+            await TaxiCache.InvalidateAsync(sp.GetService<IConnectionMultiplexer>(), owned.DistrictId);
+        return OkResponse(await PhotosBodyAsync(db, owned.Id));
+    }
+
+    // PUT /taxis/me/photos/{photoId}/cover: moves the photo to the front (the rest keep their order).
+    public static async Task<IResult> MakeCoverPhoto(
+        Guid photoId, ClaimsPrincipal principal, ApplicationDbContext db, IServiceProvider sp)
+    {
+        if (!UsersHandlers.TryGetUserId(principal, out var userId))
+            return UnauthorizedResponse();
+        var owned = await OwnedTaxiAsync(db, userId);
+        if (owned == null) return NotFoundResponse(TaxiNotFound);
+
+        IResult? refused = null;
+        await using (var tx = await db.Database.BeginTransactionAsync())
+        {
+            if (!await OwnerLocks.LockTaxiAsync(db, owned.Id)) refused = NotFoundResponse(TaxiNotFound);
+            else if (await db.Database.ExecuteSqlRawAsync(MakeCoverSql, Uuid("pid", photoId), Uuid("id", owned.Id)) == 0)
+                refused = NotFoundResponse("Photo not found");
+            else await db.Database.ExecuteSqlRawAsync(SyncCoverSql, Uuid("id", owned.Id));
+            if (refused != null) await tx.RollbackAsync();
+            else await tx.CommitAsync();
+        }
+        if (refused != null) return refused;
+
+        if (owned.Status == TaxiStatuses.Approved)
+            await TaxiCache.InvalidateAsync(sp.GetService<IConnectionMultiplexer>(), owned.DistrictId);
+        return OkResponse(await PhotosBodyAsync(db, owned.Id));
     }
 
     public static async Task<IResult> UpsertRoutes(

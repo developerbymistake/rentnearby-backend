@@ -1,0 +1,14 @@
+{
+  "type": "PlanLimitReached",
+  "status": 409,
+  "data": {
+    "kind": "plan",
+    "limit": 4,
+    "used": 4,
+    "locked": 0,
+    "freeLimit": 4,
+    "paidLimit": 10,
+    "canUpgrade": true,
+    "planState": "Free"
+  }
+}

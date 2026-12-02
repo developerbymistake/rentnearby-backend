@@ -21,7 +21,7 @@ public class PhotoPathGuardTests
         Assert.Equal(
             new HashSet<string>
             {
-                "StayPhoto.FilePath", "TaxiListing.PlatePhotoPath", "TaxiListing.DisplayPhotoPath", "DistrictBanner.ImageFilePath",
+                "StayPhoto.FilePath", "TaxiPhoto.FilePath", "TaxiListing.PlatePhotoPath", "TaxiListing.DisplayPhotoPath", "DistrictBanner.ImageFilePath",
                 "User.ProfilePhotoPath", "StayQuoteProfile.LogoPath", "StayQuoteProfile.SignaturePath",
             },
             found);
@@ -30,12 +30,16 @@ public class PhotoPathGuardTests
     [Fact]
     public void Listing_photo_uploads_use_the_listing_prefix()
     {
-        foreach (var (file, ids) in new[] { ("TaxiHandlers.cs", @"taxi\.Id|taxiId"), ("StayHandlers.cs", @"stay\.Id|stayId") })
+        foreach (var (file, ids) in new[] { ("TaxiHandlers.cs", @"taxi\.Id|taxiId|owned\.Id"), ("StayHandlers.cs", @"stay\.Id|stayId") })
         {
             var calls = Regex.Matches(Src("RentNearBy.Api", "Handlers", file), @"SavePhotoAsync\(([^;]*)\);").Select(m => m.Groups[1].Value).ToList();
             Assert.NotEmpty(calls);
             Assert.All(calls, args => Assert.Matches($@",\s*userId,\s*({ids})\s*$", args));
         }
+        // owned.Id is only the caller's own taxi: OwnedTaxiAsync filters by the caller's userId.
+        var taxi = Src("RentNearBy.Api", "Handlers", "TaxiHandlers.cs");
+        Assert.Contains("var owned = await OwnedTaxiAsync(db, userId);", taxi);
+        Assert.Contains(".Where(t => t.UserId == userId && !t.IsDeleted)", taxi[taxi.IndexOf("Task<OwnedTaxi?> OwnedTaxiAsync(", StringComparison.Ordinal)..]);
     }
 
     [Fact]

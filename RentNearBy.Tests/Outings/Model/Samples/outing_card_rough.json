@@ -1,0 +1,36 @@
+{
+  "tripId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  "kind": "plan",
+  "title": "Spiti in spring",
+  "city": {
+    "key": 210000001,
+    "name": "Nainital",
+    "state": "Uttarakhand"
+  },
+  "when": {
+    "mode": "rough",
+    "months": 2,
+    "windowUntil": "2027-02-02"
+  },
+  "placeName": null,
+  "seats": 3,
+  "seatsLeft": 3,
+  "goingCount": 1,
+  "joinGender": "F",
+  "visibility": "public",
+  "owner": {
+    "userId": "11111111-1111-4111-8111-111111111111",
+    "name": "Aman Rawat",
+    "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,w_160,h_160/u/aman.jpg",
+    "initial": "A",
+    "age": 27,
+    "homeCity": "Dehradun",
+    "level": 2,
+    "plus": true,
+    "activeLine": "active today"
+  },
+  "myState": "requested",
+  "status": "upcoming",
+  "readOnly": false,
+  "createdAt": "2026-12-02T06:15:00Z"
+}

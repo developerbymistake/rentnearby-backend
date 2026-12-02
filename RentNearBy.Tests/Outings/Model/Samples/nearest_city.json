@@ -1,0 +1,9 @@
+{
+  "available": true,
+  "withinGuard": true,
+  "city": {
+    "key": 210000001,
+    "name": "Nainital",
+    "state": "Uttarakhand"
+  }
+}

@@ -15,6 +15,11 @@ public static class BuddyLocks
     public static Task LockSenderAsync(ApplicationDbContext db, Guid userId, CancellationToken ct = default)
         => LockKeysAsync(db, [BuddyPairs.SenderLockKey(userId)], ct);
 
+    // A friend send: the sender's key and the receiver's key of the sender family in ONE statement (ascending), so every send
+    // to one receiver is serialised and his waiting cap is decided under the lock. Still before any pair lock.
+    public static Task LockSenderAndReceiverAsync(ApplicationDbContext db, Guid senderId, Guid receiverId, CancellationToken ct = default)
+        => LockKeysAsync(db, [BuddyPairs.SenderLockKey(senderId), BuddyPairs.SenderLockKey(receiverId)], ct);
+
     public static Task LockPairAsync(ApplicationDbContext db, Guid a, Guid b, CancellationToken ct = default)
         => LockKeysAsync(db, [BuddyPairs.PairLockKey(a, b)], ct);
 
@@ -23,11 +28,11 @@ public static class BuddyLocks
         => LockKeysAsync(db, others.Where(o => o != me).Select(o => BuddyPairs.PairLockKey(me, o)), ct);
 
     public static Task LockTripAsync(ApplicationDbContext db, Guid tripId, CancellationToken ct = default)
-        => db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Trips\" WHERE \"Id\" = {tripId} FOR UPDATE", ct);
+        => db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Trips\" WHERE \"Id\" = {tripId} FOR NO KEY UPDATE", ct);
 
     // Owner routes: the trip row is locked only for its owner; false = not his trip (or gone), nothing locked.
     public static async Task<bool> LockOwnedTripAsync(ApplicationDbContext db, Guid tripId, Guid ownerId, CancellationToken ct = default)
-        => (await db.Database.SqlQuery<int>($"SELECT 1 AS \"Value\" FROM \"Trips\" WHERE \"Id\" = {tripId} AND \"OwnerUserId\" = {ownerId} FOR UPDATE")
+        => (await db.Database.SqlQuery<int>($"SELECT 1 AS \"Value\" FROM \"Trips\" WHERE \"Id\" = {tripId} AND \"OwnerUserId\" = {ownerId} FOR NO KEY UPDATE")
             .ToListAsync(ct)).Count > 0;
 
     public static Task LockTripsAsync(ApplicationDbContext db, IEnumerable<Guid> tripIds, CancellationToken ct = default)
@@ -36,7 +41,7 @@ public static class BuddyLocks
         if (ids.Length == 0) return Task.CompletedTask;
         if (ids.Length == 1) return LockTripAsync(db, ids[0], ct);
         return db.Database.ExecuteSqlRawAsync(
-            "SELECT 1 FROM \"Trips\" WHERE \"Id\" = ANY(@ids) ORDER BY \"Id\" FOR UPDATE",
+            "SELECT 1 FROM \"Trips\" WHERE \"Id\" = ANY(@ids) ORDER BY \"Id\" FOR NO KEY UPDATE",
             [new NpgsqlParameter("ids", NpgsqlDbType.Array | NpgsqlDbType.Uuid) { Value = ids }], ct);
     }
 

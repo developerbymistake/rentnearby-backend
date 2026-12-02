@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using RentNearBy.Core.DTOs.TaxiRequests;
 using RentNearBy.Core.Entities.TaxiRequests;
 using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.TaxiRequests;
 using RentNearBy.Core.Utils;
 using RentNearBy.Infrastructure.Data;
@@ -23,7 +24,7 @@ public sealed record TaxiViewRating(int Stars, DateTime RatedAt);
 public sealed record TaxiViewInput(
     TaxiRequest Request,
     string TripName,
-    int DayCount,
+    int PlacesShared,
     int AskedCount,
     IReadOnlyList<TaxiViewOffer> Offers,
     bool AnyOfferMissedOrDeclined,
@@ -56,14 +57,23 @@ public sealed class TaxiRequestViews(ApplicationDbContext db)
             Sections = new TaxiSectionsDto { Pickup = r.WantPickup, Sightseeing = r.WantSightseeing, Drop = r.WantDrop },
             Pickup = r.WantPickup && r.PickupCityKey is { } pk ? new TaxiCityRefDto { CityKey = pk, Name = r.PickupCityName ?? string.Empty } : null,
             Drop = r.WantDrop && r.DropCityKey is { } dk
-                ? new TaxiRequestDropDto { CityKey = dk, Name = r.DropCityName ?? string.Empty, SameAsPickup = r.DropSameAsPickup }
+                ? new TaxiRequestDropDto
+                {
+                    CityKey = dk,
+                    Name = (r.EventAt is not null ? r.DropPlaceName ?? r.DropCityName : r.DropCityName) ?? string.Empty,
+                    SameAsPickup = r.DropSameAsPickup,
+                    EventPlace = r.EventAt is not null,
+                }
                 : null,
             Seats = r.Seats,
             Travellers = r.Travellers,
             DateFrom = r.DateFrom,
             DateTo = r.DateTo,
-            DayCount = input.DayCount,
-            SightseeingDays = ReadDays(r.SightseeingDaysJson),
+            DayCount = r.DateTo.DayNumber - r.DateFrom.DayNumber + 1,
+            Kind = r.EventAt is null ? OutingKinds.WirePlan : OutingKinds.WireEvent,
+            SightseeingDates = ReadDates(r.SightseeingDatesJson),
+            EventAt = r.EventAt,
+            PlacesShared = input.PlacesShared,
             AskedCount = input.AskedCount,
             RingingCount = ringing,
             AcceptedCount = r.AcceptedCount,
@@ -120,11 +130,11 @@ public sealed class TaxiRequestViews(ApplicationDbContext db)
         LeftDuringTrip = TaxiRatingRules.LeftDuringTrip(r.Status, r.EndReason, b.Status, b.StartedAt),
     };
 
-    private static List<int> ReadDays(string? json)
+    public static List<DateOnly> ReadDates(string? json)
     {
         try
         {
-            return string.IsNullOrWhiteSpace(json) ? [] : JsonSerializer.Deserialize<List<int>>(json) ?? [];
+            return string.IsNullOrWhiteSpace(json) ? [] : JsonSerializer.Deserialize<List<DateOnly>>(json) ?? [];
         }
         catch (JsonException)
         {
@@ -175,8 +185,7 @@ public sealed class TaxiRequestViews(ApplicationDbContext db)
             rating = await db.Set<TaxiRating>().AsNoTracking().Where(x => x.BookingId == booking.Id)
                 .Select(x => new TaxiViewRating(x.Stars, x.CreatedAt)).FirstOrDefaultAsync(ct);
 
-        var dayCount = snapshot?.Days.Count is > 0 ? snapshot.Days.Count : request.DateTo.DayNumber - request.DateFrom.DayNumber + 1;
-        var input = new TaxiViewInput(request, string.IsNullOrEmpty(title) ? snapshot?.Name ?? string.Empty : title, dayCount, offers.Count,
+        var input = new TaxiViewInput(request, string.IsNullOrEmpty(title) ? snapshot?.Name ?? string.Empty : title, snapshot?.PlacesShared ?? 0, offers.Count,
             offers, offers.Any(o => o.Status is OfferStates.Missed or OfferStates.Declined), booking, rating, IstTime.TodayIst(DateTime.UtcNow));
         return Build(input);
     }

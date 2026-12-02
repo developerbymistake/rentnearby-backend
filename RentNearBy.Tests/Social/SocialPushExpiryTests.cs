@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RentNearBy.Core.Entities;
+using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Services.Buddy.Be4;
 
@@ -19,7 +20,7 @@ public class SocialPushExpiryTests
     [Fact]
     public void Direct_and_trip_chat_pushes_expire_one_hour_after_the_write()
     {
-        foreach (var spec in new[] { SocialPushCopy.DirectMessage(User, Room, "Aman", Now), SocialPushCopy.TripMessage(User, Room, Now) })
+        foreach (var spec in new[] { SocialPushCopy.DirectMessage(User, Room, "Aman", Now), OutingPushCopy.ChatMessage(User, Room, OutingKinds.Plan, Now) })
         {
             Assert.Equal(TimeSpan.FromHours(1), spec.Expires);
             Assert.Equal(Now.AddHours(1), Parse(NoticeWriter.Payload(spec, Now)).ExpiresAtUtc);
@@ -27,15 +28,14 @@ public class SocialPushExpiryTests
     }
 
     [Fact]
-    public void Follow_and_join_pushes_have_no_expiry()
+    public void Join_and_invite_pushes_have_no_expiry()
     {
         var specs = new[]
         {
-            SocialPushCopy.RequestsGrouped(User, 2, "Aman", Now),
-            SocialPushCopy.FollowersGrouped(User, 5, Other, "Aman", Now),
-            SocialPushCopy.FollowAccepted(User, Other, "Aman"),
-            SocialPushCopy.JoinRequest(User, Other, Room, "Aman"),
-            SocialPushCopy.JoinAccepted(User, Other, Room, "Rahul"),
+            OutingPushCopy.JoinRequest(User, Room, OutingKinds.Plan, "Aman", Now),
+            OutingPushCopy.JoinAccepted(User, Other, Room, OutingKinds.Plan, "Rahul"),
+            OutingPushCopy.Invite(User, Other, 1, Room, OutingKinds.Event, "Rahul"),
+            OutingPushCopy.LinkJoined(User, Room, "Aman", Now),
         };
         foreach (var spec in specs)
         {

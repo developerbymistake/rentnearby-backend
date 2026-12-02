@@ -19,7 +19,6 @@ public class AtlasCityChangedWorkerService : BackgroundService
     private static readonly JsonSerializerOptions MessageJson = new() { PropertyNameCaseInsensitive = true };
 
     private readonly ITripSpotCache _cache;
-    private readonly ITripRoadCache _roadCache;
     private readonly ITripCityCatalog _catalog;
     private readonly ITripMapPackService _packs;
     private readonly ILogger<AtlasCityChangedWorkerService> _logger;
@@ -27,14 +26,12 @@ public class AtlasCityChangedWorkerService : BackgroundService
 
     public AtlasCityChangedWorkerService(
         ITripSpotCache cache,
-        ITripRoadCache roadCache,
         ITripCityCatalog catalog,
         ITripMapPackService packs,
         IConfiguration configuration,
         ILogger<AtlasCityChangedWorkerService> logger)
     {
         _cache = cache;
-        _roadCache = roadCache;
         _catalog = catalog;
         _packs = packs;
         _logger = logger;
@@ -133,7 +130,6 @@ public class AtlasCityChangedWorkerService : BackgroundService
     internal async Task InvalidateCityAsync(long cityKey)
     {
         await _cache.InvalidateAsync(cityKey);
-        await _roadCache.InvalidateAsync(cityKey);
         await _catalog.InvalidateAsync();
         _packs.Invalidate();
     }

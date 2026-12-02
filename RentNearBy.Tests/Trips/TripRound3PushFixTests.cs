@@ -137,9 +137,10 @@ public class TripRound3PushFixTests
         var f = JsonSerializer.Deserialize<TripEnquiryContext>(failed.ContextJson!, TripJson.Options)!;
         Assert.Equal(new[] { 1 }, k.Days.Select(d => d.Day).ToArray());
         Assert.Equal(new[] { 2, 3 }, f.Days.Select(d => d.Day).ToArray());
-        Assert.Contains("05 Nov to 06 Nov", k.Text);
+        Assert.Contains("Check-in Nov 5, check-out Nov 6 (1 night) in Mussoorie.", k.Text);
         Assert.DoesNotContain("3 nights", k.Text);
-        Assert.Contains("06 Nov to 08 Nov (2 nights)", f.Text);
+        Assert.Contains("Check-in Nov 6, check-out Nov 8 (2 nights) in Mussoorie.", f.Text);
+        Assert.DoesNotContain("Nov 5", f.Text);
     }
 
     // Finding 21: taxi rows keep their dates (D7) whatever the trip start is now.

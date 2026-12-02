@@ -53,8 +53,6 @@ public sealed class CatalogPlanBuilder
     private List<CatalogPrice> _prices =
     [
         new CatalogPriceBuilder().WithId(TestIds.Price1m).WithCycle(1).WithPrice(299).WithTrialOffer("trial-7d").Build(),
-        new CatalogPriceBuilder().WithId(TestIds.Price3m).WithCycle(3).WithPrice(799).Build(),
-        new CatalogPriceBuilder().WithId(TestIds.Price12m).WithCycle(12).WithPrice(2999).Build(),
     ];
 
     public static CatalogPlanBuilder Plus() => new();

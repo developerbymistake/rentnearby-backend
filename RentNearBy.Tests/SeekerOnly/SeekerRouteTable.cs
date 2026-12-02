@@ -65,7 +65,7 @@ public static class SeekerRouteTable
     }
 
     public static ClaimsPrincipal AdminUser()
-        => new(new ClaimsIdentity([new Claim("session_id", Guid.NewGuid().ToString()), new Claim("actor_type", "admin")], "test"));
+        => new(new ClaimsIdentity([new Claim("session_id", Guid.NewGuid().ToString()), new Claim("actor_type", "admin"), new Claim("aud", "admin")], "test"));
 
     private static readonly Lazy<ServiceProvider> AuthServices = new(() => new ServiceCollection()
         .AddLogging()
@@ -84,28 +84,23 @@ public static class SeekerRouteTable
         return policy == null || (await Authorization.AuthorizeAsync(user, null, policy)).Succeeded;
     }
 
-    // 7 routes
+    // 4 routes
     public static readonly string[] TripsCore =
     [
-        "GET /api/v1/trips",
         "POST /api/v1/trips",
         "GET /api/v1/trips/{id:guid}",
-        "GET /api/v1/trips/{id:guid}/invite",
         "PUT /api/v1/trips/{id:guid}",
-        "POST /api/v1/trips/{id:guid}/complete-plan",
         "DELETE /api/v1/trips/{id:guid}",
     ];
 
-    // 4 routes
+    // 2 routes
     public static readonly string[] PlannerReads =
     [
         "GET /api/v1/trips/cities/{cityKey:long}/spots",
-        "POST /api/v1/trips/cities/{cityKey:long}/spots/minutes",
         "GET /api/v1/trips/cities/{cityKey:long}/supply",
-        "POST /api/v1/trips/plan",
     ];
 
-    // 13 routes
+    // 11 routes
     public static readonly string[] ExecutionTravellerSide =
     [
         "POST /api/v1/trips/{tripId:guid}/enquiries",
@@ -115,12 +110,10 @@ public static class SeekerRouteTable
         "GET /api/v1/trips/enquiries/mine/count",
         "GET /api/v1/trips/{tripId:guid}/steps/{stepKey}/similar-stays",
         "POST /api/v1/trips/enquiries/{id:guid}/refresh-context",
-        "POST /api/v1/trips/enquiries/{id:guid}/lead-update",
         "POST /api/v1/trips/enquiries/{id:guid}/offers/{offerId:guid}/accept",
         "POST /api/v1/trips/enquiries/{id:guid}/offers/{offerId:guid}/decline",
         "POST /api/v1/trips/enquiries/{id:guid}/counter",
         "POST /api/v1/trips/enquiries/{id:guid}/change-request",
-        "POST /api/v1/trips/{tripId:guid}/taxi-bookings",
     ];
 
     // 5 routes
@@ -133,21 +126,17 @@ public static class SeekerRouteTable
         "POST /api/v1/trips/{tripId:guid}/steps/{stepKey}/mark-booked",
     ];
 
-    // 4 routes
+    // 3 routes
     public static readonly string[] Lifecycle =
     [
         "POST /api/v1/trips/{tripId:guid}/problems",
         "POST /api/v1/trips/{tripId:guid}/complete",
         "PUT /api/v1/trips/{tripId:guid}/mute",
-        "GET /api/v1/trips/{tripId:guid}/summary",
     ];
 
-    // 14 routes
+    // 10 routes
     public static readonly string[] Sharing =
     [
-        "GET /api/v1/trips/shared",
-        "GET /api/v1/trips/slots",
-        "GET /api/v1/trips/invite-options",
         "GET /api/v1/trips/invites/{memberId:guid}",
         "POST /api/v1/trips/invites/{memberId:guid}/accept",
         "POST /api/v1/trips/invites/{memberId:guid}/decline",
@@ -158,7 +147,6 @@ public static class SeekerRouteTable
         "POST /api/v1/trips/{id:guid}/invites",
         "DELETE /api/v1/trips/{id:guid}/invites/{userId:guid}",
         "POST /api/v1/trips/{id:guid}/leave",
-        "GET /api/v1/trips/{id:guid}/view",
     ];
 
     // 9 routes
@@ -205,15 +193,6 @@ public static class SeekerRouteTable
         "POST /api/v1/taxi-requests/{requestId:guid}/rating",
     ];
 
-    // 4 routes (6 buddy request routes retired by social D3)
-    public static readonly string[] Buddies =
-    [
-        "POST /api/v1/buddies/find",
-        "GET /api/v1/buddies",
-        "GET /api/v1/buddies/summary",
-        "DELETE /api/v1/buddies/{userId:guid}",
-    ];
-
     // 6 routes
     public static readonly string[] PersonSafety =
     [
@@ -238,7 +217,7 @@ public static class SeekerRouteTable
         "PUT /api/v1/taxis/journeys/{id:guid}/status",
     ];
 
-    // 41 routes: Bakhli social (CONTRACT_SOCIAL section 2, Discover 3), every one SeekerOnly
+    // 17 routes: Bakhli social (CONTRACT_SOCIAL section 2, Discover 3), every one SeekerOnly
     public static readonly string[] Social =
     [
         "GET /api/v1/social/me",
@@ -247,30 +226,6 @@ public static class SeekerRouteTable
         "PUT /api/v1/social/me/area",
         "POST /api/v1/social/me/guidelines",
         "GET /api/v1/social/travellers/{userId:guid}",
-        "PUT /api/v1/social/travellers/{userId:guid}/follow",
-        "DELETE /api/v1/social/travellers/{userId:guid}/follow",
-        "GET /api/v1/social/followers",
-        "GET /api/v1/social/following",
-        "DELETE /api/v1/social/followers/{userId:guid}",
-        "GET /api/v1/social/follow-requests",
-        "GET /api/v1/social/follow-requests/sent",
-        "POST /api/v1/social/follow-requests/{userId:guid}/accept",
-        "POST /api/v1/social/follow-requests/{userId:guid}/decline",
-        "PUT /api/v1/social/buddies/{userId:guid}",
-        "GET /api/v1/social/discover",
-        "POST /api/v1/social/discover/hidden/{userId:guid}",
-        "GET /api/v1/social/discover/similar/{userId:guid}",
-        "GET /api/v1/social/trips/feed",
-        "GET /api/v1/social/trips/rail",
-        "GET /api/v1/social/trips/mine",
-        "GET /api/v1/social/trips/{tripId:guid}",
-        "POST /api/v1/social/trips",
-        "PUT /api/v1/social/trips/{tripId:guid}/post",
-        "POST /api/v1/social/trips/{tripId:guid}/join-requests",
-        "DELETE /api/v1/social/trips/{tripId:guid}/join-requests/mine",
-        "GET /api/v1/social/trips/{tripId:guid}/join-requests",
-        "POST /api/v1/social/join-requests/{id:guid}/accept",
-        "POST /api/v1/social/join-requests/{id:guid}/decline",
         "GET /api/v1/social/chat/rooms",
         "GET /api/v1/social/chat/with/{userId:guid}",
         "GET /api/v1/social/chat/trip/{tripId:guid}",
@@ -293,6 +248,7 @@ public static class SeekerRouteTable
     // 74 routes
     public static readonly string[] OpenUser =
     [
+        "POST /api/v1/trips/cities/nearest",
         "POST /api/v1/auth/send-otp",
         "POST /api/v1/auth/verify-phone",
         "POST /api/v1/auth/logout",
@@ -345,7 +301,6 @@ public static class SeekerRouteTable
         "POST /api/v1/plans/purchases/restore",
         "POST /api/v1/plans/trial",
         "GET /api/v1/trips/cities",
-        "GET /api/v1/trips/cities/nearest",
         "GET /api/v1/trips/cities/version",
         "GET /api/v1/trips/cities/{cityKey:long}/spots/{spotId}",
         "GET /api/v1/trips/map-packs/{stateId:guid}/{version}",
@@ -432,12 +387,14 @@ public static class SeekerRouteTable
         "POST /api/v1/stays/me/quotation/name-change",
     ];
 
-    // 39 routes
+    // 41 routes
     public static readonly string[] OwnerTaxi =
     [
         "PUT /api/v1/taxis/me/basic",
         "POST /api/v1/taxis/me/plate-photo",
-        "POST /api/v1/taxis/me/display-photo",
+        "POST /api/v1/taxis/me/photos",
+        "DELETE /api/v1/taxis/me/photos/{photoId:guid}",
+        "PUT /api/v1/taxis/me/photos/{photoId:guid}/cover",
         "PUT /api/v1/taxis/me/routes",
         "PUT /api/v1/taxis/me/routes/{routeId:guid}/fare",
         "DELETE /api/v1/taxis/me/routes/{routeId:guid}",
@@ -476,9 +433,14 @@ public static class SeekerRouteTable
         "PUT /api/v1/taxis/me/plan-visible",
     ];
 
-    // 127 routes
+    // 130 routes
     public static readonly string[] Admin =
     [
+        "GET /api/v1/admin/feedback",
+        "GET /api/v1/admin/outings/health",
+        "POST /api/v1/admin/trips/{id:guid}/hide",
+        "POST /api/v1/admin/trips/{id:guid}/unhide",
+        "PUT /api/v1/admin/users/{id:guid}/social-hold",
         "POST /api/v1/admin-auth/logout",
         "POST /api/v1/admin-auth/register-token",
         "DELETE /api/v1/admin-auth/register-token",
@@ -591,7 +553,6 @@ public static class SeekerRouteTable
         "GET /api/v1/admin/taxi-requests/{id:guid}",
         "POST /api/v1/admin/taxi-requests/{id:guid}/cancel",
         "GET /api/v1/admin/taxi-bookings",
-        "PUT /api/v1/admin/users/{id:guid}/buddy-hold",
         "GET /api/v1/admin/festivals",
         "GET /api/v1/admin/festivals/states",
         "POST /api/v1/admin/festivals",
@@ -604,13 +565,13 @@ public static class SeekerRouteTable
         "POST /api/v1/admin/stays/{id:guid}/pending-edit/approve",
         "POST /api/v1/admin/stays/{id:guid}/pending-edit/reject",
         "GET /api/v1/admin/reports/{id:guid}/snapshot",
-        "POST /api/v1/admin/social/trips/{tripId:guid}/unpublish",
         "PUT /api/v1/admin/users/{id:guid}/identity",
     ];
 
-    // 45 routes
+    // 46 routes
     public static readonly string[] Anonymous =
     [
+        "POST /api/v1/admin-auth/login/otp",
         "POST /api/v1/auth/phone/send-otp",
         "POST /api/v1/auth/phone/verify-otp",
         "POST /api/v1/auth/phone/complete-onboarding",
@@ -658,9 +619,47 @@ public static class SeekerRouteTable
         "POST /api/v1/taxi-requests/offers/{offerId:guid}/ack",
     ];
 
+    // Simple plans and events: outings, friends, requests inbox, profile extras (all SeekerOnly).
+    public static readonly string[] Outings =
+    [
+        "DELETE /api/v1/friends/requests/{id:guid}",
+        "DELETE /api/v1/friends/{userId:guid}",
+        "DELETE /api/v1/trips/{id:guid}/banned/{userId:guid}",
+        "DELETE /api/v1/trips/{id:guid}/join-requests/mine",
+        "GET /api/v1/friends",
+        "GET /api/v1/friends/quota",
+        "GET /api/v1/friends/requests",
+        "GET /api/v1/requests/inbox",
+        "GET /api/v1/social/profile-views",
+        "GET /api/v1/trips/feed",
+        "GET /api/v1/trips/locked",
+        "GET /api/v1/trips/mine",
+        "GET /api/v1/trips/{id:guid}/banned",
+        "GET /api/v1/trips/{id:guid}/invite-link",
+        "GET /api/v1/trips/{id:guid}/join-requests",
+        "GET /api/v1/trips/{id:guid}/places",
+        "POST /api/v1/friends/find",
+        "POST /api/v1/friends/requests",
+        "POST /api/v1/friends/requests/{id:guid}/accept",
+        "POST /api/v1/friends/requests/{id:guid}/decline",
+        "POST /api/v1/social/feedback",
+        "POST /api/v1/trips/invite-links/preview",
+        "POST /api/v1/trips/invite-links/redeem",
+        "POST /api/v1/trips/join-requests/{requestId:guid}/accept",
+        "POST /api/v1/trips/join-requests/{requestId:guid}/decline",
+        "POST /api/v1/trips/places/resolve",
+        "POST /api/v1/trips/{id:guid}/invite-link/rotate",
+        "POST /api/v1/trips/{id:guid}/join-requests",
+        "PUT /api/v1/social/chat/rooms/{roomId:guid}/mute",
+        "PUT /api/v1/social/me/event-city",
+        "PUT /api/v1/social/me/plus-badge",
+        "PUT /api/v1/trips/{id:guid}/places",
+        "PUT /api/v1/trips/{tripId:guid}/travel",
+    ];
+
     public static readonly string[] Seeker =
     [
         .. TripsCore, .. PlannerReads, .. ExecutionTravellerSide, .. Shortlist, .. Lifecycle, .. Sharing, .. Expenses, .. Payments,
-        .. TaxiRequestOnTrip, .. TaxiRequest, .. Buddies, .. PersonSafety, .. Journeys, .. SeekerFeed, .. Social,
+        .. TaxiRequestOnTrip, .. TaxiRequest, .. PersonSafety, .. Journeys, .. SeekerFeed, .. Social, .. Outings,
     ];
 }

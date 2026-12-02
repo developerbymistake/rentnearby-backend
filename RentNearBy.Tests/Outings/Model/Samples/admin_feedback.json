@@ -1,0 +1,13 @@
+{
+  "items": [
+    {
+      "id": "99999999-9999-4999-8999-999999999999",
+      "userId": "22222222-2222-4222-8222-222222222222",
+      "name": "Neha Bisht",
+      "text": "The plan page is clear and easy to use.",
+      "appVersion": "1.11.0",
+      "createdAt": "2026-12-02T06:15:00Z"
+    }
+  ],
+  "nextCursor": null
+}

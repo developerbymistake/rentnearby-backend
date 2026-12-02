@@ -52,8 +52,10 @@ public class AdminListingReportDto
     public string? ReportedUsername { get; set; }
     public string? Context { get; set; }
     public bool? ReportedUserActive { get; set; }
-    public DateTime? BuddyRequestsHeldUntil { get; set; }
-    public RentNearBy.Core.DTOs.Buddy.PersonReportCountsDto? Counts { get; set; }
+    // Admin app wire name kept.
+    [System.Text.Json.Serialization.JsonPropertyName("buddyRequestsHeldUntil")]
+    public DateTime? FriendRequestsHeldUntil { get; set; }
+    public RentNearBy.Core.DTOs.Friends.PersonReportCountsDto? Counts { get; set; }
 
     // Bakhli social: ListingType Message carries the reported seq; a snapshot of the chat may be attached; TripPost the post.
     public long? MessageSeq { get; set; }

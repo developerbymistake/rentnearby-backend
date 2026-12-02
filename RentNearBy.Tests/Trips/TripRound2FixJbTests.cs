@@ -139,26 +139,19 @@ public class TripRound2FixJbTests
     public void Nights_text(int day, int nights, string expected)
         => Assert.Equal(expected, TripReplaceSplit.NightsText(Night(day), Night(day + nights)));
 
-    // Finding 5: an accepted change keeps the known days, adds the new nights from the plan and rewrites the text.
+    // Finding 5 (dates edition): an accepted change keeps the people and places and rewrites the nights and the text.
     [Fact]
-    public void Change_rebuilds_context_days_and_text()
+    public void Change_rebuilds_context_nights_and_text()
     {
         var e = Booked(1, 1);
-        var plan = new TripPlan
-        {
-            Days =
-            [
-                new TripDay { Day = 1, Spots = [new TripSpot { Name = "Spot 1", VisitMinutes = 60 }] },
-                new TripDay { Day = 2, Spots = [new TripSpot { Name = "Kempty Falls", VisitMinutes = 90 }] },
-            ],
-        };
+        var ctx0 = TripEnquiryDtoBuilder.ReadContext(e.ContextJson);
+        ctx0.Places = ["Kempty Falls"];
 
-        TripEnquiryHandlers.RebuildStayContext(e, TripEnquiryDtoBuilder.ReadContext(e.ContextJson), plan, Start, Night(1), Night(3));
+        TripEnquiryHandlers.RebuildStayContext(e, ctx0, Night(1), Night(3));
 
         var ctx = TripEnquiryDtoBuilder.ReadContext(e.ContextJson);
-        Assert.Equal(new[] { 1, 2 }, ctx.Days.Select(d => d.Day));
-        Assert.Equal(new[] { "Kempty Falls" }, ctx.Days[1].Spots);
-        Assert.Equal(90, ctx.Days[1].Minutes);
+        Assert.Empty(ctx.Days);
+        Assert.Equal(2, ctx.Nights);
         Assert.Contains("(2 nights)", ctx.Text);
         Assert.Contains("Kempty Falls", ctx.Text);
     }

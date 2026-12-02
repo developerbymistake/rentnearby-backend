@@ -54,7 +54,7 @@ public static class TripSharingRules
     }
 
     public static bool IsEnded(string status, DateOnly? endDate, DateOnly todayIst)
-        => status == TripStatuses.Completed || (endDate is { } end && end < todayIst);
+        => status == RentNearBy.Core.Models.Outings.OutingStates.Completed || (endDate is { } end && end < todayIst);
 
     public static bool IsUpcoming(string status, DateOnly? endDate, DateOnly todayIst) => !IsEnded(status, endDate, todayIst);
 

@@ -49,7 +49,7 @@ public class TaxiRequestConstantsTests
         {
             "TripExecutionDisabled", "PlanLocked", "TripNameInvalid", "NotTripOwner", "TaxiRequestNotFound", "TaxiRequestAlreadyActive",
             "TaxiRequestStateInvalid", "TaxiRequestLimitReached", "LegacyTaxiActive", "TaxiRequestActive", "TaxiSectionsRequired",
-            "PickupNotAvailable", "DropNotAvailable", "NoDriversNearHere", "SightseeingDaysInvalid", "TripDatesRequired", "DayInPast",
+            "PickupNotAvailable", "DropNotAvailable", "NoDriversNearHere", "TripDatesRequired", "DayInPast",
             "AllDriversBusy", "ReasonRequired", "OfferNotFound", "NotOfferDriver", "OfferMissed", "OfferStateInvalid", "ConfirmWindowPassed",
             "DatesAlreadyBooked", "RatingNotAllowed", "AlreadyRated", "NoReadyDriver",
         };
@@ -98,7 +98,7 @@ public class TaxiRequestConstantsTests
     public void Stale_due_is_midnight_ist_after_the_first_needed_day()
     {
         // 00:00 IST on 19 Dec = 18 Dec 18:30 UTC
-        Assert.Equal(new DateTime(2026, 12, 18, 18, 30, 0, DateTimeKind.Utc), TaxiDispatchRules.StaleDueAt(new DateOnly(2026, 12, 18)));
+        Assert.Equal(new DateTime(2026, 12, 18, 18, 30, 0, DateTimeKind.Utc), TaxiDispatchRules.StaleDueAt(new DateOnly(2026, 12, 18), null));
     }
 
     [Fact]

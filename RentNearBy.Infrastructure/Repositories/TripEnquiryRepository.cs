@@ -39,14 +39,14 @@ public class TripEnquiryRepository(ApplicationDbContext context) : Repository<Tr
         var due = nowUtc.AddHours(-TripReminderRules.NoReplyHours);
         var oldest = nowUtc.AddHours(-(TripReminderRules.NoReplyHours + TripReminderRules.WindowHours));
         var asked = TripEnquiryStatuses.Asked;
-        var completed = TripStatuses.Completed;
+        var active = RentNearBy.Core.Models.Outings.OutingStates.Active;
         var taxi = TripEnquiryKinds.Taxi;
         var ids = await _context.Database
             .SqlQuery<Guid>($"""
                 SELECT e."Id" AS "Value" FROM "TripEnquiries" e
                 JOIN "Trips" t ON t."Id" = e."TripId"
                 WHERE e."Status" = {asked} AND e."CreatedAt" <= {due} AND e."CreatedAt" > {oldest} AND e."ExpiresAt" > {nowUtc}
-                  AND t."MutedAt" IS NULL AND t."Status" <> {completed}
+                  AND t."MutedAt" IS NULL AND t."State" = {active}
                   AND ({after}::uuid IS NULL OR e."Id" > {after}::uuid)
                   AND NOT EXISTS (SELECT 1 FROM "TripPushLogs" p WHERE p."DedupeKey" =
                       CASE WHEN e."Kind" = {taxi} AND e."Day" IS NOT NULL AND e."CheckIn" IS NOT NULL
@@ -76,6 +76,18 @@ public class TripEnquiryRepository(ApplicationDbContext context) : Repository<Tr
     public async Task<TripEnquiry?> FindOpenAsync(Guid tripId, string kind, Guid listingId, short? day)
         => await _dbSet.FirstOrDefaultAsync(e =>
             e.TripId == tripId && e.Kind == kind && e.ListingId == listingId && e.Day == day
+            && TripEnquiryStatuses.Open.Contains(e.Status));
+
+    // Start and end date of each plan, one statement (Trips primary key).
+    public async Task<Dictionary<Guid, (DateOnly? Start, DateOnly? End)>> LoadTripDatesAsync(IReadOnlyCollection<Guid> tripIds)
+        => (await _context.Trips.AsNoTracking().Where(t => tripIds.Contains(t.Id))
+                .Select(t => new { t.Id, t.StartDate, t.EndDate }).ToListAsync())
+            .ToDictionary(t => t.Id, t => (t.StartDate, t.EndDate));
+
+    // The one open stay row of a plan and a stay (ux_tripenquiries_open_stay): the winner of a lost insert race.
+    public async Task<TripEnquiry?> FindOpenStayAsync(Guid tripId, Guid listingId)
+        => await _dbSet.FirstOrDefaultAsync(e =>
+            e.TripId == tripId && e.Kind == TripEnquiryKinds.Stay && e.ListingId == listingId
             && TripEnquiryStatuses.Open.Contains(e.Status));
 
     public async Task<TripEnquiry?> FindOpenTaxiAsync(Guid tripId, Guid listingId, short cityLeg)

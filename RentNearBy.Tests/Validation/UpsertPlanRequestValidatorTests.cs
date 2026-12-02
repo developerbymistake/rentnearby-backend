@@ -144,7 +144,7 @@ public class UpsertPlanRequestValidatorTests
 
     [Fact]
     public void Prices_InvalidCycle_Error()
-        => ValidationAssert.HasMessage(Validate(WithPrices(new PlanPriceInput(2, 299, null))), "CycleMonths must be 1, 3 or 12");
+        => ValidationAssert.HasMessage(Validate(WithPrices(new PlanPriceInput(2, 299, null))), PlanCycles.InvalidMessage);
 
     [Fact]
     public void Prices_DuplicateCycle_Error()
@@ -157,13 +157,13 @@ public class UpsertPlanRequestValidatorTests
         => ValidationAssert.HasMessage(
             Validate(WithPrices(
                 new PlanPriceInput(1, 299, null, true, "cycle-1m", "trial-7d"),
-                new PlanPriceInput(3, 799, null, true, "cycle-3m", "trial-3m"))),
+                new PlanPriceInput(3, 799, null, true, "cycle-b", "trial-3d"))),
             "Only one price can have a trial offer");
 
     [Fact]
     public void Prices_TrialOfferOnThreeMonths_Error()
         => ValidationAssert.HasMessage(
-            Validate(WithPrices(new PlanPriceInput(3, 799, null, true, "cycle-3m", "trial-7d"))),
+            Validate(WithPrices(new PlanPriceInput(3, 799, null, true, "cycle-b", "trial-7d"))),
             "The trial offer goes on the 1-month price only");
 
     [Fact]
@@ -210,15 +210,6 @@ public class UpsertPlanRequestValidatorTests
         => Requests.UpsertPlan() with { FeatureKey = PlanFeatures.Seeker, Code = "SEEKER_PLUS", Features = [.. features] };
 
     [Fact]
-    public void Seeker_plan_takes_the_seeker_keys()
-        => Validate(Seeker(
-                new PlanFeatureInput(SeekerPlanKeys.ActiveTrips, 10), new PlanFeatureInput(SeekerPlanKeys.PublicTrips, 3),
-                new PlanFeatureInput(SeekerPlanKeys.JoinRequestsPerMonth, 5), new PlanFeatureInput(SeekerPlanKeys.NewChatsPerMonth, 10),
-                new PlanFeatureInput(SeekerPlanKeys.GenderOnlyTrips, 1), new PlanFeatureInput(SeekerPlanKeys.NearMe, 1),
-                new PlanFeatureInput(SeekerPlanKeys.GroupChat, 1)))
-            .ShouldNotHaveAnyValidationErrors();
-
-    [Fact]
     public void Seeker_plan_refuses_a_listing_key()
     {
         var result = Validate(Seeker(new PlanFeatureInput(PlanFeatureKeys.Priority, 1)));
@@ -231,9 +222,9 @@ public class UpsertPlanRequestValidatorTests
     [InlineData(SeekerPlanKeys.NearMe, 0, true)]
     [InlineData(SeekerPlanKeys.GroupChat, 1, true)]
     [InlineData(SeekerPlanKeys.GroupChat, 2, false)]
-    [InlineData(SeekerPlanKeys.ActiveTrips, 0, false)]
-    [InlineData(SeekerPlanKeys.NewChatsPerMonth, SeekerPlanValueRules.CountMax, true)]
-    [InlineData(SeekerPlanKeys.NewChatsPerMonth, SeekerPlanValueRules.CountMax + 1, false)]
+    [InlineData(SeekerPlanKeys.Plans, 0, false)]
+    [InlineData(SeekerPlanKeys.NewChatsPerDay, SeekerPlanValueRules.CountMax, true)]
+    [InlineData(SeekerPlanKeys.NewChatsPerDay, SeekerPlanValueRules.CountMax + 1, false)]
     public void Seeker_plan_values_stay_in_range(string key, int value, bool valid)
         => Assert.Equal(valid, Validate(Seeker(new PlanFeatureInput(key, value))).IsValid);
 
@@ -242,12 +233,4 @@ public class UpsertPlanRequestValidatorTests
         => ValidationAssert.HasMessage(Validate(WithFeatures(new PlanFeatureInput(SeekerPlanKeys.NearMe, 1))),
             $"Feature key must be one of: {string.Join(", ", PlanFeatureKeys.All)}");
 
-    [Fact]
-    public void Seeker_paid_plan_below_free_is_found_on_any_key()
-    {
-        var free = new Dictionary<string, int> { [SeekerPlanKeys.ActiveTrips] = 2 };
-        var hit = SeekerPlanValueRules.BelowFree(free, new Dictionary<string, int> { [SeekerPlanKeys.ActiveTrips] = 1 });
-        Assert.Equal(new RentNearBy.Core.Models.Owner.PlanValueBelowFree(SeekerPlanKeys.ActiveTrips, 2, 1), hit);
-        Assert.Null(SeekerPlanValueRules.BelowFree(free, new Dictionary<string, int> { [SeekerPlanKeys.ActiveTrips] = 10 }));
-    }
 }

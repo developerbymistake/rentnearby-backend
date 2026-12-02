@@ -1,0 +1,7 @@
+{
+  "type": "CreateLimit",
+  "status": 429,
+  "data": {
+    "nextAllowedAt": "2026-12-02T17:44:00Z"
+  }
+}

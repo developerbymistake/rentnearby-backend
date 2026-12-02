@@ -69,20 +69,6 @@ public class TripHostGuardsTests
 
     // ----- offer inside the enquiry's leg -----
 
-    [Fact]
-    public void Offer_nights_must_sit_inside_the_leg_of_the_enquiry()
-    {
-        var plan = new TripPlan
-        {
-            Legs = [new TripCityLeg { Index = 1, CityName = "A" }, new TripCityLeg { Index = 2, CityName = "B" }],
-            Days = [new TripDay { Day = 1, Leg = 1 }, new TripDay { Day = 2, Leg = 1 }, new TripDay { Day = 3, Leg = 2 }, new TripDay { Day = 4, Leg = 2 }],
-        };
-        var start = new DateOnly(2026, 12, 1);
-        Assert.True(TripHostGuards.OfferInsideLeg(plan, start, 1, start, start.AddDays(2)));
-        Assert.False(TripHostGuards.OfferInsideLeg(plan, start, 1, start.AddDays(1), start.AddDays(3)));
-        Assert.True(TripHostGuards.OfferInsideLeg(plan, start, 3, start.AddDays(2), start.AddDays(4)));
-        Assert.True(TripHostGuards.OfferInsideLeg(null, start, 1, start, start.AddDays(9)));
-    }
 
     // ----- B7: take-down closes only the unconfirmed rows -----
 

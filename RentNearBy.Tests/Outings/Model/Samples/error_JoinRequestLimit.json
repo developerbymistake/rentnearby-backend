@@ -1,0 +1,9 @@
+{
+  "type": "JoinRequestLimit",
+  "status": 429,
+  "data": {
+    "open": 3,
+    "max": 3,
+    "canUpgrade": true
+  }
+}

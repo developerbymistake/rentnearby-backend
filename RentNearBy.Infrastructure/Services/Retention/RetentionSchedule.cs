@@ -1,4 +1,5 @@
 using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Friends;
 
 namespace RentNearBy.Infrastructure.Services.Retention;
 
@@ -24,7 +25,7 @@ public static class RetentionSchedule
     {
         "NotificationEvents", "UserNotices", "NotificationLogs", "TripPushLogs",
         "OutboxMessages", "TripReminderRuns", "TripShortlistItems",
-        "BuddyRequests", "TripMemberInvites", "TripPaymentsEnded", "DiscoverHides",
+        FriendSql.FriendRequestsTable, "TripMemberInvites", "TripPaymentsEnded", "ProfileViews", "ProfileViewDays", "UserFeedback",
         // Trip compaction (UPDATE of old finished trips) runs after the quick housekeeping deletes above.
         "TripCompaction",
         "Sessions", "AdminSessions", "StayJobs", "BannerDismissals",

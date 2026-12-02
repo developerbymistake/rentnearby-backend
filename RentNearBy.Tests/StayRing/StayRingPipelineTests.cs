@@ -299,6 +299,30 @@ public class StayRingPipelineTests
         Assert.True(StayRingWriter.IsRingEndKey(push.Key));
     }
 
+    // R2-7: the re-ring moves the pending missed ring AND rewrites its payload in one statement; the payload is the first ring's shape.
+    [Fact]
+    public void Re_ring_rewrites_the_pending_missed_ring_payload_in_the_move_statement()
+    {
+        Assert.Contains("SET \"NextAttemptAt\" = @due, \"Payload\" = @payload", StayRingWriter.MoveMissedSql);
+        Assert.Contains("WHERE \"Key\" = @key AND \"PublishedAt\" IS NULL", StayRingWriter.MoveMissedSql);
+
+        using var db = DesignContext();
+        var row = Row(Now.AddHours(24));
+        StayRingWriter.AddRing(db, new StayRingRequest(row, "Priya Sharma", 2, 1, 1), Owner, Now);
+        var firstMissed = db.ChangeTracker.Entries<OutboxMessage>().Single(e => e.Entity.Key == StayRingPushKinds.MissedKey(Enquiry)).Entity;
+        Assert.Equal(firstMissed.Payload, JsonSerializer.Serialize(
+            StayRingWriter.MissedPush(StayRingWriter.SnapshotOf(new StayRingRequest(row, "Priya Sharma", 2, 1, 1)), Owner, row.ExpiresAt), Json));
+
+        row.CheckIn = new DateOnly(2026, 12, 19);
+        row.CheckOut = new DateOnly(2026, 12, 21);
+        var moved = StayRingWriter.MissedPush(StayRingWriter.SnapshotOf(new StayRingRequest(row, "Priya Sharma", 2, 1, 1)), Owner, row.ExpiresAt);
+        Assert.Equal(StayRingPushKinds.MissedKey(Enquiry), moved.Key);
+        Assert.Contains(StayRingPayload.DatesLine(row.CheckIn, row.CheckOut), moved.Body);
+        Assert.DoesNotContain(StayRingPayload.DatesLine(new DateOnly(2026, 12, 18), new DateOnly(2026, 12, 20)), moved.Body);
+        Assert.Equal(NotificationTypes.StayEnquiryRingMissed, moved.Kind);
+        Assert.Equal(row.ExpiresAt, moved.ExpiresAtUtc);
+    }
+
     // Use case 16: account deletion removes his unsent pushes by the payload's userId: the missed ring row is one of them.
     [Fact]
     public void Pending_missed_ring_is_covered_by_account_deletion()

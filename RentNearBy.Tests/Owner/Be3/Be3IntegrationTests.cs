@@ -197,66 +197,6 @@ public class Be3IntegrationTests(TestDatabase db) : IntegrationTestBase(db)
         Assert.Equal(OwnerErrorTypes.PlanVisibleInvalid, invalid.Error);
     }
 
-    [IntegrationFact]
-    public async Task Hiding_a_route_closes_its_ringing_and_accepted_offers_with_the_plan_reason_and_keeps_selected()
-    {
-        await using var h = new JourneyHarness(Db);
-        var traveller = await h.AddSeekerAsync();
-        var user = await h.AddTaxiDriverAsync("Plan driver");
-        var listing = await h.AddTaxiAsync(user);
-        await using (var s = h.NewScope())
-        {
-            var now = DateTime.UtcNow;
-            s.Db.TaxiRoutes.AddRange(
-                Route(listing, 1, Gone, now), Route(listing, 2, Kept, now)); // the last added route stays on Free
-            await s.Db.SaveChangesAsync();
-        }
-        var ringing = await OfferAsync(h, await RequestAsync(h, traveller, RequestStates.Open, Gone), listing, user, OfferStates.Ringing);
-        var selected = await OfferAsync(h, await RequestAsync(h, traveller, RequestStates.Selected, Gone, accepted: 1), listing, user, OfferStates.Selected);
-
-        var writer = new RecordingPushWriter();
-        await using (var s = h.NewScope())
-        {
-            await using var tx = await s.Db.Database.BeginTransactionAsync();
-            await s.Db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Users\" WHERE \"Id\" = {user} FOR UPDATE");
-            await Reconcile(s.Db, true, new RecordingNotifier(), writer).ApplyForOwnerAsync(user, ListingKinds.Taxi, Be3Kit.Free(ListingKinds.Taxi));
-            await s.Db.SaveChangesAsync();
-            await tx.CommitAsync();
-        }
-
-        await using var read = CreateContext();
-        var closed = await read.Set<TaxiRequestOffer>().AsNoTracking().SingleAsync(o => o.Id == ringing);
-        Assert.Equal(OfferEndReasons.RoutePausedByPlan, closed.EndReason);
-        Assert.Equal(OfferStates.Selected, (await read.Set<TaxiRequestOffer>().AsNoTracking().SingleAsync(o => o.Id == selected)).Status);
-        Assert.Equal(OfferEndReasons.RoutePausedByPlan, Assert.Single(writer.RingEnds).Reason);
-        Assert.Equal(1, await read.TaxiRoutes.CountAsync(r => r.TaxiListingId == listing));
-        Assert.Equal(0, (await read.TaxiListings.AsNoTracking().SingleAsync(l => l.Id == listing)).RingMissStreak);
-    }
-
-    [IntegrationFact]
-    public async Task Taxi_sent_back_to_review_closes_ringing_offers_only()
-    {
-        await using var h = new JourneyHarness(Db);
-        var traveller = await h.AddSeekerAsync();
-        var user = await h.AddTaxiDriverAsync("Review driver");
-        var listing = await h.AddTaxiAsync(user);
-        var ringing = await OfferAsync(h, await RequestAsync(h, traveller, RequestStates.Open, City), listing, user, OfferStates.Ringing);
-        var accepted = await OfferAsync(h, await RequestAsync(h, traveller, RequestStates.Collecting, City, accepted: 1), listing, user, OfferStates.Accepted);
-
-        var writer = new RecordingPushWriter();
-        await using (var s = h.NewScope())
-        {
-            await using var tx = await s.Db.Database.BeginTransactionAsync();
-            await Closure(s.Db, writer).ListingInReviewAsync(s.Db, listing);
-            await s.Db.SaveChangesAsync();
-            await tx.CommitAsync();
-        }
-        await using var read = CreateContext();
-        Assert.Equal(OfferEndReasons.ListingInReview, (await read.Set<TaxiRequestOffer>().AsNoTracking().SingleAsync(o => o.Id == ringing)).EndReason);
-        Assert.Equal(OfferStates.Accepted, (await read.Set<TaxiRequestOffer>().AsNoTracking().SingleAsync(o => o.Id == accepted)).Status);
-        Assert.Equal("This request is closed", OfferEndReasons.RingEndBody(Assert.Single(writer.RingEnds).Reason));
-    }
-
     // 11.3: M3 extra statement and the hub counts stay one statement for 3 and for 30 rows.
     // Writes the real notice and outbox rows, then fails: the business change and the outbox row must roll back together (NFR 1.5).
     private sealed class FailAfterPushNotifier(IOwnerNotifier inner) : IOwnerNotifier
@@ -443,21 +383,6 @@ public class Be3IntegrationTests(TestDatabase db) : IntegrationTestBase(db)
         Fare = 1500, TripType = TaxiTripTypes.All[0], CreatedAt = now, UpdatedAt = now,
     };
 
-    private static async Task<Guid> RequestAsync(JourneyHarness h, Guid traveller, string status, long matchTo, int accepted = 0)
-    {
-        var tripId = await h.AddTripAsync(traveller, h.BuildPlan(("Nainital", City, 3)));
-        var id = Guid.NewGuid();
-        await using var s = h.NewScope();
-        s.Db.Set<TaxiRequest>().Add(new TaxiRequest
-        {
-            Id = id, TripId = tripId, TravellerUserId = traveller, Status = status, WantSightseeing = true, DispatchCityKey = matchTo,
-            MatchToCityKey = matchTo, MatchFromCityKey = City, Seats = 4, Travellers = 2, AcceptedCount = (short)accepted,
-            AcceptTarget = (short)TaxiDispatchRules.DefaultAcceptTarget,
-            DateFrom = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(20)), DateTo = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(22)),
-        });
-        await s.Db.SaveChangesAsync();
-        return id;
-    }
 
     private static async Task<Guid> OfferAsync(JourneyHarness h, Guid requestId, Guid listing, Guid user, string status)
     {

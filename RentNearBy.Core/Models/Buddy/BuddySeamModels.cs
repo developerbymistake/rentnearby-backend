@@ -5,10 +5,11 @@ namespace RentNearBy.Core.Models.Buddy;
 public enum TripAccessLevel { Owner, Viewer, Former }
 
 // EndedHow: "Left" | "Removed" (Former only). JoinedByRequest: a viewer who joined by a public post join request; his stay and
-// taxi blocks show only once each is confirmed (TripViewerProjection).
+// taxi blocks show only once each is confirmed (TripViewerProjection). State = Trips.State (OutingStates); DayCount is derived
+// from the dates (TripExpenseRules.DayCount), never stored.
 public sealed record TripAccessInfo(
-    Guid TripId, Guid OwnerUserId, string OwnerName, string Title, string Status,
-    DateOnly? StartDate, DateOnly? EndDate, int DayCount, int SpotCount, DateTime? CompletedAt, DateTime UpdatedAt,
+    Guid TripId, Guid OwnerUserId, string OwnerName, string Title, string State,
+    DateOnly? StartDate, DateOnly? EndDate, int DayCount, DateTime? CompletedAt, DateTime UpdatedAt,
     TripAccessLevel Level, Guid? MemberId, DateTime? JoinedAt, string? EndedHow, bool JoinedByRequest = false);
 
 // Status: "Owner" | "Joined" | "Left" | "Removed". PhotoUrl = the 160 face thumb (null when none).

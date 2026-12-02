@@ -5,27 +5,16 @@ public class TripLifecycleRulesTests
     private static readonly DateOnly Start = new(2026, 11, 1);
     private static readonly DateOnly End = new(2026, 11, 3);
 
-    private static DateTime Utc(int y, int m, int d, int h = 0, int min = 0) => new(y, m, d, h, min, 0, DateTimeKind.Utc);
-
-    private static TripPlan Plan(bool withSpots = true, bool withStart = true)
-    {
-        var plan = new TripPlan { Settings = new TripSettings { StartDate = withStart ? Start : null } };
-        for (var d = 1; d <= 3; d++)
-        {
-            var day = new TripDay { Day = d };
-            if (withSpots) day.Spots.Add(new TripSpot { Id = $"s{d}", Name = $"Spot {d}" });
-            plan.Days.Add(day);
-        }
-        return plan;
-    }
-
-    private static Trip PlannedTrip(string status = TripStatuses.Planned, DateOnly? start = null, DateOnly? end = null) => new()
+    private static Trip PlannedTrip(string state = RentNearBy.Core.Models.Outings.OutingStates.Active, DateOnly? start = null, DateOnly? end = null) => new()
     {
         Id = Guid.NewGuid(),
-        Status = status,
+        State = state,
         StartDate = start ?? Start,
         EndDate = end ?? End,
     };
+
+    private static DateTime Utc(int y, int m, int d, int h = 0, int min = 0) => new(y, m, d, h, min, 0, DateTimeKind.Utc);
+
 
     private static TripEnquiry Stay(string status, int fromDay = 1, int toDay = 2, int? agreed = null) => new()
     {
@@ -49,7 +38,6 @@ public class TripLifecycleRulesTests
         PickupTime = pickup,
     };
 
-    private static string Compute(Trip t, TripPlan p, params TripEnquiry[] e) => TripBookingStates.Compute(t, p, e);
 
     // ---- booking state
 
@@ -63,18 +51,7 @@ public class TripLifecycleRulesTests
         Assert.Equal("completed", TripBookingStates.Completed);
     }
 
-    [Fact]
-    public void Completed_trip_is_completed_whatever_the_enquiries()
-    {
-        Assert.Equal("completed", Compute(PlannedTrip(TripStatuses.Completed), Plan(), Stay(TripEnquiryStatuses.Asked)));
-    }
 
-    [Fact]
-    public void Draft_status_or_no_spots_is_draft()
-    {
-        Assert.Equal("draft", Compute(PlannedTrip(TripStatuses.Draft), Plan()));
-        Assert.Equal("draft", Compute(PlannedTrip(), Plan(withSpots: false)));
-    }
     // ---- open for completion / settled
 
     [Theory]
@@ -266,42 +243,11 @@ public class TripLifecycleRulesTests
         Assert.Equal(TripEnquiryKinds.Stay, TripProblemKinds.ExpectedKind(TripProblemKinds.HostNoRoom));
     }
 
-    [Fact]
-    public void Trip_statuses_keep_completed_out_of_the_savable_set()
-    {
-        Assert.Contains(TripStatuses.Completed, TripStatuses.All);
-        Assert.DoesNotContain(TripStatuses.Completed, TripStatuses.Savable);
-        Assert.Contains(TripStatuses.Draft, TripStatuses.Savable);
-        Assert.Contains(TripStatuses.Planned, TripStatuses.Savable);
-    }
-
     // ---- travel between cities (CONTRACT_MCB D6): Haridwar days 1-2, Badrinath days 3-4, day 3 = travel day
 
     private static readonly Guid JourneyA = Guid.Parse("dddddddd-0000-0000-0000-00000000000a");
     private static readonly Guid JourneyB = Guid.Parse("dddddddd-0000-0000-0000-00000000000b");
 
-    private static TripPlan TwoCityPlan(TripTravel? arrival)
-    {
-        var plan = new TripPlan
-        {
-            Settings = new TripSettings { StartDate = Start },
-            Legs =
-            [
-                new TripCityLeg { Index = 1, CityName = "Haridwar" },
-                new TripCityLeg { Index = 2, CityName = "Badrinath", Arrival = arrival },
-            ],
-        };
-        for (var d = 1; d <= 4; d++)
-        {
-            var day = new TripDay { Day = d, Leg = d <= 2 ? 1 : 2 };
-            day.Spots.Add(new TripSpot { Id = $"s{d}", Name = $"Spot {d}" });
-            plan.Days.Add(day);
-        }
-        return plan;
-    }
-
-    private static TripTravel JourneyArrival(Guid id, int cars = 2) =>
-        new() { FromName = "Haridwar", JourneyId = id, Cars = cars };
 
     private static TripEnquiry Segment(string status, int car, Guid? journey = null, int? fare = null) => new()
     {
@@ -404,224 +350,21 @@ public class TripLifecycleRulesTests
         ContextJson = $$"""{"city":"Nainital","journeyId":"{{StepJourney}}","legIndex":{{car}},"role":"{{role}}"}""",
     };
 
-    private static TripPlan WithGettingThereJourney(List<int>? ownCars = null)
-    {
-        var plan = Plan();
-        plan.Steps = new TripSteps
-        {
-            StartFrom = new TripStartFrom { Name = "Delhi", Lat = 28.61, Lon = 77.21 },
-            GettingThere = new TripStep { Status = TripStepStatuses.Chosen, JourneyId = StepJourney, OwnCars = ownCars },
-        };
-        return plan;
-    }
 
     // ---- My Trips active / past (IST day)
 
     private static readonly DateOnly Today = new(2026, 11, 10);
 
-    [Theory]
-    [InlineData(TripStatuses.Planned, 0, false)]
-    [InlineData(TripStatuses.Planned, -1, false)]
-    [InlineData(TripStatuses.Planned, -2, true)]
-    [InlineData(TripStatuses.Draft, 5, false)]
-    [InlineData(TripStatuses.Completed, 5, true)]
-    public void IsPast_keeps_the_check_out_day_active(string status, int endOffset, bool past)
-        => Assert.Equal(past, TripListRules.IsPast(status, Today.AddDays(endOffset), Today));
-
-    [Fact]
-    public void IsPast_without_dates_is_active_until_completed()
-    {
-        Assert.False(TripListRules.IsPast(TripStatuses.Planned, null, Today));
-        Assert.True(TripListRules.IsPast(TripStatuses.Completed, null, Today));
-    }
-
-    [Fact]
-    public void List_predicates_split_every_trip_once_like_IsPast()
-    {
-        var trips = new[]
-        {
-            new Trip { Status = TripStatuses.Planned, EndDate = Today.AddDays(-1) },
-            new Trip { Status = TripStatuses.Planned, EndDate = Today.AddDays(-2) },
-            new Trip { Status = TripStatuses.Completed, EndDate = Today.AddDays(3) },
-            new Trip { Status = TripStatuses.Draft, EndDate = null },
-        };
-        var past = TripListRules.PastPredicate(Today).Compile();
-        var active = TripListRules.ActivePredicate(Today).Compile();
-        foreach (var t in trips)
-        {
-            Assert.Equal(TripListRules.IsPast(t.Status, t.EndDate, Today), past(t));
-            Assert.NotEqual(past(t), active(t));
-        }
-        Assert.True(active(trips[0]));
-        Assert.True(past(trips[1]));
-        Assert.True(past(trips[2]));
-        Assert.True(active(trips[3]));
-    }
-
-    [Theory]
-    [InlineData(null, TripListRules.Active)]
-    [InlineData("active", TripListRules.Active)]
-    [InlineData("upcoming", TripListRules.Active)]
-    [InlineData("PAST", TripListRules.Past)]
-    [InlineData("completed", TripListRules.Past)]
-    [InlineData("later", null)]
-    public void List_state_accepts_the_old_names(string? state, string? expected)
-        => Assert.Equal(expected, TripListRules.Resolve(state));
-
     // ---- reminders and summaries on the Make it easy rows
 
-    private static TripPlan AllOwnPlan(bool gettingThereOwn = true)
-    {
-        var plan = Plan();
-        plan.Legs = [new TripCityLeg { Index = 1, CityName = "Haridwar", StayMark = new TripRowMark { Status = TripRowMarkStatuses.Own } }];
-        plan.TaxiMark = new TripRowMark { Status = TripRowMarkStatuses.Own };
-        plan.Steps = new TripSteps
-        {
-            StartFrom = new TripStartFrom { Name = "Delhi", Lat = 28.61, Lon = 77.21 },
-            GettingThere = gettingThereOwn ? new TripStep { Status = TripStepStatuses.Own } : null,
-            ComingBack = new TripStep { Status = TripStepStatuses.Own },
-        };
-        return plan;
-    }
 
-    private static TripPlan WithGettingThere(string status)
-    {
-        var plan = AllOwnPlan();
-        plan.Steps!.GettingThere = new TripStep { Status = status };
-        return plan;
-    }
 
-    private static List<TripEasyRow> RowsOf(TripPlan plan, params TripEnquiry[] rows) => TripEasyRows.Build(PlannedTrip(), plan, rows, []);
 
-    [Fact]
-    public void AllSettled_is_every_row_that_is_not_skipped_done()
-    {
-        Assert.True(TripReminderRules.AllSettled(RowsOf(AllOwnPlan())));
-        Assert.False(TripReminderRules.AllSettled(RowsOf(Plan())));
 
-        var plan = AllOwnPlan();
-        plan.Legs![0].StayMark = null;
-        Assert.False(TripReminderRules.AllSettled(RowsOf(plan, Stay(TripEnquiryStatuses.Asked, 1, 1))));
-        plan.TaxiMark = null;
-        Assert.False(TripReminderRules.AllSettled(RowsOf(plan, Stay(TripEnquiryStatuses.ConfirmedByBoth, 1, 1), Taxi(TripEnquiryStatuses.FareSent))));
-        plan.TaxiMark = new TripRowMark { Status = TripRowMarkStatuses.Skipped };
-        Assert.True(TripReminderRules.AllSettled(RowsOf(plan, Stay(TripEnquiryStatuses.ConfirmedByBoth, 1, 3))));
-        Assert.False(TripReminderRules.AllSettled(RowsOf(plan, Stay(TripEnquiryStatuses.Offered, 1, 3))));
-    }
 
-    [Fact]
-    public void Starts_in_reminder_rules()
-    {
-        var today = Start.AddDays(-3);
-        var trip = PlannedTrip();
-        trip.DistrictId = null;
-        Assert.False(TripReminderRules.ShouldRemindStartsIn(trip, Plan(), [], today));
-        trip.DistrictId = Guid.NewGuid();
-        Assert.True(TripReminderRules.ShouldRemindStartsIn(trip, Plan(), [], today));
-        Assert.True(TripReminderRules.ShouldRemindStartsIn(trip, Plan(), [Stay(TripEnquiryStatuses.Asked, 1, 1)], today));
-        Assert.False(TripReminderRules.ShouldRemindStartsIn(trip, AllOwnPlan(), [], today));
-        Assert.False(TripReminderRules.ShouldRemindStartsIn(trip, Plan(), [Stay(TripEnquiryStatuses.Asked, 1, 1)], Start));
-        Assert.False(TripReminderRules.ShouldRemindStartsIn(PlannedTrip(TripStatuses.Completed), Plan(), [], today));
-    }
 
-    [Fact]
-    public void Starts_in_has_no_getting_there_nudge_any_more()
-    {
-        var today = Start.AddDays(-3);
-        var trip = PlannedTrip();
-        trip.DistrictId = null;
-        var plan = Plan();
-        plan.Steps = new TripSteps { StartFrom = new TripStartFrom { Name = "Delhi", Lat = 28.61, Lon = 77.21 } };
 
-        Assert.False(TripReminderRules.ShouldSendStartsIn(trip, plan, [], today));
-        Assert.Equal("Stay confirmed. Taxi confirmed.", TripReminderRules.StartsInSummary(
-            trip, plan, [Stay(TripEnquiryStatuses.ConfirmedByBoth, 1, 3), Taxi(TripEnquiryStatuses.ConfirmedByBoth)]));
-    }
 
-    [Fact]
-    public void Starts_in_stays_quiet_when_every_part_is_skipped()
-    {
-        var trip = PlannedTrip();
-        trip.DistrictId = Guid.NewGuid();
-        var plan = Plan();
-        plan.Legs = [new TripCityLeg { Index = 1, CityName = "Haridwar" }];
-        foreach (var leg in plan.Legs) leg.StayMark = new TripRowMark { Status = TripRowMarkStatuses.Skipped };
-        plan.TaxiMark = new TripRowMark { Status = TripRowMarkStatuses.Skipped };
 
-        Assert.False(TripReminderRules.ShouldSendStartsIn(trip, plan, [], Start.AddDays(-3)));
-    }
 
-    [Fact]
-    public void StartsInSummary_samples()
-    {
-        var trip = PlannedTrip();
-        var plan = Plan();
-        Assert.Equal("Stay confirmed. Taxi confirmed.",
-            TripReminderRules.StartsInSummary(trip, plan, [Stay(TripEnquiryStatuses.ConfirmedByBoth, 1, 3), Taxi(TripEnquiryStatuses.BookedByTraveller)]));
-        Assert.Equal("Stay confirmed. Taxi confirmed.",
-            TripReminderRules.StartsInSummary(trip, plan, [Stay(TripEnquiryStatuses.ConfirmedByBoth, 1, 3), Taxi(TripEnquiryStatuses.ConfirmedByBoth)]));
-        Assert.Equal("1 stay enquiry waiting. No taxi yet.", TripReminderRules.StartsInSummary(trip, plan, [Stay(TripEnquiryStatuses.Asked, 1, 1)]));
-        Assert.Equal("2 stay enquiries waiting. No taxi yet.",
-            TripReminderRules.StartsInSummary(trip, plan, [Stay(TripEnquiryStatuses.Asked, 1, 1), Stay(TripEnquiryStatuses.Offered, 2, 2)]));
-        Assert.Equal("No stay yet. 1 taxi enquiry waiting.", TripReminderRules.StartsInSummary(trip, plan, [Taxi(TripEnquiryStatuses.FareSent)]));
-        Assert.Equal("No stay yet. No taxi yet.", TripReminderRules.StartsInSummary(trip, plan, []));
-    }
-
-    private static TripTaxiRequestSummary TaxiRequest(string state) => new(Guid.NewGuid(), state, "view", 1);
-
-    [Fact]
-    public void Starts_in_reads_the_taxi_request()
-    {
-        var today = Start.AddDays(-3);
-        var trip = PlannedTrip();
-        trip.DistrictId = Guid.NewGuid();
-        var stay = Stay(TripEnquiryStatuses.ConfirmedByBoth, 1, 3);
-        var plan = AllOwnPlan();
-        plan.Legs![0].StayMark = null;
-        plan.TaxiMark = null;
-
-        Assert.Equal("Stay confirmed. No taxi yet.", TripReminderRules.StartsInSummary(trip, plan, [stay]));
-        Assert.True(TripReminderRules.ShouldSendStartsIn(trip, plan, [stay], today));
-
-        foreach (var state in new[] { RentNearBy.Core.Models.TaxiRequests.RequestStates.Booked, RentNearBy.Core.Models.TaxiRequests.RequestStates.InProgress })
-        {
-            var booked = TaxiRequest(state);
-            Assert.Equal("Stay confirmed. Taxi booked.", TripReminderRules.StartsInSummary(trip, plan, [stay], null, booked));
-            Assert.False(TripReminderRules.ShouldRemindStartsIn(trip, plan, [stay], today, null, booked));
-            Assert.False(TripReminderRules.ShouldSendStartsIn(trip, plan, [stay], today, null, booked));
-        }
-
-        var open = TaxiRequest(RentNearBy.Core.Models.TaxiRequests.RequestStates.Collecting);
-        Assert.True(TripReminderRules.ShouldSendStartsIn(trip, plan, [stay], today, null, open));
-        Assert.Equal("Stay confirmed. Taxi request open.", TripReminderRules.StartsInBody(trip, plan, [stay], today, null, open));
-
-        // An ended request is todo; a stored mark reads again after it (issue 16 v7).
-        var cancelled = TaxiRequest(RentNearBy.Core.Models.TaxiRequests.RequestStates.Cancelled);
-        Assert.Equal("Stay confirmed. No taxi yet.", TripReminderRules.StartsInBody(trip, plan, [stay], today, null, cancelled));
-        plan.TaxiMark = new TripRowMark { Status = TripRowMarkStatuses.Own };
-        Assert.Equal("Stay confirmed. Taxi confirmed.", TripReminderRules.StartsInBody(trip, plan, [stay], today, null, cancelled));
-    }
-
-    [Fact]
-    public void StartsInSummary_says_nothing_about_a_skipped_row_and_an_own_row_is_settled()
-    {
-        var plan = Plan();
-        plan.Legs = [new TripCityLeg { Index = 1, CityName = "Haridwar", StayMark = new TripRowMark { Status = TripRowMarkStatuses.Skipped } }];
-        plan.TaxiMark = new TripRowMark { Status = TripRowMarkStatuses.Own };
-        Assert.Equal("Taxi confirmed.", TripReminderRules.StartsInSummary(PlannedTrip(), plan, []));
-    }
-
-    [Fact]
-    public void StartsInSummary_two_cities_has_no_travel_sentence()
-    {
-        var own = TwoCityPlan(null);
-        own.Legs![1].TravelMark = new TripRowMark { Status = TripRowMarkStatuses.Own };
-        Assert.Equal("No stay yet. No taxi yet.", TripReminderRules.StartsInSummary(FourDayTrip(), own, []));
-
-        var open = TwoCityPlan(JourneyArrival(JourneyA));
-        Assert.Equal("No stay yet. No taxi yet.",
-            TripReminderRules.StartsInSummary(FourDayTrip(), open, [], [SavedA()]));
-
-        Assert.Equal("No stay yet. No taxi yet.", TripReminderRules.StartsInSummary(FourDayTrip(), TwoCityPlan(null), []));
-    }
 }

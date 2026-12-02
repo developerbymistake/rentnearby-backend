@@ -39,7 +39,7 @@ public class MoneyJobsAndGuardsTests
         Assert.EndsWith(":3", aman.Push.Key);
         var priya = plan.Single(p => p.Notice.UserId == Priya);
         Assert.Equal(520, priya.Notice.Amount);
-        Assert.Equal("You owe ₹520 on Uttarakhand Hills Trip.", priya.Push.Body);
+        Assert.Equal("You owe ₹520 on your trip.", priya.Push.Body);
     }
 
     [Fact]
@@ -75,6 +75,8 @@ public class MoneyJobsAndGuardsTests
         Assert.Contains("t.\"EndDate\" = ANY(@dates)", SettleReminderJob.BatchSql);
         Assert.Contains("s.\"OpenPayments\" > 0", SettleReminderJob.BatchSql);
         Assert.Contains("t.\"Id\" > @after", SettleReminderJob.BatchSql);
+        // A tombstone (deleted plan, owner NULL after an account deletion) is never reminded about.
+        Assert.Contains("t.\"State\" <> 'D'", SettleReminderJob.BatchSql);
         Assert.Equal(new TimeOnly(9, 0), new SettleReminderJob(null!, null!, null!, null!, TimeProvider.System, null!).DailyAtIst);
     }
 

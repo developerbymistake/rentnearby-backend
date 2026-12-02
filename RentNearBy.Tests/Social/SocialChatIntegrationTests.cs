@@ -19,7 +19,7 @@ public class SocialChatIntegrationTests(TestDatabase db) : IntegrationTestBase(d
     {
         var afterCommit = SocialTestSeams.AfterCommit(ctx);
         return new(ctx, SocialTestSeams.Limits(10, plus), new NoticeWriter(ctx), afterCommit, TimeProvider.System,
-            NullLogger<SocialChatService>.Instance, SocialTestSeams.GroupChat(ctx, afterCommit));
+            NullLogger<SocialChatService>.Instance, SocialTestSeams.GroupChat(ctx, afterCommit), new RentNearBy.Infrastructure.Services.InMemoryRateLimitService());
     }
 
     private async Task<List<Guid>> PeopleAsync(int n)

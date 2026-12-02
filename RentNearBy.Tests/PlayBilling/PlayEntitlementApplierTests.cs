@@ -28,9 +28,8 @@ public class PlayEntitlementApplierTests
     [InlineData(0, true, 1, 1)]
     [InlineData(-3, true, 1, 1)]
     [InlineData(7, false, 1, 30)]
-    [InlineData(7, false, 3, 90)]
-    [InlineData(7, false, 12, 365)]
-    public void DaysOf_TrialUsesTrialDaysElseCycle(int trialDays, bool trial, int cycleMonths, int expected)
+    [InlineData(0, false, 1, 30)]
+    public void DaysOf_TrialUsesTrialDaysElseOneMonthCycle(int trialDays, bool trial, int cycleMonths, int expected)
     {
         var plan = CatalogPlanBuilder.Plus().WithTrialDays(trialDays).Build();
         var price = new CatalogPriceBuilder().WithCycle((short)cycleMonths).Build();

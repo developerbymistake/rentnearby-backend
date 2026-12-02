@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Outings;
 using RentNearBy.Infrastructure.Services.Retention.GroupB;
 
 namespace RentNearBy.Tests.Retention.GroupB;
@@ -14,20 +15,44 @@ public class GroupBRuleSqlTests
     public void Rules_run_in_contract_order_with_defaults()
     {
         Assert.Equal(
-            ["OutboxMessages", "TripReminderRuns", "TripShortlistItems", "TripOffers", "TripEnquiries", "TripEnquiryOrphans"],
+            ["OutboxMessages", "TripReminderRuns", "TripShortlistItems", "TripOffers", "TripEnquiries", "TripEnquiryOrphans", "DeletedPlans"],
             GroupBRetentionRules.Definitions.Select(d => d.Name));
-        Assert.Equal([3, 30, 30, 90, 90, 180], GroupBRetentionRules.Definitions.Select(d => d.DefaultDays));
+        Assert.Equal([3, 30, 30, 90, 90, 180, OutingLimits.DeletedKeepDays], GroupBRetentionRules.Definitions.Select(d => d.DefaultDays));
+        Assert.Equal(30, OutingLimits.DeletedKeepDays);
         Assert.All(GroupBRetentionRules.Definitions, d => Assert.True(d.DefaultEnabled));
     }
 
     [Fact]
-    public void Housekeeping_rules_are_guard_exempt_and_enquiry_rules_are_not()
+    public void Housekeeping_rules_are_guard_exempt_and_enquiry_and_tombstone_rules_are_not()
     {
         Assert.Equal(
-            [true, true, true, false, false, false],
+            [true, true, true, false, false, false, false],
             GroupBRetentionRules.Definitions.Select(d => d.GuardExempt));
         Assert.All(GroupBRetentionRules.Definitions.Take(3), d => Assert.Equal(RetentionGroups.TripHousekeeping, d.Group));
-        Assert.All(GroupBRetentionRules.Definitions.Skip(3), d => Assert.Equal(RetentionGroups.TripEnquiries, d.Group));
+        Assert.All(GroupBRetentionRules.Definitions.Skip(3).Take(3), d => Assert.Equal(RetentionGroups.TripEnquiries, d.Group));
+        Assert.Equal(RetentionGroups.TripHousekeeping, Rule("DeletedPlans").Group);
+    }
+
+    // Only tombstones older than the cutoff go, and never while a report on the plan or event still waits.
+    [Fact]
+    public void Deleted_plans_rule_takes_only_old_tombstones_without_a_pending_report()
+    {
+        var d = Rule("DeletedPlans");
+        Assert.Equal("Trips", d.Table);
+        Assert.Contains($"t.\"State\" = '{OutingStates.Deleted}' AND t.\"DeletedAt\" < @cutoff", d.EligibleSql);
+        Assert.Contains("NOT EXISTS (SELECT 1 FROM \"ListingReports\" p WHERE p.\"Status\" = 'Pending'", d.EligibleSql);
+        Assert.Contains("p.\"ListingId\" = t.\"Id\"", d.EligibleSql);
+    }
+
+    // The one protection of a running trip (Trips.EndsAt, State A); the shortlist and every enquiry rule read this fragment.
+    [Fact]
+    public void A_running_trip_is_an_active_trip_whose_end_has_not_passed()
+    {
+        Assert.Equal(
+            "NOT EXISTS (SELECT 1 FROM \"Trips\" tr WHERE tr.\"Id\" = x.\"TripId\" AND tr.\"State\" = 'A' AND tr.\"EndsAt\" > now())",
+            TripRetentionSql.TripNotRunning("x.\"TripId\""));
+        Assert.Equal("A", OutingStates.Active);
+        Assert.DoesNotContain("EndDate", TripRetentionSql.EnquiryDeletable("e"));
     }
 
     [Fact]
@@ -64,8 +89,8 @@ public class GroupBRuleSqlTests
         Assert.DoesNotContain("'Active'", sql);
         Assert.Contains("'Closed','Booked'", sql);
         Assert.Contains("\"ClosesAt\" < @cutoff", sql);
-        Assert.Contains("FROM \"Trips\"", sql);
-        Assert.Contains("tr.\"EndDate\" IS NULL OR tr.\"EndDate\" >= @today", sql);
+        Assert.Contains(TripRetentionSql.TripNotRunning("t.\"TripId\""), sql);
+        Assert.DoesNotContain("EndDate", sql);
     }
 
     [Fact]
@@ -91,11 +116,12 @@ public class GroupBRuleSqlTests
         {
             "\"ConfirmedByTravellerAt\" IS NULL", "\"ConfirmedByOwnerAt\" IS NULL", "\"BookedByTravellerAt\" IS NULL",
             "\"AcceptedOfferId\" IS NULL", "FROM \"ListingReports\"", "r.\"Status\" = 'Pending'",
-            "r.\"ResolvedAt\" >= @cutoff", "FROM \"TripProblemLogs\"", "FROM \"Trips\" tr", "tr.\"EndDate\" >= @today",
+            "r.\"ResolvedAt\" >= @cutoff", "FROM \"TripProblemLogs\"", "FROM \"Trips\" tr", "tr.\"State\" = 'A' AND tr.\"EndsAt\" > now()",
             "o.\"StepKey\" IS NOT DISTINCT FROM", "'ConfirmedByBoth','FareSent','BookedByTraveller'",
         })
             Assert.Contains(token, sql);
         Assert.DoesNotContain("Advance", sql);
+        Assert.DoesNotContain("EndDate", sql);
     }
 
     [Fact]

@@ -322,12 +322,4 @@ public class TripMoneyAlgoTests
 
     // ---------- Finding 84: the trip view of the DTO builder ----------
 
-    [Fact]
-    public void Trip_view_has_no_plan_for_another_viewer()
-    {
-        var view = new TripEnquiryTripView(Guid.NewGuid(), Start, Start.AddDays(2), null, 210000001, "Nainital", 29.38, 79.45, null);
-        Assert.Null(view.Plan());
-        var own = view with { PlanJson = "{}" };
-        Assert.NotNull(own.Plan());
-    }
 }

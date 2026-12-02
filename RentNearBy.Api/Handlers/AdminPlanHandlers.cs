@@ -9,7 +9,9 @@ using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Owner;
 using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Data;
-using RentNearBy.Infrastructure.Services.Social;
+using RentNearBy.Core.Interfaces.Outings;
+using RentNearBy.Core.Interfaces.Owner;
+using RentNearBy.Infrastructure.Services.Owner;
 using static RentNearBy.Api.Extensions.ApiResults;
 
 namespace RentNearBy.Api.Handlers;
@@ -88,7 +90,8 @@ public static class AdminPlanHandlers
         Guid id, UpsertPlanRequest request, IValidator<UpsertPlanRequest> validator,
         IUnitOfWork unitOfWork, IPlanCatalogCache catalog,
         ILiveSlotService slots, IListingCacheInvalidator invalidator, ILoggerFactory loggerFactory, ApplicationDbContext db,
-        [Microsoft.AspNetCore.Mvc.FromServices] SeekerPlanReconcile? seekerPlans = null)
+        [Microsoft.AspNetCore.Mvc.FromServices] IOutingLockReconcile? seekerPlans = null,
+        [Microsoft.AspNetCore.Mvc.FromServices] IPlanReconcileSignal? reconcileSignal = null)
     {
         var logger = loggerFactory.CreateLogger(nameof(AdminPlanHandlers));
         var validation = await validator.ValidateAsync(request);
@@ -157,19 +160,24 @@ public static class AdminPlanHandlers
             throw;
         }
         await catalog.RefreshAsync();
-        // Seeker plans rank no listings: the owners whose trips the new values move are reconciled now (PLAN_STATES_SOCIAL 3).
+        // Seeker plans rank no listings: the owners whose plans and events the new values move are reconciled in batches by the
+        // plan lifecycle worker (woken now), so the save never waits for every owner. Without the worker's signal it runs here.
         if (plan.FeatureKey == PlanFeatures.Seeker)
         {
-            if (seekerPlans != null)
+            if (reconcileSignal is not null and not NullPlanReconcileSignal)
+            {
+                reconcileSignal.Request();
+                logger.LogInformation("Seeker plan {PlanId} edit: lock reconcile requested", plan.Id);
+            }
+            else if (seekerPlans != null)
             {
                 try
                 {
-                    var owners = await seekerPlans.ReconcileAllAsync();
-                    logger.LogInformation("Seeker plan {PlanId} edit reconciled {Owners} owners", plan.Id, owners);
+                    await seekerPlans.ReconcileAllAsync();
                 }
                 catch (Exception ex)
                 {
-                    logger.LogWarning(ex, "Seeker reconcile after plan {PlanId} edit failed; the lazy read will repair it", plan.Id);
+                    logger.LogWarning(ex, "Seeker reconcile after plan {PlanId} edit failed; the sweep will repair it", plan.Id);
                 }
             }
             return OkResponse(ToDto(plan, await PlayPricesAsync(db)));

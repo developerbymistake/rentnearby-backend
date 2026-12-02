@@ -2,25 +2,20 @@ using RentNearBy.Core.Models;
 
 namespace RentNearBy.Core.DTOs.Requests;
 
+// POST /trips/{tripId}/enquiries (07 section 3.6): a stay ask by dates. The plan's own people and places are read by the
+// server; the body never carries them. Unknown members are refused (strict JSON).
+[System.Text.Json.Serialization.JsonUnmappedMemberHandling(System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow)]
 public class CreateTripEnquiryRequest
 {
     public string Kind { get; set; } = TripEnquiryKinds.Stay;
-    // Stay only.
-    public int Day { get; set; }
-    // Taxi only: chosen trip days.
-    public List<int>? Days { get; set; }
     public List<Guid> ListingIds { get; set; } = new();
-    public bool AllNights { get; set; }
-    // Stay only: explicit nights from Day (capped at the trip's last night); when set, AllNights is ignored.
-    public int? Nights { get; set; }
-    // Taxi only, "HH:mm"; null = from the trip settings.
-    public string? PickupTime { get; set; }
-    public string? PickupPlace { get; set; }
+    public DateOnly? CheckIn { get; set; }
+    public DateOnly? CheckOut { get; set; }
     // Stable per tap; a retry with the same key replays instead of sending again (the Idempotency-Key header is the same key).
     public Guid? ClientRequestId { get; set; }
-    // Guided-flow step (stay:1, taxi ...) the enquiry belongs to; ties the reminder clock and the shortlist to it.
+    // The shortlist step the ask belongs to; one city, so the only value is "stay" (TripStayDates.StepKey).
     public string? StepKey { get; set; }
-    // Stay only: true = the traveller's phone goes to the host with the ask (new app); null = hidden until both confirm.
+    // true = the traveller's phone goes to the host with the ask; null = hidden until both confirm.
     public bool? SharePhone { get; set; }
 }
 

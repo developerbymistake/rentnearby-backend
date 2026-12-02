@@ -32,7 +32,6 @@ public static class TripExecutionEndpoints
         group.MapGet("/enquiries/mine/count", TripMyEnquiryHandlers.GetMineCount).Gated(AuthPolicies.SeekerOnly).WithMetadata(new SkipTripPlannerGateAttribute());
         group.MapGet("/{tripId:guid}/steps/{stepKey}/similar-stays", TripMyEnquiryHandlers.GetSimilarStays).Gated(AuthPolicies.SeekerOnly);
         group.MapPost("/enquiries/{id:guid}/refresh-context", TripEnquiryHandlers.RefreshContext).Gated(AuthPolicies.SeekerOnly);
-        group.MapPost("/enquiries/{id:guid}/lead-update", TripEnquiryHandlers.UpdateLead).Gated(AuthPolicies.SeekerOnly);
         group.MapPost("/enquiries/{id:guid}/cancel", TripEnquiryHandlers.Cancel).Gated().WithMetadata(new SkipTripPlannerGateAttribute());
         group.MapPost("/enquiries/{id:guid}/offers/{offerId:guid}/accept", TripEnquiryHandlers.AcceptOffer).Gated(AuthPolicies.SeekerOnly);
         group.MapPost("/enquiries/{id:guid}/offers/{offerId:guid}/decline", TripEnquiryHandlers.DeclineOffer).Gated(AuthPolicies.SeekerOnly);
@@ -48,15 +47,13 @@ public static class TripExecutionEndpoints
         group.MapPost("/enquiries/{id:guid}/revised-offer", TripOwnerHandlers.RevisedOffer).Gated().WithMetadata(new SkipTripPlannerGateAttribute());
         group.MapPost("/enquiries/{id:guid}/change-request/{offerId:guid}/accept", TripOwnerHandlers.AcceptChange).Gated().WithMetadata(new SkipTripPlannerGateAttribute());
 
-        // Trip lifecycle. complete / mute / summary have no booking side effect, so they skip the execution gate.
+        // Trip lifecycle. complete / mute have no booking side effect, so they skip the execution gate.
         group.MapPost("/{tripId:guid}/problems", TripLifecycleHandlers.Problem).Gated(AuthPolicies.SeekerOnly);
         group.MapPost("/{tripId:guid}/complete", TripLifecycleHandlers.Complete).SeekerOnly();
         group.MapPut("/{tripId:guid}/mute", TripLifecycleHandlers.Mute).SeekerOnly();
-        group.MapGet("/{tripId:guid}/summary", TripLifecycleHandlers.Summary).SeekerOnly();
         group.MapPost("/enquiries/{id:guid}/report-traveller", TripLifecycleHandlers.ReportTraveller).Gated().WithMetadata(new SkipTripPlannerGateAttribute());
 
         // Taxi: "I booked" by the traveller; the driver's Trip leads list and actions.
-        group.MapPost("/{tripId:guid}/taxi-bookings", TripEnquiryHandlers.CreateTaxiBooking).Gated(AuthPolicies.SeekerOnly);
         // Journey leads come from /taxis/ways/ask, which has no planner gate: the driver side answers whatever the planner flag says.
         group.MapGet("/leads/driver", TripLeadHandlers.GetMine).Gated("CanListTaxis").WithMetadata(new SkipTripPlannerGateAttribute());
         group.MapPost("/leads/{id:guid}/fare", TripLeadHandlers.Fare).Gated().WithMetadata(new SkipTripPlannerGateAttribute());

@@ -1,28 +1,14 @@
+using RentNearBy.Core.Models.Outings;
+
 namespace RentNearBy.Core.Models.Buddy;
 
-// Contract appendix B.
+// Trip sharing, expense and notice numbers. The relationship numbers moved to FriendLimits.
 public static class BuddyLimits
 {
-    public const int FindPerHour = 20;
-    public const int FindPerHourPerIp = 60;
-    public const int RequestsPerDay = 10;
-    public const int MaxWaitingRequests = 20;
-    public static readonly TimeSpan RequestExpiry = TimeSpan.FromDays(14);
-    public static readonly TimeSpan ResendCooldown = TimeSpan.FromDays(30);
-    public static readonly TimeSpan EndedSentShownFor = TimeSpan.FromDays(7);
-    public const int MaxBuddies = 500;
-    public const int MaxBlocks = 1000;
-    public const int BlocksPerHour = 30;
-    public const int ReportsPerHour = 5;
-    public const int AutoHoldReports = 3;
-    public const int AutoHoldReporters = 3;
-    public static readonly TimeSpan AutoHoldWindow = TimeSpan.FromDays(30);
-    public static readonly TimeSpan AutoHoldFor = TimeSpan.FromDays(30);
-    public static readonly TimeSpan MaxAdminHold = TimeSpan.FromDays(365);
-
+    // Party cap of taxi and stay only; plan membership is capped by Trips.Seats.
     public const int MaxTravellers = 12;
-    public const int MaxViewers = MaxTravellers - 1;
-    public const int InvitesPerDay = 30;
+    public const int MaxViewers = OutingLimits.SeatsMax;
+    public const int InvitesPerDay = OutingLimits.InvitesPerDay;
     public static readonly TimeSpan InviteExpiry = TimeSpan.FromDays(14);
     public static readonly TimeSpan ReinviteAfterDecline = TimeSpan.FromDays(7);
 
@@ -30,7 +16,7 @@ public static class BuddyLimits
     public const int MaxAmount = 500_000;
     public const int MaxLiveExpenses = 500;
     public const int MinSharers = 1;
-    public const int MaxSharers = 20;
+    public const int MaxSharers = OutingLimits.SeatsMax + 1;
     public const int TitleMax = 60;
     public const int NoteMax = 200;
     public const int ReportNoteMax = 200;
@@ -67,5 +53,5 @@ public static class BuddyLimits
     public const int ReminderJobTripBatch = 200;
     public const int FindQueryMax = 40;
     public const int SeenIdsMax = 50;
-    public const int InviteIdsMax = 11;
+    public const int InviteIdsMax = OutingLimits.SeatsMax;
 }

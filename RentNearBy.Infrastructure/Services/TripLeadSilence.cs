@@ -60,7 +60,7 @@ public static class TripLeadSilence
         var rows = await db.TripEnquiries.AsNoTracking()
             .Where(e => e.Status == booked && e.BookedByTravellerAt <= due && e.BookedByTravellerAt > oldest
                 && e.TripId != null && e.TravellerUserId != null
-                && db.Trips.Any(t => t.Id == e.TripId && t.MutedAt == null && t.Status != TripStatuses.Completed)
+                && db.Trips.Any(t => t.Id == e.TripId && t.MutedAt == null && t.State == RentNearBy.Core.Models.Outings.OutingStates.Active)
                 && !db.TripPushLogs.Any(p => p.DedupeKey == "bookedsilence:" + e.Id))
             .OrderBy(e => e.Id)
             .Take(Math.Max(1, take))

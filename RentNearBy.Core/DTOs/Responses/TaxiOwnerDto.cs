@@ -18,6 +18,7 @@ public class TaxiOwnerDto
     public string? PlateDisplay { get; set; }
     public string? PlatePhotoUrl { get; set; }
     public string? DisplayPhotoUrl { get; set; }
+    public List<TaxiPhotoDto> DisplayPhotos { get; set; } = new();
     public bool PlatePhotoLocked { get; set; }
     public string? ContactPhone { get; set; }
     public string? WhatsAppNumber { get; set; }

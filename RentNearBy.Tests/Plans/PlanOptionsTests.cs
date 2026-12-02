@@ -5,7 +5,7 @@ public class PlanOptionsTests
     [Theory]
     [InlineData(1, 30)]
     [InlineData(3, 90)]
-    [InlineData(12, 365)]
+    [InlineData(12, 360)]
     [InlineData(6, 180)]
     [InlineData(0, 0)]
     public void PlanCyclesDaysOf_Months_ReturnsDays(int months, int expected)
@@ -13,8 +13,8 @@ public class PlanOptionsTests
 
     [Theory]
     [InlineData(1, true)]
-    [InlineData(3, true)]
-    [InlineData(12, true)]
+    [InlineData(3, false)]
+    [InlineData(12, false)]
     [InlineData(2, false)]
     [InlineData(0, false)]
     [InlineData(-1, false)]

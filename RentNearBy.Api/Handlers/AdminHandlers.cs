@@ -1,4 +1,4 @@
-﻿using FluentValidation;
+using FluentValidation;
 using Mapster;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.WebUtilities;
@@ -875,7 +875,7 @@ public static class AdminHandlers
                     Role = x.RoleKey,
                     RoleName = x.RoleName,
                     Username = u.Username,
-                    BuddyRequestsHeldUntil = u.BuddyRequestsHeldUntil,
+                    FriendRequestsHeldUntil = u.FriendRequestsHeldUntil,
                     ProfilePhotoUrl = CloudinaryThumb.Apply(u.ProfilePhotoUrl, CloudinaryThumb.PersonFace),
                 };
             });
@@ -919,7 +919,7 @@ public static class AdminHandlers
             Role = u.Role.Key,
             RoleName = u.Role.Name,
             Username = u.Username,
-            BuddyRequestsHeldUntil = u.BuddyRequestsHeldUntil,
+            FriendRequestsHeldUntil = u.FriendRequestsHeldUntil,
             ProfilePhotoUrl = u.ProfilePhotoUrl,
         };
         // The Users row is already loaded: no extra statement.
@@ -1092,8 +1092,8 @@ public static class AdminHandlers
         var personIds = paged.Items.Where(r => r.ListingType == ReportScopes.User).Select(r => r.ReportedUserId).Distinct().ToList();
         var peopleById = personIds.Count == 0 ? new Dictionary<Guid, (bool IsActive, DateTime? HeldUntil)>() : await db.Users
             .AsNoTracking().Where(u => personIds.Contains(u.Id))
-            .Select(u => new { u.Id, u.IsActive, u.BuddyRequestsHeldUntil })
-            .ToDictionaryAsync(u => u.Id, u => (IsActive: u.IsActive, HeldUntil: u.BuddyRequestsHeldUntil));
+            .Select(u => new { u.Id, u.IsActive, u.FriendRequestsHeldUntil })
+            .ToDictionaryAsync(u => u.Id, u => (IsActive: u.IsActive, HeldUntil: u.FriendRequestsHeldUntil));
 
         var items = paged.Items.Select(r =>
         {
@@ -1102,7 +1102,7 @@ public static class AdminHandlers
             {
                 var known = peopleById.TryGetValue(r.ReportedUserId, out var person);
                 dto.ReportedUserActive = known && person.IsActive;
-                dto.BuddyRequestsHeldUntil = known ? person.HeldUntil : null;
+                dto.FriendRequestsHeldUntil = known ? person.HeldUntil : null;
             }
             if (r.TripEnquiryId is { } tripEnquiryId && tripEnquiriesById.TryGetValue(tripEnquiryId, out var tripEnquiry))
                 ApplyTripEnquiryReportDetails(dto, tripEnquiry);
@@ -1146,9 +1146,9 @@ public static class AdminHandlers
         if (report.ListingType == ReportScopes.User)
         {
             var person = await db.Users.AsNoTracking().Where(u => u.Id == report.ReportedUserId)
-                .Select(u => new { u.IsActive, u.BuddyRequestsHeldUntil }).FirstOrDefaultAsync();
+                .Select(u => new { u.IsActive, u.FriendRequestsHeldUntil }).FirstOrDefaultAsync();
             dto.ReportedUserActive = person?.IsActive ?? false;
-            dto.BuddyRequestsHeldUntil = person?.BuddyRequestsHeldUntil;
+            dto.FriendRequestsHeldUntil = person?.FriendRequestsHeldUntil;
             dto.Counts = await personReports.CountsAsync(report.ReportedUserId);
         }
 
@@ -1171,7 +1171,7 @@ public static class AdminHandlers
             if (taxi != null)
             {
                 AdminTaxiHandlers.ApplyTaxiReportDetails(dto, taxi);
-                dto.Photos = new[] { taxi.DisplayPhotoUrl, taxi.PlatePhotoUrl }.Where(u => u != null).Select(u => u!).ToList();
+                dto.Photos = taxi.Photos.OrderBy(p => p.PhotoOrder).Select(p => p.PhotoUrl).Append(taxi.PlatePhotoUrl).Where(u => u != null).Select(u => u!).ToList();
             }
         }
 
@@ -1220,7 +1220,7 @@ public static class AdminHandlers
             ListingKinds.Stay => await AdminStayHandlers.RejectReportedStayAsync(report, request.Reason, adminId, unitOfWork, db, sp, hubContext, publisher),
             ListingKinds.Taxi => await AdminTaxiHandlers.RejectReportedTaxiAsync(report, request.Reason, adminId, unitOfWork, db, sp, hubContext, publisher),
             ListingReportTypes.TripEnquiry => BadRequestResponse("A traveller report has no listing to take down"),
-            ReportScopes.User or RentNearBy.Core.Models.Social.SocialReportTypes.TripPost or RentNearBy.Core.Models.Social.SocialReportTypes.Message
+            ReportScopes.User or RentNearBy.Core.Models.Social.SocialReportTypes.Plan or RentNearBy.Core.Models.Social.SocialReportTypes.Event or RentNearBy.Core.Models.Social.SocialReportTypes.Message
                 => await RejectSocialReportAsync(report.Id, adminId, unitOfWork),
             _ => BadRequestResponse($"Unknown listing type '{report.ListingType}' on this report"),
         };

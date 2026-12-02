@@ -15,8 +15,6 @@ public static class TaxiDispatchRules
     public const int CreatesPerHour = 10;
     public const int TripNameMinLength = 1;
     public const int TripNameMaxLength = 60;
-    public const int MaxDayKm = 2000;
-    public const int MaxDayMinutes = 1440;
     public const int MaxLatestRatings = 10;
     public const int OfferListPageSize = 20;
     // Driver home "Missed" tile (Bug 25): missed rings of the last 7 days, the admin answer window too.
@@ -38,9 +36,9 @@ public static class TaxiDispatchRules
 
     // O7: armed when the first accept arrives (or a lapsed selection leaves accepts); a reminder due at or after the
     // stale expiry is never created.
-    public static IReadOnlyList<(string Kind, DateTime DueAtUtc)> ChooseReminderTimes(DateTime nowUtc, DateOnly dateFrom)
+    public static IReadOnlyList<(string Kind, DateTime DueAtUtc)> ChooseReminderTimes(DateTime nowUtc, DateOnly dateFrom, DateTime? eventAt)
     {
-        var stale = StaleDueAt(dateFrom);
+        var stale = StaleDueAt(dateFrom, eventAt);
         return new (string Kind, DateTime DueAtUtc)[]
             {
                 (DueActionKinds.ChooseReminderFirst, nowUtc.AddSeconds(ChooseReminderFirstSeconds)),
@@ -51,8 +49,8 @@ public static class TaxiDispatchRules
     }
 
     // A reminder goes out only while the traveller still has to choose: Collecting, a live accepted driver, before the stale expiry.
-    public static bool ChooseReminderDue(string state, int liveAccepted, DateTime nowUtc, DateOnly dateFrom)
-        => state == RequestStates.Collecting && liveAccepted > 0 && nowUtc < StaleDueAt(dateFrom);
+    public static bool ChooseReminderDue(string state, int liveAccepted, DateTime nowUtc, DateOnly dateFrom, DateTime? eventAt)
+        => state == RequestStates.Collecting && liveAccepted > 0 && nowUtc < StaleDueAt(dateFrom, eventAt);
 
     // O12, the candidate rule of TaxiCandidateQuery: a route to MatchToCityKey, and from MatchFromCityKey when set. A null
     // key never matches (as in the matcher), except an end still pending in this save: its point moved and the city
@@ -80,8 +78,13 @@ public static class TaxiDispatchRules
     public static int RingsNeeded(int acceptTarget, int acceptedCount, int ringing)
         => Math.Clamp(Math.Min(MaxLiveRings, acceptTarget - acceptedCount - ringing), 0, MaxLiveRings);
 
-    // The request ends as NotBooked at 00:00 IST after its first needed day (P6): that day has passed.
-    public static DateTime StaleDueAt(DateOnly dateFrom) => IstTime.IstMidnightUtc(dateFrom.AddDays(1));
+    // The request ends as NotBooked at 00:00 IST after its first needed day (P6), or at the event time when that is earlier:
+    // a taxi to an event that has started is no use.
+    public static DateTime StaleDueAt(DateOnly dateFrom, DateTime? eventAt)
+    {
+        var midnight = IstTime.IstMidnightUtc(dateFrom.AddDays(1));
+        return eventAt is { } at && at.ToUniversalTime() < midnight ? DateTime.SpecifyKind(at.ToUniversalTime(), DateTimeKind.Utc) : midnight;
+    }
 
     // Booked becomes InProgress at 00:00 IST of the first needed day.
     public static DateTime BookingStartAt(DateOnly dateFrom) => IstTime.IstMidnightUtc(dateFrom);

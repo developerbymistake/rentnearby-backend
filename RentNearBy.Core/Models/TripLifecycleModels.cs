@@ -26,26 +26,6 @@ public static class TripBookingStates
 {
     public const string Draft = "draft", PlanOnly = "planOnly", Confirming = "confirming", Ready = "ready", Completed = "completed";
 
-    // Order: Completed, Draft, PlanOnly, Confirming, Ready, on the Make it easy rows (skipped rows leave the count).
-    // PlanOnly = a saved plan with spots and no row done, in progress or needing attention.
-    // Ready = every row that is not skipped is done and at least one row is done.
-    public static string Compute(Trip trip, TripPlan plan, IReadOnlyList<TripEnquiry> enquiries, IReadOnlyList<SavedJourney>? journeys = null,
-        TripTaxiRequestSummary? taxiRequest = null)
-    {
-        if (trip.Status == TripStatuses.Completed) return Completed;
-        var spots = plan.Days.Sum(d => d.Spots.Count);
-        if (trip.Status != TripStatuses.Planned || spots == 0) return Draft;
-        return OfRows(TripEasyRows.Build(trip, plan, enquiries, journeys, null, taxiRequest));
-    }
-
-    public static string OfRows(IReadOnlyList<TripEasyRow> rows)
-    {
-        var counted = rows.Where(r => r.State != TripRowStates.Skipped).ToList();
-        if (counted.All(r => r.State is TripRowStates.Todo or TripRowStates.Saved)) return PlanOnly;
-        if (counted.Any(r => r.State is TripRowStates.Asked or TripRowStates.Offer or TripRowStates.Attention)) return Confirming;
-        return counted.All(TripEasyRows.IsRowDone) ? Ready : Confirming;
-    }
-
 
     public static bool IsOpenForCompletion(TripEnquiry e) =>
         e.Status is TripEnquiryStatuses.Asked or TripEnquiryStatuses.Offered or TripEnquiryStatuses.Countered or TripEnquiryStatuses.FareSent;
@@ -60,37 +40,12 @@ public static class TripBookingStates
     public static bool IsSettled(TripEnquiry e) => e.Status == TripEnquiryStatuses.ConfirmedByBoth;
 }
 
-// The first ask or booking makes a Draft trip Planned (TripEnquiryHandlers.PromoteToPlannedAsync); a save never puts Draft back.
-public static class TripStatusRules
-{
-    // The status a PUT /trips/{id} writes: null keeps the stored one; Draft over a stored Planned keeps Planned
-    // while the plan still has spots (a Planned trip needs spots).
-    // A live enquiry keeps a Planned trip Planned (Draft has no reminders and no auto-complete).
-    public static string? OnSave(string stored, string? requested, int spots, bool hasLiveEnquiry = false)
-        => requested == TripStatuses.Draft && stored == TripStatuses.Planned && (spots > 0 || hasLiveEnquiry) ? TripStatuses.Planned : requested;
-
-    public const string ZeroSpotsLiveMessage = "This trip has live enquiries. Keep at least one place, or withdraw them first.";
-
-    // Removing every place under a live enquiry is refused.
-    public static bool RejectsZeroSpots(string stored, int spots, bool hasLiveEnquiry)
-        => stored == TripStatuses.Planned && spots == 0 && hasLiveEnquiry;
-}
-
 public enum TripCompleteVerdict { Ok, NotPlanned, NotEnded, DatesRequired }
 
 // Complete: Planned only; from the last day, or earlier only when every step is settled and at least one is done.
 public static class TripCompleteRules
 {
     public const string ClosedReason = "TripCompleted";
-
-    public static TripCompleteVerdict Check(Trip trip, IReadOnlyList<TripEasyRow> rows, DateOnly todayIst)
-    {
-        if (trip.Status != TripStatuses.Planned) return TripCompleteVerdict.NotPlanned;
-        var settled = rows.Any(TripEasyRows.IsRowDone) && TripReminderRules.AllSettled(rows);
-        if (trip.StartDate is not { } start) return settled ? TripCompleteVerdict.Ok : TripCompleteVerdict.DatesRequired;
-        if (todayIst >= (trip.EndDate ?? start)) return TripCompleteVerdict.Ok;
-        return settled ? TripCompleteVerdict.Ok : TripCompleteVerdict.NotEnded;
-    }
 
     public const string TaxiRequestOpenMessage = "Cancel the taxi request first.";
     public const string TaxiBookingOpenMessage = "Your taxi booking is still active. End or cancel it first.";
@@ -107,55 +62,6 @@ public static class TripCompleteRules
             new RentNearBy.Core.DTOs.TaxiRequests.PlanLockedData { Reason = reason, RequestId = r.RequestId });
     }
 
-    // A trip nobody touched (every row still todo or saved) is left for the traveller; the timer never completes it.
-    public static bool IsUntouched(IReadOnlyList<TripEasyRow> rows)
-        => rows.All(r => r.State is TripRowStates.Todo or TripRowStates.Saved);
-
-    // Timer pass: nothing open (legacy rows, taxi request or booking) and the trip was worked on.
-    public static bool AutoCompletes(Trip trip, TripPlan plan, IReadOnlyList<TripEnquiry> enquiries, IReadOnlyList<SavedJourney>? journeys,
-        TripTaxiRequestSummary? taxiRequest)
-        => !TripBookingStates.AnyOpenForCompletion(enquiries, taxiRequest)
-           && !IsUntouched(TripEasyRows.Build(trip, plan, enquiries, journeys, null, taxiRequest));
-}
-
-// plan.guide the server keeps: the step and Not now are UI cursor state, stored as sent when they are keys of the plan
-// (anything else is dropped, never refused); a choice is kept only with evidence on its row.
-public static class TripGuideGate
-{
-    // rows = the Make it easy rows of the incoming plan, in guide order.
-    public static TripGuide? Apply(TripGuide? incoming, IReadOnlyList<TripEasyRow> rows)
-    {
-        if (incoming == null) return null;
-        var states = rows.ToDictionary(r => r.Key.Id, r => r.State);
-
-        var step = incoming.Step != null && states.ContainsKey(incoming.Step) ? incoming.Step : null;
-        var notNow = incoming.NotNow?.Where(states.ContainsKey).ToList();
-        var choices = incoming.Choices?
-            .Where(c => states.TryGetValue(c.Key, out var state) && Evidenced(c.Value, state))
-            .ToDictionary(c => c.Key, c => c.Value);
-        return TripGuideRules.Sanitize(new TripGuide { Step = step, Choices = choices, Overview = incoming.Overview, NotNow = notNow });
-    }
-
-    private static bool Evidenced(string choice, string state) => choice == TripGuideChoices.Find
-        ? state is TripRowStates.Asked or TripRowStates.Offer or TripRowStates.Confirmed or TripRowStates.Booked or TripRowStates.Attention
-        : state is TripRowStates.Own or TripRowStates.Skipped;
-}
-
-// A new Own or Skip mark over a row the traveller has live work on is refused (a stored mark is never "new").
-public static class TripMarkGuard
-{
-    public const string Code = "MARK_BLOCKED";
-
-    public static string? BlockedKey(IReadOnlyList<TripEasyRow> stored, IReadOnlyList<TripEasyRow> incoming)
-    {
-        foreach (var row in incoming.Where(r => r.State is TripRowStates.Own or TripRowStates.Skipped))
-        {
-            var before = stored.FirstOrDefault(r => r.Key.Id == row.Key.Id);
-            if (before != null && before.State is TripRowStates.Asked or TripRowStates.Offer or TripRowStates.Confirmed or TripRowStates.Booked)
-                return row.Key.Id;
-        }
-        return null;
-    }
 }
 
 // A plan edit that cuts a day or moves the start across a confirmed or booked night or taxi day is refused.
@@ -215,97 +121,6 @@ public static class TripTravelStates
 
     public static readonly string[] All =
         [NotPlanned, Own, Saved, Asked, Free, PartlyBooked, Booked, Confirmed, DateChanged, CarMissing, DriverUnavailable];
-}
-
-// The travel tile state of one city leg (CONTRACT_MCB D7, first match wins); the app's gap row is session-only.
-public static class TripTravelState
-{
-    public static string Of(TripTravel? arrival, SavedJourney? journey, IReadOnlyList<TripEnquiry> journeyRows, DateOnly? travelDate)
-    {
-        if (arrival == null) return TripTravelStates.NotPlanned;
-        return OfJourney(TripTravelRules.JourneyIdOf(arrival), journey, journeyRows, travelDate, arrival.OwnCars);
-    }
-
-    // Getting there / Coming back: own (or the legacy skipped) is own; a chosen or booked step reads its journey.
-    public static string OfStep(TripStep? step, SavedJourney? journey, IReadOnlyList<TripEnquiry> journeyRows, DateOnly? travelDate)
-    {
-        var status = TripStepRules.StatusOf(step);
-        if (status is TripStepStatuses.Own or TripStepStatuses.Skipped) return TripTravelStates.Own;
-        if (!TripStepRules.NeedsLink(step)) return TripTravelStates.NotPlanned;
-        return OfJourney(step!.JourneyId, journey, journeyRows, travelDate, step.OwnCars);
-    }
-
-    // A car in ownCars is arranged by the traveller: it counts as booked and confirmed; every car own reads own.
-    private static string OfJourney(
-        Guid? linkedId, SavedJourney? journey, IReadOnlyList<TripEnquiry> journeyRows, DateOnly? travelDate, IReadOnlyCollection<int>? ownCars)
-    {
-        if (journey == null || journey.IsDeleted || linkedId != journey.Id) return TripTravelStates.NotPlanned;
-        if (travelDate is { } date && journey.TravelDate != date) return TripTravelStates.DateChanged;
-
-        var allCars = journey.Legs.OrderBy(l => l.LegIndex).ToList();
-        if (allCars.Count == 0) return TripTravelStates.Saved;
-        var own = ownCars ?? Array.Empty<int>();
-        var cars = allCars.Where(c => !own.Contains(c.LegIndex)).ToList();
-        if (cars.Count == 0) return TripTravelStates.Own;
-        var rows = journeyRows
-            .Where(r => r.Status != TripEnquiryStatuses.Closed)
-            .Select(r => (Row: r, Car: TripSegmentRows.CarOf(r)))
-            .ToList();
-
-        var booked = new List<bool>();
-        var confirmed = new List<bool>();
-        var missing = false;
-        var paused = false;
-        foreach (var car in cars)
-        {
-            var mine = rows.Where(x => x.Car == car.LegIndex).Select(x => x.Row).ToList();
-            var isBooked = mine.Any(r => r.Status is TripEnquiryStatuses.BookedByTraveller or TripEnquiryStatuses.ConfirmedByBoth);
-            booked.Add(isBooked);
-            confirmed.Add(mine.Any(r => r.Status == TripEnquiryStatuses.ConfirmedByBoth));
-            if (isBooked) continue;
-            var asked = car.LastEnquiryId != null;
-            var theirs = mine.Where(r => !ByTraveller(r) && r.ListingId == car.DriverTaxiId).ToList();
-            if (car.LastKnownStatus == JourneyLegStatuses.NotFree || (asked && theirs.Count > 0 && theirs.All(IsRed))) missing = true;
-            if (!car.DriverAvailable) paused = true;
-        }
-
-        if (missing) return TripTravelStates.CarMissing;
-        if (paused) return TripTravelStates.DriverUnavailable;
-        if (booked.All(b => b)) return confirmed.All(c => c) ? TripTravelStates.Confirmed : TripTravelStates.Booked;
-        if (booked.Any(b => b)) return TripTravelStates.PartlyBooked;
-        var askedCars = cars.Where(c => c.LastEnquiryId != null).ToList();
-        if (askedCars.Count == 0) return TripTravelStates.Saved;
-        return askedCars.All(c => c.LastKnownStatus == JourneyLegStatuses.Free) ? TripTravelStates.Free : TripTravelStates.Asked;
-    }
-
-    // The journey was deleted or unlinked while its car rows remain: booked cars still drive the state.
-    // cars = the arrival's car count (0 when unknown); a booked row on another date than the travel day reads dateChanged.
-    public static string OfRows(IReadOnlyList<TripEnquiry> journeyRows, int cars, DateOnly? travelDate)
-    {
-        var rows = journeyRows
-            .Where(r => r.Status != TripEnquiryStatuses.Closed)
-            .Select(r => (Row: r, Car: TripSegmentRows.CarOf(r) ?? 0))
-            .Where(x => x.Car > 0)
-            .ToList();
-        static bool IsBookedRow(TripEnquiry r) => r.Status is TripEnquiryStatuses.BookedByTraveller or TripEnquiryStatuses.ConfirmedByBoth;
-
-        var bookedRows = rows.Where(x => IsBookedRow(x.Row)).ToList();
-        if (bookedRows.Count == 0) return TripTravelStates.NotPlanned;
-        if (travelDate is { } date && bookedRows.Any(x => x.Row.CheckIn is { } d && d != date)) return TripTravelStates.DateChanged;
-
-        var total = Math.Max(cars, rows.Max(x => x.Car));
-        var booked = bookedRows.Select(x => x.Car).Distinct().Count();
-        if (booked < total) return TripTravelStates.PartlyBooked;
-        var confirmed = bookedRows.Where(x => x.Row.Status == TripEnquiryStatuses.ConfirmedByBoth).Select(x => x.Car).Distinct().Count();
-        return confirmed == total ? TripTravelStates.Confirmed : TripTravelStates.Booked;
-    }
-
-    private static bool IsRed(TripEnquiry e) => e.Status is TripEnquiryStatuses.NotAvailable or TripEnquiryStatuses.Declined
-        or TripEnquiryStatuses.Expired or TripEnquiryStatuses.Failed
-        or TripEnquiryStatuses.CancelledByOwner or TripEnquiryStatuses.CancelledByTraveller;
-
-    // The traveller's own cancel or decline is neutral: it never makes a car read as missing.
-    private static bool ByTraveller(TripEnquiry e) => e.Status is TripEnquiryStatuses.CancelledByTraveller or TripEnquiryStatuses.Declined;
 }
 
 public static class TripReminderRules
@@ -389,30 +204,6 @@ public static class TripReminderRules
 
     public static int DaysLeft(DateOnly start, DateOnly todayIst) => start.DayNumber - todayIst.DayNumber;
 
-    // The 3-day push: a live Planned trip with something left to settle. A plan with no choice at all is nagged only
-    // when its city has supply to act on (DistrictId set).
-    public static bool ShouldRemindStartsIn(Trip trip, TripPlan plan, IReadOnlyList<TripEnquiry> enquiries, DateOnly todayIst,
-        IReadOnlyList<SavedJourney>? journeys = null, TripTaxiRequestSummary? taxiRequest = null)
-    {
-        if (trip.StartDate is not { } start || DaysLeft(start, todayIst) <= 0) return false;
-        var rows = TripEasyRows.Build(trip, plan, enquiries, journeys, null, taxiRequest);
-        if (rows.All(r => r.State == TripRowStates.Skipped)) return false;
-        return TripBookingStates.Compute(trip, plan, enquiries, journeys, taxiRequest) switch
-        {
-            TripBookingStates.PlanOnly => trip.DistrictId != null,
-            TripBookingStates.Confirming => !AllSettled(rows),
-            _ => false,
-        };
-    }
-
-    public static bool ShouldSendStartsIn(Trip trip, TripPlan plan, IReadOnlyList<TripEnquiry> enquiries, DateOnly todayIst,
-        IReadOnlyList<SavedJourney>? journeys = null, TripTaxiRequestSummary? taxiRequest = null)
-        => ShouldRemindStartsIn(trip, plan, enquiries, todayIst, journeys, taxiRequest);
-
-    public static string StartsInBody(Trip trip, TripPlan plan, IReadOnlyList<TripEnquiry> enquiries, DateOnly todayIst,
-        IReadOnlyList<SavedJourney>? journeys = null, TripTaxiRequestSummary? taxiRequest = null)
-        => StartsInSummary(trip, plan, enquiries, journeys, taxiRequest);
-
     public static bool ProblemAllowed(Trip t, DateOnly todayIst) => t.StartDate is { } s && t.EndDate is { } e && s <= todayIst && todayIst <= e.AddDays(1);
 
     public static string StartsInKey(Guid tripId, DateOnly start) => $"d3:{tripId}:{start:yyyyMMdd}";
@@ -428,36 +219,6 @@ public static class TripReminderRules
         return text.Length <= max ? text : text[..(max - 1)].TrimEnd() + "…";
     }
 
-    // "No stay yet. No taxi yet." | "1 stay enquiry waiting. Taxi request open." | "Stay confirmed. Taxi booked."
-    // A skipped row says nothing.
-    public static string StartsInSummary(Trip trip, TripPlan plan, IReadOnlyList<TripEnquiry> enquiries, IReadOnlyList<SavedJourney>? journeys = null,
-        TripTaxiRequestSummary? taxiRequest = null)
-    {
-        var rows = TripEasyRows.Build(trip, plan, enquiries, journeys, null, taxiRequest);
-        var parts = new List<string>();
-        if (KindSentence(rows, TripRowKinds.Stay, "stay", "No stay yet.", "Stay confirmed.") is { } stay) parts.Add(stay);
-        if (TaxiSentence(rows) is { } taxi) parts.Add(taxi);
-        return string.Join(' ', parts);
-    }
-
-    private static string? KindSentence(IReadOnlyList<TripEasyRow> rows, string kind, string noun, string none, string done)
-    {
-        var mine = rows.Where(r => r.Key.Kind == kind && r.State != TripRowStates.Skipped).ToList();
-        if (mine.Count == 0) return null;
-        var open = mine.Where(r => TripRowStates.IsInProgress(r.State)).Sum(r => Math.Max(1, r.AskedCount));
-        if (open > 0) return $"{open} {noun} {(open == 1 ? "enquiry" : "enquiries")} waiting.";
-        return mine.All(TripEasyRows.IsRowDone) ? done : none;
-    }
-
-    // A taxi request row: "Taxi request open." while it runs, "Taxi booked." once booked; legacy rows keep the enquiry text.
-    private static string? TaxiSentence(IReadOnlyList<TripEasyRow> rows)
-    {
-        var row = rows.FirstOrDefault(r => r.Key.Kind == TripRowKinds.Taxi && r.State != TripRowStates.Skipped);
-        if (row?.TaxiRequest != null && row.State != TripRowStates.Todo)
-            return row.State == TripRowStates.Confirmed ? "Taxi booked." : "Taxi request open.";
-        return KindSentence(rows, TripRowKinds.Taxi, "taxi", "No taxi yet.", "Taxi confirmed.");
-    }
-
     // "Pickup 8:30 am. Tap for the driver's number." when a booked local taxi of day 1 has a pickup time, else
     // "Tap for your bookings." Journey cars are never day 1; their pickup goes out in the travel-eve push.
     public static string TodayBody(IReadOnlyList<TripEnquiry> enquiries, DateOnly start)
@@ -471,69 +232,6 @@ public static class TripReminderRules
         return time != null ? $"Pickup {time}. Tap for the driver's number." : "Tap for your bookings.";
     }
 
-    // Every row that is not skipped is done.
-    public static bool AllSettled(IReadOnlyList<TripEasyRow> rows)
-        => rows.Where(r => r.State != TripRowStates.Skipped).All(TripEasyRows.IsRowDone);
-}
-
-// The 18:00 IST push the evening before a travel day between two cities (legIndex >= 2).
-public static class TripTravelEveReminder
-{
-    public const int TitleMax = 60;
-
-    public static (string Title, string Body) Build(
-        TripPlan plan, int legIndex, DateOnly travelDate, IReadOnlyList<TripEnquiry> enquiries,
-        SavedJourney? journey, IReadOnlyDictionary<Guid, JourneyTaxiInfo> taxis)
-    {
-        var legs = plan.Legs ?? new List<TripCityLeg>();
-        var leg = legIndex >= 1 && legIndex <= legs.Count ? legs[legIndex - 1] : null;
-        var previous = legIndex >= 2 && legIndex - 1 <= legs.Count ? legs[legIndex - 2] : null;
-        var arrival = leg?.Arrival;
-
-        var from = TripTextSafety.Clean(previous?.CityName);
-        if (from.Length == 0) from = TripTextSafety.Clean(arrival?.FromName);
-        var to = TripTextSafety.Clean(leg?.CityName);
-        var title = $"Tomorrow: {from} → {to}";
-        if (title.Length > TitleMax) title = title[..(TitleMax - 1)].TrimEnd() + "…";
-
-        return (title, Body(arrival, leg?.TravelMark?.Status == TripRowMarkStatuses.Own, travelDate, enquiries, journey, taxis));
-    }
-
-    private static string Body(
-        TripTravel? arrival, bool own, DateOnly travelDate, IReadOnlyList<TripEnquiry> enquiries,
-        SavedJourney? journey, IReadOnlyDictionary<Guid, JourneyTaxiInfo> taxis)
-    {
-        if (own) return "You'll arrange your travel. Open the trip.";
-        if (arrival == null) return "No travel planned yet. Open the trip.";
-
-        if (journey == null || journey.IsDeleted || TripTravelRules.JourneyIdOf(arrival) != journey.Id || journey.TravelDate != travelDate)
-            return "Travel date changed. Check your drivers.";
-
-        var booked = TripSegmentRows.OfJourney(enquiries, journey.Id)
-            .Where(r => r.Status is TripEnquiryStatuses.BookedByTraveller or TripEnquiryStatuses.ConfirmedByBoth)
-            .ToList();
-        var cars = journey.Legs.OrderBy(l => l.LegIndex).ToList();
-        var bookedCars = cars
-            .Select(car => (Car: car, Row: booked
-                .Where(r => TripSegmentRows.CarOf(r) == car.LegIndex)
-                .OrderByDescending(r => r.UpdatedAt)
-                .FirstOrDefault()))
-            .Where(x => x.Row != null)
-            .ToList();
-        if (bookedCars.Count == 0) return "No driver booked yet. Open the trip.";
-
-        var (first, row) = bookedCars[0];
-        var name = taxis.TryGetValue(first.DriverTaxiId, out var taxi) ? TripTextSafety.Clean(taxi.DriverName) : string.Empty;
-        if (name.Length == 0) name = "Your driver";
-        var time = TripEnquiryText.TimeText(row!.PickupTime);
-        var lead = time == null ? name : $"{name} {time}";
-
-        var total = Math.Max(cars.Count, 1);
-        var missing = total - bookedCars.Count;
-        return missing <= 0
-            ? $"{lead}. Tap for the drivers' numbers."
-            : $"{lead}. {missing} {(missing == 1 ? "car" : "cars")} not booked yet.";
-    }
 }
 
 // A Problem on day D fails only the nights/days >= D of a multi-night booking; earlier ones were used and stay booked.

@@ -1,0 +1,10 @@
+{
+  "when": {
+    "mode": "exact",
+    "startDate": "2026-12-12",
+    "endDate": "2026-12-14"
+  },
+  "adults": 2,
+  "children": 1,
+  "version": 3
+}

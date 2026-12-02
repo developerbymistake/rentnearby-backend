@@ -11,9 +11,10 @@ public sealed record TaxiRingSnapshot(
     bool Pickup,
     bool Sightseeing,
     bool Drop,
-    int SightseeingDayCount,
     int Seats,
-    int Travellers);
+    int Travellers,
+    DateTime? EventAt = null,
+    string? EventPlace = null);
 
 public sealed record TaxiRingEndParts(IReadOnlyDictionary<string, string> Data, string Title, string Body);
 
@@ -48,11 +49,12 @@ public static class TaxiRingPayload
             ["attempt"] = attempt.ToString(CultureInfo.InvariantCulture),
             ["ackToken"] = ackToken,
             ["title"] = RingTitle,
-            ["line1"] = DatesLine(snapshot.DateFrom, snapshot.DateTo),
-            ["line2"] = RouteLine(snapshot.PickupName, snapshot.Cities),
+            ["line1"] = snapshot.EventAt is { } at ? EventLine(at) : DatesLine(snapshot.DateFrom, snapshot.DateTo),
+            ["line2"] = snapshot.EventAt is not null
+                ? EventRouteLine(snapshot.PickupName ?? snapshot.Cities.FirstOrDefault(), snapshot.EventPlace)
+                : RouteLine(snapshot.PickupName, snapshot.Cities),
             ["line3"] = SeatsLine(snapshot.Seats, snapshot.Travellers),
             ["sections"] = string.Join(',', sections),
-            ["sightseeingDays"] = snapshot.SightseeingDayCount.ToString(CultureInfo.InvariantCulture),
             ["action_route"] = UserNotificationRoutes.TaxiRequestRing,
             ["action_args_json"] = OfferArgs(offerId),
             [DriverUserIdKey] = driverUserId.ToString("D"),
@@ -93,6 +95,22 @@ public static class TaxiRingPayload
         else if (from.Year == to.Year && from.Month == to.Month) range = $"{from.Day} to {to.Day} {to.ToString("MMM", En)}";
         else range = $"{from.Day} {from.ToString("MMM", En)} to {to.Day} {to.ToString("MMM", En)}";
         return $"{head} · {range}";
+    }
+
+    // Event ring line1: "Sun 7 Dec, 6:00 PM" (IST).
+    public static string EventLine(DateTime atUtc)
+    {
+        var ist = DateTime.SpecifyKind(atUtc.ToUniversalTime(), DateTimeKind.Unspecified) + IstTime.Offset;
+        return $"{ist.ToString("ddd", En)} {ist.Day} {ist.ToString("MMM", En)}, {ist.ToString("h:mm tt", CultureInfo.InvariantCulture)}";
+    }
+
+    // Event ring line2: "Kathgodam to Tallital Boat Club"; the event city when the traveller has no pickup hub.
+    public static string EventRouteLine(string? from, string? place)
+    {
+        var a = string.IsNullOrWhiteSpace(from) ? null : from.Trim();
+        var b = string.IsNullOrWhiteSpace(place) ? null : place.Trim();
+        if (a is null) return b ?? string.Empty;
+        return b is null ? a : $"{a} to {b}";
     }
 
     // "Kathgodam to Nainital, Ranikhet"; after three cities "+N" for the rest.

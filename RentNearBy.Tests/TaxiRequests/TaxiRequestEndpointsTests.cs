@@ -48,6 +48,7 @@ public class TaxiRequestEndpointsTests
         static T Unused<T>(IServiceProvider _) => throw new InvalidOperationException("not used");
         builder.Services.AddScoped(Unused<ApplicationDbContext>);
         builder.Services.AddScoped(Unused<TaxiPickupPlaces>);
+        builder.Services.AddScoped(Unused<RentNearBy.Core.Interfaces.Outings.IOutingPlacesReader>);
         builder.Services.AddScoped(Unused<TaxiRequestService>);
         builder.Services.AddScoped(Unused<TaxiRequestViews>);
         builder.Services.AddScoped(Unused<TaxiBookingService>);

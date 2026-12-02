@@ -1,0 +1,5 @@
+{
+  "type": "TripNotStarted",
+  "status": 409,
+  "data": null
+}

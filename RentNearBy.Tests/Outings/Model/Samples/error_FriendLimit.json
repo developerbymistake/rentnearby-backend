@@ -1,0 +1,7 @@
+{
+  "type": "FriendLimit",
+  "status": 409,
+  "data": {
+    "max": 500
+  }
+}

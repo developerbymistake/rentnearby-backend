@@ -53,6 +53,7 @@ public static class TravellerOnly
         UserNotificationRoutes.People, UserNotificationRoutes.Traveller, UserNotificationRoutes.JoinRequests,
         UserNotificationRoutes.TripPost, UserNotificationRoutes.TravelBuddies, UserNotificationRoutes.DmRoom,
         UserNotificationRoutes.SeekerPlus, UserNotificationRoutes.TravelLevels,
+        Outings.OutingRoutes.Outing, Outings.OutingRoutes.FriendRequests, Outings.OutingRoutes.Friends,
     };
 
     private static readonly HashSet<string> PushTypes = new(NotificationTypes, StringComparer.Ordinal);

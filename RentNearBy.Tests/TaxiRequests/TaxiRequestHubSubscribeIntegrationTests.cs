@@ -22,7 +22,7 @@ public class TaxiRequestHubSubscribeIntegrationTests(TestDatabase db) : Integrat
         var groups = new TaxiRequestEventsTests.GroupManager();
         await using var s = h.NewScope();
 
-        await HubFor(seed.TravellerId, groups).SubscribeTaxiRequest(seed.RequestId.ToString(), s.Db);
+        await HubFor(seed.TravellerId, groups).SubscribeTaxiRequest(seed.RequestId.ToString(), s.Db, new RentNearBy.Tests.Outings.Edge.RecordingLimiter());
 
         Assert.Equal([("c1", $"taxi_request_{seed.RequestId:D}")], groups.Added);
     }
@@ -36,8 +36,8 @@ public class TaxiRequestHubSubscribeIntegrationTests(TestDatabase db) : Integrat
         var groups = new TaxiRequestEventsTests.GroupManager();
         await using var s = h.NewScope();
 
-        await HubFor(stranger, groups).SubscribeTaxiRequest(seed.RequestId.ToString(), s.Db);
-        await HubFor(seed.TravellerId, groups).SubscribeTaxiRequest(Guid.NewGuid().ToString(), s.Db);
+        await HubFor(stranger, groups).SubscribeTaxiRequest(seed.RequestId.ToString(), s.Db, new RentNearBy.Tests.Outings.Edge.RecordingLimiter());
+        await HubFor(seed.TravellerId, groups).SubscribeTaxiRequest(Guid.NewGuid().ToString(), s.Db, new RentNearBy.Tests.Outings.Edge.RecordingLimiter());
 
         Assert.Empty(groups.Added);
     }

@@ -17,8 +17,7 @@ namespace RentNearBy.Tests.Social;
 public class ProfileIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
 {
     private static SocialProfileService Profiles(ApplicationDbContext ctx, TimeProvider? clock = null)
-        => new(ctx, SocialTestSeams.Limits(10), new PublicTripReader(ctx, TimeProvider.System), SocialTestSeams.AfterCommit(ctx),
-            clock ?? TimeProvider.System, NullLogger<SocialProfileService>.Instance);
+        => new RentNearBy.Tests.Friends.ProfileKit(ctx, clock: clock).Service;
 
     // Spec 23.9 tests move the clock across the 14 days; whole seconds so the timestamptz round trip compares exactly.
     private sealed class MovableClock : TimeProvider

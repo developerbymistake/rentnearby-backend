@@ -219,13 +219,17 @@ public class TripExecutionSettingTests
         Assert.Equal(0, scopes.Scopes);
     }
 
-    [Fact]
-    public async Task Timer_pass_is_skipped_while_off()
+    // The completion sweep (one scope) runs before the switch read and also while it is off; the nine execution passes
+    // (one scope each) run only while it is on.
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 10)]
+    public async Task Completion_sweep_runs_while_off_and_the_nine_passes_do_not(bool enabled, int scopesOpened)
     {
         var scopes = new CountingScopeFactory();
-        var service = new TripTimerService(scopes, new StubReader(false), NullLogger<TripTimerService>.Instance);
+        var service = new TripTimerService(scopes, new StubReader(enabled), NullLogger<TripTimerService>.Instance);
         var run = typeof(TripTimerService).GetMethod("RunOnceAsync", BindingFlags.NonPublic | BindingFlags.Instance)!;
         await (Task)run.Invoke(service, [CancellationToken.None])!;
-        Assert.Equal(0, scopes.Scopes);
+        Assert.Equal(scopesOpened, scopes.Scopes);
     }
 }

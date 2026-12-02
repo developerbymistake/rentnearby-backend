@@ -124,9 +124,9 @@ public class PlanNotificationsTests
         Assert.Equal(NotificationTypes.PlanPaymentIssue, PlanNotifications.PaymentIssue(User, Feature, "Plus").Type);
     }
 
-    // A seeker cannot open the owner-only /plans page: every Bakhli Plus notice opens the Plus screen.
+    // Every role reads its plan on the one Plans & Billing page: a Bakhli Plus notice opens /plans too.
     [Fact]
-    public void Every_builder_with_the_seeker_feature_routes_to_seeker_plus()
+    public void Every_builder_with_the_seeker_feature_routes_to_plans()
     {
         const string seeker = PlanFeatures.Seeker;
         NotificationEvent[] all =
@@ -143,8 +143,8 @@ public class PlanNotificationsTests
             PlanNotifications.CarryOverActivated(User, seeker, "Plus", 3, Dates.Far),
             PlanNotifications.AdminGrantCarryOver(User, seeker, 3),
         ];
-        Assert.All(all, n => Assert.Equal(UserNotificationRoutes.SeekerPlus, n.ActionRoute));
+        Assert.All(all, n => Assert.Equal(UserNotificationRoutes.Plans, n.ActionRoute));
         Assert.Equal(UserNotificationRoutes.Plans, PlanNotifications.RouteOf(ListingKinds.Taxi));
-        Assert.Contains(UserNotificationRoutes.SeekerPlus, TravellerOnly.PushRoutes);
+        Assert.Equal(UserNotificationRoutes.Plans, PlanNotifications.RouteOf(PlanFeatures.Seeker));
     }
 }

@@ -103,7 +103,7 @@ public class AdminTaxiRequestTests
     public async Task Cancel_note_must_be_1_to_300()
     {
         // A bad note is refused before the service touches any dependency.
-        var service = new TaxiRequestService(null!, null!, null!, null!, null!, null!, null!);
+        var service = new TaxiRequestService(null!, null!, null!, null!, null!, null!, null!, null!, null!);
         foreach (var note in new[] { "", "   ", new string('x', 301) })
             Assert.Equal(400, Status(await AdminTaxiRequestHandlers.CancelRequest(RequestId, new AdminCancelTaxiRequestDto { Note = note }, service, null!, default)));
         Assert.Equal(400, Status(await AdminTaxiRequestHandlers.CancelRequest(RequestId, null, service, null!, default)));

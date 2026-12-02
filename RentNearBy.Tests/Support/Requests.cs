@@ -23,8 +23,6 @@ public static class Requests
         Prices:
         [
             new PlanPriceInput(1, 299, null, true, "cycle-1m", "trial-7d"),
-            new PlanPriceInput(3, 799, null, true, "cycle-3m"),
-            new PlanPriceInput(12, 2999, null, true, "cycle-12m"),
         ],
         PlayProductId: "stay_plus");
 

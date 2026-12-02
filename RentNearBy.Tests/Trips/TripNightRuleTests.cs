@@ -1,30 +1,29 @@
 namespace RentNearBy.Tests.Trips;
 
-// Owner rule: every day of a trip has a night; check-out is the morning after the last day.
+// 07 D2: StartDate = arrival day, EndDate = leaving day; nights = End - Start; check-out at the latest on the leaving day.
 // SendOffer, RevisedOffer, AcceptChange and ChangeRequest all check dates through TripDateRules.InsideTrip.
 public class TripNightRuleTests
 {
     private static readonly DateOnly Start = new(2026, 11, 1);
-    private static readonly DateOnly End = new(2026, 11, 3);
+    private static readonly DateOnly End = new(2026, 11, 4);
 
     private static DateOnly D(int day) => new(2026, 11, day);
 
     [Fact]
-    public void CheckOutLimit_is_the_day_after_the_last_day()
-        => Assert.Equal(D(4), TripDateRules.CheckOutLimit(End));
+    public void CheckOutLimit_is_the_leaving_day()
+        => Assert.Equal(End, TripDateRules.CheckOutLimit(End));
 
     [Theory]
-    [InlineData(3, 4)]
     [InlineData(1, 4)]
-    [InlineData(2, 3)]
+    [InlineData(3, 4)]
     [InlineData(1, 2)]
-    public void Send_offer_on_the_last_night_is_inside(int checkIn, int checkOut)
+    public void Nights_inside_the_plan_are_inside(int checkIn, int checkOut)
         => Assert.True(TripDateRules.InsideTrip(Start, End, D(checkIn), D(checkOut)));
 
     [Theory]
     [InlineData(3, 5)]
     [InlineData(4, 5)]
-    public void Check_out_two_days_after_the_last_day_is_outside(int checkIn, int checkOut)
+    public void Check_out_after_the_leaving_day_is_outside(int checkIn, int checkOut)
         => Assert.False(TripDateRules.InsideTrip(Start, End, D(checkIn), D(checkOut)));
 
     [Fact]
@@ -32,42 +31,16 @@ public class TripNightRuleTests
         => Assert.False(TripDateRules.InsideTrip(Start, End, new DateOnly(2026, 10, 31), D(2)));
 
     [Fact]
-    public void Revised_offer_moving_to_the_last_night_is_inside()
-        => Assert.True(TripDateRules.InsideTrip(Start, End, End, TripDateRules.CheckOutLimit(End)));
+    public void An_empty_range_is_outside()
+        => Assert.False(TripDateRules.InsideTrip(Start, End, D(2), D(2)));
 
     [Fact]
-    public void Accept_change_through_the_last_night_is_inside_and_one_more_night_is_not()
-    {
-        Assert.True(TripDateRules.InsideTrip(Start, End, D(2), D(4)));
-        Assert.False(TripDateRules.InsideTrip(Start, End, D(2), D(5)));
-    }
-
-    [Fact]
-    public void Change_request_for_every_night_is_inside()
-        => Assert.True(TripDateRules.InsideTrip(Start, End, Start, D(4)));
-
-    [Fact]
-    public void One_day_trip_has_one_night()
-    {
-        Assert.True(TripDateRules.InsideTrip(Start, Start, Start, D(2)));
-        Assert.False(TripDateRules.InsideTrip(Start, Start, Start, D(3)));
-    }
-
-    [Fact]
-    public void Plan_check_out_matches_the_rule()
-    {
-        var plan = new TripPlan
-        {
-            Days = [new TripDay { Day = 1 }, new TripDay { Day = 2 }, new TripDay { Day = 3 }],
-            Settings = new TripSettings { StartDate = Start },
-        };
-        Assert.Equal(End, plan.EndDate);
-        Assert.Equal(TripDateRules.CheckOutLimit(End), plan.CheckOutDate);
-    }
+    public void A_same_day_plan_has_no_night()
+        => Assert.False(TripDateRules.InsideTrip(Start, Start, Start, D(2)));
 
     [Fact]
     public void Outside_message_names_the_check_out_rule()
-        => Assert.Equal("Offer dates must be inside the trip (check-out the morning after the last day).", TripDateRules.OutsideTripMessage);
+        => Assert.Equal("Offer dates must be inside the trip (check-out on the leaving day at the latest).", TripDateRules.OutsideTripMessage);
 
     // Owner list: a confirmed booking whose check-out has passed lists under closed.
     [Theory]
@@ -115,34 +88,8 @@ public class TripNightRuleTests
         Assert.Equal(4000, split.Kept.AgreedTotal + split.Cancelled.AgreedTotal);
     }
 
-    // ---- Journey rows are dated by their journey, never by the night window
-
-    private static TripEnquiry JourneyRow(DateOnly date, string role) => new()
-    {
-        Id = Guid.NewGuid(),
-        TripId = Guid.NewGuid(),
-        Kind = TripEnquiryKinds.Taxi,
-        Status = TripEnquiryStatuses.Asked,
-        Day = TripExecutionRules.DayOf(Start, date),
-        CheckIn = date,
-        CheckOut = date.AddDays(1),
-        ContextJson = $$"""{"city":"Nainital","journeyId":"{{Guid.NewGuid()}}","legIndex":1,"role":"{{role}}"}""",
-    };
-
     [Fact]
-    public void Coming_back_row_on_the_check_out_morning_is_not_outside_the_trip()
-    {
-        var row = JourneyRow(TripDateRules.CheckOutLimit(End), TripStepRoles.ComingBack);
-        Assert.True(TripDateRules.OutsideWindow(Start, End, row.CheckIn, row.CheckOut));
-        Assert.False(TripDateRules.RowOutsideWindow(row, Start, End));
-    }
-
-    [Fact]
-    public void Getting_there_row_the_day_before_the_start_is_not_outside_the_trip()
-        => Assert.False(TripDateRules.RowOutsideWindow(JourneyRow(Start.AddDays(-1), TripStepRoles.GettingThere), Start, End));
-
-    [Fact]
-    public void A_stay_row_on_the_check_out_morning_is_still_outside()
+    public void A_stay_row_past_the_leaving_day_is_outside()
     {
         var stay = StayRow(TripEnquiryStatuses.Asked, 4, 4);
         Assert.True(TripDateRules.RowOutsideWindow(stay, Start, End));

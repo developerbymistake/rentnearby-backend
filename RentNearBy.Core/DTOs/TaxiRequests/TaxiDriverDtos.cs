@@ -18,6 +18,7 @@ public class DriverTripPickupDto
 {
     public string Name { get; set; } = string.Empty;
     public DateOnly Date { get; set; }
+    public string? Time { get; set; }
 }
 
 public class DriverTripDropDto
@@ -25,34 +26,32 @@ public class DriverTripDropDto
     public string Name { get; set; } = string.Empty;
     public bool SameAsPickup { get; set; }
     public DateOnly Date { get; set; }
+    public string? Time { get; set; }
+    public bool EventPlace { get; set; }
 }
 
-public class DriverTripCityDto
-{
-    public string Name { get; set; } = string.Empty;
-    public int Nights { get; set; }
-    public DateOnly From { get; set; }
-    public DateOnly To { get; set; }
-}
-
+// One calendar date of the plan; places only when the plan has manual days and the traveller shared them.
 public class DriverTripDayDto
 {
-    public int Day { get; set; }
     public DateOnly Date { get; set; }
-    public string City { get; set; } = string.Empty;
     public bool Taxi { get; set; }
-    public int Km { get; set; }
-    public int Minutes { get; set; }
     public List<string> Places { get; set; } = new();
 }
 
+// 07 section 3.4. Times are "HH:mm" IST. kind "plan" | "event"; days = every date of the plan ([] for an event); places = the shared names
+// without a manual day. No km, minutes or route.
 public class DriverTripDto
 {
     public string Name { get; set; } = string.Empty;
+    public string Kind { get; set; } = string.Empty;
+    public string City { get; set; } = string.Empty;
+    public int Adults { get; set; }
+    public int Children { get; set; }
+    public DateTime? EventAt { get; set; }
     public DriverTripPickupDto? Pickup { get; set; }
     public DriverTripDropDto? Drop { get; set; }
-    public List<DriverTripCityDto> Cities { get; set; } = new();
     public List<DriverTripDayDto> Days { get; set; } = new();
+    public List<string> Places { get; set; } = new();
 }
 
 // One offer: list items carry trip = null, detail carries the full trip.

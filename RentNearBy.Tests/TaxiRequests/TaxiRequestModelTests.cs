@@ -89,7 +89,7 @@ public class TaxiRequestModelTests
         Column<TaxiRequest>(nameof(TaxiRequest.Travellers), "smallint", false);
         Column<TaxiRequest>(nameof(TaxiRequest.DateFrom), "date", false);
         Column<TaxiRequest>(nameof(TaxiRequest.DateTo), "date", false);
-        Column<TaxiRequest>(nameof(TaxiRequest.SightseeingDaysJson), "jsonb", false);
+        Column<TaxiRequest>(nameof(TaxiRequest.SightseeingDatesJson), "jsonb", false);
         Column<TaxiRequest>(nameof(TaxiRequest.TripSnapshotJson), "jsonb", false);
         Column<TaxiRequest>(nameof(TaxiRequest.AcceptTarget), "smallint", false);
         Column<TaxiRequest>(nameof(TaxiRequest.AcceptedCount), "smallint", false);
@@ -328,13 +328,6 @@ public class TaxiRequestModelTests
         Assert.Equal(["InviteCode"], Columns(ix));
         Assert.True(ix.IsUnique);
         Assert.Null(ix.GetFilter());
-    }
-
-    [Fact]
-    public void Trip_name_chosen_defaults_to_false()
-    {
-        Column<Trip>(nameof(Trip.NameChosen), "boolean", false);
-        Assert.Equal(false, Prop<Trip>(nameof(Trip.NameChosen)).GetDefaultValue());
     }
 
     [Fact]

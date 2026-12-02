@@ -1,4 +1,5 @@
 using System.Numerics;
+using RentNearBy.Core.Models.Buddy;
 
 namespace RentNearBy.Core.Models;
 
@@ -47,7 +48,6 @@ public static class TripExpenseEngine
 {
     public const int MinAmount = 1;
     public const int MaxAmount = 500_000;
-    public const int MaxSharers = 20;
     public const int ExactSettleMaxPeople = 14;
 
     public static bool Counts(LedgerPaymentState state) =>
@@ -91,7 +91,7 @@ public static class TripExpenseEngine
     public static ExpenseSplit EqualSplit(int amount, IReadOnlyList<Guid> canonical, IReadOnlyList<Guid> sharers, Guid payer)
     {
         if (amount < MinAmount) throw new ArgumentException("Amount must be at least 1.", nameof(amount));
-        if (sharers.Count < 1 || sharers.Count > MaxSharers) throw new ArgumentException("1 to 20 sharers.", nameof(sharers));
+        if (sharers.Count < 1 || sharers.Count > BuddyLimits.MaxSharers) throw new ArgumentException($"1 to {BuddyLimits.MaxSharers} sharers.", nameof(sharers));
         var s = Order(canonical, sharers);
         if (s.Count != sharers.Count) throw new ArgumentException("A sharer is listed twice.", nameof(sharers));
 
@@ -121,7 +121,7 @@ public static class TripExpenseEngine
             assigned += e.Share;
         }
         var shares = Order(canonical, by.Keys).Where(id => by[id] > 0).Select(id => new SplitShare(id, by[id])).ToList();
-        var valid = amount >= MinAmount && assigned == amount && shares.Count >= 1 && shares.Count <= MaxSharers;
+        var valid = amount >= MinAmount && assigned == amount && shares.Count >= 1 && shares.Count <= BuddyLimits.MaxSharers;
         return new CustomSplitCheck(shares, assigned, amount - assigned, valid);
     }
 

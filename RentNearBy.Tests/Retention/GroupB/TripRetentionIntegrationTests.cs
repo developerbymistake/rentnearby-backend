@@ -1,3 +1,4 @@
+using RentNearBy.Tests.Support.Outings;
 using Microsoft.EntityFrameworkCore;
 using RentNearBy.Core.Models;
 using RentNearBy.Infrastructure.Data;
@@ -11,6 +12,21 @@ namespace RentNearBy.Tests.Retention.GroupB;
 // Written for PostgreSQL (RENTNEARBY_TEST_DB); skipped without it. Rows are seeded 400 days old so every default clock has passed.
 public class TripRetentionIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
 {
+    private async Task<Guid> TripAsync(Guid owner, string status, DateOnly? end)
+    {
+        await using var ctx = CreateContext();
+        var trip = TripBuilder.Plan(owner, Old).With(t =>
+        {
+            t.State = status;
+            t.StartDate = end?.AddDays(-2);
+            t.EndDate = end;
+            t.EndsAt = end is { } e ? RentNearBy.Core.Models.Outings.OutingClock.EndsAtExact(e) : Old;
+        }).Build();
+        ctx.Trips.Add(trip);
+        await ctx.SaveChangesAsync();
+        return trip.Id;
+    }
+
     private static readonly DateTime Now = DateTime.UtcNow;
     private static readonly DateTime Old = Now.AddDays(-400);
     private static readonly DateOnly Today = IstTime.TodayIst(Now);
@@ -34,19 +50,6 @@ public class TripRetentionIntegrationTests(TestDatabase db) : IntegrationTestBas
         {
             Id = id, PhoneNumber = "9" + Random.Shared.NextInt64(100_000_000, 999_999_999), Name = "Retention", IsActive = true, IsPhoneVerified = true,
             RoleId = UserRoles.SeekerId, CreatedAt = Old, UpdatedAt = Old,
-        });
-        await ctx.SaveChangesAsync();
-        return id;
-    }
-
-    private async Task<Guid> TripAsync(Guid owner, string status, DateOnly? end)
-    {
-        await using var ctx = CreateContext();
-        var id = Guid.NewGuid();
-        ctx.Trips.Add(new Trip
-        {
-            Id = id, OwnerUserId = owner, CityKey = 210000001, CityName = "Nainital", Title = "T", Status = status, PlanJson = "{}",
-            StartDate = end?.AddDays(-2), EndDate = end, CreatedAt = Old, UpdatedAt = Old,
         });
         await ctx.SaveChangesAsync();
         return id;

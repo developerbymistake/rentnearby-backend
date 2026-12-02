@@ -1,0 +1,87 @@
+{
+  "guidelinesAccepted": true,
+  "profile": {
+    "userId": "22222222-2222-4222-8222-222222222222",
+    "name": "Neha Bisht",
+    "nameChangeAllowedAt": null,
+    "username": "Bakhli#87654321",
+    "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,w_160,h_160/u/neha.jpg",
+    "initial": "N",
+    "gender": "Female",
+    "birthMonth": 5,
+    "birthYear": 2001,
+    "homeCity": "Haldwani",
+    "homeState": "Uttarakhand",
+    "about": "Weekend trekker.",
+    "interests": [
+      "Treks",
+      "Food"
+    ],
+    "skills": [
+      "Driver",
+      "Cook"
+    ],
+    "places": [
+      "Manali"
+    ],
+    "isPrivate": false,
+    "messagePolicy": "Everyone",
+    "notifyMessages": true,
+    "notifyFriends": true,
+    "notifyPlanUpdates": true,
+    "notifyNearbyTrips": true,
+    "notifyProfileViews": true,
+    "completedTrips": 3,
+    "level": 1
+  },
+  "limits": {
+    "plans": {
+      "limit": 4,
+      "used": 2,
+      "locked": 0,
+      "freeLimit": 4,
+      "paidLimit": 10
+    },
+    "events": {
+      "limit": 2,
+      "used": 1,
+      "locked": 0,
+      "freeLimit": 2,
+      "paidLimit": 6
+    },
+    "joinRequests": {
+      "limit": 3,
+      "used": 1
+    },
+    "planState": "Free",
+    "genderOnlyTrips": false,
+    "womenOnlyOpen": false,
+    "nearMe": false,
+    "travelMode": false,
+    "profileViews": false,
+    "groupChat": false,
+    "canUpgrade": true
+  },
+  "counts": {
+    "friends": 12,
+    "friendRequests": 2,
+    "joinRequests": 1,
+    "invites": 0,
+    "chatUnread": {
+      "people": 1,
+      "trips": 3,
+      "requests": 0,
+      "total": 4
+    },
+    "profileViews": 9
+  },
+  "plus": {
+    "isPlus": false,
+    "showBadge": true
+  },
+  "eventCity": {
+    "key": 210000001,
+    "name": "Nainital"
+  },
+  "serverNow": "2026-12-02T06:15:00Z"
+}

@@ -45,7 +45,7 @@ public class TaxiRequestStoreIntegrationTests(TestDatabase db) : IntegrationTest
     private static async Task<Seed> SeedAsync(JourneyHarness h, string status, int drivers)
     {
         var seeker = await h.AddSeekerAsync();
-        var tripId = await h.AddTripAsync(seeker, h.BuildPlan(("Nainital", 210000001, 3)));
+        var tripId = await h.AddPlanAsync(seeker, 3);
         var list = new List<(Guid, Guid)>();
         for (var i = 0; i < drivers; i++)
         {

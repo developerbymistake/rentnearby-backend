@@ -2,6 +2,8 @@ using Microsoft.EntityFrameworkCore;
 using RentNearBy.Core.DTOs.Responses;
 using RentNearBy.Core.Entities;
 using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Outings;
+using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Data;
 using static RentNearBy.Api.Extensions.ApiResults;
 
@@ -14,26 +16,31 @@ public static class TripGuards
 
     // ---------- trip not completed ----------
 
-    // An archived (compacted) trip answers TripArchived first: its plan is gone, so no forward move can work on it.
+    // A completed outing takes no forward move; a deleted one is not found.
     public static IResult? TripNotCompleted(Trip trip)
-        => TripArchive.IsArchived(trip) ? TripHandlers.TripArchivedResponse()
-            : trip.Status == TripStatuses.Completed ? CompletedError() : null;
+        => trip.State == OutingStates.Deleted ? ErrorResponse(404, "Trip not found", SocialErrorTypes.TripNotFound)
+            : trip.State == OutingStates.Completed ? CompletedError() : null;
 
     // One query by trip id; a null trip id (trip-less row) is not blocked.
     public static async Task<IResult?> TripNotCompletedAsync(ApplicationDbContext db, Guid? tripId)
     {
         if (tripId is not { } id) return null;
-        var row = await db.Trips.AsNoTracking().Where(t => t.Id == id).Select(t => new { t.Status, t.ArchivedAt }).FirstOrDefaultAsync();
-        if (row?.ArchivedAt != null) return TripHandlers.TripArchivedResponse();
-        return row?.Status == TripStatuses.Completed ? CompletedError() : null;
+        var state = await db.Trips.AsNoTracking().Where(t => t.Id == id).Select(t => t.State).FirstOrDefaultAsync();
+        return state == OutingStates.Completed ? CompletedError() : null;
     }
 
     private static IResult CompletedError()
         => ConflictResponse("This trip is complete. Plan changes are off.", TripEnquiryErrorTypes.TripCompleted);
 
     // Row lock of the trip: parallel accepts and sends on one trip run one after the other. Call inside a transaction.
+    // NO KEY: the lock never blocks the inserts of child rows (members, enquiries) that reference the trip.
     public static async Task LockTripAsync(ApplicationDbContext db, Guid tripId)
-        => await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Trips\" WHERE \"Id\" = {tripId} FOR UPDATE");
+        => await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Trips\" WHERE \"Id\" = {tripId} FOR NO KEY UPDATE");
+
+    // The same lock, and the fresh row it guards (null = gone).
+    public static async Task<Trip?> LockTripRowAsync(ApplicationDbContext db, Guid tripId)
+        => await db.Trips.FromSqlInterpolated($"SELECT * FROM \"Trips\" WHERE \"Id\" = {tripId} FOR NO KEY UPDATE")
+            .AsNoTracking().FirstOrDefaultAsync();
 
     // ---------- listing approved ----------
 
@@ -48,82 +55,13 @@ public static class TripGuards
         return live ? null : ConflictResponse("This listing is not available any more.", TripEnquiryErrorTypes.ListingNotAvailable);
     }
 
-    // ---------- step: in the plan, right kind, still open ----------
+    // ---------- step: one stay step per plan ----------
 
-    // Null = the step key fits the plan, the kind and the day; else the reason (400 StepMismatch). day = the stay's first day.
-    public static string? StepMismatch(TripPlan plan, string? stepKey, string kind, int? day = null)
+    // Null = the step key fits the kind; else the reason (400 StepMismatch). A plan has one city, so stays have one step.
+    public static string? StepMismatch(string? stepKey, string kind) => kind switch
     {
-        if (!TripStepKeys.IsValid(stepKey) || !TripEasyRows.StepKeysOf(plan).Contains(stepKey!))
-            return "This step is not in your plan.";
-        switch (kind)
-        {
-            case TripShortlistKinds.Stay:
-                if (!stepKey!.StartsWith("stay:", StringComparison.Ordinal)) return "This step is not for a stay.";
-                if (day is { } d && stepKey != $"stay:{plan.LegIndexOf(d)}") return "These nights are in another city.";
-                return null;
-            case TripShortlistKinds.Taxi:
-                return stepKey == TripRowKinds.Taxi ? null : "This step is not for a taxi.";
-            case TripShortlistKinds.Car:
-                return stepKey == TripRowKinds.GettingThere || stepKey == TripRowKinds.ComingBack
-                    || stepKey!.StartsWith("between:", StringComparison.Ordinal) ? null : "This step is not for a car.";
-            default:
-                return "This step does not fit.";
-        }
-    }
-
-    // True when the traveller settled the step himself (own or skipped), by a plan mark or a guide answer.
-    public static bool StepClosed(TripPlan plan, string stepKey)
-    {
-        if (plan.Guide?.Choices is { } choices && choices.TryGetValue(stepKey, out var choice)
-            && (choice == TripGuideChoices.Own || choice == TripGuideChoices.Skip))
-            return true;
-        var legs = plan.Legs ?? [];
-        TripRowMark? mark = null;
-        string? stepStatus = null;
-        if (stepKey == TripRowKinds.Taxi) mark = plan.TaxiMark;
-        else if (stepKey == TripRowKinds.GettingThere) stepStatus = plan.Steps?.GettingThere?.Status;
-        else if (stepKey == TripRowKinds.ComingBack) stepStatus = plan.Steps?.ComingBack?.Status;
-        else if (TryLeg(stepKey, "stay:", out var s) && s >= 1 && s <= legs.Count) mark = legs[s - 1]?.StayMark;
-        else if (TryLeg(stepKey, "between:", out var b) && b >= 1 && b <= legs.Count) mark = legs[b - 1]?.TravelMark;
-        return mark?.Status is TripRowMarkStatuses.Own or TripRowMarkStatuses.Skipped
-            || stepStatus is TripStepStatuses.Own or TripStepStatuses.Skipped;
-    }
-
-    // A shortlist send names its stay step: asking hosts for it is the traveller reopening a city he had settled (an own or
-    // skipped mark, Complete my plan, an old build's guide answer). Clears that step only; true = the plan changed.
-    public static bool ReopenStayStep(TripPlan plan, string stepKey)
-    {
-        if (!TryLeg(stepKey, "stay:", out var k)) return false;
-        var changed = false;
-        if (plan.Guide?.Choices is { } choices && choices.TryGetValue(stepKey, out var choice)
-            && (choice == TripGuideChoices.Own || choice == TripGuideChoices.Skip))
-            changed |= choices.Remove(stepKey);
-        var legs = plan.Legs ?? [];
-        if (k >= 1 && k <= legs.Count && legs[k - 1] is { } leg
-            && leg.StayMark?.Status is TripRowMarkStatuses.Own or TripRowMarkStatuses.Skipped)
-        {
-            leg.StayMark = null;
-            changed = true;
-        }
-        return changed;
-    }
-
-    private static bool TryLeg(string key, string prefix, out int leg)
-    {
-        leg = 0;
-        return key.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(key.AsSpan(prefix.Length), out leg);
-    }
-
-    // The step a send belongs to when the app named none: a stay's step is its city, a local taxi is "taxi".
-    public static string DerivedStayStep(TripPlan plan, int day) => $"stay:{plan.LegIndexOf(day)}";
-
-    // The step of a journey car by its plan role (segment = travel into city leg k); null for an unknown role.
-    public static string? DerivedJourneyStep(string role, int legIndex) => role switch
-    {
-        TripStepRoles.GettingThere => TripRowKinds.GettingThere,
-        TripStepRoles.ComingBack => TripRowKinds.ComingBack,
-        TripStepRoles.Segment => $"between:{legIndex}",
-        _ => null,
+        TripShortlistKinds.Stay => TripStayDates.IsStepKey(stepKey) ? null : "This step is not for a stay.",
+        _ => "This step does not fit.",
     };
 
     public static IResult StepMismatchError(string message) => BadRequestResponse(message, TripEnquiryErrorTypes.StepMismatch);

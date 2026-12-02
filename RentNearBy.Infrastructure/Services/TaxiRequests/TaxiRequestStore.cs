@@ -150,7 +150,7 @@ public sealed class TaxiRequestStore(
 
         if (target == RequestStates.Collecting)
         {
-            if (locked.Status == RequestStates.Selected) await ChooseReminders.ArmAsync(scheduler, db, requestId, locked.DateFrom, ct);
+            if (locked.Status == RequestStates.Selected) await ChooseReminders.ArmAsync(scheduler, db, requestId, locked.DateFrom, locked.EventAt, ct);
             return move;
         }
         await ChooseReminders.CancelAsync(scheduler, db, requestId, ct);
@@ -339,7 +339,7 @@ public sealed class TaxiRequestStore(
 // repeats its from states in the text (tested).
 public static class TaxiRequestStoreSql
 {
-    public const string LockTrip = "SELECT 1 FROM \"Trips\" WHERE \"Id\" = @id FOR UPDATE";
+    public const string LockTrip = "SELECT 1 FROM \"Trips\" WHERE \"Id\" = @id FOR NO KEY UPDATE";
 
     public const string LockRequest = "SELECT * FROM \"TaxiRequests\" WHERE \"Id\" = @id FOR UPDATE";
 

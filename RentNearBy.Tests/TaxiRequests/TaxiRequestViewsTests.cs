@@ -39,7 +39,7 @@ public class TaxiRequestViewsTests
         Travellers = 2,
         DateFrom = new DateOnly(2026, 12, 18),
         DateTo = new DateOnly(2026, 12, 21),
-        SightseeingDaysJson = "[1,2,4]",
+        SightseeingDatesJson = "[\"2026-12-18\",\"2026-12-19\",\"2026-12-21\"]",
         AcceptedCount = accepted,
         Version = version,
         CreatedAt = Created,
@@ -62,7 +62,7 @@ public class TaxiRequestViewsTests
 
     private static TaxiViewInput Input(TaxiRequest r, IReadOnlyList<TaxiViewOffer> offers, TaxiViewBooking? booking = null, TaxiViewRating? rating = null,
         DateOnly? today = null)
-        => new(r, "Uttarakhand Hills Trip", 4, offers.Count, offers,
+        => new(r, "Uttarakhand Hills Trip", PlacesShared: 4, offers.Count, offers,
             offers.Any(o => o.Status is OfferStates.Missed or OfferStates.Declined), booking, rating, today ?? new DateOnly(2026, 12, 10));
 
     public static IEnumerable<object[]> Cases()

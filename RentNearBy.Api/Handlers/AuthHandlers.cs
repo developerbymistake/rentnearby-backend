@@ -17,6 +17,9 @@ public static class AuthHandlers
 {
     private static readonly TimeSpan OtpWindow = TimeSpan.FromHours(1);
     private static readonly TimeSpan OtpUserDailyWindow = TimeSpan.FromHours(4);
+    public static readonly TimeSpan OtpResendCooldown = TimeSpan.FromSeconds(60);
+    public const string OtpCooldownKeyPrefix = "otp:cool:login:";
+    public const string OtpCooldownErrorType = "OtpResendCooldown";
     private const int OtpSendMax = 2;
     private const int OtpUserDailySendMax = 2;
     private const int OtpVerifyMax = 3;
@@ -36,8 +39,17 @@ public static class AuthHandlers
         if (!validation.IsValid)
             return BadRequestResponse(validation.Errors[0].ErrorMessage);
 
-        // Per-phone limit: 2 per hour
+        // Resend cooldown: one send per phone per 60 s (the app shows the same countdown); a later denial gives it back.
         var sends = new RateLimitPermits(rateLimiter);
+        var cooldown = await sends.TakeAsync($"{OtpCooldownKeyPrefix}{request.PhoneNumber}", 1, OtpResendCooldown);
+        if (!cooldown.IsAllowed)
+        {
+            var wait = Math.Max(1, (int)Math.Ceiling(cooldown.RetryAfter!.Value.TotalSeconds));
+            httpContext.Response.Headers["Retry-After"] = wait.ToString();
+            return ErrorResponse(429, "Please wait before asking for a new code.", OtpCooldownErrorType, new { retryAfterSeconds = wait });
+        }
+
+        // Per-phone limit: 2 per hour
         var phoneLimitRl = await sends.TakeAsync($"otp:send:login:{request.PhoneNumber}", OtpSendMax, OtpWindow);
         if (!phoneLimitRl.IsAllowed)
         {
@@ -64,7 +76,8 @@ public static class AuthHandlers
         IOtpService otpService,
         HttpContext httpContext,
         IMemoryCache cache,
-        IUsernameService usernames)
+        IUsernameService usernames,
+        [Microsoft.AspNetCore.Mvc.FromServices] ISessionCache? sessionCache = null)
     {
         var validation = await validator.ValidateAsync(request);
         if (!validation.IsValid)
@@ -88,7 +101,7 @@ public static class AuthHandlers
             if (!existingUser.IsActive)
                 return ForbiddenResponse("Your account has been blocked. Contact admin.");
 
-            return await CreateSessionAndRespond(existingUser, unitOfWork, jwtService, cache, usernames);
+            return await CreateSessionAndRespond(existingUser, unitOfWork, jwtService, cache, usernames, sessionCache);
         }
 
         // New user — needs onboarding
@@ -109,7 +122,9 @@ public static class AuthHandlers
         IRateLimitService rateLimiter,
         HttpContext httpContext,
         IConfiguration configuration,
-        [Microsoft.AspNetCore.Mvc.FromServices] RentNearBy.Infrastructure.Data.ApplicationDbContext? db = null)
+        [Microsoft.AspNetCore.Mvc.FromServices] RentNearBy.Infrastructure.Data.ApplicationDbContext? db = null,
+        [Microsoft.AspNetCore.Mvc.FromServices] RentNearBy.Core.Interfaces.Friends.IReturningAccount? returning = null,
+        [Microsoft.AspNetCore.Mvc.FromServices] ISessionCache? sessionCache = null)
     {
         var validation = await validator.ValidateAsync(request);
         if (!validation.IsValid)
@@ -174,19 +189,34 @@ public static class AuthHandlers
             profile.UpdatedAt = newUser.CreatedAt;
             db.Set<RentNearBy.Core.Entities.Social.UserProfile>().Add(profile);
         }
+        // A phone that deleted its account comes back with its identity, hold, blockers and bans, in the insert's transaction.
+        await using var tx = db is not null && returning is not null
+            ? await db.Database.BeginTransactionAsync()
+            : null;
         try
         {
             await usernames.SaveNewUserAsync(newUser);
         }
         catch (Microsoft.EntityFrameworkCore.DbUpdateException)
         {
+            if (tx is not null) await tx.RollbackAsync();
             return ConflictResponse("This phone number is already registered. Please sign in.", "PhoneExists");
         }
+        if (tx is not null)
+        {
+            if (await returning!.ApplyAsync(newUser.Id, request.PhoneNumber) is { Ok: false } refused)
+            {
+                await tx.RollbackAsync();
+                return RentNearBy.Api.Handlers.Social.SocialHttp.Error(refused.ErrorType!);
+            }
+            await tx.CommitAsync();
+        }
 
-        return await CreateSessionAndRespond(newUser, unitOfWork, jwtService, cache, usernames);
+        return await CreateSessionAndRespond(newUser, unitOfWork, jwtService, cache, usernames, sessionCache);
     }
 
-    private static async Task<IResult> CreateSessionAndRespond(User user, IUnitOfWork unitOfWork, IJwtService jwtService, IMemoryCache cache, IUsernameService usernames)
+    private static async Task<IResult> CreateSessionAndRespond(User user, IUnitOfWork unitOfWork, IJwtService jwtService, IMemoryCache cache,
+        IUsernameService usernames, ISessionCache? sessionCache = null)
     {
         await unitOfWork.Sessions.DeleteAllUserSessionsAsync(user.Id);
         await unitOfWork.DeviceTokens.DeleteByUserIdAsync(user.Id);
@@ -200,6 +230,7 @@ public static class AuthHandlers
         };
         await unitOfWork.Sessions.AddAsync(session);
         await unitOfWork.SaveChangesAsync();
+        if (sessionCache is not null) await sessionCache.RemoveUserAsync(user.Id);
 
         var token = jwtService.GenerateToken(user, session.Id);
         var dto = await UsersHandlers.BuildUserDtoAsync(user, unitOfWork, cache, usernames);

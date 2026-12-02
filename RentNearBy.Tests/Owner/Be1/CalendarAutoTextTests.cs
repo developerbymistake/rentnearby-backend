@@ -30,16 +30,16 @@ public class CalendarAutoTextTests
         Id = Guid.NewGuid(), Status = status, DriverListingId = Guid.NewGuid(), DriverUserId = Guid.NewGuid(), TravellerUserId = Guid.NewGuid(),
         DateFrom = D, DateTo = D.AddDays(4), PickupCityName = "Kathgodam", Seats = 4, TravellerName = "Seema Rawat", DropCityName = "Haldwani",
         DropSameAsPickup = false, Travellers = 3, BookedAt = new DateTime(2026, 12, 1, 4, 0, 0, DateTimeKind.Utc),
-        SightseeingDaysJson = "[2,3,4,5,6]",
-        TripSnapshotJson = JsonSerializer.Serialize(new TaxiTripSnapshot("Hills", new TaxiSnapshotPickup("Kathgodam hub", D), null, [],
+        SightseeingDatesJson = JsonSerializer.Serialize(new[] { D.AddDays(1), D.AddDays(2) }),
+        TripSnapshotJson = JsonSerializer.Serialize(new TaxiTripSnapshot("Hills", "plan", "Nainital", 3, 0, null,
+            new TaxiSnapshotPickup("Kathgodam hub", D), null,
         [
-            new TaxiSnapshotDay(1, D, "Kathgodam", true, 0, 0, []),
-            new TaxiSnapshotDay(2, D.AddDays(1), "Nainital", true, 0, 0, []),
-            new TaxiSnapshotDay(3, D.AddDays(2), "Ranikhet", true, 0, 0, []),
-            new TaxiSnapshotDay(4, D.AddDays(3), "Kausani", true, 0, 0, []),
-            new TaxiSnapshotDay(5, D.AddDays(4), "Ranikhet", true, 0, 0, []),
-            new TaxiSnapshotDay(6, D.AddDays(5), "Almora", true, 0, 0, []),
-        ]), TaxiTripSnapshot.JsonOptions),
+            new TaxiSnapshotDay(D, true, []),
+            new TaxiSnapshotDay(D.AddDays(1), true, ["Naini Lake"]),
+            new TaxiSnapshotDay(D.AddDays(2), true, ["Tiffin Top", "Naini Lake"]),
+            new TaxiSnapshotDay(D.AddDays(3), false, ["Kainchi Dham"]),
+            new TaxiSnapshotDay(D.AddDays(4), true, []),
+        ], ["Snow View Point"]), TaxiTripSnapshot.JsonOptions),
     };
 
     [Fact]
@@ -176,7 +176,7 @@ public class CalendarAutoTextTests
         Assert.Equal("4 seats", plan.Detail);
         Assert.Equal((short)4, plan.Seats);
         Assert.Equal((short)3, plan.Guests);
-        Assert.Equal(["Nainital", "Ranikhet", "Kausani", "Almora"], JsonSerializer.Deserialize<List<string>>(plan.PlacesJson!));
+        Assert.Equal(["Nainital", "Naini Lake", "Tiffin Top", "Snow View Point"], JsonSerializer.Deserialize<List<string>>(plan.PlacesJson!));
         Assert.Null(plan.ListedTotal);
         Assert.Null(plan.AgreedTotal);
     }
@@ -265,7 +265,7 @@ public class CalendarAutoTextTests
         facts.ContextJson = "[";
         Assert.NotNull(CalendarAutoText.ForEnquiry(facts));
         var booking = Booking();
-        booking.SightseeingDaysJson = "oops";
+        booking.SightseeingDatesJson = "oops";
         Assert.Null(CalendarAutoText.ForBooking(booking).PlacesJson);
     }
 }

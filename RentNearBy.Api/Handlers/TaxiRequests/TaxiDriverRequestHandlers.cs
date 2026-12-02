@@ -301,7 +301,6 @@ public static class TaxiDriverRequestHandlers
         ["line2"] = "",
         ["line3"] = "",
         ["sections"] = "",
-        ["sightseeingDays"] = "0",
         ["action_route"] = UserNotificationRoutes.TaxiReady,
         ["action_args_json"] = "{}",
         [TaxiRingPayload.DriverUserIdKey] = userId.ToString("D"),

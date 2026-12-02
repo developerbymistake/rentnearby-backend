@@ -213,7 +213,7 @@ public sealed class TaxiOfferService(
                 await RingEndOtherDevicesAsync(request.Id, offer, RingEndReasons.Accepted, answeringToken, ct);
                 await pushes.NotifyAsync(db, new TaxiNotice(TaxiNoticeKind.DriverAccepted, request.TravellerUserId, request.TripId, request.Id, offerId), ct);
                 // The first accepted driver (Open -> Collecting) starts the choose reminders (O7).
-                if (request.Status == RequestStates.Open) await ChooseReminders.ArmAsync(scheduler, db, request.Id, request.DateFrom, ct);
+                if (request.Status == RequestStates.Open) await ChooseReminders.ArmAsync(scheduler, db, request.Id, request.DateFrom, request.EventAt, ct);
                 signals = await TaxiOfferRows.SignalsAsync(db, request.Id, request.DispatchCityKey, freed, ct);
                 await db.SaveChangesAsync(ct);
                 await store.ResetRingMissAsync(db, offer.DriverListingId, ct);
@@ -293,7 +293,7 @@ public sealed class TaxiOfferService(
                     signals = await WithdrawAcceptedAsync(request.Id, request.DispatchCityKey, offer, chip!, ct);
                     break;
                 case OfferStates.Confirmed:
-                    var confirmed = await WithdrawConfirmedAsync(request.Id, request.DispatchCityKey, request.DateFrom, offer, chip!, ct);
+                    var confirmed = await WithdrawConfirmedAsync(request.Id, request.DispatchCityKey, request.DateFrom, request.EventAt, offer, chip!, ct);
                     if (confirmed is null) return TaxiActionResult.StateOf(TaxiRequestErrorTypes.OfferStateInvalid, offer.Status);
                     signals = confirmed;
                     break;
@@ -321,7 +321,7 @@ public sealed class TaxiOfferService(
 
     // P10: before the first trip day (booking still Booked) the booking is cancelled and the request reopens with 3 more
     // accepts; during the trip (InProgress) the request ends as DriverLeftTrip. null = no active booking for this offer.
-    private async Task<TaxiClosureResult?> WithdrawConfirmedAsync(Guid requestId, long cityKey, DateOnly dateFrom, TaxiOfferFacts offer, string chip, CancellationToken ct)
+    private async Task<TaxiClosureResult?> WithdrawConfirmedAsync(Guid requestId, long cityKey, DateOnly dateFrom, DateTime? eventAt, TaxiOfferFacts offer, string chip, CancellationToken ct)
     {
         var booking = await db.Set<TaxiBooking>().AsNoTracking()
             .Where(b => b.OfferId == offer.Id && BookingStates.Active.Contains(b.Status))
@@ -344,7 +344,7 @@ public sealed class TaxiOfferService(
         var reopened = await store.ReopenRequestAsync(db, requestId, TaxiDispatchRules.AcceptBatch, ct);
         if (reopened is not null)
             await scheduler.AddAtAsync(db, DueActionKinds.RequestStaleExpire, requestId, requestId, (int)reopened.Version,
-                TaxiDispatchRules.StaleDueAt(dateFrom), ct);
+                TaxiDispatchRules.StaleDueAt(dateFrom, eventAt), ct);
         await pushes.NotifyAsync(db, new TaxiNotice(TaxiNoticeKind.DriverWithdrew, booking.TravellerUserId, booking.TripId, requestId, offer.Id), ct);
         return await TaxiOfferRows.SignalsAsync(db, requestId, cityKey, [offer.DriverListingId], ct);
     }

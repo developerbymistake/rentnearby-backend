@@ -11,6 +11,10 @@ namespace RentNearBy.Api.Extensions;
 public static class AuthenticationExtensions
 {
     public const string RevokeReasonItem = "rnb.session.revokeReason";
+    public const string AdminAudience = RentNearBy.Infrastructure.Services.JwtService.AdminAudience;
+    public const string AudienceClaim = "aud";
+
+    public static bool HasAdminAudience(ClaimsPrincipal principal) => principal.HasClaim(AudienceClaim, AdminAudience);
 
     // D-34 / FB-42: the 401 of a server-ended session, in the ApiResponse envelope with error.type = the reason.
     public static RentNearBy.Core.DTOs.Responses.ApiResponse<object> RevokedBody(string reason) => new()
@@ -41,7 +45,7 @@ public static class AuthenticationExtensions
                 ValidateLifetime = true,
                 ValidateIssuerSigningKey = true,
                 ValidIssuer = issuer,
-                ValidAudience = audience,
+                ValidAudiences = [audience, AdminAudience],
                 IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key))
             };
 
@@ -66,6 +70,12 @@ public static class AuthenticationExtensions
                     }
 
                     var actorType = context.Principal?.FindFirst("actor_type")?.Value;
+                    // The admin audience and the admin actor always travel together; a token with only one of them is refused.
+                    if (HasAdminAudience(context.Principal!) != (actorType == "admin"))
+                    {
+                        context.Fail("Invalid audience");
+                        return;
+                    }
                     var unitOfWork = context.HttpContext.RequestServices.GetRequiredService<IUnitOfWork>();
 
                     if (actorType == "admin")
@@ -76,7 +86,9 @@ public static class AuthenticationExtensions
                     }
                     else
                     {
-                        var roleId = await unitOfWork.Sessions.GetActiveSessionRoleAsync(sessionId);
+                        // sess:{sessionId} for 60 s (0 SQL warm); a miss or Redis down reads the session and the live role in one query.
+                        var sessions = context.HttpContext.RequestServices.GetRequiredService<ISessionCache>();
+                        var roleId = await sessions.GetAsync(sessionId, context.HttpContext.RequestAborted);
                         if (roleId == null)
                         {
                             // FB-42: only on failure, one more read tells the app why (role changed, account paused).
@@ -115,7 +127,7 @@ public static class AuthenticationExtensions
     public static void ConfigurePolicies(AuthorizationOptions options)
     {
         options.AddPolicy("AdminOnly", policy =>
-            policy.RequireClaim("actor_type", "admin"));
+            policy.RequireClaim("actor_type", "admin").RequireAssertion(c => HasAdminAudience(c.User)));
         // JwtBearer's inbound claim map turns the token's "role" claim into ClaimTypes.Role; OnTokenValidated keeps it live.
         options.AddPolicy("CanListStays", policy =>
             policy.RequireClaim(ClaimTypes.Role, UserRoles.StayOwner));

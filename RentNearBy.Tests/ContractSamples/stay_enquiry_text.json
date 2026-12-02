@@ -1,0 +1,41 @@
+{
+  "rule": "07 D13: the stay ask text the host reads. The app preview (TripEnquiryRules.stayPreview) and the server (TripEnquiryText.BuildStay) must give these exact strings.",
+  "cases": [
+    {
+      "city": "Nainital",
+      "adults": 2,
+      "children": 1,
+      "checkIn": "2026-12-06",
+      "checkOut": "2026-12-08",
+      "places": [],
+      "text": "We are 2 adults and 1 child. Check-in Dec 6, check-out Dec 8 (2 nights) in Nainital."
+    },
+    {
+      "city": "Nainital",
+      "adults": 2,
+      "children": 1,
+      "checkIn": "2026-12-06",
+      "checkOut": "2026-12-08",
+      "places": ["Naini Lake", "Snow View Point"],
+      "text": "We are 2 adults and 1 child. Check-in Dec 6, check-out Dec 8 (2 nights) in Nainital. Places we plan to visit: Naini Lake, Snow View Point."
+    },
+    {
+      "city": "Mussoorie",
+      "adults": 1,
+      "children": 0,
+      "checkIn": "2026-12-31",
+      "checkOut": "2027-01-01",
+      "places": [],
+      "text": "We are 1 adult. Check-in Dec 31, check-out Jan 1 (1 night) in Mussoorie."
+    },
+    {
+      "city": "Rishikesh",
+      "adults": 4,
+      "children": 2,
+      "checkIn": "2027-02-10",
+      "checkOut": "2027-02-15",
+      "places": ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"],
+      "text": "We are 4 adults and 2 children. Check-in Feb 10, check-out Feb 15 (5 nights) in Rishikesh. Places we plan to visit: A, B, C, D, E, F, G, H +2 more."
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "type": "PlusRequired",
+  "status": 403,
+  "data": {
+    "feature": "womenOnly",
+    "canUpgrade": true,
+    "planState": "Free"
+  }
+}

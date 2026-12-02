@@ -16,13 +16,13 @@ public static class ChooseReminders
         SELECT now() AS "Now", "Version" FROM "TaxiRequests" WHERE "Id" = @id
         """;
 
-    public static async Task ArmAsync(IDueActionScheduler scheduler, ApplicationDbContext db, Guid requestId, DateOnly dateFrom, CancellationToken ct)
+    public static async Task ArmAsync(IDueActionScheduler scheduler, ApplicationDbContext db, Guid requestId, DateOnly dateFrom, DateTime? eventAt, CancellationToken ct)
     {
         var rows = await db.Database.SqlQueryRaw<NowRow>(NowAndVersionSql, new NpgsqlParameter("id", NpgsqlDbType.Uuid) { Value = requestId }).ToListAsync(ct);
         if (rows.Count == 0) return;
         await CancelAsync(scheduler, db, requestId, ct);
         var now = DateTime.SpecifyKind(rows[0].Now, DateTimeKind.Utc);
-        foreach (var (kind, dueAt) in TaxiDispatchRules.ChooseReminderTimes(now, dateFrom))
+        foreach (var (kind, dueAt) in TaxiDispatchRules.ChooseReminderTimes(now, dateFrom, eventAt))
             await scheduler.AddAtAsync(db, kind, requestId, requestId, (int)rows[0].Version, dueAt, ct);
     }
 

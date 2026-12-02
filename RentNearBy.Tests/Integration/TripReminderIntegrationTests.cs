@@ -36,13 +36,15 @@ public class TripReminderIntegrationTests(TestDatabase db) : IntegrationTestBase
         return id;
     }
 
-    private static async Task<Guid> TripAsync(ApplicationDbContext ctx, Guid owner, DateOnly? start = null, DateTime? mutedAt = null, string status = TripStatuses.Planned)
+    private static async Task<Guid> TripAsync(ApplicationDbContext ctx, Guid owner, DateOnly? start = null, DateTime? mutedAt = null, string status = RentNearBy.Core.Models.Outings.OutingStates.Active)
     {
         var id = Guid.NewGuid();
         ctx.Trips.Add(new Trip
         {
-            Id = id, OwnerUserId = owner, CityKey = 210000001, CityName = "Nainital", Title = "Nainital", Status = status,
-            PlanJson = "{}", StartDate = start ?? Today.AddDays(30), MutedAt = mutedAt, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow,
+            Id = id, OwnerUserId = owner, CityKey = 210000001, CityName = "Nainital", Title = "Nainital", State = status, DateMode = "X",
+            StartDate = start ?? Today.AddDays(30), EndDate = (start ?? Today.AddDays(30)).AddDays(2), EndsAt = DateTime.UtcNow.AddDays(40), MutedAt = mutedAt, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow,
+            CompletedAt = status == RentNearBy.Core.Models.Outings.OutingStates.Completed ? DateTime.UtcNow : null,
+            DeletedAt = status == RentNearBy.Core.Models.Outings.OutingStates.Deleted ? DateTime.UtcNow : null,
         });
         await ctx.SaveChangesAsync();
         return id;
@@ -75,6 +77,22 @@ public class TripReminderIntegrationTests(TestDatabase db) : IntegrationTestBase
     {
         await using var ctx = CreateContext();
         return await new TripReminderRunner(NullLogger.Instance).RunAsync(ctx, at, CancellationToken.None);
+    }
+
+    // C-2: the first statement of the run (the traveller chunk query joined to Trips) and the host query run on the Trips table of
+    // the ONE InitialCreate (State, no Status column); a person with nothing due gets nothing and the run does not throw 42703.
+    [IntegrationFact]
+    public async Task First_statements_of_the_run_execute_on_the_Trips_schema()
+    {
+        Guid user;
+        await using (var ctx = CreateContext())
+        {
+            user = await UserAsync(ctx, "Asha");
+            await TripAsync(ctx, user);
+        }
+        var sent = await RunAsync();
+        Assert.True(sent >= 0);
+        Assert.Empty(await OutboxKeysAsync(user));
     }
 
     [IntegrationFact]
@@ -156,6 +174,7 @@ public class TripReminderIntegrationTests(TestDatabase db) : IntegrationTestBase
     [IntegrationTheory]
     [InlineData("muted")]
     [InlineData("completed")]
+    [InlineData("deletedPlan")]
     [InlineData("started")]
     [InlineData("removed")]
     [InlineData("booked")]
@@ -168,7 +187,12 @@ public class TripReminderIntegrationTests(TestDatabase db) : IntegrationTestBase
             var trip = await TripAsync(ctx, user,
                 start: stop == "started" ? Today : null,
                 mutedAt: stop == "muted" ? DateTime.UtcNow : null,
-                status: stop == "completed" ? TripStatuses.Completed : TripStatuses.Planned);
+                status: stop switch
+                {
+                    "completed" => RentNearBy.Core.Models.Outings.OutingStates.Completed,
+                    "deletedPlan" => RentNearBy.Core.Models.Outings.OutingStates.Deleted,
+                    _ => RentNearBy.Core.Models.Outings.OutingStates.Active,
+                });
             ctx.TripShortlistItems.Add(stop switch
             {
                 "removed" => Item(trip, user, "Closed", "Removed"),
@@ -382,56 +406,4 @@ public class TripReminderIntegrationTests(TestDatabase db) : IntegrationTestBase
         Assert.Single(await OutboxKeysAsync(user));
     }
 
-    // Opt-in: RNB_REMINDER_LOAD_ROWS=200000 seeds that many shortlist rows (one user and trip each) and samples process RSS
-    // while the run goes through them. Constant memory means the peak stays near the baseline, not near the row count.
-    [IntegrationFact]
-    public async Task Large_run_stays_in_constant_memory()
-    {
-        if (!int.TryParse(Environment.GetEnvironmentVariable("RNB_REMINDER_LOAD_ROWS"), out var rows) || rows <= 0) return;
-
-        for (var from = 0; from < rows; from += 5000)
-        {
-            await using var ctx = CreateContext();
-            ctx.ChangeTracker.AutoDetectChangesEnabled = false;
-            var take = Math.Min(5000, rows - from);
-            var users = Enumerable.Range(0, take).Select(_ => new User
-            {
-                Id = Guid.NewGuid(), PhoneNumber = "8" + Random.Shared.NextInt64(100_000_000, 999_999_999), Name = "Load", IsActive = true,
-                IsPhoneVerified = true, RoleId = UserRoles.SeekerId, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow,
-            }).ToList();
-            var trips = users.Select(u => new Trip
-            {
-                Id = Guid.NewGuid(), OwnerUserId = u.Id, CityKey = 210000001, CityName = "Nainital", Title = "Nainital", Status = TripStatuses.Planned,
-                PlanJson = "{}", StartDate = Today.AddDays(30), CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow,
-            }).ToList();
-            ctx.Users.AddRange(users);
-            ctx.Trips.AddRange(trips);
-            ctx.TripShortlistItems.AddRange(trips.Select(t => Item(t.Id, t.OwnerUserId)));
-            await ctx.SaveChangesAsync();
-        }
-
-        var process = Process.GetCurrentProcess();
-        process.Refresh();
-        var baseline = process.WorkingSet64;
-        var peak = baseline;
-        using var stop = new CancellationTokenSource();
-        var sampler = Task.Run(async () =>
-        {
-            while (!stop.IsCancellationRequested)
-            {
-                process.Refresh();
-                peak = Math.Max(peak, process.WorkingSet64);
-                await Task.Delay(100);
-            }
-        });
-
-        var watch = Stopwatch.StartNew();
-        var sent = await RunAsync();
-        watch.Stop();
-        await stop.CancelAsync();
-        await sampler;
-
-        Assert.True(sent >= rows, $"sent {sent} of {rows}");
-        Assert.True(peak - baseline < 400L * 1024 * 1024, $"peak grew {(peak - baseline) / (1024 * 1024)} MB in {watch.Elapsed}");
-    }
 }

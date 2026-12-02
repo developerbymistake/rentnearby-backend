@@ -64,7 +64,7 @@ internal static class TaxiOfferKit
     public static async Task<Seed> SeedAsync(JourneyHarness h, string status, int drivers, short accepted = 0, short target = 3, int startOffsetDays = 10, int days = 3)
     {
         var seeker = await h.AddSeekerAsync();
-        var tripId = await h.AddTripAsync(seeker, h.BuildPlan(("Nainital", 210000001, 3)));
+        var tripId = await h.AddPlanAsync(seeker, days, startOffsetDays);
         var list = new List<(Guid, Guid)>();
         for (var i = 0; i < drivers; i++)
         {
@@ -85,6 +85,7 @@ internal static class TaxiOfferKit
         await s.Db.SaveChangesAsync();
         return new Seed(tripId, requestId, seeker, list, from, to);
     }
+
 
     public static async Task<Guid> AddOfferAsync(JourneyHarness h, Guid requestId, (Guid Listing, Guid User) driver, string status, int seq,
         DateTime? expiresAt = null, DateTime? confirmBy = null, bool select = false)
@@ -326,7 +327,7 @@ public class TaxiOfferServiceIntegrationTests(TestDatabase db) : IntegrationTest
         var driver = seed.Drivers[0];
         await TaxiOfferKit.AddBookingAsync(h, seed, Guid.NewGuid(), driver, BookingStates.Booked, seed.From, seed.To);
         var otherTraveller = await h.AddSeekerAsync("Other");
-        var otherTrip = await h.AddTripAsync(otherTraveller, h.BuildPlan(("Nainital", 210000001, 3)));
+        var otherTrip = await h.AddPlanAsync(otherTraveller, 3);
         var legacy = await TaxiOfferKit.AddLegacyLocalTaxiAsync(h, otherTrip, otherTraveller, driver, TripEnquiryStatuses.BookedByTraveller, seed.To, seed.To.AddDays(1));
 
         await using var s = h.NewScope();
@@ -344,7 +345,7 @@ public class TaxiOfferServiceIntegrationTests(TestDatabase db) : IntegrationTest
         var seed = await TaxiOfferKit.SeedAsync(h, RequestStates.Selected, 1, accepted: 1);
         var driver = seed.Drivers[0];
         var otherTraveller = await h.AddSeekerAsync("Other");
-        var otherTrip = await h.AddTripAsync(otherTraveller, h.BuildPlan(("Nainital", 210000001, 3)));
+        var otherTrip = await h.AddPlanAsync(otherTraveller, 3);
         await TaxiOfferKit.AddLegacyLocalTaxiAsync(h, otherTrip, otherTraveller, driver, TripEnquiryStatuses.ConfirmedByBoth, seed.From.AddDays(-2), seed.From);
         var offer = await TaxiOfferKit.AddOfferAsync(h, seed.RequestId, driver, OfferStates.Selected, 1, confirmBy: DateTime.UtcNow.AddMinutes(10), select: true);
 

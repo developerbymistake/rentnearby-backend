@@ -67,26 +67,56 @@ public class CompletionCounterGuardTests
         Assert.Contains("b.\"StartedAt\" IS NOT NULL", TripCompletionCounter.TaxiBookingSql);
     }
 
+    private static string Source(params string[] parts) => File.ReadAllText(Path.Combine([Root(), .. parts])).Replace("\r\n", "\n");
+
+    // The body of one method: from its signature to the next member at the same indent.
+    private static string Body(string src, string signature)
+    {
+        var at = src.IndexOf(signature, StringComparison.Ordinal);
+        Assert.True(at >= 0, $"{signature} not found");
+        var next = src.IndexOf("\n    }\n", at, StringComparison.Ordinal);
+        Assert.True(next > at, $"{signature} has no end");
+        return src[at..next];
+    }
+
+    private static void StatusThenCounterThenCommit(string body, string statusWrite, string counter)
+    {
+        var tx = body.IndexOf("BeginTransactionAsync", StringComparison.Ordinal);
+        var status = body.IndexOf(statusWrite, StringComparison.Ordinal);
+        var count = body.IndexOf(counter, StringComparison.Ordinal);
+        var commit = body.IndexOf("tx.CommitAsync", StringComparison.Ordinal);
+        Assert.True(tx >= 0, "no transaction");
+        Assert.True(status > tx, "status write is not inside the transaction");
+        Assert.True(count > status, "counter does not follow the status write");
+        Assert.True(commit > count, "commit does not follow the counter");
+    }
+
     [Fact]
     public void Counter_runs_at_each_completion_site()
     {
-        var root = Root();
         Assert.Contains("TripCompletionCounter.CountCompletedTripInTxAsync",
-            File.ReadAllText(Path.Combine(root, "RentNearBy.Api", "Handlers", "TripLifecycleHandlers.cs")));
-        Assert.Contains("TripCompletionCounter.CountCompletedTripInTxAsync",
-            File.ReadAllText(Path.Combine(root, "RentNearBy.Infrastructure", "Repositories", "TripRepository.cs")));
+            Source("RentNearBy.Infrastructure", "Services", "Outings", "OutingService.cs"));
+        Assert.Contains("TripCompletionCounter.CountCompletedTripsInTxAsync",
+            Source("RentNearBy.Infrastructure", "Services", "TripTimerService.cs"));
         Assert.Contains("TripCompletionCounter.CountTaxiBookingInTxAsync",
-            File.ReadAllText(Path.Combine(root, "RentNearBy.Infrastructure", "Services", "TaxiRequests", "TaxiBookingService.cs")));
+            Source("RentNearBy.Infrastructure", "Services", "TaxiRequests", "TaxiBookingService.cs"));
     }
 
     [Fact]
     public void Manual_complete_counts_inside_the_transaction_after_the_status_write()
     {
-        var src = File.ReadAllText(Path.Combine(Root(), "RentNearBy.Api", "Handlers", "TripLifecycleHandlers.cs"));
-        var status = src.IndexOf("trip.Status = TripStatuses.Completed;", StringComparison.Ordinal);
-        var count = src.IndexOf("TripCompletionCounter.CountCompletedTripInTxAsync", StringComparison.Ordinal);
-        var commit = src.IndexOf("await unitOfWork.CommitTransactionAsync();", count, StringComparison.Ordinal);
-        Assert.True(status > 0 && count > status && commit > count);
+        var body = Body(Source("RentNearBy.Infrastructure", "Services", "Outings", "OutingService.cs"),
+            "private async Task<OutingResult<OutingPageDto>?> CompleteInTxAsync(");
+        StatusThenCounterThenCommit(body, "ExecuteSqlRawAsync(CompleteSql", "TripCompletionCounter.CountCompletedTripInTxAsync");
+    }
+
+    [Fact]
+    public void Completion_sweep_counts_inside_the_transaction_after_the_status_write()
+    {
+        var body = Body(Source("RentNearBy.Infrastructure", "Services", "TripTimerService.cs"),
+            "public static async Task<IReadOnlyList<Guid>> RunBatchAsync(");
+        StatusThenCounterThenCommit(body, "SqlQueryRaw<Guid>(BatchSql", "TripCompletionCounter.CountCompletedTripsInTxAsync");
+        Assert.Contains($"SET \"State\" = '{RentNearBy.Core.Models.Outings.OutingStates.Completed}'", OutingCompletionSweep.BatchSql);
     }
 
     private static List<string> DtosExposing(params string[] names) => typeof(AdminUserDto).Assembly.GetTypes()
@@ -100,15 +130,4 @@ public class CompletionCounterGuardTests
     public void Only_the_admin_user_dto_exposes_the_bookings_counter_and_the_raw_columns()
         => Assert.Equal([nameof(AdminUserDto)], DtosExposing("CompletedBookings", "CompletedTripsCount", "CompletedBookingsCount"));
 
-    // Travel levels (spec B): the seeker's completed trips are public as a count + level on the social person and own profile.
-    [Fact]
-    public void Completed_trips_are_exposed_only_by_the_admin_dto_and_the_social_level_blocks()
-    {
-        string[] expected =
-        [
-            nameof(AdminUserDto), nameof(RentNearBy.Core.DTOs.Social.FollowRequestRowDto), nameof(RentNearBy.Core.DTOs.Social.MyProfileDto),
-            nameof(RentNearBy.Core.DTOs.Social.PersonRowDto), nameof(RentNearBy.Core.DTOs.Social.SocialPersonDto),
-        ];
-        Assert.Equal(expected.Order(StringComparer.Ordinal), DtosExposing("CompletedTrips"));
-    }
 }

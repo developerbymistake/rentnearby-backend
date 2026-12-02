@@ -2,7 +2,7 @@ using static RentNearBy.Tests.SeekerOnly.SeekerRouteTable;
 
 namespace RentNearBy.Tests.Social;
 
-// Contract 2: every /api/v1/social route is SeekerOnly, except onboarding (any logged-in role); the admin routes are AdminOnly.
+// ARCHITECTURE section 4: 23 /api/v1/social routes, all SeekerOnly except onboarding (any logged-in role); the admin routes are AdminOnly.
 public class SocialRouteGuardTests
 {
     private const string Onboarding = "PUT /api/v1/social/me/onboarding";
@@ -10,15 +10,22 @@ public class SocialRouteGuardTests
     private static readonly string[] AdminRoutes =
     [
         "GET /api/v1/admin/reports/{id:guid}/snapshot",
-        "POST /api/v1/admin/social/trips/{tripId:guid}/unpublish",
+        "POST /api/v1/admin/trips/{id:guid}/hide",
+        "POST /api/v1/admin/trips/{id:guid}/unhide",
+        "GET /api/v1/admin/feedback",
+        "GET /api/v1/admin/outings/health",
+        "PUT /api/v1/admin/users/{id:guid}/social-hold",
         "PUT /api/v1/admin/users/{id:guid}/identity",
     ];
+
+    private static bool IsSocial(string key) =>
+        key.Contains(" /api/v1/social/", StringComparison.Ordinal) || key.EndsWith(" /api/v1/social", StringComparison.Ordinal);
 
     [Fact]
     public void Social_routes_are_seeker_only_except_onboarding()
     {
-        var social = Routes.Where(r => r.Key.Contains(" /api/v1/social/", StringComparison.Ordinal) || r.Key.EndsWith(" /api/v1/social", StringComparison.Ordinal)).ToList();
-        Assert.Equal(42, social.Count);
+        var social = Routes.Where(r => IsSocial(r.Key)).ToList();
+        Assert.Equal(23, social.Count);
         foreach (var (key, route) in social.Where(r => r.Key != Onboarding))
             Assert.True(route.Policies.SequenceEqual([AuthPolicies.SeekerOnly]), key);
         var onboarding = Route(Onboarding);
@@ -28,11 +35,12 @@ public class SocialRouteGuardTests
     }
 
     [Fact]
-    public void Social_list_holds_41_seeker_routes_and_the_gate_total_is_131()
+    public void Seeker_lists_hold_22_social_routes_and_the_gate_total_is_124()
     {
-        Assert.Equal(41, SeekerOnly.SeekerRouteTable.Social.Length);
-        Assert.Equal(131, Seeker.Length);
-        Assert.DoesNotContain(Onboarding, SeekerOnly.SeekerRouteTable.Social);
+        Assert.Equal(17, SeekerOnly.SeekerRouteTable.Social.Length);
+        Assert.Equal(22, Seeker.Count(IsSocial));
+        Assert.Equal(124, Seeker.Length);
+        Assert.DoesNotContain(Onboarding, Seeker);
         Assert.Contains(Onboarding, OpenUser);
     }
 
@@ -40,19 +48,21 @@ public class SocialRouteGuardTests
     public void Social_admin_routes_are_admin_only()
     {
         foreach (var key in AdminRoutes)
-            Assert.Contains("AdminOnly", Route(key).Policies);
+        {
+            var route = Route(key);
+            Assert.Contains("AdminOnly", route.Policies);
+            Assert.DoesNotContain(AuthPolicies.SeekerOnly, route.Policies);
+            Assert.False(route.AllowAnonymous, key);
+        }
     }
 
     [Fact]
-    public void Retired_buddy_request_routes_are_not_mapped()
+    public void Retired_buddy_and_social_trip_routes_are_not_mapped()
     {
-        foreach (var key in new[]
-                 {
-                     "POST /api/v1/buddies/requests", "GET /api/v1/buddies/requests", "POST /api/v1/buddies/requests/{id:guid}/accept",
-                     "POST /api/v1/buddies/requests/{id:guid}/decline", "POST /api/v1/buddies/requests/{id:guid}/cancel", "POST /api/v1/buddies/seen",
-                 })
-            Assert.False(Routes.ContainsKey(key), key);
-        Assert.True(Routes.ContainsKey("DELETE /api/v1/buddies/{userId:guid}"));
-        Assert.True(Routes.ContainsKey("GET /api/v1/buddies"));
+        Assert.DoesNotContain(Routes.Keys, k => k.Contains(" /api/v1/buddies", StringComparison.Ordinal));
+        Assert.DoesNotContain(Routes.Keys, k => k.Contains(" /api/v1/social/trips", StringComparison.Ordinal));
+        Assert.DoesNotContain(Routes.Keys, k => k.Contains(" /api/v1/social/buddies", StringComparison.Ordinal));
+        Assert.DoesNotContain(Routes.Keys, k => k.Contains(" /api/v1/social/join-requests", StringComparison.Ordinal));
+        Assert.DoesNotContain(Routes.Keys, k => k.Contains(" /api/v1/admin/social/", StringComparison.Ordinal));
     }
 }

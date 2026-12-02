@@ -47,6 +47,8 @@ public class TripReminderSettledStepTests
     {
         var sql = (string)typeof(TripReminderRunner).GetField("HostTripOk", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
         Assert.DoesNotContain("MutedAt", sql);
-        Assert.Contains("'Completed'", sql);
+        // Only an active plan keeps reminding the host: a completed (or deleted) plan stops them.
+        Assert.Contains($"t.\"State\" = '{RentNearBy.Core.Models.Outings.OutingStates.Active}'", sql);
+        Assert.DoesNotContain("'Completed'", sql);
     }
 }

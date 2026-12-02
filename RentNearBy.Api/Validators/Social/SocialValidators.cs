@@ -1,5 +1,7 @@
 using FluentValidation;
+using RentNearBy.Core.DTOs.Outings;
 using RentNearBy.Core.DTOs.Social;
+using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.Social;
 
 namespace RentNearBy.Api.Validators.Social;
@@ -11,6 +13,8 @@ internal static class SocialShapeGuards
 {
     public const int AboutMax = 1000;
     public const int PlacesMax = 100;
+    // Far above OutingLimits.FeedbackMax: the service answers TextTooLong {field, max} for 2001..8000.
+    public const int FeedbackMax = 8000;
 }
 
 public class SocialOnboardingRequestValidator : AbstractValidator<SocialOnboardingRequest>
@@ -35,7 +39,7 @@ public class UpdatePrivacyRequestValidator : AbstractValidator<UpdatePrivacyRequ
 {
     public UpdatePrivacyRequestValidator()
     {
-        RuleFor(x => x.MessagePolicy).Must(p => p is null || MessagePolicies.All.Contains(p)).WithMessage("Pick who can message you.");
+        RuleFor(x => x.MessagePolicy).Must(p => p is null || MessagePolicies.All.Contains(p)).WithMessage("Pick Everyone or Friends.");
     }
 }
 
@@ -47,27 +51,9 @@ public class UpdateAreaRequestValidator : AbstractValidator<UpdateAreaRequest>
     }
 }
 
-public class CreatePublicTripRequestValidator : AbstractValidator<CreatePublicTripRequest>
+public class JoinRequestBodyValidator : AbstractValidator<JoinRequestBody>
 {
-    public CreatePublicTripRequestValidator()
-    {
-        RuleFor(x => x.ClientTripId).NotEqual(Guid.Empty).WithMessage("Invalid client trip id.");
-        RuleFor(x => x.CityKeys).NotNull().Must(k => k is { Count: SocialLimits.PostCreateCitiesMax }).WithMessage("Pick one city.");
-        RuleFor(x => x.Text).MaximumLength(2000).WithMessage("Text is too long.");
-    }
-}
-
-public class UpdatePublicPostRequestValidator : AbstractValidator<UpdatePublicPostRequest>
-{
-    public UpdatePublicPostRequestValidator()
-    {
-        RuleFor(x => x.Text).MaximumLength(2000).WithMessage("Text is too long.");
-    }
-}
-
-public class SendJoinRequestValidator : AbstractValidator<SendJoinRequest>
-{
-    public SendJoinRequestValidator()
+    public JoinRequestBodyValidator()
     {
         RuleFor(x => x.ClientRequestId).NotEqual(Guid.Empty).WithMessage("Invalid client request id.");
         RuleFor(x => x.Note).MaximumLength(SocialLimits.JoinNoteMax).WithMessage("Keep the note under 200 characters.");
@@ -95,10 +81,10 @@ public class SocialReportRequestValidator : AbstractValidator<SocialReportReques
 {
     public SocialReportRequestValidator()
     {
-        RuleFor(x => x.Scope).Must(s => SocialReportTypes.All.Contains(s)).WithMessage("Scope must be TripPost or Message.");
+        RuleFor(x => x.Scope).Must(s => SocialReportTypes.All.Contains(s)).WithMessage("Scope must be Plan, Event or Message.");
         RuleFor(x => x.ReasonId).NotEqual(Guid.Empty).WithMessage("Pick a reason.");
         RuleFor(x => x.Note).MaximumLength(SocialLimits.ReportNoteMax).WithMessage("Keep the note under 300 characters.");
-        RuleFor(x => x.TripId).NotNull().When(x => x.Scope == SocialReportTypes.TripPost).WithMessage("Trip is required.");
+        RuleFor(x => x.TripId).NotNull().When(x => x.Scope is SocialReportTypes.Plan or SocialReportTypes.Event).WithMessage("Plan is required.");
         RuleFor(x => x.RoomId).NotNull().When(x => x.Scope == SocialReportTypes.Message).WithMessage("Chat is required.");
         RuleFor(x => x.Seq).NotNull().GreaterThan(0).When(x => x.Scope == SocialReportTypes.Message).WithMessage("Message is required.");
     }
@@ -116,5 +102,22 @@ public class AdminIdentityRequestValidator : AbstractValidator<AdminIdentityRequ
         RuleFor(x => x.Name).Must(n => n is null || (n.Trim().Length > 0 && n.Trim().Length <= SocialLimits.NameMax))
             .WithMessage("Name must be 1 to 100 characters.");
         RuleFor(x => x).Must(x => x.Name != null || x.Gender != null || x.BirthMonth != null || x.BirthYear != null).WithMessage("Nothing to change.");
+    }
+}
+
+public class FeedbackRequestValidator : AbstractValidator<FeedbackRequest>
+{
+    public FeedbackRequestValidator()
+    {
+        RuleFor(x => x.ClientRequestId).NotEqual(Guid.Empty).WithMessage("Invalid client request id.");
+        RuleFor(x => x.Text).MaximumLength(SocialShapeGuards.FeedbackMax).WithMessage("Keep it under 2000 characters.");
+    }
+}
+
+public class EventCityRequestValidator : AbstractValidator<EventCityRequest>
+{
+    public EventCityRequestValidator()
+    {
+        RuleFor(x => x).Must(x => OutingFields.IsValidCoordinates(x.Latitude, x.Longitude)).WithMessage("Invalid location.");
     }
 }

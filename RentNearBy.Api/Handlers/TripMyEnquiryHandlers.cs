@@ -4,6 +4,9 @@ using RentNearBy.Core.DTOs.Responses;
 using RentNearBy.Core.Entities;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Outings;
+using RentNearBy.Core.Models.Social;
+using RentNearBy.Core.Models.TaxiRequests;
 using RentNearBy.Infrastructure.Data;
 using static RentNearBy.Api.Extensions.ApiResults;
 
@@ -92,10 +95,12 @@ public static class TripMyEnquiryHandlers
         });
     }
 
-    // GET /trips/{tripId}/steps/{stepKey}/similar-stays?like={listingId}&limit=3. A hint only: nothing is ever sent from here.
+    // GET /trips/{tripId}/steps/stay/similar-stays?like={listingId}&checkIn&checkOut&limit=3 (07 3.7). A hint only: nothing
+    // is ever sent from here. checkIn / checkOut default to the plan window; rough dates = 409 TripDatesRequired.
     public static async Task<IResult> GetSimilarStays(
-        Guid tripId, string stepKey, Guid? like, int? limit, ClaimsPrincipal principal, IUnitOfWork unitOfWork, ApplicationDbContext db,
-        ICityResolver resolver, IRateLimitService rateLimiter, IServiceProvider sp, HttpContext httpContext)
+        Guid tripId, string stepKey, Guid? like, DateOnly? checkIn, DateOnly? checkOut, int? limit, ClaimsPrincipal principal,
+        IUnitOfWork unitOfWork, ApplicationDbContext db, ICityResolver resolver, IRateLimitService rateLimiter, IServiceProvider sp,
+        HttpContext httpContext)
     {
         if (!UsersHandlers.TryGetUserId(principal, out var callerId)) return UnauthorizedResponse();
         var rl = await rateLimiter.CheckAsync($"trip:similar:{callerId}", SimilarRateMax, SimilarRateWindow);
@@ -105,25 +110,25 @@ public static class TripMyEnquiryHandlers
             return TooManyRequestsResponse();
         }
 
-        var trip = await unitOfWork.Trips.GetByIdForOwnerAsync(tripId, callerId);
-        if (trip == null) return ErrorResponse(404, "Trip not found", TripErrorTypes.TripNotFound);
-        var plan = TripPlanReader.Read(trip);
-        if (TripSimilarStays.LegOfStep(stepKey) is not { } legIndex || !TripEasyRows.StepKeysOf(plan).Contains(stepKey))
-            return BadRequestResponse("Invalid step", TripEnquiryErrorTypes.InvalidStepKey);
-        var start = plan.Settings?.StartDate ?? trip.StartDate;
-        if (start is not { } startDate)
-            return ErrorResponse(422, "Add your trip dates first", TripEnquiryErrorTypes.TripDatesRequired);
-        var take = Math.Clamp(limit ?? SimilarMax, 1, SimilarMax);
+        var trip = await db.Trips.AsNoTracking()
+            .FirstOrDefaultAsync(t => t.Id == tripId && t.OwnerUserId == callerId && t.State != OutingStates.Deleted);
+        if (trip == null) return ErrorResponse(404, "Trip not found", SocialErrorTypes.TripNotFound);
+        if (!TripStayDates.IsStepKey(stepKey)) return BadRequestResponse("Invalid step", TripEnquiryErrorTypes.InvalidStepKey);
         var now = DateTime.UtcNow;
+        var todayIst = TripExecutionRules.TodayIst(now);
+        if (trip.Kind == OutingKinds.Event)
+            return TripEnquiryHandlers.StayDateRefusal(new TripStayDateError(409, SocialErrorTypes.StayNotForEvents), trip);
+        if (trip.DateMode != OutingDateModes.Exact || trip.StartDate is not { } planStart || trip.EndDate is not { } planEnd)
+            return TripEnquiryHandlers.StayDateRefusal(new TripStayDateError(409, SocialErrorTypes.TripDatesRequired), trip);
+        var window = TripStayDates.Window(planStart, planEnd, todayIst);
+        var from = checkIn ?? window?.CheckIn ?? planStart;
+        var to = checkOut ?? window?.CheckOut ?? planEnd;
+        if (!TripStayDates.Inside(planStart, planEnd, from, to))
+            return TripEnquiryHandlers.StayDateRefusal(new TripStayDateError(400, SocialErrorTypes.StayDatesOutsideTrip), trip);
+        var take = Math.Clamp(limit ?? SimilarMax, 1, SimilarMax);
 
-        var firstDay = plan.LegStart(legIndex);
-        var lastDay = plan.LegEnd(legIndex);
-        var leg = plan.Legs is { Count: > 0 } legs && legIndex <= legs.Count ? legs[legIndex - 1] : null;
-        var cityKey = leg?.CityKey ?? plan.CityKey;
-        var nights = Math.Max(1, lastDay - firstDay + 1);
-        var checkIn = TripExecutionRules.NightDate(startDate, Math.Max(1, firstDay));
-        var guests = (plan.Settings?.Adults ?? 0) + (plan.Settings?.Kids ?? 0);
-        int? party = guests > 0 ? guests : null;
+        var nights = TripStayDates.Nights(from, to);
+        int? party = TaxiRequestCreateRules.TravellersOf(trip.Adults, trip.Children, trip.MemberCount + 1);
 
         var stepRows = await db.TripEnquiries.AsNoTracking()
             .Where(e => e.TripId == tripId && e.StepKey == stepKey)
@@ -139,8 +144,8 @@ public static class TripMyEnquiryHandlers
         var referenceId = like ?? stepRows.Where(e => e.Kind == TripEnquiryKinds.Stay).MaxBy(e => e.CreatedAt)?.ListingId;
         var referenceRow = referenceId is { } rid ? stepRows.Where(e => e.ListingId == rid).MaxBy(e => e.CreatedAt) : null;
 
-        var city = await StayHandlers.CityStayItemsAsync(cityKey, leg?.Latitude, leg?.Longitude, null, null, unitOfWork, resolver, sp,
-            party, null, null, nights, checkIn);
+        var city = await StayHandlers.CityStayItemsAsync(trip.CityKey, trip.CityLatitude, trip.CityLongitude, null, null, unitOfWork, resolver, sp,
+            party, null, null, nights, from);
         var candidates = city.Items;
 
         var refCandidate = referenceId is { } r1 ? candidates.FirstOrDefault(c => c.Id == r1) : null;
@@ -180,12 +185,6 @@ public static class TripMyEnquiryHandlers
 // Pure part of similar stays: same type, price within 30 percent, fits, free on the dates; fast repliers first.
 public static class TripSimilarStays
 {
-    public static int? LegOfStep(string? stepKey)
-    {
-        if (!TripStepKeys.IsValid(stepKey) || !stepKey!.StartsWith("stay:", StringComparison.Ordinal)) return null;
-        return int.TryParse(stepKey.AsSpan(5), out var k) && k >= 1 ? k : null;
-    }
-
     public static int? PricePerNight(StayNearbyDto s) => s.DatesPerNight ?? s.QuotePerNight ?? s.MinPricePerNight;
 
     public static bool PriceClose(int? price, int? reference)

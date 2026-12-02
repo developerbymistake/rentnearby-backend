@@ -21,10 +21,10 @@ public class StayRingSourceGuardTests
     public void Ring_is_staged_once_inside_the_create_transaction()
     {
         var src = Src("RentNearBy.Api", "Handlers", "TripEnquiryHandlers.cs");
-        var call = "await StayRingWriter.StageRingsAsync(db, rings, now);";
+        var call = "var rung = await StayRingWriter.StageRingsAsync(db, rings, now);";
         Assert.Equal(2, Regex.Matches(src, Regex.Escape("StayRingWriter.")).Count);
         // A merged Asked row (new nights joined) rings again, staged in the same transaction before the new rows.
-        var reRing = src.IndexOf("await StayRingWriter.StageReRingsAsync(db, reRings, now);", StringComparison.Ordinal);
+        var reRing = src.IndexOf("var reRung = await StayRingWriter.StageReRingsAsync(db, reRings, now);", StringComparison.Ordinal);
         Assert.True(reRing > 0 && reRing < src.IndexOf("var lost = await TripBulk.SaveRowsAsync", StringComparison.Ordinal));
         var save = src.IndexOf("var lost = await TripBulk.SaveRowsAsync", StringComparison.Ordinal);
         var begin = src.LastIndexOf("await unitOfWork.BeginTransactionAsync();", save, StringComparison.Ordinal);
@@ -32,7 +32,28 @@ public class StayRingSourceGuardTests
         var commit = src.IndexOf("await unitOfWork.CommitTransactionAsync();", stage, StringComparison.Ordinal);
         var wake = src.IndexOf("outbox.Wake();", stage, StringComparison.Ordinal);
         Assert.True(begin > 0 && begin < save && save < stage && stage < commit && commit < wake, $"{begin} {save} {stage} {commit} {wake}");
-        Assert.Contains("TripBulk.StagePush(db, outbox, TripNotifications.TripEnquiryReceived(e, pushContext), e.Id, now, live);", src);
+        Assert.Contains("newPushes.Add((e, TripNotifications.TripEnquiryReceived(e, pushContext)));", src);
+    }
+
+    // FIX-1: the phone push of a ringing enquiry is the ring alone; the inbox row is still written. Both pushes are staged after the
+    // ring decided which enquiries ring, never before (a system-drawn push next to the ring reached the phone first).
+    [Fact]
+    public void Ringing_enquiry_sends_no_second_phone_push()
+    {
+        var src = Src("RentNearBy.Api", "Handlers", "TripEnquiryHandlers.cs");
+        var stage = src.IndexOf("var rung = await StayRingWriter.StageRingsAsync(db, rings, now);", StringComparison.Ordinal);
+        var push = src.IndexOf("StageOwnerPush(db, outbox, n, e.Id, now, live, rung.Contains(e.Id));", StringComparison.Ordinal);
+        Assert.True(stage > 0 && push > stage, $"{stage} {push}");
+        var reStage = src.IndexOf("var reRung = await StayRingWriter.StageReRingsAsync(db, reRings, now);", StringComparison.Ordinal);
+        var rePush = src.IndexOf("StageOwnerPush(db, outbox, n, row.Id, now, live, reRung.Contains(row.Id), TripBulkRules.UpdateKey(row.Id, \"upd\", now));", StringComparison.Ordinal);
+        Assert.True(reStage > 0 && rePush > reStage, $"{reStage} {rePush}");
+        Assert.DoesNotContain("TripBulk.StagePush(db, outbox, TripNotifications.TripEnquiryReceived(", src);
+        Assert.DoesNotMatch(@"TripBulk\.StagePush\(db, outbox,\s*EnquiryNightsUpdated\(", src);
+        var helper = src[src.IndexOf("internal static void StageOwnerPush(", StringComparison.Ordinal)..];
+        helper = helper[..helper.IndexOf("private static NotificationEvent EnquiryNightsUpdated", StringComparison.Ordinal)];
+        Assert.Contains("db.NotificationEvents.Add(n);", helper);
+        Assert.Contains("live.Add(n);", helper);
+        Assert.Single(Regex.Matches(helper, Regex.Escape("TripBulk.StagePush(db, outbox, n, enquiryId, now, live, key);")));
     }
 
     // Use cases 5, 6: the ring code reads enquiries without tracking and never writes one.

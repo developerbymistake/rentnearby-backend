@@ -1,5 +1,4 @@
 ﻿using FluentValidation;
-using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.EntityFrameworkCore;
@@ -11,6 +10,7 @@ using RentNearBy.Api.Hubs;
 using RentNearBy.Api.Extensions;
 using RentNearBy.Api.Mappings;
 using RentNearBy.Api.Middleware;
+using RentNearBy.Api.Pages;
 using RentNearBy.Api.Validators;
 using RentNearBy.Core.Models;
 
@@ -20,22 +20,20 @@ DtoMappings.ConfigureMappings();
 
 builder.Services.AddApplicationServices(builder.Configuration);
 builder.Services.AddJwtAuthentication(builder.Configuration);
-builder.Services.AddSignalR();
 
-// Deployed behind Coolify's Traefik reverse proxy — without this, HttpContext.Connection.RemoteIpAddress
-// is always Traefik's own container IP, not the real client IP, which silently collapses every per-IP
-// rate limit (e.g. in StayHandlers and TripPublicHandlers) into one shared bucket for all visitors instead of throttling any one
-// abuser. KnownNetworks/KnownProxies are cleared deliberately —
-// Coolify's proxy IP isn't a fixed, known-in-advance address — which means the *immediate* hop's
-// X-Forwarded-For entry is trusted unconditionally. That is only safe as long as this container is never
-// reachable directly from the public internet (only through Traefik) — docker-compose.yml currently
-// publishes 5000:5000 on the host, so confirm the host firewall/security group blocks external access to
-// that port directly, or a caller could forge X-Forwarded-For and defeat these rate limits entirely.
-builder.Services.Configure<ForwardedHeadersOptions>(options =>
+// Deployed behind Traefik: the client address comes from X-Forwarded-For, believed only from the proxy networks of
+// Proxy:TrustedNetworks and only for one hop (ProxyTrust). The container publishes no host port, so no caller can
+// reach it around the proxy with a forged header; Production refuses to start while the list is empty.
+ProxyTrust.RequireInProduction(builder.Environment, builder.Configuration);
+builder.Services.Configure<ForwardedHeadersOptions>(options => ProxyTrust.Apply(options, builder.Configuration));
+
+// 20,000 users = 20,000 sockets (one per user) on one instance: the upgraded-connection cap leaves headroom and stops
+// a socket flood before memory does. Edge:Ports (for example "5000,5001") makes Kestrel listen on two ports, each a
+// Traefik server URL, so the proxy never runs out of source ports toward one address.
+builder.WebHost.ConfigureKestrel(kestrel =>
 {
-    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-    options.KnownNetworks.Clear();
-    options.KnownProxies.Clear();
+    kestrel.Limits.MaxConcurrentUpgradedConnections = EdgeExtensions.MaxUpgradedConnections;
+    foreach (var port in EdgePorts.Read(builder.Configuration)) kestrel.ListenAnyIP(port);
 });
 
 builder.Services.AddResponseCompression(options =>
@@ -211,6 +209,7 @@ using (var scope = app.Services.CreateScope())
 app.UseForwardedHeaders();
 app.UseResponseCompression();
 app.UseMiddleware<ErrorHandlingMiddleware>();
+app.UseEdge();
 app.UseCors("AllowAll");
 
 app.UseAuthentication();
@@ -252,7 +251,7 @@ app.MapGet("/app", (IConfiguration configuration) =>
 {
     var playStoreUrl = configuration["AppLinks:PlayStoreUrl"] ?? "";
     var appStoreUrl = configuration["AppLinks:AppStoreUrl"] ?? "";
-    var html = RenderStoreRedirectHtml(playStoreUrl, appStoreUrl, "https://developerbymistake.tech/app");
+    var html = StoreRedirectPage.Render(playStoreUrl, appStoreUrl, "https://developerbymistake.tech/app");
     return Results.Content(html, "text/html");
 });
 
@@ -280,9 +279,9 @@ app.MapGet("/go/{type:regex(^(s|t)$)}/{slug:regex(^[a-z0-9]+(-[a-z0-9]+)*$)}", (
     var playStoreUrlWithReferrer = string.IsNullOrEmpty(playStoreUrl)
         ? playStoreUrl
         : $"{playStoreUrl}&referrer={Uri.EscapeDataString(referrerPayload)}";
-    // ogUrl is still HTML-encoded inside RenderStoreRedirectHtml before being placed into the og:url
+    // ogUrl is still HTML-encoded inside StoreRedirectPage.Render before being placed into the og:url
     // attribute — defense in depth, not reliant on the route constraints above being exhaustive.
-    var html = RenderStoreRedirectHtml(playStoreUrlWithReferrer, appStoreUrl, $"https://developerbymistake.tech/go/{type}/{slug}");
+    var html = StoreRedirectPage.Render(playStoreUrlWithReferrer, appStoreUrl, $"https://developerbymistake.tech/go/{type}/{slug}");
     return Results.Content(html, "text/html");
 });
 
@@ -369,58 +368,7 @@ app.MapGet("/health/live", RentNearBy.Api.Handlers.HealthHandlers.Live);
 app.MapGet("/health/ready", RentNearBy.Api.Handlers.HealthHandlers.Ready);
 
 app.MapApiRoutes();
+// Admin login step 2 and the link pages /go/p (invite, code only in the URL fragment) and /go/o/{tripId} (share).
+app.MapEdge();
 
 app.Run();
-
-// Shared UA-sniffed Play/App-Store redirect page, used by both /app (generic QR/poster link) and
-// /go/{type}/{slug} (per-listing QR link) above, so the two routes never duplicate this HTML — only
-// the og:url differs between callers. See the client-side-UA-check comment on the /app route for why
-// this is JS-driven rather than a server-side redirect.
-static string RenderStoreRedirectHtml(string playStoreUrl, string appStoreUrl, string ogUrl)
-{
-    var appStoreButton = string.IsNullOrEmpty(appStoreUrl)
-        ? ""
-        : $"""<a class="btn store" href="{appStoreUrl}">Download on the App Store</a>""";
-
-    return """
-<!DOCTYPE html>
-<html lang="en">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Bakhli — Plan your trip</title>
-<meta name="description" content="Plan trips. Find stays and taxis.">
-<meta property="og:title" content="Bakhli — Plan your trip">
-<meta property="og:description" content="Plan trips. Find stays and taxis.">
-<meta property="og:url" content="__OG_URL__">
-<meta property="og:type" content="website">
-<meta name="twitter:card" content="summary">
-<style>body{font-family:sans-serif;max-width:520px;margin:64px auto;padding:0 24px;color:#1e293b;text-align:center}h1{color:#1e3a8a;margin-bottom:8px}p.tagline{color:#475569;margin-top:0}.card{background:#f1f5f9;border-radius:12px;padding:32px 24px;margin:24px 0}.btn{display:block;background:#1e3a8a;color:white;text-decoration:none;padding:14px 20px;border-radius:8px;font-weight:bold;margin:12px auto;max-width:280px}.btn.store{background:#000}.hint{font-size:13px;color:#64748b;margin-top:16px}</style>
-</head>
-<body>
-<h1>Bakhli</h1>
-<p class="tagline">Plan trips. Find stays and taxis.</p>
-<div class="card">
-<p>Taking you to the app…</p>
-<a class="btn" href="__PLAY_STORE_URL__">Get it on Google Play</a>
-__APP_STORE_BUTTON__
-<p class="hint">If nothing happens automatically, tap the button above.</p>
-</div>
-<script>
-(function () {
-  var ua = navigator.userAgent || navigator.vendor || "";
-  var playStoreUrl = __PLAY_STORE_URL_JS__;
-  var appStoreUrl = __APP_STORE_URL_JS__;
-  if (/android/i.test(ua) && playStoreUrl) {
-    window.location.replace(playStoreUrl);
-  } else if (/iPad|iPhone|iPod/.test(ua) && appStoreUrl) {
-    window.location.replace(appStoreUrl);
-  }
-})();
-</script>
-</body></html>
-"""
-        .Replace("__OG_URL__", HtmlEncoder.Default.Encode(ogUrl))
-        .Replace("__PLAY_STORE_URL__", playStoreUrl)
-        .Replace("__APP_STORE_BUTTON__", appStoreButton)
-        .Replace("__PLAY_STORE_URL_JS__", System.Text.Json.JsonSerializer.Serialize(playStoreUrl))
-        .Replace("__APP_STORE_URL_JS__", System.Text.Json.JsonSerializer.Serialize(appStoreUrl));
-}

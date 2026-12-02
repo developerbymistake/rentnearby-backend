@@ -1,0 +1,9 @@
+{
+  "isPrivate": true,
+  "messagePolicy": "Friends",
+  "notifyMessages": true,
+  "notifyFriends": true,
+  "notifyPlanUpdates": false,
+  "notifyNearbyTrips": true,
+  "notifyProfileViews": false
+}

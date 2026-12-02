@@ -224,12 +224,14 @@ public class TaxiHourlyLimitTests
     }
 
     [Fact]
-    public async Task A_limiter_error_fails_open()
+    public async Task A_limiter_error_is_answered_by_the_local_bucket()
     {
         var mux = DispatchProxy.Create<IConnectionMultiplexer, ThrowingMux>();
         var limiter = new RedisRateLimitService(mux, NullLogger<RedisRateLimitService>.Instance);
         var filter = Availability(limiter);
         var me = Guid.NewGuid();
-        for (var i = 0; i < 5; i++) Assert.Equal(1, (await Run(filter, Http(me), () => Results.Ok())).Runs);
+        var runs = 0;
+        for (var i = 0; i < 5; i++) runs += (await Run(filter, Http(me), () => Results.Ok())).Runs;
+        Assert.Equal(3, runs);
     }
 }

@@ -1,6 +1,8 @@
 namespace RentNearBy.Core.Models.TaxiRequests;
 
-// error.type values of the taxi request contract (section 8). Clients switch on these, never on the message.
+// error.type values of the taxi request contract (section 8). Clients switch on these, never on the message. The date
+// types of the outing contract (SightseeingDatesInvalid, EventTaxiShape, EventTooSoon, StayDatesOutsideTrip,
+// StayNotForEvents, TripDatesInvalid, TripTooLong, PeopleInvalid) are constants of SocialErrorTypes only.
 public static class TaxiRequestErrorTypes
 {
     public const string TripExecutionDisabled = "TripExecutionDisabled";
@@ -17,7 +19,6 @@ public static class TaxiRequestErrorTypes
     public const string PickupNotAvailable = "PickupNotAvailable";
     public const string DropNotAvailable = "DropNotAvailable";
     public const string NoDriversNearHere = "NoDriversNearHere";
-    public const string SightseeingDaysInvalid = "SightseeingDaysInvalid";
     public const string TripDatesRequired = "TripDatesRequired";
     public const string DayInPast = "DayInPast";
     public const string AllDriversBusy = "AllDriversBusy";
@@ -44,7 +45,7 @@ public static class TaxiRequestErrorTypes
     [
         TripExecutionDisabled, PlanLocked, TripNameInvalid, NotTripOwner, TaxiRequestNotFound, TaxiRequestAlreadyActive,
         TaxiRequestStateInvalid, TaxiRequestLimitReached, LegacyTaxiActive, TaxiRequestActive, TaxiSectionsRequired,
-        PickupNotAvailable, DropNotAvailable, NoDriversNearHere, SightseeingDaysInvalid, TripDatesRequired, DayInPast,
+        PickupNotAvailable, DropNotAvailable, NoDriversNearHere, TripDatesRequired, DayInPast,
         AllDriversBusy, ReasonRequired, OfferNotFound, NotOfferDriver, OfferMissed, OfferStateInvalid, ConfirmWindowPassed,
         DatesAlreadyBooked, RatingNotAllowed, AlreadyRated, TooManyRequests, NotFound, DayAlreadyBooked,
         SeatsTooFew, TooManyTravellers, OverlappingTaxiRequest, NoReadyDriver,
@@ -66,7 +67,6 @@ public static class TaxiRequestErrorTypes
         [PickupNotAvailable] = "No pickup available here",
         [DropNotAvailable] = "No drop available here",
         [NoDriversNearHere] = "No taxi drivers registered near here yet",
-        [SightseeingDaysInvalid] = "Choose the days you need a taxi",
         [TripDatesRequired] = "Add your trip dates first",
         [DayInPast] = "That day has passed",
         [AllDriversBusy] = "All drivers are busy right now. Please try again in a little while.",

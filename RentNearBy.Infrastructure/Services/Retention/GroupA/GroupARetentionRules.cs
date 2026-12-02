@@ -5,14 +5,14 @@ namespace RentNearBy.Infrastructure.Services.Retention.GroupA;
 public sealed class GroupARetentionRules : IRetentionRuleSource
 {
     const string RunningTrip =
-        "EXISTS (SELECT 1 FROM \"Trips\" tr WHERE tr.\"OwnerUserId\" = t.\"UserId\" AND tr.\"Status\" <> 'Completed' AND (tr.\"EndDate\" IS NULL OR tr.\"EndDate\" >= @today))";
+        "EXISTS (SELECT 1 FROM \"Trips\" tr WHERE tr.\"OwnerUserId\" = t.\"UserId\" AND tr.\"State\" = 'A' AND (tr.\"EndDate\" IS NULL OR tr.\"EndDate\" >= @today))";
 
     const string OpenEnquiry =
         "EXISTS (SELECT 1 FROM \"TripEnquiries\" e WHERE (e.\"TravellerUserId\" = t.\"UserId\" OR e.\"OwnerUserId\" = t.\"UserId\") AND e.\"Status\" IN " + TripEnquiryStatuses.OpenSqlList + ")";
 
     const string TripPushLogProtection =
         "NOT (t.\"TripEnquiryId\" IS NOT NULL AND EXISTS (SELECT 1 FROM \"TripEnquiries\" e WHERE e.\"Id\" = t.\"TripEnquiryId\" AND e.\"Status\" IN " + TripEnquiryStatuses.OpenSqlList + ")) " +
-        "AND NOT (t.\"TripId\" IS NOT NULL AND EXISTS (SELECT 1 FROM \"Trips\" tr WHERE tr.\"Id\" = t.\"TripId\" AND tr.\"Status\" <> 'Completed' AND (tr.\"EndDate\" IS NULL OR tr.\"EndDate\" >= @today)))";
+        "AND NOT (t.\"TripId\" IS NOT NULL AND EXISTS (SELECT 1 FROM \"Trips\" tr WHERE tr.\"Id\" = t.\"TripId\" AND tr.\"State\" = 'A' AND (tr.\"EndDate\" IS NULL OR tr.\"EndDate\" >= @today)))";
 
     public static readonly RetentionRuleDefinition NotificationEvents = new(
         "NotificationEvents", RetentionGroups.Notifications, "NotificationEvents", "Id",

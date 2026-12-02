@@ -4,7 +4,7 @@ using RentNearBy.Infrastructure.Services.Retention;
 
 namespace RentNearBy.Tests.Retention;
 
-// All 18 rules: groups A, B and C plus the two taxi request rules.
+// The whole rule catalog: groups A, B and C, the taxi request rules, the trip / friend / social rules and the owner rules.
 public class RetentionRuleCatalogTests
 {
     private static readonly string[] ExpectedNames =
@@ -13,15 +13,19 @@ public class RetentionRuleCatalogTests
         "OutboxMessages", "TripReminderRuns", "TripShortlistItems", "TripOffers", "TripEnquiries", "TripEnquiryOrphans",
         "Sessions", "AdminSessions", "StayJobs", "BannerDismissals",
         "DueActions", "TaxiRequests",
-        "BuddyRequests", "UserNotices", "TripPaymentsEnded", "TripMemberInvites",
+        "FriendRequests", "UserNotices", "TripPaymentsEnded", "TripMemberInvites",
         "OwnerCalendarEntries", "StayBlockedRanges", "StaySpecialPrices", "FestivalReminderSent", "OwnerReminderRuns", "OwnerWeeklyStats", "TaxiDayOffs",
         "TripJoinRequests", "MessageSnapshots", "DirectChatRooms",
-        // Discover: X-hidden travellers come back after 30 days.
-        "DiscoverHides",
+        "ProfileViews", "ProfileViewDays", "UserFeedback",
+        // Tombstones of deleted plans and events, hard deleted after 30 days.
+        "DeletedPlans",
         // Trip compaction (an UPDATE of old finished trips, not a delete; dry run by default).
         "TripCompaction",
         "StayQuoteIssues",
     };
+
+    // The one rule allowed to delete from a NeverDelete table: tombstones (State D) of Trips.
+    private const string TombstoneRule = "DeletedPlans";
 
     // Never auto-deleted (owner list), so no declarative rule may name them as its table.
     private static readonly string[] NeverDelete =
@@ -64,7 +68,13 @@ public class RetentionRuleCatalogTests
             foreach (Match m in Regex.Matches(def.EligibleSql, @"@\w+"))
                 Assert.Contains(m.Value, RetentionParams.Allowed);
             Assert.False(string.IsNullOrWhiteSpace(def.EligibleSql));
-            Assert.DoesNotContain(def.Table, NeverDelete);
+            if (rule.Name == TombstoneRule)
+            {
+                Assert.Equal("Trips", def.Table);
+                Assert.Contains("t.\"State\" = 'D'", def.EligibleSql);
+            }
+            else
+                Assert.DoesNotContain(def.Table, NeverDelete);
             Assert.Contains("(" + def.EligibleSql + ")", rule.BuildDeleteSql());
             Assert.Contains("SKIP LOCKED", rule.BuildDeleteSql());
         }

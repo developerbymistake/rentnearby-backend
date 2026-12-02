@@ -134,3 +134,94 @@ their TTL ends:
 Before a scale-out: move each of these to a shared Redis version key (bump on write, compare on read) or a Redis value, and
 run the hosted services (`PlanLifecycleService`, `PlanPurchaseReconcilerService`, `TripTimerService`, the matcher, the owner
 jobs) on one instance only (leader lock or a separate worker deployment). Until then keep `replicas: 1` in Coolify.
+
+## Simple Plans and Events: edge, sockets and capacity (written 2026-12-02, NOTHING MEASURED)
+
+Design of record: `F:\Dhasu\Buddy_resume\trip_simple\arch\ARCHITECTURE.md` sections 5 and 6. Every number below is a target until the load run of this section is recorded in the results table. Load: 20,000 users with the app open, 700 requests per second steady, 2,000 for 60 s peaks, 95% reads, ONE socket per user.
+
+### Connection budget
+
+Two pools on one Postgres (`max_connections` 200).
+
+| Pool | Who uses it | Where it is set | Values |
+|---|---|---|---|
+| Requests | every HTTP request and hub call (a scope opened inside a request flow) | `DATABASE_URL` (deploy setting) | `Maximum Pool Size=100;Minimum Pool Size=10;Connection Idle Lifetime=60;Timeout=5;Command Timeout=10` |
+| Jobs (`Application Name=rnb-jobs`) | every hosted service, start-up (migrate, seed), `PgAdvisoryLock` | code: `JobDb.ConnectionStringFor` (the request string with `Application Name=rnb-jobs;Maximum Pool Size=20`) | cap 20 |
+
+How the choice is made: `DbFlow` marks the async flow of a request (first middleware of `UseEdge`); `ServiceCollectionExtensions.RouteContextByFlow` gives a scope inside a marked flow the pooled request context and any other scope a context on the job pool. No hosted service names a pool. Check on the server: `SELECT application_name, count(*) FROM pg_stat_activity WHERE datname = current_database() GROUP BY 1;` shows `rnb-jobs` at most 20.
+
+`Timeout=5` makes an exhausted request pool fail fast. `Command Timeout=10` is for requests only: the first start on an empty database (migrate + seed of 182,731 cities) runs on the job pool with the same string, so set `Command Timeout` only after the first start, or keep it out of `DATABASE_URL` for that one start.
+
+Request-path lock wait: user-facing writes run `SET LOCAL lock_timeout = '1s'`; a write that does not get its lock answers 429 `TooManyRequests` with `Retry-After: 2` (`LockTimeoutMiddleware`, SQLSTATE 55P03, log event 7204, counter `db.lock.timeout`). The billing pipeline and jobs use 3 s.
+
+### One socket per user
+
+- The app opens ONE hub connection, `/hubs/chat`, WebSockets only with `skipNegotiation`. Banner events (group `district_{id}`, joined with the hub method `JoinDistrict`) and notification events (group `user_{id}`, taxi request groups) travel on it with their old names: `IHubContext<BannerHub>` and `IHubContext<NotificationHub>` are views over the chat socket (`MergedHubContext`). The two old socket paths are no longer mapped.
+- At most 5 sockets per user (`HubConnectionRegistry.MaxPerUser`; the oldest is ended). Handshake timeout 10 s, keep-alive 20 s, client timeout 60 s, 8 KB per message.
+- Kestrel: upgraded-connection limit 40,000; two listen ports (`Edge__Ports=5000,5001`), registered as two Traefik server URLs.
+- Why one: three sockets per user from one proxy to one address:port is 60,000 sockets against 28,232 default source ports (full at about 9,400 users).
+
+### Host limits (proxy machine and API container)
+
+| Setting | Value | Where |
+|---|---|---|
+| `nofile` | 200,000 | API container (`docker-compose.yml` `ulimits`) and the Traefik container |
+| `net.ipv4.ip_local_port_range` | `1024 65535` | proxy machine (`sysctl`) |
+| `net.core.somaxconn` | 4096 | proxy machine (`sysctl`) |
+| Traefik servers | `http://<api>:5000` and `http://<api>:5001` | `F:\Dhasu\Buddy_resume\trip_simple\build\traefik_outing_limits.yml` |
+
+### Rate limits: three walls
+
+1. Edge (works with Redis stopped): the Traefik file above: 20 requests per second per address with burst 40, 50 requests in flight per address, 50 sockets per address, 60 per minute on the place search host.
+2. Redis: every write takes the attempt permit `outing:try:{userId}` (30 per minute, never given back) and then the route quota (given back on a business refusal); a read is ONE fixed-window counter per user per minute (`fw:outing:rd:{userId}:{minute}`, 120; feed 60). Per-address quotas apply only to accounts younger than 24 h and to routes with no signed-in caller; IPv6 is keyed by its /64.
+3. Durable caps counted in SQL (creates per day, friend requests per day, waiting caps, invites, reports): they survive a Redis flush.
+
+Redis down: `RedisGuarded` opens for 30 s on a connection or timeout error (log event 7203 once per opening, counter `redis.breaker.open`); while it is open the limiter answers from `LocalRateLimitFallback` (per-instance token bucket, log event 7208 once per opening, counter `limits.local_fallback`), caches read as a miss and the session check reads the database.
+
+### Redis memory
+
+`maxmemory-policy noeviction`. Reason: every rate-limit key carries a TTL, so `volatile-ttl` or `volatile-lru` would evict the limits first. With `noeviction` a full Redis refuses writes with an OOM error: a cache write treats that as a miss (`RedisGuarded`, counter `redis.oom`, the breaker stays closed) and the limiter answers from the local bucket for that call. Alert at 70% of `maxmemory` (`INFO memory`: `used_memory` / `maxmemory`). Check: `redis-cli CONFIG GET maxmemory-policy`.
+
+### Session cache
+
+`sess:{sessionId}` = the live role id of an active session, TTL 60 s; `sessu:{userId}` = the session ids cached for a user (TTL 120 s). Warm request: one Redis GET, no SQL. Logout, role change, admin pause and account deletion call `IHubSessionRevoker`, which first deletes the user's cached sessions (`SessionEndingRevoker`). A not-active session is never cached. Residual: a path that ends a session without that call (a login that replaces the sessions of another device) leaves the old session valid for at most 60 s.
+
+### Alerts
+
+| Event id | Name | Meaning |
+|---|---|---|
+| 7203 | `outings.cache.breaker_open` | Redis breaker opened (Warning each opening) |
+| 7204 | `outings.lock.timeout` | a request waited 1 s for a lock and was answered 429 |
+| 7207 | `hub.connections.high` | more than 28,000 sockets (70% of the Kestrel cap) |
+| 7208 | `outings.limits.local_fallback` | limits answered from the local bucket |
+
+One line per minute `edge.stats` carries sockets, breaker state, breaker openings, lock timeouts, local limit answers and session cache hits and misses. Meter `RentNearBy.Outings`: `redis.breaker.open`, `redis.oom`, `db.lock.timeout`, `limits.local_fallback`, `session.cache` (tag result), `hub.evicted`, gauge `hub.connections`. Infra alerts outside the app: Redis memory above 70%, Postgres connections above 160 of 200.
+
+### Load test plan (k6; run only when the owner asks, never by an agent)
+
+Scripts: `loadtest/outings/` (README there: seed, tokens, run). Tokens are minted offline by `loadtest/outings/tools/MintTokens` with the STAGING `Jwt:Key`; the API has no token issuer route. Staging sizes: API 8 vCPU / 16 GB, Postgres 8 vCPU / 32 GB with PostGIS, Redis 2 GB `noeviction`.
+
+| Scenario | Script | Pass |
+|---|---|---|
+| S1 steady browse, 20,000 users, 30 min | `s1_browse.js` | p95 feed and page under 60 ms, p99 under 150 ms, errors under 0.1%, pool wait p99 under 20 ms |
+| S2 feed storm, 2,000 requests per second | `s2_feed_storm.js` | feed p95 under 100 ms, p99 under 250 ms |
+| S3 sockets, 20,000 idle for 20 min | `s3_sockets.js` | no drops, API memory under 10 GB |
+| S4 chat, 100 messages per second | `s4_chat.js` | send p95 under 120 ms |
+| S5 limit race | `s5_limit_race.js`, `item_limits.js` | zero users above their limit, zero 5xx |
+| S6 seat race | `s6_seat_race.js` | zero outings above seats |
+| S7 friend request flood | `s7_friend_spam.js`, `friends_requests_chat.js` | refused with 429, database transactions flat |
+| S8 restart under S1 | `s8_restart.js` | connect rate under 1,500 per second, back under the S1 thresholds within 90 s |
+| S9 Redis down for 2 min | `s9_redis_down.js` | no 5xx beyond the first second, limits still refuse a flood |
+| S10 soak, 4 h | `s10_soak.js` | memory growth under 10%, no pool or lock timeouts |
+| S11 hot outing | `s11_hot_outing.js` | at most 50 Waiting on the outing, refused writes never exhaust the pool |
+| S12 mass push open with Redis stopped | `s12_mass_push_redis_down.js` | every write route still refuses a flood |
+| S13 places edits with 50 watchers | `s13_places_watchers.js` | 40 saves give at most 1 hint per 5 s |
+| Taxi and stay on dates | `taxi_stay_dates.js` | no 5xx, date rules answered as designed |
+
+A miss on S1, S3 or S8 opens work order S-OUT (multi-instance); a miss on S2 opens S-CACHE.
+
+### Results (empty: nothing has been measured)
+
+| Date | Machine and data size | Scenario | Target | Measured | Pass |
+|---|---|---|---|---|---|
+| none | none | none | none | none | none |

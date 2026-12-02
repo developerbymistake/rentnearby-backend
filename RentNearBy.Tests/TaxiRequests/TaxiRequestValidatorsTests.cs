@@ -1,5 +1,6 @@
 using RentNearBy.Api.Validators;
 using RentNearBy.Core.DTOs.TaxiRequests;
+using RentNearBy.Core.Models.Social;
 using RentNearBy.Core.Models.TaxiRequests;
 
 namespace RentNearBy.Tests.TaxiRequests;
@@ -11,11 +12,13 @@ public class TaxiRequestValidatorsTests
     {
         ClientRequestId = Guid.NewGuid(),
         Pickup = new CreateTaxiPickupDto { On = true, CityKey = 6377270 },
-        Sightseeing = new CreateTaxiSightseeingDto { On = true, Days = [1, 2, 4] },
+        Sightseeing = new CreateTaxiSightseeingDto { On = true, Dates = [D(0), D(1), D(3)] },
         Drop = new CreateTaxiDropDto { On = true, SameAsPickup = true },
         Seats = 4,
-        DayStats = [new TaxiDayStatDto { Day = 1, Km = 25, Minutes = 370 }],
+        SharePlaces = true,
     };
+
+    private static DateOnly D(int offset) => new DateOnly(2026, 12, 18).AddDays(offset);
 
     private static string? Code(CreateTaxiRequestDto body)
     {
@@ -26,14 +29,16 @@ public class TaxiRequestValidatorsTests
     [Fact]
     public void A_valid_create_passes() => Assert.Null(Code(Valid()));
 
+    // An event taxi may have every section off (in-city ride to the event): the sections rule needs the outing and lives in
+    // TaxiRequestCreateRules.
     [Fact]
-    public void All_sections_off_is_TaxiSectionsRequired()
+    public void All_sections_off_passes_the_validator()
     {
         var body = Valid();
         body.Pickup.On = false;
         body.Sightseeing.On = false;
         body.Drop.On = false;
-        Assert.Equal(TaxiRequestErrorTypes.TaxiSectionsRequired, Code(body));
+        Assert.Null(Code(body));
     }
 
     [Theory]
@@ -63,60 +68,37 @@ public class TaxiRequestValidatorsTests
     }
 
     [Fact]
-    public void Empty_sightseeing_days_are_SightseeingDaysInvalid()
+    public void Empty_sightseeing_dates_are_SightseeingDatesInvalid()
     {
         var body = Valid();
-        body.Sightseeing.Days = [];
-        Assert.Equal(TaxiRequestErrorTypes.SightseeingDaysInvalid, Code(body));
-    }
-
-    [Theory]
-    [InlineData(0)]
-    [InlineData(15)]
-    public void Sightseeing_day_outside_1_to_14_is_SightseeingDaysInvalid(int day)
-    {
-        var body = Valid();
-        body.Sightseeing.Days = [1, day];
-        Assert.Equal(TaxiRequestErrorTypes.SightseeingDaysInvalid, Code(body));
+        body.Sightseeing.Dates = [];
+        Assert.Equal(SocialErrorTypes.SightseeingDatesInvalid, Code(body));
     }
 
     [Fact]
-    public void Repeated_sightseeing_day_is_SightseeingDaysInvalid()
+    public void More_than_six_dates_are_SightseeingDatesInvalid()
     {
         var body = Valid();
-        body.Sightseeing.Days = [2, 2];
-        Assert.Equal(TaxiRequestErrorTypes.SightseeingDaysInvalid, Code(body));
-    }
-
-    [Fact]
-    public void Sightseeing_days_are_not_checked_while_sightseeing_is_off()
-    {
-        var body = Valid();
-        body.Sightseeing = new CreateTaxiSightseeingDto { On = false, Days = [] };
+        body.Sightseeing.Dates = Enumerable.Range(0, 7).Select(D).ToList();
+        Assert.Equal(SocialErrorTypes.SightseeingDatesInvalid, Code(body));
+        body.Sightseeing.Dates = Enumerable.Range(0, 6).Select(D).ToList();
         Assert.Null(Code(body));
     }
 
-    [Theory]
-    [InlineData(-1, 10, 1)]
-    [InlineData(2001, 10, 1)]
-    [InlineData(10, -1, 1)]
-    [InlineData(10, 1441, 1)]
-    [InlineData(10, 10, 0)]
-    [InlineData(10, 10, 15)]
-    public void Day_figures_out_of_range_are_refused(int km, int minutes, int day)
+    [Fact]
+    public void Repeated_sightseeing_date_is_SightseeingDatesInvalid()
     {
         var body = Valid();
-        body.DayStats = [new TaxiDayStatDto { Day = day, Km = km, Minutes = minutes }];
-        var result = new CreateTaxiRequestValidator().Validate(body);
-        Assert.Equal(CreateTaxiRequestValidator.DayStatMessage, Assert.Single(result.Errors).ErrorMessage);
+        body.Sightseeing.Dates = [D(1), D(1)];
+        Assert.Equal(SocialErrorTypes.SightseeingDatesInvalid, Code(body));
     }
 
     [Fact]
-    public void Repeated_day_figures_are_refused()
+    public void Sightseeing_dates_are_not_checked_while_sightseeing_is_off()
     {
         var body = Valid();
-        body.DayStats = [new TaxiDayStatDto { Day = 1, Km = 1, Minutes = 1 }, new TaxiDayStatDto { Day = 1, Km = 2, Minutes = 2 }];
-        Assert.NotNull(Code(body));
+        body.Sightseeing = new CreateTaxiSightseeingDto { On = false, Dates = [] };
+        Assert.Null(Code(body));
     }
 
     [Fact]

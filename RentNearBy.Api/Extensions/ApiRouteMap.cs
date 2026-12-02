@@ -99,17 +99,18 @@ public static class ApiRouteMap
         app.MapGroup("/api/v1/trips")
             .WithTags("Trips")
             .AddEndpointFilter<TripPlannerGateFilter>()
-            .AddEndpointFilter<TripPlanPauseFilter>()
-            .MapTripEndpoints();
+            .WithOutingWriteGate()
+            .MapTripEndpoints()
+            .MapTripFeedEndpoints()
+            .MapOutingTravelEndpoints();
 
         app.MapTaxiRequests();
         app.MapBuddyFeature();
         app.MapSocialFeature();
         app.MapOwnerFeature();
 
-        app.MapHub<BannerHub>("/hubs/banner");
         app.MapHub<ChatHub>("/hubs/chat");
-        app.MapHub<NotificationHub>("/hubs/notification");
+        app.MapEdge();
 
         return app;
     }

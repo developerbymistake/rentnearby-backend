@@ -198,9 +198,9 @@ public sealed record TripDriverCounts(int New, int Replied, int Booked, int Clos
 public static class TripLeadRules
 {
     public const int MaxFareEdits = 3, LeadsPerTripPerDay = 10, MaxOpenLeadsPerDay = 3, PhoneVisibleAfterCloseDays = 7, AnsweredWithinHours = 24;
-    public const int MaxLeadDays = TripLimits.MaxDays, PickupPlaceMax = 80;
+    public const int MaxLeadDays = RentNearBy.Core.Models.Outings.OutingLimits.MaxDayNumber, PickupPlaceMax = 80;
     // "I booked" saves and edits: own hourly key, never the ask quota.
-    public const int BookingsPerHour = 20, MaxReplaceIds = TripLimits.MaxDays;
+    public const int BookingsPerHour = 20, MaxReplaceIds = RentNearBy.Core.Models.Outings.OutingLimits.MaxDayNumber;
     public const string PickupTimePattern = @"^([01]\d|2[0-3]):[0-5]\d$";
 
     public static int ListedTotal(int? listedRate, int days) => (listedRate ?? 0) * Math.Max(1, days);
@@ -254,12 +254,13 @@ public static class TripLeadRules
 // Every day of a trip has a night: check-out is the morning after the last day (end = last DAY).
 public static class TripDateRules
 {
-    public static DateOnly CheckOutLimit(DateOnly end) => end.AddDays(1);
+    // EndDate is the leaving day (07 D2): the last check-out is that morning.
+    public static DateOnly CheckOutLimit(DateOnly end) => end;
 
     public static bool InsideTrip(DateOnly start, DateOnly end, DateOnly checkIn, DateOnly checkOut)
-        => checkIn >= start && checkOut <= CheckOutLimit(end);
+        => checkIn >= start && checkIn < checkOut && checkOut <= CheckOutLimit(end);
 
-    // A row with any night or day outside [start, end + 1), or any row once the trip has no dates.
+    // A row with any night outside [start, end), or any row once the trip has no dates.
     public static bool OutsideWindow(DateOnly? start, DateOnly? end, DateOnly? checkIn, DateOnly? checkOut)
     {
         if (start is not { } s || end is not { } e) return true;
@@ -283,7 +284,7 @@ public static class TripDateRules
     // Only a new start date moves the nights; a day-count change is confirmed in the app first.
     public static bool StartMoved(DateOnly? oldStart, DateOnly? newStart) => oldStart != null && oldStart != newStart;
 
-    public const string OutsideTripMessage = "Offer dates must be inside the trip (check-out the morning after the last day).";
+    public const string OutsideTripMessage = "Offer dates must be inside the trip (check-out on the leaving day at the latest).";
 }
 
 // Owner list chips: new = Asked/Countered, offered = Offered, confirmed = ConfirmedByBoth, closed = the rest.
@@ -333,6 +334,7 @@ public static class TripEnquiryErrorTypes
     public const string NotEnquiryOwner = "NotEnquiryOwner";
     public const string TripEnquiryClosed = "TripEnquiryClosed";
     public const string TripDatesRequired = "TripDatesRequired";
+    public const string UndoWindowOver = "UndoWindowOver";
     public const string DayInPast = "DayInPast";
     public const string NightAlreadyConfirmed = "NightAlreadyConfirmed";
     public const string OfferOutsideTrip = "OfferOutsideTrip";
@@ -573,28 +575,15 @@ public sealed class TripEnquiryContext
     public int? LegIndex { get; set; }
     // Journey rows of a trip: gettingThere | comingBack | segment (TripStepRoles); null on rows written before v5.
     public string? Role { get; set; }
-    // Multi-city trips only (null on a one-city trip): the city of the first night / first chosen day, the city count and the trip length.
+    // Stay asks by dates (07 3.6): nights of the row and the plan places the traveller shares (null = none).
+    public int? Nights { get; set; }
+    public List<string>? Places { get; set; }
+    // Rows written before the one-city outing (taxi leads, journey cars) may still carry these; nothing writes them now.
     public int? CityIndex { get; set; }
     public int? CityCount { get; set; }
     public int? TripDayCount { get; set; }
     // Stay asks of the new app: the traveller's phone goes to the host while the ask is open.
     public bool? PhoneShared { get; set; }
-}
-
-public static class TripEnquiryCity
-{
-    // City = the leg of that day; index, count and trip length only on a multi-city plan, so one-city JSON is unchanged.
-    public static void Apply(TripEnquiryContext context, TripPlan plan, int day, string? rowCityName, int rowDayCount)
-    {
-        var leg = plan.LegOf(day);
-        var name = TripTextSafety.Clean(leg?.CityName);
-        context.City = name.Length > 0 ? name : TripTextSafety.Clean(rowCityName);
-        var count = plan.Legs?.Count ?? 0;
-        if (leg == null || count <= 1) return;
-        context.CityIndex = leg.Index;
-        context.CityCount = count;
-        context.TripDayCount = rowDayCount > 0 ? rowDayCount : plan.Days?.Count ?? 0;
-    }
 }
 
 public static class TripEnquiryContexts
@@ -612,7 +601,9 @@ public static class TripEnquiryContexts
 public static class TripSegmentRows
 {
     // Rows written before the role was stored are segments.
-    public static string RoleOf(TripEnquiry e) => TripEnquiryContexts.Read(e.ContextJson).Role ?? TripStepRoles.Segment;
+    public const string SegmentRole = "segment";
+
+    public static string RoleOf(TripEnquiry e) => TripEnquiryContexts.Read(e.ContextJson).Role ?? SegmentRole;
 
     public static bool IsSegment(TripEnquiry e)
         => e.Kind == TripEnquiryKinds.Taxi && e.TripId != null && e.Day != null && JourneyIdOf(e) != null;
@@ -630,60 +621,6 @@ public static class TripSegmentRows
     // A local sightseeing taxi row of a trip (no travel day); journey cars and trip-less journey leads are not.
     public static readonly Expression<Func<TripEnquiry, bool>> LocalTaxi =
         e => e.Kind == TripEnquiryKinds.Taxi && e.TripId != null && e.Day == null;
-
-    public const string RowOwn = "own", RowStale = "stale", RowOther = "other";
-
-    // A driver's open row on the travel day, met by an ask or "I booked" for (journey, car): only this car's row is reused;
-    // a row of a journey the plan no longer holds gives way; another car, another linked journey or a local split day keeps
-    // it (one open row per day).
-    public static string Classify(TripEnquiry existing, TripPlan plan, Guid journeyId, int car)
-    {
-        if (!IsSegment(existing) || JourneyIdOf(existing) is not { } id) return RowOther;
-        if (id == journeyId) return CarOf(existing) == car ? RowOwn : RowOther;
-        return TripJourneyLinks.Resolve(plan, id) != null ? RowOther : RowStale;
-    }
-}
-
-public static class TripSegmentContext
-{
-    public static TripEnquiryContext Build(
-        Trip trip, TripPlan plan, TripCityLeg leg, int travelDay, DateOnly date, Guid journeyId,
-        int carIndex, int carOf, string fromName, string toName, string? comesFrom, int people, int carsNeeded,
-        string? travellerName, string? pickupTime, string? pickupPlace, string role = TripStepRoles.Segment)
-    {
-        var settings = plan.Settings ?? new TripSettings();
-        var from = TripTextSafety.Clean(fromName);
-        var name = TripTextSafety.Clean(travellerName);
-        var time = !string.IsNullOrWhiteSpace(pickupTime) && Regex.IsMatch(pickupTime.Trim(), TripLeadRules.PickupTimePattern)
-            ? pickupTime.Trim()
-            : null;
-        var context = new TripEnquiryContext
-        {
-            TripTitle = TripTextSafety.CleanOrNull(trip.Title, 120),
-            Adults = settings.Adults ?? people,
-            Kids = settings.Kids ?? 0,
-            Rooms = null,
-            TravellerName = name.Length == 0 ? null : name,
-            Days = [new TripEnquiryContextDay { Day = travelDay, Date = date, Minutes = 0, Spots = [] }],
-            PickupTime = time,
-            PickupPlace = TripTextSafety.CleanOrNull(pickupPlace, TripLeadRules.PickupPlaceMax)
-                ?? JourneyLeadText.PickupPlace(from, carIndex, carOf),
-            JourneyId = journeyId,
-            LegIndex = carIndex,
-            Role = role,
-        };
-        // Getting there may run the day before the trip and Coming back on the check-out morning: the city is the leg's.
-        var dayCount = plan.Days?.Count ?? 0;
-        var cityDay = travelDay >= 1 && travelDay <= dayCount ? travelDay : Math.Max(1, plan.LegStart(Math.Max(1, leg.Index)));
-        TripEnquiryCity.Apply(context, plan, cityDay, trip.CityName, trip.DayCount);
-        var to = TripTextSafety.Clean(toName);
-        if (to.Length == 0) to = TripTextSafety.Clean(leg.CityName);
-        if (to.Length == 0) to = context.City;
-        var comes = TripTextSafety.CleanOrNull(comesFrom, TripExecutionRules.MaxTextLen);
-        context.Text = JourneyLeadText.Build(from, to, date, Math.Max(1, people), carIndex, carOf, comes, Math.Max(1, carsNeeded))
-            + TripEnquiryText.CitySuffixOf(context);
-        return context;
-    }
 }
 
 public sealed class TripEnquiryContextDay
@@ -747,25 +684,37 @@ public static class TripEnquiryText
 {
     private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
+    public const int MaxPlacesInText = 8;
+
+    // Every stay text rebuild (split, shrink, replace) goes through here; the nights of the context follow the range.
     public static string Build(TripEnquiryContext ctx, DateOnly checkIn, DateOnly checkOut, bool allNights)
     {
+        ctx.Nights = Math.Max(0, checkOut.DayNumber - checkIn.DayNumber);
+        return BuildStay(ctx, checkIn, checkOut);
+    }
+
+    // 07 D13, word for word with the mock (14h, 14j): "We are 2 adults and 1 child. Check-in Dec 6, check-out Dec 8
+    // (2 nights) in Nainital." + " Places we plan to visit: Naini Lake, Snow View Point." (8 names, then "+N more").
+    public static string BuildStay(TripEnquiryContext ctx, DateOnly checkIn, DateOnly checkOut)
+    {
         var nights = Math.Max(0, checkOut.DayNumber - checkIn.DayNumber);
+        var adults = Math.Max(1, ctx.Adults ?? 1);
+        var kids = Math.Max(0, ctx.Kids ?? 0);
         var sb = new StringBuilder();
-        sb.Append("Hi, trip to ").Append(ctx.City).Append(", ")
-          .Append(checkIn.ToString("dd MMM", Inv)).Append(" to ").Append(checkOut.ToString("dd MMM", Inv));
-        if (allNights && nights > 1) sb.Append(" (").Append(nights).Append(" nights)");
-        sb.Append(", ").Append(People(ctx.Adults, ctx.Kids));
-        if (ctx.Rooms is { } rooms) sb.Append(", ").Append(rooms).Append(rooms == 1 ? " room" : " rooms");
+        sb.Append("We are ").Append(adults).Append(adults == 1 ? " adult" : " adults");
+        if (kids > 0) sb.Append(" and ").Append(kids).Append(kids == 1 ? " child" : " children");
+        sb.Append(". Check-in ").Append(checkIn.ToString("MMM d", Inv)).Append(", check-out ").Append(checkOut.ToString("MMM d", Inv))
+          .Append(" (").Append(nights).Append(nights == 1 ? " night)" : " nights)");
+        var city = TripTextSafety.Clean(ctx.City);
+        if (city.Length > 0) sb.Append(" in ").Append(city);
         sb.Append('.');
-
-        foreach (var day in ctx.Days.OrderBy(d => d.Day))
+        var places = (ctx.Places ?? []).Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
+        if (places.Count > 0)
         {
-            if (day.Spots.Count == 0) continue;
-            sb.Append(" Day ").Append(day.Day).Append(" spots: ").Append(SpotsText(day.Spots)).Append('.');
+            sb.Append(" Places we plan to visit: ").Append(string.Join(", ", places.Take(MaxPlacesInText)));
+            if (places.Count > MaxPlacesInText) sb.Append(" +").Append(places.Count - MaxPlacesInText).Append(" more");
+            sb.Append('.');
         }
-
-        sb.Append(" Is a room free? Please share the best price.");
-        sb.Append(CitySuffixOf(ctx));
         return sb.ToString();
     }
 

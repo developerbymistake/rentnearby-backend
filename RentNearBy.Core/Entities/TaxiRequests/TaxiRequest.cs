@@ -31,7 +31,10 @@ public class TaxiRequest
     public short Travellers { get; set; }
     public DateOnly DateFrom { get; set; }
     public DateOnly DateTo { get; set; }
-    public string SightseeingDaysJson { get; set; } = "[]";
+    public string SightseeingDatesJson { get; set; } = "[]";
+    // Event taxi: the event time and the venue the pickup drops at.
+    public DateTime? EventAt { get; set; }
+    public string? DropPlaceName { get; set; }
     public string TripSnapshotJson { get; set; } = "{}";
 
     public short AcceptTarget { get; set; } = TaxiDispatchRules.DefaultAcceptTarget;

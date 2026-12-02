@@ -3,20 +3,10 @@ using RentNearBy.Api.Handlers.Buddy.Be1;
 
 namespace RentNearBy.Api.Endpoints;
 
-// Lane BE1 routes (contract 2.1). Not tab-gated; every user route is SeekerOnly, the admin route AdminOnly.
+// Person safety (block, unblock, report, blocks list, block context), report reasons and the admin social hold.
+// The friend relationship routes live in FriendEndpoints (/friends); the old /buddies relationship routes are gone.
 public static class BuddyEndpoints
 {
-    public static RouteGroupBuilder MapBuddyEndpoints(this RouteGroupBuilder group)
-    {
-        // Social contract D3: the buddy request routes and /seen are retired (My Buddies is a one-way list picked from followers);
-        // their handlers, services and table stay.
-        group.MapPost("/find", BuddyHandlers.Find).SeekerOnly();
-        group.MapGet("/", BuddyHandlers.GetBuddies).SeekerOnly();
-        group.MapGet("/summary", BuddyHandlers.Summary).SeekerOnly();
-        group.MapDelete("/{userId:guid}", BuddyHandlers.Remove).SeekerOnly();
-        return group;
-    }
-
     public static RouteGroupBuilder MapPersonSafetyEndpoints(this RouteGroupBuilder group)
     {
         group.MapPost("/{userId:guid}/block", UserBlockHandlers.Block).SeekerOnly();
@@ -35,7 +25,7 @@ public static class BuddyEndpoints
 
     public static RouteGroupBuilder MapAdminBuddyEndpoints(this RouteGroupBuilder group)
     {
-        group.MapPut("/users/{id:guid}/buddy-hold", AdminBuddyHandlers.SetHold).RequireAuthorization("AdminOnly");
+        group.MapPut("/users/{id:guid}/social-hold", AdminBuddyHandlers.SetHold).RequireAuthorization("AdminOnly");
         return group;
     }
 }

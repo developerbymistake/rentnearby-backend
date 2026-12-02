@@ -2,7 +2,7 @@ namespace RentNearBy.Core.Models.Social;
 
 public sealed record WhenValue(string Kind, int Value);
 
-// Pure rules of the social feature (18+, join gender, month-only projection, seats, join tier, names).
+// Pure rules of the social feature (18+, join gender, month-only projection, seats, names).
 public static class SocialRules
 {
     public const string WhenWithin = "within";
@@ -13,12 +13,6 @@ public static class SocialRules
     // (todayIST.Year * 12 + todayIST.Month) - (birthYear * 12 + birthMonth) >= 216.
     public static bool IsAdult(int birthYear, int birthMonth, DateOnly todayIst)
         => (todayIst.Year * 12 + todayIst.Month) - (birthYear * 12 + birthMonth) >= SocialLimits.AdultMonths;
-
-    // The C# twin of PublicTripReader.LivePost: public, Draft/Planned, not started (IST day), inside its "within N months" window.
-    public static bool IsLivePost(bool isPublic, string status, DateOnly? startDate, short? windowMonths, DateTime? publishedAtUtc, DateTime nowUtc)
-        => isPublic && (status == TripStatuses.Draft || status == TripStatuses.Planned)
-           && (startDate is null || startDate.Value >= IstTime.TodayIst(nowUtc))
-           && (windowMonths is null || (publishedAtUtc is { } at && at.AddMonths(windowMonths.Value) >= nowUtc));
 
     public static bool IsValidBirth(int birthYear, int birthMonth)
         => birthMonth is >= 1 and <= 12 && birthYear is >= SocialLimits.BirthYearMin and <= SocialLimits.BirthYearMax;
@@ -31,10 +25,10 @@ public static class SocialRules
         _ => null,
     };
 
-    // Spec 22: every public trip is visible to everyone; only the JOIN is gender-checked (Women only = women, Men only = men,
-    // Other or no profile = Anyone posts only). The poster may pick any value whatever his own gender.
-    public static bool CanJoin(string joinGender, string? viewerGender)
-        => joinGender == JoinGenders.Anyone || (GenderCode(viewerGender) is { } code && code == joinGender);
+    // Only the JOIN is gender-checked (Women only = women, Men only = men, Other or no profile = Anyone only). A gender under
+    // review (UserProfiles.GenderReviewAt) counts as unknown: the one rule is OutingGenderRule.CanJoin.
+    public static bool CanJoin(string joinGender, string? viewerGender, bool genderUnderReview = false)
+        => RentNearBy.Core.Models.Outings.OutingGenderRule.CanJoin(joinGender, viewerGender, genderUnderReview);
 
     // Spec 22: only Women only needs Plus; Anyone and Men only are free.
     public static bool NeedsPlus(string joinGender) => joinGender == JoinGenders.Women;
@@ -43,11 +37,7 @@ public static class SocialRules
     public static bool GuidelinesAccepted(DateTime? acceptedAt, int? version)
         => acceptedAt != null && version is { } v && v >= SocialLimits.GuidelinesVersion;
 
-    public static bool IsValidSeats(int seats) => SocialLimits.SeatChoices.Contains(seats);
-
     public static int SeatsLeft(int seats, int joined) => Math.Max(0, seats - joined);
-
-    public static short Tier(bool inOwnersBuddies, bool followsOwner) => inOwnersBuddies ? (short)0 : followsOwner ? (short)1 : (short)2;
 
     // The month-only projection for a non-member: a known month (exact date given, or the plan has a start date), else the
     // months left of the "roughly within N months" window, rounded up, at least 1.
@@ -108,24 +98,33 @@ public static class SocialRules
         return line.Length <= SocialLimits.ChatPreviewMax ? line : line[..SocialLimits.ChatPreviewMax];
     }
 
-    // A clean list value: trimmed, distinct, every value in the catalog, count inside [min, max].
+    // A clean list value: trimmed, distinct, every value in the catalog. Optional: empty is allowed, else count inside [min, max].
     public static string[]? CatalogList(IReadOnlyList<string>? values, IReadOnlyList<string> catalog, int min, int max)
     {
         if (values is null) return null;
         var clean = values.Where(v => v != null).Select(v => v.Trim()).Distinct(StringComparer.Ordinal).ToArray();
+        if (clean.Length == 0) return clean;
         if (clean.Length < min || clean.Length > max) return null;
         return clean.All(catalog.Contains) ? clean : null;
     }
 
-    // Places: 1..3 items, each 2..40 characters, no 7+ digit run, never masked (a masked place is refused).
+    // Places: optional (empty allowed), else 1..3 items, each 2..40 characters, no 7+ digit run, never masked (a masked place is refused).
     // null = invalid shape; TextNotAllowed is told apart by the caller through PlaceHasContact.
     public static string[]? Places(IReadOnlyList<string>? values)
     {
         if (values is null) return null;
         var clean = values.Where(v => v != null).Select(v => ContactMask.StripInvisible(v).Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (clean.Length == 0) return clean;
         if (clean.Length < SocialLimits.PlacesMin || clean.Length > SocialLimits.PlacesMax) return null;
         return clean.All(p => p.Length is >= SocialLimits.PlaceMinLength and <= SocialLimits.PlaceMaxLength) ? clean : null;
     }
 
     public static bool PlaceHasContact(string place) => ContactMask.HasDigitRun(place) || ContactMask.Apply(place).Masked;
+}
+
+// ChatRoomDto.lock values of plan and event rooms beside ChatLocks: the outing takes no messages (locked, hidden, or completed
+// more than 48 h ago). The same word for owner and members (no billing word on the wire); members still read.
+public static class OutingChatLocks
+{
+    public const string ReadOnly = "readOnly";
 }

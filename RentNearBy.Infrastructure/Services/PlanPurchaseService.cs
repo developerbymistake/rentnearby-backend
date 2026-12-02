@@ -61,20 +61,25 @@ public static class PlanNotifications
     public static NotificationEvent AdminGrantCarryOver(Guid userId, string featureKey, int days) =>
         Make(userId, featureKey, NotificationTypes.PlanActivated, "Days added", $"+{days} days added after your subscription.");
 
-    // The one place that picks a plan notice's page: Bakhli Plus opens the Plus screen (a seeker cannot open the owner-only
-    // /plans page), every other feature opens /plans.
-    public static string RouteOf(string? featureKey) =>
-        featureKey == PlanFeatures.Seeker ? UserNotificationRoutes.SeekerPlus : UserNotificationRoutes.Plans;
+    // Every role reads its plan on the one Plans & Billing page.
+    public static string RouteOf(string? featureKey) => UserNotificationRoutes.Plans;
 
-    // Bakhli Plus (PLAN_STATES_SOCIAL 2): the one end notice says what stayed active and what was paused, and opens the Plus
-    // screen. Called after the expiry effects, before the caller's SaveChanges; other features keep their words.
+    // Bakhli Plus: the one end notice says how many plans and events are locked. Called after the expiry effects (the lock
+    // reconcile ran in this transaction), before the caller's SaveChanges; other features keep their words.
     public static async Task ForSeekerEndAsync(ApplicationDbContext db, NotificationEvent n, string featureKey, Guid userId)
     {
         if (featureKey != PlanFeatures.Seeker) return;
-        var counts = await Social.SeekerPlanReconcile.CountsAsync(db, userId);
+        var counts = await Outings.OutingLimitFacts.ReadCountsAsync(db, userId);
         n.Title = SeekerPlanCopy.EndedTitle;
-        n.Body = SeekerPlanCopy.Ended(counts.Active, counts.Paused);
-        n.ActionRoute = UserNotificationRoutes.SeekerPlus;
+        n.Body = SeekerPlanCopy.Ended(counts.LockedPlans, counts.LockedEvents);
+        n.ActionRoute = UserNotificationRoutes.Plans;
+    }
+
+    // Hold and pause start: a Seeker keeps everything open until the subscription really ends.
+    public static NotificationEvent ForSeekerHold(NotificationEvent n, string featureKey)
+    {
+        if (featureKey == PlanFeatures.Seeker) n.Body += SeekerPlanCopy.HoldNothingLocked;
+        return n;
     }
 
     private static NotificationEvent Make(Guid userId, string featureKey, string type, string title, string body) => new()
@@ -174,8 +179,7 @@ public class PlanPurchaseService(
 
     private static PlanCatalogItemDto ToCatalogItem(CatalogPlan p)
     {
-        var prices = p.Prices.Where(x => x.IsEnabled).OrderBy(x => x.CycleMonths).ToList();
-        var monthly = prices.FirstOrDefault(x => x.CycleMonths == 1)?.PriceInr;
+        var prices = p.Prices.Where(x => x.IsEnabled && PlanCycles.IsValid(x.CycleMonths)).OrderBy(x => x.CycleMonths).ToList();
         return new PlanCatalogItemDto
         {
             Id = p.Id,
@@ -189,21 +193,12 @@ public class PlanPurchaseService(
             // Seeker plans (Bakhli Plus) carry the seeker keys (contract 4); listing plans the listing keys.
             Features = (p.FeatureKey == PlanFeatures.Seeker ? SeekerPlanKeys.All : PlanFeatureKeys.All)
                 .ToDictionary(k => k, k => p.Features.GetValueOrDefault(k)),
-            Prices = prices.Select(x =>
+            Prices = prices.Select(x => new PlanPriceDto
             {
-                var perMonth = x.PriceInr / Math.Max(1, (int)x.CycleMonths);
-                var save = monthly is > 0 && x.CycleMonths > 1
-                    ? (int)Math.Round((1 - (double)x.PriceInr / (monthly.Value * x.CycleMonths)) * 100)
-                    : 0;
-                return new PlanPriceDto
-                {
-                    CycleMonths = x.CycleMonths,
-                    PriceInr = x.PriceInr,
-                    PerMonthInr = perMonth,
-                    SavePercent = Math.Max(0, save),
-                    PlayBasePlanId = x.PlayBasePlanId,
-                    PlayTrialOfferId = x.PlayTrialOfferId,
-                };
+                CycleMonths = x.CycleMonths,
+                PriceInr = x.PriceInr,
+                PlayBasePlanId = x.PlayBasePlanId,
+                PlayTrialOfferId = x.PlayTrialOfferId,
             }).ToList(),
         };
     }
@@ -223,11 +218,14 @@ public class PlanPurchaseService(
         dto.StartsAt = limits.StartsAt;
         dto.EndsAt = limits.EndsAt;
         dto.DaysLeft = limits.EndsAt == null ? null : PlanTime.DaysLeft(limits.EndsAt.Value, DateTime.UtcNow);
-        // Bakhli Plus: the seeker numbers come from GET /social/me (ISeekerLimits); the listing blocks (typed limits, hidden rows,
-        // usage, plan card state) do not apply. Play facts and the open purchase do.
+        // Bakhli Plus: the seeker numbers come from GET /social/me (ISeekerLimits); the listing blocks (typed limits, hidden
+        // rows, usage) do not apply. State, trial, Play facts and the open purchase follow the same rule as the owners.
         if (feature == PlanFeatures.Seeker)
         {
-            await FillPlayAsync(dto, userId, feature);
+            var seekerSub = await FillPlayAsync(dto, userId, feature);
+            var seekerExtras = await Owner.Be4.OwnerHomeShared.PlanExtrasAsync(db, userId, feature, seekerSub, CancellationToken.None);
+            dto.State = Owner.Be4.OwnerHomeShared.PlanCardState(limits, flag, seekerExtras);
+            dto.TrialAvailable = Owner.Be4.OwnerHomeShared.TrialAvailable(await catalog.GetAsync(), flag, feature, seekerExtras);
             dto.OpenPurchaseId = (await unitOfWork.PlanPurchases.GetOpenByUserFeatureAsync(userId, feature))?.Id;
             return dto;
         }

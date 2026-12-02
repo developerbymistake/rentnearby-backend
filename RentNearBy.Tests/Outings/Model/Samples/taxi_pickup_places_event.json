@@ -1,0 +1,31 @@
+{
+  "paused": false,
+  "kind": "event",
+  "city": {
+    "cityKey": 210000001,
+    "name": "Nainital"
+  },
+  "dateFrom": "2026-12-07",
+  "dateTo": "2026-12-07",
+  "eventAt": "2026-12-07T12:30:00Z",
+  "eventPlace": "Tallital Boat Club",
+  "pickup": [
+    {
+      "cityKey": 77,
+      "name": "Kathgodam railway station",
+      "drivers": 3
+    }
+  ],
+  "drop": [],
+  "sightseeingDrivers": 0,
+  "travellers": 4,
+  "suggestedSeats": 4,
+  "placesCount": 0,
+  "seatOptions": [
+    4,
+    6,
+    7,
+    12
+  ],
+  "maxTravellers": 12
+}

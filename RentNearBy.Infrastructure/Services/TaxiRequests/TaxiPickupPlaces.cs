@@ -3,8 +3,10 @@ using Microsoft.Extensions.Logging;
 using Npgsql;
 using NpgsqlTypes;
 using RentNearBy.Core.DTOs.TaxiRequests;
+using RentNearBy.Core.Entities;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.TaxiRequests;
 using RentNearBy.Infrastructure.Data;
 using StackExchange.Redis;
@@ -21,8 +23,8 @@ public sealed record TaxiPickupLists(IReadOnlyList<TaxiPickupPlace> Pickup, IRea
     public string? DropName(long? key) => key is { } k ? Drop.FirstOrDefault(p => p.CityKey == k)?.Name : null;
 }
 
-// Contract T1 lists from driver routes by city key (decisions 12, 13, 23e): pickup = FROM cities of routes whose TO city is
-// the trip's first city, drop = the same around the last city, a FROM equal to the TO city is not listed, drivers counted
+// Contract T1 lists from driver routes by city key (decisions 12, 13, 23e): pickup and drop = FROM cities of routes whose
+// TO city is the outing city, a FROM equal to the TO city is not listed, drivers counted
 // by the list rule (registered drivers; ring readiness is the matcher's). City names come from the cached catalog (no Atlas call per request); a key that is
 // not a live city is left out, so the list and the create check always agree. Run outside any transaction.
 public sealed class TaxiPickupPlaces
@@ -70,34 +72,30 @@ public sealed class TaxiPickupPlaces
         return await BuildAsync(resolver, pickupRows, dropRows, sightseeing, firstCityKey, lastCityKey);
     }
 
-    // T1 body. Paused = the master switch is off; seats follow the traveller count.
-    public static PickupPlacesDto ToDto(TaxiPickupLists lists, TaxiCityRefDto? firstCity, TaxiCityRefDto? lastCity, bool switchOn, int travellers,
-        List<TaxiSightseeingCityDto>? sightseeingCities = null)
-        => new()
+    // T1 body (07 section 3.2). Paused = the master switch is off; seats follow the travellers. The outing has one city,
+    // so pickup and drop come from the same list; an event has no drop list (the drop is the event place).
+    public static PickupPlacesDto ToDto(TaxiPickupLists lists, Trip trip, bool switchOn, int travellers, int placesCount)
+    {
+        var isEvent = trip.Kind == OutingKinds.Event;
+        var eventDay = isEvent && trip.EventAt is { } at ? OutingClock.EventDate(at) : (DateOnly?)null;
+        return new PickupPlacesDto
         {
             Paused = !switchOn,
-            FirstCity = firstCity,
-            LastCity = lastCity,
+            Kind = OutingKinds.ToWire(trip.Kind),
+            City = new TaxiCityRefDto { CityKey = trip.CityKey, Name = trip.CityName },
+            DateFrom = eventDay ?? trip.StartDate ?? default,
+            DateTo = eventDay ?? trip.EndDate ?? default,
+            EventAt = isEvent ? trip.EventAt?.ToUniversalTime() : null,
+            EventPlace = isEvent ? trip.PlaceName : null,
             Pickup = lists.Pickup.Select(ToDto).ToList(),
-            Drop = lists.Drop.Select(ToDto).ToList(),
-            SightseeingDrivers = lists.SightseeingDrivers,
+            Drop = isEvent ? [] : lists.Drop.Select(ToDto).ToList(),
+            SightseeingDrivers = isEvent ? 0 : lists.SightseeingDrivers,
             Travellers = travellers,
             SuggestedSeats = TaxiRequestSeats.SuggestedFor(travellers),
-            SightseeingCities = sightseeingCities,
+            PlacesCount = isEvent ? 0 : placesCount,
             SeatOptions = TaxiRequestSeats.Allowed.ToList(),
             MaxTravellers = TaxiRequestSeats.MaxTravellers,
         };
-
-    // O4: the sightseeing pool of every plan city (the first city reuses the count already read for the lists).
-    public async Task<List<TaxiSightseeingCityDto>> SightseeingCitiesAsync(TripPlan plan, long firstCityKey, int firstCityDrivers, CancellationToken ct = default)
-    {
-        var result = new List<TaxiSightseeingCityDto>();
-        foreach (var (key, name, days) in TaxiRequestCreateRules.SightseeingCityDays(plan, firstCityKey))
-        {
-            var drivers = key == firstCityKey ? firstCityDrivers : await CountForAsync(key, ct);
-            result.Add(new TaxiSightseeingCityDto { CityKey = key, Name = name, Days = days, Drivers = drivers });
-        }
-        return result;
     }
 
     private static TaxiPickupPlaceDto ToDto(TaxiPickupPlace p) => new() { CityKey = p.CityKey, Name = p.Name, Drivers = p.Drivers };

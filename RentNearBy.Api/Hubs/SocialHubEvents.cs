@@ -4,22 +4,44 @@ using RentNearBy.Core.Models.Social;
 
 namespace RentNearBy.Api.Hubs;
 
-// Sends the social chat events after commit: always to the dm_{userId} group, one send per member. Best effort, never throws.
-public sealed class SocialHubEvents(IHubContext<ChatHub> hub, ILogger<SocialHubEvents> logger) : ISocialRealtime
+// Sends the social chat events to the dm_{userId} groups. Events of one flush that share the event name and the SAME payload
+// object go out as ONE Clients.Groups(list) call (a 51-member trip line = 1 call); the rest one call each. Best effort, never
+// throws. Called only by the SocialFlushQueue drain, never on the request path.
+public sealed class SocialHubEvents(IHubContext<ChatHub> hub, ILogger<SocialHubEvents> logger)
 {
-    public async Task SendAsync(IReadOnlyCollection<SocialHubEvent> events)
+    public sealed record Batch(string Event, object Payload, IReadOnlyList<string> Groups);
+
+    public static List<Batch> Group(IReadOnlyCollection<SocialHubEvent> events)
+        => events
+            .GroupBy(e => (e.Event, Payload: new PayloadKey(e.Payload)))
+            .Select(g => new Batch(g.Key.Event, g.Key.Payload.Value, g.Select(e => SocialHubEventNames.Group(e.UserId)).Distinct().ToList()))
+            .ToList();
+
+    public async Task SendNowAsync(IReadOnlyCollection<SocialHubEvent> events)
     {
-        foreach (var e in events) // batch-loop: one SignalR send per member and event (a trip room has at most 12 members)
+        foreach (var batch in Group(events)) // batch-loop: one SignalR call per (event, payload)
         {
             try
             {
-                await hub.Clients.Group(SocialHubEventNames.Group(e.UserId)).SendAsync(e.Event, e.Payload);
+                await hub.Clients.Groups(batch.Groups).SendAsync(batch.Event, batch.Payload);
             }
             catch (Exception ex)
             {
-                logger.LogWarning(ex, "social.hub.send_failed {Event}", e.Event);
+                logger.LogWarning(ex, "social.hub.send_failed {Event}", batch.Event);
             }
         }
+    }
+
+    // Reference identity: producers build one payload per message and hand the same object to every member.
+    private readonly struct PayloadKey(object value) : IEquatable<PayloadKey>
+    {
+        public object Value { get; } = value;
+
+        public bool Equals(PayloadKey other) => ReferenceEquals(Value, other.Value);
+
+        public override bool Equals(object? obj) => obj is PayloadKey k && Equals(k);
+
+        public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(Value);
     }
 }
 

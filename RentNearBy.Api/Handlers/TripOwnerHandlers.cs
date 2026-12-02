@@ -592,7 +592,6 @@ public static class TripOwnerHandlers
 
         var lines = TripEnquiryDtoBuilder.ReadLines(change.LinesJson);
         var guestId = e.TravellerUserId ?? callerId;
-        var plan = await TripEnquiryHandlers.LoadPlanAsync(db, tripId);
         var posts = new List<TripChatPost>();
         var pushes = new List<TripPendingPush>();
         await unitOfWork.BeginTransactionAsync();
@@ -627,12 +626,11 @@ public static class TripOwnerHandlers
             e.AgreedTotal = change.Total;
             e.CheckIn = checkIn;
             e.CheckOut = checkOut;
-            e.Day = TripExecutionRules.DayOf(start, checkIn);
             var context = TripEnquiryDtoBuilder.ReadContext(e.ContextJson);
             context.Adults = change.Adults ?? context.Adults;
             context.Kids = change.Kids ?? context.Kids;
             context.Rooms = lines.Count > 0 ? lines.Sum(l => l.Units) : context.Rooms;
-            TripEnquiryHandlers.RebuildStayContext(e, context, plan, start, checkIn, checkOut);
+            TripEnquiryHandlers.RebuildStayContext(e, context, checkIn, checkOut);
             e.UpdatedAt = now;
             await unitOfWork.SaveChangesAsync();
 
@@ -698,7 +696,8 @@ public static class TripOwnerHandlers
         return denied != null ? (denied, null, callerId) : (null, e, callerId);
     }
 
-    // 422 PartyDoesNotFit / OfferOutsideLeg: the offer seats the whole party and stays in the city of the enquiry.
+    // 422 PartyDoesNotFit: the offer seats the whole party. One city per plan, so the dates check (InsideTrip) is the only
+    // place check left.
     private static async Task<IResult?> OfferShapeErrorAsync(
         ApplicationDbContext db, TripEnquiry e, DateOnly start, DateOnly checkIn, DateOnly checkOut, IEnumerable<TripOfferLine> requested)
     {
@@ -707,9 +706,6 @@ public static class TripOwnerHandlers
         var party = (context.Adults ?? 0) + (context.Kids ?? 0);
         if (!TripHostGuards.PartyFits(lines, party, await TripHostGuards.RoomCapsAsync(db, e.ListingId)))
             return ErrorResponse(422, "These rooms cannot seat everyone. Add a room.", TripEnquiryErrorTypes.PartyDoesNotFit);
-        var plan = await TripEnquiryHandlers.LoadPlanAsync(db, e.TripId);
-        if (!TripHostGuards.OfferInsideLeg(plan, start, e.Day, checkIn, checkOut))
-            return ErrorResponse(422, "These nights are in another city of the trip.", TripHostGuards.OfferOutsideLegType);
         return null;
     }
 

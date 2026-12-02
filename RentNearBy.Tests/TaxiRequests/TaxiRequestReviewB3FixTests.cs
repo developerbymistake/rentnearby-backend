@@ -49,7 +49,7 @@ public class TaxiRequestReviewB3FixTests
 public class TaxiRequestReviewB3FixIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
 {
     private static TaxiRequestService Service(ApplicationDbContext db, TaxiOfferKit.Kit kit)
-        => new(db, kit.Store, kit.Places, new DueActionScheduler(), kit.Pushes, new InMemoryRateLimitService(), NullLogger<TaxiRequestService>.Instance);
+        => new(db, kit.Store, kit.Places, new TaxiRequestServiceIntegrationTests.NoPlaces(), RentNearBy.Tests.Support.Social.SocialTestSeams.Limits(4), new DueActionScheduler(), kit.Pushes, new InMemoryRateLimitService(), NullLogger<TaxiRequestService>.Instance);
 
     [IntegrationFact]
     public async Task Select_of_a_driver_booked_on_those_dates_closes_the_offer_and_reopens_the_request()

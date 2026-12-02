@@ -1,0 +1,14 @@
+{
+  "person": {
+    "userId": "33333333-3333-4333-8333-333333333333",
+    "name": "Kabir Joshi",
+    "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,w_160,h_160/u/kabir.jpg",
+    "initial": "K",
+    "age": 31,
+    "homeCity": "Delhi",
+    "level": 0,
+    "plus": false,
+    "activeLine": null
+  },
+  "removedAt": "2026-12-01T10:00:00Z"
+}

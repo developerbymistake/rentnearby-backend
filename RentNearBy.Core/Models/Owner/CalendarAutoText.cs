@@ -50,7 +50,7 @@ public sealed class BookingFacts
     public bool? DropSameAsPickup { get; set; }
     public short? Travellers { get; set; }
     public string? TripSnapshotJson { get; set; }
-    public string? SightseeingDaysJson { get; set; }
+    public string? SightseeingDatesJson { get; set; }
 }
 
 // What the sync writes for one source. Confirmed = upsert the row; otherwise cancel an existing row (money notes kept).
@@ -195,8 +195,10 @@ public static class CalendarAutoText
         var confirmed = BookingStates.Active.Contains(b.Status) || b.Status == BookingStates.Completed;
         var snapshot = TaxiTripSnapshot.FromJson(b.TripSnapshotJson);
         var from = Cut(FirstText(snapshot?.Pickup?.Name, b.PickupCityName), OwnerLimits.PlaceMax);
-        var to = b.DropSameAsPickup == true ? Cut(FirstText(b.DropCityName, b.PickupCityName), OwnerLimits.PlaceMax) : Cut(FirstText(b.DropCityName), OwnerLimits.PlaceMax);
-        var places = PlacesOf(snapshot, b.SightseeingDaysJson);
+        var to = snapshot?.Drop is { EventPlace: true } venue ? Cut(FirstText(venue.Name, b.DropCityName), OwnerLimits.PlaceMax)
+            : b.DropSameAsPickup == true ? Cut(FirstText(b.DropCityName, b.PickupCityName), OwnerLimits.PlaceMax)
+            : Cut(FirstText(b.DropCityName), OwnerLimits.PlaceMax);
+        var places = PlacesOf(snapshot, b.SightseeingDatesJson);
         var dateTo = b.DateTo >= b.DateFrom ? b.DateTo : b.DateFrom;
         // A trip ended early (End trip) frees the days after the IST day it ended.
         if (b.Status == BookingStates.Completed && b.CompletedAt is { } completedAt)
@@ -228,14 +230,17 @@ public static class CalendarAutoText
         return (start.AddDays(days.Min() - 1), start.AddDays(days.Max() - 1));
     }
 
-    // R-1: ordered city names of the sightseeing days of the request snapshot, at most 20.
-    public static List<string> PlacesOf(TaxiTripSnapshot? snapshot, string? sightseeingDaysJson)
+    // R-1: the city of the sightseeing dates, then the place names the traveller shared (those of the chosen dates first),
+    // at most 20. No sightseeing date = nothing.
+    public static List<string> PlacesOf(TaxiTripSnapshot? snapshot, string? sightseeingDatesJson)
     {
-        if (snapshot?.Days is not { Count: > 0 } days) return [];
-        var chosen = ReadDays(sightseeingDaysJson).ToHashSet();
+        if (snapshot is null) return [];
+        var chosen = ReadDates(sightseeingDatesJson).ToHashSet();
         if (chosen.Count == 0) return [];
-        return days.Where(d => chosen.Contains(d.Day)).OrderBy(d => d.Day)
-            .Select(d => d.City?.Trim()).Where(c => !string.IsNullOrEmpty(c)).Select(c => Cut(c, OwnerLimits.PlaceMax)!)
+        var names = new List<string?> { snapshot.City };
+        names.AddRange(snapshot.Days.Where(d => chosen.Contains(d.Date)).OrderBy(d => d.Date).SelectMany(d => d.Places ?? []));
+        names.AddRange(snapshot.Places);
+        return names.Select(c => c?.Trim()).Where(c => !string.IsNullOrEmpty(c)).Select(c => Cut(c, OwnerLimits.PlaceMax)!)
             .Distinct().Take(OwnerLimits.PlacesMaxCount).ToList();
     }
 
@@ -272,6 +277,13 @@ public static class CalendarAutoText
     {
         if (string.IsNullOrWhiteSpace(json)) return [];
         try { return (JsonSerializer.Deserialize<List<int>>(json, Json) ?? []).Where(d => d >= 1).ToList(); }
+        catch (JsonException) { return []; }
+    }
+
+    private static List<DateOnly> ReadDates(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return [];
+        try { return JsonSerializer.Deserialize<List<DateOnly>>(json, Json) ?? []; }
         catch (JsonException) { return []; }
     }
 }

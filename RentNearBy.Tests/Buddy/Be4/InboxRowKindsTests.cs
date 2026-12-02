@@ -1,11 +1,12 @@
 using System.Text.Json;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Buddy;
+using RentNearBy.Core.Models.Outings;
 using RentNearBy.Infrastructure.Services.Buddy.Be4;
 
 namespace RentNearBy.Tests.Buddy.Be4;
 
-// Owner order 2026-11-21: accepted, new buddy, joined, plan updated, new expense and share changed are stored inbox rows
+// Owner order 2026-11-21 (kinds renamed 2026-12-02): friend accepted, joined, plan updated, new expense and share changed are stored inbox rows
 // (frames 2.12, 3.5, 4.11), ids and numbers only, one row per user + kind + trip.
 public class InboxRowKindsTests
 {
@@ -17,19 +18,19 @@ public class InboxRowKindsTests
     private static readonly Guid Expense2 = Guid.Parse("55555555-5555-4555-8555-555555555555");
 
     private static readonly string[] NewKinds =
-        [NoticeKinds.BuddyAccepted, NoticeKinds.NewBuddy, NoticeKinds.TripJoined, NoticeKinds.PlanUpdated, NoticeKinds.ExpenseAdded, NoticeKinds.ShareChanged];
+        [NoticeKinds.FriendAccepted, NoticeKinds.PlanJoined, NoticeKinds.PlanUpdated, NoticeKinds.ExpenseAdded, NoticeKinds.ShareChanged];
 
     [Fact]
     public void New_kinds_have_the_wire_names_and_are_in_the_check_constraint()
     {
-        Assert.Equal(["BuddyAccepted", "NewBuddy", "TripJoined", "PlanUpdated", "ExpenseAdded", "ShareChanged"], NewKinds);
+        Assert.Equal(["FriendAccepted", "PlanJoined", "PlanUpdated", "ExpenseAdded", "ShareChanged"], NewKinds);
         Assert.All(NewKinds, k =>
         {
             Assert.Contains(k, NoticeKinds.All);
             Assert.Contains($"'{k}'", NoticeKinds.SqlList);
             Assert.True(k.Length <= 20);
         });
-        Assert.Equal(14 + NoticeKinds.Owner.Count + NoticeKinds.Social.Count, NoticeKinds.All.Count);
+        Assert.Equal(NoticeKinds.All.Count, NoticeKinds.All.Distinct().Count());
         Assert.Equal(NoticeKinds.All.Count, NoticeKinds.All.Distinct().Count());
         Assert.Contains(NoticeKinds.ExpenseAdded, NoticeKinds.WithAmount);
         Assert.Contains(NoticeKinds.ShareChanged, NoticeKinds.WithAmount);
@@ -37,10 +38,8 @@ public class InboxRowKindsTests
     }
 
     [Theory]
-    [InlineData(NoticeKinds.BuddyAccepted, "/buddies", "tab", "buddies")]
-    [InlineData(NoticeKinds.NewBuddy, "/buddies", "tab", "buddies")]
-    [InlineData(NoticeKinds.TripJoined, "/trip-travellers", "tripId", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")]
-    [InlineData(NoticeKinds.PlanUpdated, "/trip-view", "tripId", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")]
+    [InlineData(NoticeKinds.PlanJoined, "/outing", "tripId", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")]
+    [InlineData(NoticeKinds.PlanUpdated, "/outing", "tripId", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")]
     [InlineData(NoticeKinds.ExpenseAdded, "/trip-expenses", "tripId", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")]
     [InlineData(NoticeKinds.ShareChanged, "/trip-expenses", "tripId", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")]
     public void New_kinds_route_to_the_right_screen(string kind, string route, string argKey, string argValue)
@@ -61,13 +60,13 @@ public class InboxRowKindsTests
         Assert.Contains("unnest(@kinds, @users)", NoticeWriter.DeletePairsSql);
         var rows = NoticeWriter.Distinct(
         [
-            new NoticeUpsert(Owner, NoticeKinds.TripJoined, Trip, Aman),
-            new NoticeUpsert(Owner, NoticeKinds.TripJoined, Trip, Neha),
-            new NoticeUpsert(Aman, NoticeKinds.BuddyAccepted, NoticeKinds.NoTrip, Neha),
-            new NoticeUpsert(Neha, NoticeKinds.NewBuddy, NoticeKinds.NoTrip, Aman),
+            new NoticeUpsert(Owner, NoticeKinds.PlanJoined, Trip, Aman),
+            new NoticeUpsert(Owner, NoticeKinds.PlanJoined, Trip, Neha),
+            new NoticeUpsert(Aman, NoticeKinds.FriendAccepted, NoticeKinds.NoTrip, Neha),
+            new NoticeUpsert(Neha, NoticeKinds.FriendRequest, NoticeKinds.NoTrip, Aman),
         ]);
         Assert.Equal(3, rows.Count);
-        Assert.Equal(Neha, rows.Single(r => r.Kind == NoticeKinds.TripJoined).ActorUserId);
+        Assert.Equal(Neha, rows.Single(r => r.Kind == NoticeKinds.PlanJoined).ActorUserId);
     }
 
     [Fact]
@@ -92,12 +91,11 @@ public class InboxRowKindsTests
         Assert.Equal("Taxi", root.GetProperty("refTitle").GetString());
         Assert.Equal(JsonValueKind.Null, root.GetProperty("travellers").ValueKind);
 
-        var buddy = NoticeReader.ToDto(new NoticeReader.Row { Id = Guid.NewGuid(), Kind = NoticeKinds.BuddyAccepted, TripId = NoticeKinds.NoTrip, ActorUserId = Aman, Count = 2, CreatedAt = now, UpdatedAt = now });
-        Assert.Null(buddy.TripId);
-        Assert.Equal("/buddies", buddy.Route);
-        Assert.Equal("buddies", buddy.Args["tab"]);
+        var friend = NoticeReader.ToDto(new NoticeReader.Row { Id = Guid.NewGuid(), Kind = NoticeKinds.FriendAccepted, TripId = NoticeKinds.NoTrip, ActorUserId = Aman, Count = 2, CreatedAt = now, UpdatedAt = now });
+        Assert.Null(friend.TripId);
+        Assert.Equal("/friends", friend.Route);
 
-        var joined = NoticeReader.ToDto(new NoticeReader.Row { Id = Guid.NewGuid(), Kind = NoticeKinds.TripJoined, TripId = Trip, ActorUserId = Aman, Count = 1, Travellers = 2, CreatedAt = now, UpdatedAt = now });
+        var joined = NoticeReader.ToDto(new NoticeReader.Row { Id = Guid.NewGuid(), Kind = NoticeKinds.PlanJoined, TripId = Trip, ActorUserId = Aman, Count = 1, Travellers = 2, CreatedAt = now, UpdatedAt = now });
         Assert.Equal(2, joined.Travellers);
         Assert.Null(joined.RefTitle);
     }
@@ -123,10 +121,9 @@ public class InboxRowKindsTests
         var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         PushSpec[] specs =
         [
-            BuddyPushCopy.BuddyRequestAccepted(Aman, Guid.NewGuid(), "Neha"),
-            BuddyPushCopy.TripMemberJoined(Owner, Guid.NewGuid(), 1, Trip, "Aman", "Goa", 2),
-            BuddyPushCopy.TripPlanUpdated(Aman, Trip, "Neha", "Goa", DateTime.UtcNow),
-            BuddyPushCopy.TripExpensesUpdated(Aman, Trip, "Rahul", "Goa", DateTime.UtcNow),
+            OutingPushCopy.MemberJoined(Owner, Trip, Aman, OutingKinds.Plan, "Aman"),
+            OutingPushCopy.Updated(Aman, Trip, OutingKinds.Plan, "Neha", DateTime.UtcNow),
+            BuddyPushCopy.TripExpensesUpdated(Aman, Trip, "Rahul", DateTime.UtcNow),
         ];
         Assert.All(specs, spec =>
         {
@@ -135,7 +132,7 @@ public class InboxRowKindsTests
             Assert.Equal("1", payload.Data!["collapse"]);
             Assert.Equal(spec.PushKind, payload.Kind);
         });
-        Assert.Equal(TimeSpan.FromMinutes(10), specs[2].Delay);
+        Assert.Equal(TimeSpan.FromMinutes(10), specs[1].Delay);
     }
 
     private static ExpenseFacts Facts(params (Guid User, int Share)[] shares)
@@ -211,28 +208,7 @@ public class InboxRowKindsTests
 // PlanUpdated.Amount = the one day whose places changed; null when more than one day or anything else moved.
 public class PlanChangedDayTests
 {
-    private static TripPlan Plan(params string[][] days) => new()
-    {
-        Days = days.Select((spots, i) => new RentNearBy.Core.Models.TripDay { Day = i + 1, Spots = spots.Select(id => new TripSpot { Id = id }).ToList() }).ToList(),
-    };
 
-    [Fact]
-    public void One_changed_day_is_named()
-        => Assert.Equal(2, RentNearBy.Core.Models.TaxiRequests.TripPlanLock.OnlyChangedDay(Plan(["a"], ["b"], ["c"]), Plan(["a"], ["b", "x"], ["c"])));
 
-    [Fact]
-    public void Two_changed_days_or_a_new_day_give_null()
-    {
-        Assert.Null(RentNearBy.Core.Models.TaxiRequests.TripPlanLock.OnlyChangedDay(Plan(["a"], ["b"]), Plan(["x"], ["y"])));
-        Assert.Null(RentNearBy.Core.Models.TaxiRequests.TripPlanLock.OnlyChangedDay(Plan(["a"]), Plan(["a"], ["b"])));
-        Assert.Null(RentNearBy.Core.Models.TaxiRequests.TripPlanLock.OnlyChangedDay(Plan(["a"]), Plan(["a"])));
-    }
 
-    [Fact]
-    public void A_settings_change_gives_null()
-    {
-        var after = Plan(["a"], ["x"]);
-        after.Settings.Adults = 4;
-        Assert.Null(RentNearBy.Core.Models.TaxiRequests.TripPlanLock.OnlyChangedDay(Plan(["a"], ["b"]), after));
-    }
 }

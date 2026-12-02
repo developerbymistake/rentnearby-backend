@@ -80,7 +80,7 @@ public class OpenOwnerRouteTests
     [
         "GET /api/v1/trips/cities",
         "GET /api/v1/trips/cities/version",
-        "GET /api/v1/trips/cities/nearest",
+        "POST /api/v1/trips/cities/nearest",
         "GET /api/v1/trips/map-packs/{stateId:guid}/{version}",
         "GET /api/v1/trips/cities/{cityKey:long}/spots/{spotId}",
         "GET /api/v1/taxis/ways",
@@ -89,6 +89,14 @@ public class OpenOwnerRouteTests
         "GET /api/v1/taxis/ways/legs/{legKey}/drivers",
         "GET /api/v1/taxis/route-feed",
     ], UserRoles.StayOwner, UserRoles.TaxiDriver, UserRoles.Seeker);
+
+    // ARCH 5.6: the device point travels in a body only; the GET form is gone.
+    [Fact]
+    public void Nearest_city_is_a_POST_only()
+    {
+        Assert.True(Routes.ContainsKey("POST /api/v1/trips/cities/nearest"));
+        Assert.False(Routes.ContainsKey("GET /api/v1/trips/cities/nearest"));
+    }
 
     [Fact]
     public Task Notifications_chat_plans_roles_users_owner_home_and_festivals_stay_open()

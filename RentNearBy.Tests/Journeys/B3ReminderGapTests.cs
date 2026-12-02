@@ -55,19 +55,6 @@ public class B3ReminderGapTests
         Assert.Equal(ReminderCategory.Final, plan.Category);
     }
 
-    // Real life: a step-less enquiry (old client, no StepKey) ended with no reply. The push opens the trip plan, not a step.
-    [Fact]
-    public void Final_push_for_a_step_less_enquiry_opens_the_trip_plan_with_a_generic_line()
-    {
-        var row = Row(U, step: null, name: "Lake Taxi");
-        var plan = Assert.Single(TripReminderPlanner.PlanTravellers(Today, [], [row], [], []));
-        Assert.Equal("Your enquiry has ended", plan.Push.Title);
-        Assert.Equal(UserNotificationRoutes.TripPlan, plan.Push.Route);
-        using var args = JsonDocument.Parse(plan.Push.ArgsJson!);
-        Assert.False(args.RootElement.TryGetProperty("step", out _));
-        Assert.Equal(row.TripId!.Value.ToString(), args.RootElement.GetProperty("tripId").GetString());
-        Assert.Equal([row.Id], plan.EnquiryIds);
-    }
 
     [Fact]
     public void A_step_row_wins_over_a_step_less_row_for_the_final_push()

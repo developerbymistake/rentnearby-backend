@@ -15,6 +15,10 @@ public sealed class PgAdvisoryLock : IAsyncDisposable
         _name = name;
     }
 
+    // The lock connection always comes from the job pool, never from the request pool.
+    public static Task<PgAdvisoryLock?> TryAcquireAsync(IJobDb jobs, string name, CancellationToken ct = default)
+        => TryAcquireAsync(jobs.ConnectionString, name, ct);
+
     public static async Task<PgAdvisoryLock?> TryAcquireAsync(string connectionString, string name, CancellationToken ct = default)
     {
         var connection = new NpgsqlConnection(connectionString);

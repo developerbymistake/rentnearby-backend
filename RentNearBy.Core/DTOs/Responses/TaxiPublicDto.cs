@@ -13,6 +13,7 @@ public class TaxiPublicDto
     public string? NumberPlate { get; set; }
     public string? PlateDisplay { get; set; }
     public string? DisplayPhotoUrl { get; set; }
+    public List<TaxiPhotoDto> DisplayPhotos { get; set; } = new();
     public decimal? Latitude { get; set; }
     public decimal? Longitude { get; set; }
     public string? DistrictName { get; set; }

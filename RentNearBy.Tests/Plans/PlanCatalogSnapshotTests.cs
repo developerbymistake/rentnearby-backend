@@ -55,11 +55,11 @@ public class PlanCatalogSnapshotTests
     [Fact]
     public void FindPrice_KnownBasePlan_ReturnsThatPrice()
     {
-        var price = new PlanCatalogSnapshotBuilder().Build().FindPrice(TestIds.StayPlus, "cycle-3m");
+        var price = new PlanCatalogSnapshotBuilder().Build().FindPrice(TestIds.StayPlus, "cycle-1m");
 
         Assert.NotNull(price);
-        Assert.Equal(TestIds.Price3m, price.Id);
-        Assert.Equal((short)3, price.CycleMonths);
+        Assert.Equal(TestIds.Price1m, price.Id);
+        Assert.Equal((short)1, price.CycleMonths);
     }
 
     [Theory]

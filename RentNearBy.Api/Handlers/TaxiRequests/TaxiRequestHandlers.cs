@@ -3,7 +3,10 @@ using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 using RentNearBy.Core.DTOs.TaxiRequests;
 using RentNearBy.Core.Interfaces;
+using RentNearBy.Core.Interfaces.Outings;
 using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Outings;
+using RentNearBy.Core.Models.Social;
 using RentNearBy.Core.Models.TaxiRequests;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Services.TaxiRequests;
@@ -15,12 +18,13 @@ namespace RentNearBy.Api.Handlers.TaxiRequests;
 // trip or the request before it validates a body or calls a service; the services re-check inside their own transactions.
 public static class TaxiRequestHandlers
 {
-    // Contract section 5: an unknown id is 404, another traveller's is 403 NotTripOwner.
     public static async Task<IResult?> CheckTripOwnerAsync(ApplicationDbContext db, Guid tripId, Guid userId, CancellationToken ct)
     {
-        var owners = await db.Trips.AsNoTracking().Where(t => t.Id == tripId).Select(t => t.OwnerUserId).Take(1).ToListAsync(ct);
-        if (owners.Count == 0) return ErrorResponse(404, "Trip not found", TripErrorTypes.TripNotFound);
-        return owners[0] == userId ? null : Refusal(TaxiRequestCreateRules.Error(403, TaxiRequestErrorTypes.NotTripOwner));
+        var owners = await db.Trips.AsNoTracking().Where(t => t.Id == tripId && t.State != OutingStates.Deleted)
+            .Select(t => t.OwnerUserId).Take(1).ToListAsync(ct);
+        if (owners.Count == 0) return ErrorResponse(404, "Trip not found", SocialErrorTypes.TripNotFound);
+        // Outing access matrix: only the owner reaches the taxi routes of a trip; anyone else reads the one 404 shape.
+        return owners[0] == userId ? null : ErrorResponse(404, "Trip not found", SocialErrorTypes.TripNotFound);
     }
 
     private static IResult Refusal(TaxiRequestError e, TimeSpan? retryAfter = null, HttpContext? http = null)
@@ -36,7 +40,9 @@ public static class TaxiRequestHandlers
         var result = await validator.ValidateAsync(body);
         if (result.IsValid) return null;
         var first = result.Errors[0];
-        var type = TaxiRequestErrorTypes.All.Contains(first.ErrorCode) ? first.ErrorCode : TaxiRequestCreateRules.BadRequestType;
+        var type = TaxiRequestErrorTypes.All.Contains(first.ErrorCode) || SocialErrorTypes.Contract.ContainsKey(first.ErrorCode)
+            ? first.ErrorCode
+            : TaxiRequestCreateRules.BadRequestType;
         return BadRequestResponse(first.ErrorMessage, type);
     }
 
@@ -61,30 +67,22 @@ public static class TaxiRequestHandlers
         return result.Created ? CreatedResponse(dto, $"/api/v1/taxi-requests/{dto.Id}") : OkResponse(dto);
     }
 
-    // Names of the first and last city of the plan (the same keys the create check uses).
-    public static (TaxiCityRefDto? First, TaxiCityRefDto? Last) EndCityRefs(TripPlan plan)
-    {
-        var (first, last) = TaxiRequestService.EndCities(plan);
-        TaxiCityRefDto? Ref(long key)
-            => key == 0 ? null : new TaxiCityRefDto { CityKey = key, Name = plan.Legs?.FirstOrDefault(l => l.CityKey == key)?.CityName ?? plan.CityName };
-        return (Ref(first), Ref(last));
-    }
-
-    // T1
+    // T1 (07 section 3.2). A rough plan answers 409 TripDatesRequired; the app opens the travel details screen once.
     public static async Task<IResult> PickupPlaces(
-        Guid tripId, ClaimsPrincipal principal, ApplicationDbContext db, TaxiPickupPlaces places, ITripExecutionFeatureReader gate, CancellationToken ct)
+        Guid tripId, ClaimsPrincipal principal, ApplicationDbContext db, TaxiPickupPlaces places, IOutingPlacesReader outingPlaces,
+        ITripExecutionFeatureReader gate, CancellationToken ct)
     {
         if (!UsersHandlers.TryGetUserId(principal, out var userId)) return UnauthorizedResponse();
         if (await CheckTripOwnerAsync(db, tripId, userId, ct) is { } denied) return denied;
 
         var trip = await db.Trips.AsNoTracking().FirstAsync(t => t.Id == tripId, ct);
-        var plan = TripPlanReader.Read(trip);
-        var (first, last) = TaxiRequestService.EndCities(plan);
-        var (firstRef, lastRef) = EndCityRefs(plan);
-        var lists = await places.GetAsync(first, last, ct);
-        var sightseeing = await places.SightseeingCitiesAsync(plan, first, lists.SightseeingDrivers, ct);
-        var dto = TaxiPickupPlaces.ToDto(lists, firstRef, lastRef, await gate.IsEnabledAsync(), TaxiRequestCreateRules.TravellersOf(plan.Settings), sightseeing);
-        return OkResponse(dto);
+        var isEvent = trip.Kind == OutingKinds.Event;
+        if (!isEvent && (trip.DateMode != OutingDateModes.Exact || trip.StartDate is null || trip.EndDate is null))
+            return Refusal(TaxiRequestCreateRules.DatesRequired(trip.WindowMonths));
+        var lists = await places.GetAsync(trip.CityKey, trip.CityKey, ct);
+        var placesCount = isEvent ? 0 : (await outingPlaces.ReadAsync(tripId, ct)).All.Count;
+        var travellers = TaxiRequestCreateRules.TravellersOf(trip.Adults, trip.Children, trip.MemberCount + 1);
+        return OkResponse(TaxiPickupPlaces.ToDto(lists, trip, await gate.IsEnabledAsync(), travellers, placesCount));
     }
 
     // T2
@@ -94,8 +92,6 @@ public static class TaxiRequestHandlers
     {
         if (!UsersHandlers.TryGetUserId(principal, out var userId)) return UnauthorizedResponse();
         if (await CheckTripOwnerAsync(db, tripId, userId, ct) is { } denied) return denied;
-        // Trip compaction: a new request needs the plan, which an archived trip no longer has.
-        if (await db.Trips.AsNoTracking().AnyAsync(t => t.Id == tripId && t.ArchivedAt != null, ct)) return TripHandlers.TripArchivedResponse();
         if (await ValidateAsync(validator, body) is { } invalid) return invalid;
         return await RespondAsync(await service.CreateAsync(tripId, userId, body, ct), views, http, ct);
     }

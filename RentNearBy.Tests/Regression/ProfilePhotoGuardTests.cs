@@ -66,19 +66,20 @@ public class ProfilePhotoGuardTests
     // BuddyListService: 6 + 3 seeker-role joins of the buddy counts (seeker-only contract section 3), none reads a photo.
     [Theory]
     [InlineData("RentNearBy.Infrastructure/Services/Buddy/TripAccess.cs", 3, 2)]
-    [InlineData("RentNearBy.Infrastructure/Services/Buddy/Be1/BuddyFindService.cs", 1, 1)]
-    [InlineData("RentNearBy.Infrastructure/Services/Buddy/Be1/BuddyListService.cs", 10, 6)]   // + invite candidates (I-13)
-    [InlineData("RentNearBy.Infrastructure/Services/Buddy/Be1/BuddyRequestService.cs", 4, 2)]
+    [InlineData("RentNearBy.Infrastructure/Services/Friends/FriendFindService.cs", 1, 0)]
+    [InlineData("RentNearBy.Infrastructure/Services/Friends/FriendListService.cs", 5, 2)]
+    [InlineData("RentNearBy.Infrastructure/Services/Friends/FriendRequestService.cs", 4, 0)]
     [InlineData("RentNearBy.Infrastructure/Services/Buddy/Be2/Be2Sql.cs", 3, 1)]
-    [InlineData("RentNearBy.Infrastructure/Services/Buddy/Be2/TripMemberService.cs", 3, 2)]
+    [InlineData("RentNearBy.Infrastructure/Services/Buddy/Be2/TripMemberService.cs", 3, 0)]
     [InlineData("RentNearBy.Infrastructure/Services/Buddy/Be2/TripSharingHooks.cs", 3, 2)]
-    [InlineData("RentNearBy.Infrastructure/Services/Buddy/Be2/TripViewerReader.cs", 2, 2)]
+    [InlineData("RentNearBy.Infrastructure/Services/Outings/OutingFeedReader.cs", 1, 1)]
+    [InlineData("RentNearBy.Infrastructure/Services/Outings/Join/OutingJoinService.cs", 5, 1)]
     public void Readers_get_the_photo_without_a_new_users_join(string file, int usersJoins, int photoColumns)
     {
         var src = Src(file.Split('/'));
         Assert.Equal(usersJoins, Regex.Matches(src, "(JOIN|FROM) \"Users\"").Count);
         Assert.Equal(photoColumns, Regex.Matches(src, "\"ProfilePhotoUrl\"").Count);
-        Assert.Contains("CloudinaryThumb.PersonFace", src.Contains("Be2Sql") ? Src("RentNearBy.Infrastructure", "Services", "Buddy", "Be2", "TripInviteService.cs") : src);
+        if (photoColumns > 0 && !src.Contains("Be2Sql")) Assert.Contains("CloudinaryThumb.PersonFace", src);
     }
 
     [Fact]
@@ -102,22 +103,20 @@ public class ProfilePhotoGuardTests
         "RentNearBy.Core/DTOs/Responses/UserDto.cs",
         "RentNearBy.Core/Entities/User.cs",
         "RentNearBy.Infrastructure/Data/ApplicationDbContext.cs",
-        "RentNearBy.Infrastructure/Services/Buddy/Be1/BuddyFindService.cs",
-        "RentNearBy.Infrastructure/Services/Buddy/Be1/BuddyListService.cs",
-        "RentNearBy.Infrastructure/Services/Buddy/Be1/BuddyRequestService.cs",
+        "RentNearBy.Infrastructure/Services/Friends/FriendDb.cs",
+        "RentNearBy.Infrastructure/Services/Friends/FriendListService.cs",
+        "RentNearBy.Infrastructure/Services/Outings/Join/OutingJoinService.cs",
+        "RentNearBy.Infrastructure/Services/Outings/OutingFeedReader.cs",
+        "RentNearBy.Infrastructure/Services/Outings/OutingLimitFacts.cs",
+        "RentNearBy.Infrastructure/Services/Outings/OutingReader.cs",
         "RentNearBy.Infrastructure/Services/Buddy/Be2/Be2Sql.cs",
         "RentNearBy.Infrastructure/Services/Buddy/Be2/TripJoinedPeople.cs",
-        "RentNearBy.Infrastructure/Services/Buddy/Be2/TripMemberService.cs",
         "RentNearBy.Infrastructure/Services/Buddy/Be2/TripSharingHooks.cs",
-        "RentNearBy.Infrastructure/Services/Buddy/Be2/TripViewerReader.cs",
         "RentNearBy.Infrastructure/Services/Buddy/TripAccess.cs",
         // Bakhli social: faces of people rows, posts, chats and notice actors (always the PersonFace thumb).
         "RentNearBy.Infrastructure/Services/Buddy/Be4/NoticeReader.cs",
-        "RentNearBy.Infrastructure/Services/Social/DiscoverService.cs",
-        "RentNearBy.Infrastructure/Services/Social/PublicTripReader.cs",
         "RentNearBy.Infrastructure/Services/Social/SocialChatService.cs",
         "RentNearBy.Infrastructure/Services/Social/SocialProfileService.cs",
-        "RentNearBy.Infrastructure/Services/Social/SocialSql.cs",
     ];
 
     [Fact]

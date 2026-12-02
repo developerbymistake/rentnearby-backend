@@ -28,8 +28,6 @@ public static class TaxiRequestServiceCollectionExtensions
         services.AddSingleton(_ => new TaxiAckTokens(configuration));
         services.AddSingleton<IDueActionScheduler, DueActionScheduler>();
         services.AddSingleton<ITaxiPushWriter, TaxiPushWriter>();
-        // The Status screen hint goes through the notification hub; AddSignalR is idempotent, Program.cs adds it too.
-        services.AddSignalR();
         services.AddSingleton<ITaxiRequestEvents, TaxiRequestEvents>();
 
         services.AddScoped<TaxiRequestStore>();
@@ -66,7 +64,7 @@ public static class TaxiRequestServiceCollectionExtensions
         app.MapGroup("/api/v1/trips")
             .WithTags("Trips")
             .AddEndpointFilter<TripPlannerGateFilter>()
-            .AddEndpointFilter<TripPlanPauseFilter>()
+            .WithOutingWriteGate()
             .MapTripTaxiRequestEndpoints();
 
         app.MapGroup("/api/v1/taxi-requests")

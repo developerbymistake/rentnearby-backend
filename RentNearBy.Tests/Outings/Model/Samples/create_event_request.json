@@ -1,0 +1,15 @@
+{
+  "clientTripId": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+  "kind": "event",
+  "title": "Sunset at the boat club",
+  "about": "Tea and a walk by the lake.",
+  "seats": 10,
+  "joinGender": "A",
+  "visibility": "private",
+  "eventAt": "2026-12-07T18:00:00+05:30",
+  "placeRef": "c3BvdHwyMTAwMDAwMDF8VGFsbGl0YWwgQm9hdCBDbHVifE1hbGwgUm9hZCwgTmFpbml0YWx8MjkuMzgwM3w3OS40NjM2fDE3OTY1NjIwMDA.k3J0bWFjLXNoYTI1Ni1zaWduYXR1cmU",
+  "devicePoint": {
+    "latitude": 29.3919,
+    "longitude": 79.4542
+  }
+}

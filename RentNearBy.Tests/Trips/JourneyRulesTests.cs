@@ -73,19 +73,6 @@ public class JourneyRulesTests
         Assert.Equal($"{{\"journeyId\":\"{journey}\"}}", paused.ActionArgumentsJson);
     }
 
-    [Fact]
-    public void Paused_and_back_route_to_the_trip_plan_for_a_journey_in_a_trip()
-    {
-        var journey = Guid.NewGuid();
-        var trip = Guid.NewGuid();
-        var paused = JourneyNotifications.DriverPaused(Guid.NewGuid(), journey, "Sunil", "Haridwar", "Badrinath", null, trip);
-        var back = JourneyNotifications.DriverBack(Guid.NewGuid(), journey, "Sunil", "Haridwar", "Badrinath", trip);
-
-        Assert.Equal(UserNotificationRoutes.TripPlan, paused.ActionRoute);
-        Assert.Equal(UserNotificationRoutes.TripPlan, back.ActionRoute);
-        Assert.Contains($"\"tripId\":\"{trip}\"", paused.ActionArgumentsJson);
-        Assert.Contains($"\"tripId\":\"{trip}\"", back.ActionArgumentsJson);
-    }
 
     [Fact]
     public void Eve_key_is_unchanged()
@@ -132,105 +119,6 @@ public class JourneyRulesTests
         Assert.Empty(segment);
     }
 
-    private static (Trip Trip, TripPlan Plan, SavedJourney Journey) SegmentTrip(DateOnly start, DateOnly journeyDate)
-    {
-        var owner = Guid.NewGuid();
-        var trip = new Trip
-        {
-            Id = Guid.NewGuid(), OwnerUserId = owner, Status = TripStatuses.Planned,
-            StartDate = start, EndDate = start.AddDays(3),
-        };
-        var journey = WatchedJourney(journeyDate, trip.Id, Guid.NewGuid());
-        journey.UserId = owner;
-        var plan = new TripPlan
-        {
-            Settings = new TripSettings { StartDate = start },
-            Legs =
-            [
-                new TripCityLeg { Index = 1, CityKey = 210000001, CityName = "Haridwar", Latitude = 30, Longitude = 78 },
-                new TripCityLeg
-                {
-                    Index = 2, CityKey = 210000002, CityName = "Badrinath", Latitude = 30, Longitude = 79,
-                    Arrival = new TripTravel { FromName = "Haridwar", JourneyId = journey.Id, Cars = 1 },
-                },
-            ],
-        };
-        for (var d = 1; d <= 4; d++) plan.Days.Add(new TripDay { Day = d, Leg = d == 1 ? 1 : 2 });
-        return (trip, plan, journey);
-    }
 
-    [Fact]
-    public void Trip_eve_covers_only_a_planned_unmuted_trip_on_the_journey_date()
-    {
-        var start = new DateOnly(2026, 11, 1);
-        var (trip, plan, journey) = SegmentTrip(start, start.AddDays(1));
-        Assert.True(RentNearBy.Infrastructure.Services.JourneyWatchService.TripEveCovers(trip, plan, journey));
 
-        trip.Status = TripStatuses.Draft;
-        Assert.False(RentNearBy.Infrastructure.Services.JourneyWatchService.TripEveCovers(trip, plan, journey));
-
-        trip.Status = TripStatuses.Planned;
-        trip.MutedAt = DateTime.UtcNow;
-        Assert.False(RentNearBy.Infrastructure.Services.JourneyWatchService.TripEveCovers(trip, plan, journey));
-
-        var (moved, movedPlan, movedJourney) = SegmentTrip(start.AddDays(1), start.AddDays(1));
-        Assert.False(RentNearBy.Infrastructure.Services.JourneyWatchService.TripEveCovers(moved, movedPlan, movedJourney));
-    }
-
-    [Fact]
-    public void Watch_sends_the_journey_eve_for_a_draft_trip_segment()
-    {
-        var today = new DateOnly(2026, 11, 1);
-        var (trip, plan, journey) = SegmentTrip(today, today.AddDays(1));
-        trip.Status = TripStatuses.Draft;
-        var driver = journey.Legs.First().DriverTaxiId;
-        var taxis = new Dictionary<Guid, JourneyTaxiInfo> { [driver] = Taxi(driver, true) };
-        var covered = RentNearBy.Infrastructure.Services.JourneyWatchService.TripEveCovers(trip, plan, journey)
-            ? new HashSet<Guid> { journey.Id }
-            : new HashSet<Guid>();
-        var pushes = new List<RentNearBy.Infrastructure.Services.JourneyWatchService.Pending>();
-
-        var eve = new DateTime(2026, 11, 1, 13, 0, 0, DateTimeKind.Utc);
-        RentNearBy.Infrastructure.Services.JourneyWatchService.Evaluate(journey, taxis, today, eve, pushes, covered);
-
-        Assert.Equal(JourneyEveRules.Key(journey.Id, today.AddDays(1)), Assert.Single(pushes).Dedupe);
-    }
-
-    [Fact]
-    public void Watch_routes_a_paused_driver_of_a_trip_journey_to_the_plan()
-    {
-        var today = new DateOnly(2026, 11, 5);
-        var driver = Guid.NewGuid();
-        var trip = Guid.NewGuid();
-        var taxis = new Dictionary<Guid, JourneyTaxiInfo> { [driver] = Taxi(driver, false) };
-        var pushes = new List<RentNearBy.Infrastructure.Services.JourneyWatchService.Pending>();
-
-        var dirty = RentNearBy.Infrastructure.Services.JourneyWatchService.Evaluate(
-            WatchedJourney(today.AddDays(5), trip, driver), taxis, today, new DateTime(2026, 11, 5, 6, 0, 0, DateTimeKind.Utc), pushes);
-
-        Assert.True(dirty);
-        var push = Assert.Single(pushes);
-        Assert.Equal(UserNotificationRoutes.TripPlan, push.Event.ActionRoute);
-        Assert.Contains(trip.ToString(), push.Event.ActionArgumentsJson);
-    }
-
-    [Fact]
-    public void Watch_marks_a_booked_car_off_without_a_backup_push_or_DriverUnavailable()
-    {
-        var today = new DateOnly(2026, 11, 5);
-        var driver = Guid.NewGuid();
-        var journey = WatchedJourney(today.AddDays(5), Guid.NewGuid(), driver);
-        var taxis = new Dictionary<Guid, JourneyTaxiInfo> { [driver] = Taxi(driver, false) };
-        var pushes = new List<RentNearBy.Infrastructure.Services.JourneyWatchService.Pending>();
-        var booked = new HashSet<int> { 1 };
-
-        var dirty = RentNearBy.Infrastructure.Services.JourneyWatchService.Evaluate(
-            journey, taxis, today, new DateTime(2026, 11, 5, 6, 0, 0, DateTimeKind.Utc), pushes, null, booked);
-
-        Assert.True(dirty);
-        Assert.False(journey.Legs.First().DriverAvailable);
-        Assert.Empty(pushes);
-        Assert.NotEqual(JourneyStatuses.DriverUnavailable, JourneyRules.JourneyStatusOf(journey.Legs, booked));
-        Assert.Equal(JourneyStatuses.DriverUnavailable, JourneyRules.JourneyStatusOf(journey.Legs));
-    }
 }

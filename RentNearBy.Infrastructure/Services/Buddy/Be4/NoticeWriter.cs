@@ -33,7 +33,7 @@ public sealed class NoticeWriter(ApplicationDbContext db, IOutboxSignal? signal 
     // Requests, invites, reminders and pay requests are sent without a collapse key (the Android tag still replaces on the phone).
     internal static readonly IReadOnlySet<string> CollapsingKinds = new HashSet<string>
     {
-        NotificationTypes.BuddyRequestAccepted, NotificationTypes.TripMemberJoined, NotificationTypes.TripPlanUpdated,
+        NotificationTypes.FriendRequestAccepted, NotificationTypes.TripMemberJoined, NotificationTypes.TripPlanUpdated,
         NotificationTypes.TripExpensesUpdated, NotificationTypes.TripPaymentReceived, NotificationTypes.TripPaymentWithdrawn,
     };
 

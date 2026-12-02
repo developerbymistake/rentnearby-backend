@@ -1,0 +1,8 @@
+{
+  "clientRequestId": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+  "pickup": {
+    "on": true,
+    "cityKey": 77
+  },
+  "seats": 6
+}

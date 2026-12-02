@@ -13,6 +13,10 @@ public class RoomTripDto
     public bool IsOwner { get; set; }
     public string OwnerName { get; set; } = string.Empty;
     public bool OnlyOwnerSends { get; set; }
+    // "plan" | "event".
+    public string OutingKind { get; set; } = "plan";
+    // The outing takes no messages (locked, hidden, or completed more than 48 h ago); members still read.
+    public bool ReadOnly { get; set; }
 }
 
 // Contract 2.1 Room.
@@ -25,8 +29,10 @@ public class ChatRoomDto
     public SocialPersonDto? Peer { get; set; }
     public RoomTripDto? Trip { get; set; }
     public string? Subtitle { get; set; }
-    public bool PeerFollowsMe { get; set; }
-    public bool IFollowPeer { get; set; }
+    // Direct room: the peer is my friend (both Friendships rows).
+    public bool PeerIsFriend { get; set; }
+    // The caller muted this room: no push, unread and badges continue.
+    public bool Muted { get; set; }
     public long LastSeq { get; set; }
     public long LastReadSeq { get; set; }
     public long? PeerLastReadSeq { get; set; }

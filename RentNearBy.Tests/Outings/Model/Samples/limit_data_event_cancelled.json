@@ -1,0 +1,11 @@
+{
+  "kind": "event",
+  "limit": 6,
+  "used": 6,
+  "locked": 1,
+  "freeLimit": 2,
+  "paidLimit": 6,
+  "canUpgrade": false,
+  "planState": "Cancelled",
+  "endsAt": "2026-12-20T18:30:00Z"
+}

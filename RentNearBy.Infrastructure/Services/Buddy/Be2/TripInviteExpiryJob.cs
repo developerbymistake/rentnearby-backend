@@ -16,7 +16,7 @@ public sealed class TripInviteExpiryJob(ApplicationDbContext db) : IBuddyFeature
                        WHERE "Status" = 'Invited' AND "InviteExpiresAt" <= now()
                        ORDER BY "InviteExpiresAt"
                        LIMIT {BuddyLimits.JobBatchSize}
-                       FOR UPDATE SKIP LOCKED)
+                       FOR NO KEY UPDATE SKIP LOCKED)
         RETURNING "UserId", "TripId"
         """;
 

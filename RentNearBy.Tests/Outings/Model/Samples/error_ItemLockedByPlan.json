@@ -1,0 +1,10 @@
+{
+  "type": "ItemLockedByPlan",
+  "status": 409,
+  "data": {
+    "kind": "plan",
+    "canUpgrade": true,
+    "planState": "Ended",
+    "lockReason": "plan"
+  }
+}

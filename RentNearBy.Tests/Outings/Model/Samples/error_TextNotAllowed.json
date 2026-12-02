@@ -1,0 +1,8 @@
+{
+  "type": "TextNotAllowed",
+  "status": 400,
+  "data": {
+    "field": "about",
+    "reason": "emoji"
+  }
+}

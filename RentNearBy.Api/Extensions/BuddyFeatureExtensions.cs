@@ -8,7 +8,7 @@ using RentNearBy.Infrastructure.Services.Social;
 
 namespace RentNearBy.Api.Extensions;
 
-// Buddies, trip sharing and expenses. Seam defaults are TryAdd; each lane replaces its own in its Be*Registration file.
+// Trip sharing, expenses and notices (friends: FriendFeatureExtensions). Seam defaults are TryAdd; each lane replaces its own in its Be*Registration file.
 public static class BuddyFeatureExtensions
 {
     public static IServiceCollection AddBuddyFeature(this IServiceCollection services, IConfiguration configuration)
@@ -23,16 +23,8 @@ public static class BuddyFeatureExtensions
 
         services.AddScoped<ITripLedger, TripLedger>();
         services.TryAddScoped<ITripAccess, TripAccess>();
-        services.AddSignalR();
-        services.AddSingleton<IBuddyLiveHints, BuddyLiveHints>();
         services.AddHostedService<BuddyFeatureJobsService>();
 
-        // Discover DESIGN 5.2: follow side effects (bell rows, counts, grouped follow pushes) after the follow commit.
-        services.AddSingleton<IFollowEffectsSignal, FollowEffectsSignal>();
-        services.AddScoped<FollowEffectsWork>();
-        services.AddHostedService<FollowEffectsJob>();
-
-        services.AddBe1Buddies();
         services.AddBe2Sharing();
         services.AddBe3Expenses();
         services.AddBe4PaymentsAndNotices();
@@ -41,8 +33,6 @@ public static class BuddyFeatureExtensions
 
     public static IEndpointRouteBuilder MapBuddyFeature(this IEndpointRouteBuilder app)
     {
-        app.MapBe1Buddies();
-        app.MapBe2Sharing();
         app.MapBe3Expenses();
         app.MapBe4PaymentsAndNotices();
         return app;

@@ -29,22 +29,18 @@ public class TaxiDriverViewsTests
     }
 
     private static TaxiTripSnapshot FullTrip() => new(
-        "Uttarakhand Hills Trip",
+        "Uttarakhand Hills Trip", "plan", "Nainital", 2, 0, null,
         new TaxiSnapshotPickup("Kathgodam", D(18)),
         new TaxiSnapshotDrop("Kathgodam", true, D(21)),
         [
-            new TaxiSnapshotCity(210000101, "Nainital", 3, D(18), D(21)),
-            new TaxiSnapshotCity(210000102, "Ranikhet", 1, D(21), D(22)),
+            new TaxiSnapshotDay(D(18), true, []),
+            new TaxiSnapshotDay(D(19), true, []),
+            new TaxiSnapshotDay(D(20), false, []),
+            new TaxiSnapshotDay(D(21), true, []),
         ],
-        [
-            new TaxiSnapshotDay(1, D(18), "Nainital", true, 25, 370, ["Naini Lake", "Naina Devi Temple", "Snow View Point", "Mall Road"]),
-            new TaxiSnapshotDay(2, D(19), "Nainital", true, 30, 560, ["Bhimtal Lake", "Sattal", "Kainchi Dham", "Nainital Zoo"]),
-            new TaxiSnapshotDay(3, D(20), "Nainital", false, 40, 300, ["Tiffin Top", "Hanuman Garhi", "Himalaya Darshan", "Raj Bhavan"]),
-            new TaxiSnapshotDay(4, D(21), "Ranikhet", true, 18, 230, ["Chaubatia Gardens", "Jhula Devi Temple", "Ranikhet Golf Course"]),
-        ]);
+        ["Naini Lake", "Naina Devi Temple", "Snow View Point", "Mall Road"]);
 
-    private static TaxiTripSnapshot CitiesOnly(params string[] names)
-        => new("Trip", null, null, names.Select((n, i) => new TaxiSnapshotCity(210000200 + i, n, 1, D(1), D(2))).ToList(), []);
+    private static TaxiTripSnapshot CityOnly(string name) => new("Trip", "plan", name, 1, 0, null, null, null, [], []);
 
     private static DateOnly D(int day) => new(2026, 12, day);
 
@@ -52,7 +48,7 @@ public class TaxiDriverViewsTests
         DateOnly from, DateOnly to, short seats, short travellers) => new()
     {
         Id = id, TravellerUserId = Traveller, PickupCityName = pickup, WantPickup = p, WantSightseeing = s, WantDrop = d,
-        SightseeingDaysJson = JsonSerializer.Serialize(Enumerable.Range(1, sightseeingDays)), TripSnapshotJson = trip.ToJson(),
+        SightseeingDatesJson = JsonSerializer.Serialize(Enumerable.Range(0, sightseeingDays).Select(i => from.AddDays(i))), TripSnapshotJson = trip.ToJson(),
         DateFrom = from, DateTo = to, Seats = seats, Travellers = travellers, Status = RequestStates.Collecting,
     };
 
@@ -80,16 +76,16 @@ public class TaxiDriverViewsTests
         var ringing = Source(Offer(OfferA, RequestA, OfferStates.Ringing), RequestA_());
 
         var bookedOffer = Guid.Parse("a1b2c3d4-0009-4a00-8000-000000000009");
-        var bookedRequest = Request(Guid.Parse("5c8e1a70-9b2d-4d3f-a6e1-7f0b3c9d1e22"), "Kathgodam", CitiesOnly("Nainital"),
+        var bookedRequest = Request(Guid.Parse("5c8e1a70-9b2d-4d3f-a6e1-7f0b3c9d1e22"), "Kathgodam", CityOnly("Nainital"),
             true, false, true, 0, D(26), D(28), 6, 5);
         var booked = Source(Offer(bookedOffer, bookedRequest.Id, OfferStates.Confirmed), bookedRequest,
             Booking(Guid.Parse("b00c1e55-0009-4b00-8000-000000000009"), bookedOffer, BookingStates.Booked, D(26), D(28)));
 
-        var missedRequest = Request(Guid.Parse("6d9f2b81-0c3e-4e4a-b7f2-8a1c4d0e2f33"), "Kathgodam", CitiesOnly("Nainital"),
+        var missedRequest = Request(Guid.Parse("6d9f2b81-0c3e-4e4a-b7f2-8a1c4d0e2f33"), "Kathgodam", CityOnly("Nainital"),
             true, true, false, 2, D(12), D(13), 4, 3);
         var missed = Source(Offer(Guid.Parse("a1b2c3d4-0010-4a00-8000-000000000010"), missedRequest.Id, OfferStates.Missed, OfferEndReasons.Expired), missedRequest);
 
-        var notSelectedRequest = Request(Guid.Parse("7e0a3c92-1d4f-4f5b-c8a3-9b2d5e1f3a44"), "Haldwani", CitiesOnly("Nainital", "Almora"),
+        var notSelectedRequest = Request(Guid.Parse("7e0a3c92-1d4f-4f5b-c8a3-9b2d5e1f3a44"), "Haldwani", CityOnly("Nainital"),
             true, true, true, 4, D(5), D(9), 4, 2);
         var notSelected = Source(Offer(Guid.Parse("a1b2c3d4-0011-4a00-8000-000000000011"), notSelectedRequest.Id, OfferStates.NotSelected,
             OfferEndReasons.Booked), notSelectedRequest);
@@ -288,5 +284,33 @@ public class TaxiDriverViewsTests
         Assert.Equal(TaxiRequestErrorTypes.OfferNotFound, TaxiDriverRequestHandlers.OwnerRefusal(null, me));
         Assert.Equal(403, TaxiDriverRequestHandlers.StatusOf(TaxiRequestErrorTypes.NotOfferDriver));
         Assert.Equal(404, TaxiDriverRequestHandlers.StatusOf(TaxiRequestErrorTypes.OfferNotFound));
+    }
+
+    [Fact]
+    public void Driver_trip_has_no_km_minutes_or_route()
+    {
+        var json = JsonSerializer.Serialize(TaxiDriverViews.TripOf(FullTrip()), Web);
+        Assert.DoesNotContain("\"km\"", json);
+        Assert.DoesNotContain("\"minutes\"", json);
+        Assert.DoesNotContain("\"cities\"", json);
+    }
+
+    [Fact]
+    public void Event_offer_shows_the_time_and_the_place_and_routes_to_it()
+    {
+        var at = new DateTime(2026, 12, 7, 12, 30, 0, DateTimeKind.Utc);
+        var trip = new TaxiTripSnapshot("Boat race", "event", "Nainital", 3, 0, at, new TaxiSnapshotPickup("Kathgodam", D(7)),
+            new TaxiSnapshotDrop("Tallital Boat Club", false, D(7), new TimeOnly(18, 0), EventPlace: true), [], []);
+        var request = Request(RequestA, "Kathgodam", trip, true, false, true, 0, D(7), D(7), 4, 3);
+        request.EventAt = at;
+        request.DropCityName = "Nainital";
+        request.DropPlaceName = "Tallital Boat Club";
+
+        var dto = TaxiDriverViews.BuildOffer(Source(Offer(OfferA, RequestA, OfferStates.Ringing), request), withTrip: true);
+
+        Assert.Equal("Kathgodam to Tallital Boat Club", dto.RouteLine);
+        Assert.Equal(("event", (DateTime?)at), (dto.Trip!.Kind, dto.Trip.EventAt));
+        Assert.Equal(("Tallital Boat Club", "18:00", true), (dto.Trip.Drop!.Name, dto.Trip.Drop.Time, dto.Trip.Drop.EventPlace));
+        Assert.Empty(dto.Trip.Days);
     }
 }

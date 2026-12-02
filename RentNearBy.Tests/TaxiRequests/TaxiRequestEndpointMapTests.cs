@@ -241,54 +241,6 @@ public class TaxiRequestEndpointMapTests
     }
 
     [Fact]
-    public async Task Invite_route_is_mapped_once_seeker_only_and_no_execution_gate()
-    {
-        var builder = WebApplication.CreateSlimBuilder();
-        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["DATABASE_URL"] = "Host=localhost;Database=test;Username=test;Password=test",
-            ["Jwt:Key"] = "unit-test-signing-key-unit-test-signing-key",
-        });
-        builder.Services.AddApplicationServices(builder.Configuration);
-        builder.Services.AddValidatorsFromAssemblyContaining<SendOtpRequestValidator>();
-        var app = builder.Build();
-        await using var _ = app;
-
-        var built = new List<Built>();
-        var trips = app.MapGroup("/api/v1/trips").AddEndpointFilter<RentNearBy.Api.Filters.TripPlannerGateFilter>();
-        trips.MapTripEndpoints();
-        ((IEndpointConventionBuilder)trips).Finally(b =>
-        {
-            var route = (RouteEndpointBuilder)b;
-            built.Add(new Built(
-                "/" + route.RoutePattern.RawText!.Trim('/'),
-                route.Metadata.OfType<IHttpMethodMetadata>().Last().HttpMethods.ToArray(),
-                route.Metadata.OfType<MethodInfo>().Single(),
-                route.Metadata.OfType<IAuthorizeData>().ToList(),
-                route.Metadata.OfType<IAllowAnonymous>().Any(),
-                route.FilterFactories.ToList()));
-        });
-        var endpointCount = ((IEndpointRouteBuilder)app).DataSources.SelectMany(s => s.Endpoints).Count();
-        Assert.Equal(endpointCount, built.Count);
-
-        var invite = Find(built, new Route("INVITE", "GET", "/api/v1/trips/{id:guid}/invite", false, Auth.Seeker, true));
-        Assert.Equal(nameof(RentNearBy.Api.Handlers.TripHandlers.GetInvite), invite.Handler.Name);
-        Assert.Equal([AuthPolicies.SeekerOnly], invite.Authorize.Select(a => a.Policy).ToList());
-        Assert.False(invite.AllowAnonymous);
-
-        Assert.Equal("handler", await RunFiltersAsync(app, invite, executionOn: false, plannerOn: true));
-        var plannerOff = await RunFiltersAsync(app, invite, executionOn: true, plannerOn: false);
-        Assert.Equal(403, Assert.IsAssignableFrom<IStatusCodeHttpResult>(plannerOff).StatusCode);
-        Assert.Contains(TripErrorTypes.TripPlannerDisabled, await BodyOf(app, plannerOff));
-
-        var api = Path.Combine(RepoRoot(), "RentNearBy.Api");
-        var inviteMaps = Directory.EnumerateFiles(api, "*.cs", SearchOption.AllDirectories)
-            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}"))
-            .Sum(f => Regex.Matches(File.ReadAllText(f), @"TripHandlers\.GetInvite\b").Count);
-        Assert.Equal(1, inviteMaps);
-    }
-
-    [Fact]
     public async Task Ack_route_is_anonymous()
     {
         var (app, endpoints) = Build();

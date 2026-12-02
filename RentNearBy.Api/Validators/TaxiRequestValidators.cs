@@ -1,16 +1,15 @@
 using FluentValidation;
 using RentNearBy.Core.DTOs.TaxiRequests;
-using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Social;
 using RentNearBy.Core.Models.TaxiRequests;
 
 namespace RentNearBy.Api.Validators;
 
-// 400 rules of the traveller bodies (contract section 5). Error code = error.type the handler answers with.
-// Rules that need the stored trip or request (days in the past, chip needed for a booked request) stay in TaxiRequestCreateRules.
+// 400 rules of the traveller bodies (contract section 5). Error code = error.type the handler answers with. Rules that
+// need the stored outing (its kind, its dates, days in the past, the sections an event allows) stay in
+// TaxiRequestCreateRules: an event taxi may have every section off (in-city ride to the event).
 public class CreateTaxiRequestValidator : AbstractValidator<CreateTaxiRequestDto>
 {
-    public const string DayStatMessage = "Day figures are out of range";
-
     public CreateTaxiRequestValidator()
     {
         RuleFor(x => x.ClientRequestId)
@@ -18,30 +17,16 @@ public class CreateTaxiRequestValidator : AbstractValidator<CreateTaxiRequestDto
             .When(x => x.ClientRequestId != null)
             .WithMessage("Invalid request id");
 
-        RuleFor(x => x)
-            .Must(x => x.Pickup?.On == true || x.Sightseeing?.On == true || x.Drop?.On == true)
-            .WithErrorCode(TaxiRequestErrorTypes.TaxiSectionsRequired)
-            .WithMessage(TaxiRequestErrorTypes.Messages[TaxiRequestErrorTypes.TaxiSectionsRequired]);
-
         RuleFor(x => x.Seats)
             .Must(TaxiRequestSeats.IsValid)
             .WithMessage(TaxiRequestCreateRules.SeatsMessage);
 
-        RuleFor(x => x.Sightseeing.Days)
-            .Must(d => d != null && d.Count >= 1 && d.Distinct().Count() == d.Count && d.All(v => v is >= 1 and <= TripLimits.MaxDays))
+        RuleFor(x => x.Sightseeing.Dates)
+            .Must(d => d != null && d.Count is >= 1 and <= TaxiRequestCreateRules.MaxSightseeingDates && d.Distinct().Count() == d.Count)
             .When(x => x.Sightseeing?.On == true)
-            .WithErrorCode(TaxiRequestErrorTypes.SightseeingDaysInvalid)
-            .WithMessage(TaxiRequestErrorTypes.Messages[TaxiRequestErrorTypes.SightseeingDaysInvalid]);
-
-        RuleFor(x => x.DayStats)
-            .Must(s => s == null || (s.Count <= TripLimits.MaxDays && s.All(IsDayStat) && s.Select(d => d.Day).Distinct().Count() == s.Count))
-            .WithMessage(DayStatMessage);
+            .WithErrorCode(SocialErrorTypes.SightseeingDatesInvalid)
+            .WithMessage(SocialErrorTypes.MessageOf(SocialErrorTypes.SightseeingDatesInvalid));
     }
-
-    private static bool IsDayStat(TaxiDayStatDto s)
-        => s.Day is >= 1 and <= TripLimits.MaxDays
-           && s.Km is >= 0 and <= TaxiDispatchRules.MaxDayKm
-           && s.Minutes is >= 0 and <= TaxiDispatchRules.MaxDayMinutes;
 }
 
 public class CancelTaxiRequestValidator : AbstractValidator<CancelTaxiRequestDto>

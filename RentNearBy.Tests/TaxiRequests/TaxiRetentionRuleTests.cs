@@ -1,3 +1,4 @@
+using RentNearBy.Tests.Support.Outings;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using RentNearBy.Core.Entities.TaxiRequests;
@@ -14,6 +15,23 @@ namespace RentNearBy.Tests.TaxiRequests;
 [Trait("Category", "Integration")]
 public class TaxiRetentionRuleTests(TestDatabase db) : IntegrationTestBase(db)
 {
+    private async Task<Guid> RequestAsync(string status, DateTime? closedAt)
+    {
+        var user = await UserAsync();
+        await using var ctx = CreateContext();
+        var trip = TripBuilder.Plan(user, Now).With(t => t.State = RentNearBy.Core.Models.Outings.OutingStates.Completed).Build();
+        ctx.Trips.Add(trip);
+        var request = new TaxiRequest
+        {
+            Id = Guid.NewGuid(), TripId = trip.Id, TravellerUserId = user, Status = status, WantPickup = true, PickupCityKey = 210000001,
+            DispatchCityKey = 210000001, MatchToCityKey = 210000001, Seats = 4, Travellers = 2,
+            DateFrom = Today, DateTo = Today, CreatedAt = Now, UpdatedAt = Now, ClosedAt = closedAt,
+        };
+        ctx.Set<TaxiRequest>().Add(request);
+        await ctx.SaveChangesAsync();
+        return request.Id;
+    }
+
     private static readonly DateTime Now = DateTime.UtcNow;
     private static readonly DateOnly Today = IstTime.TodayIst(Now);
 
@@ -37,27 +55,6 @@ public class TaxiRetentionRuleTests(TestDatabase db) : IntegrationTestBase(db)
         });
         await ctx.SaveChangesAsync();
         return id;
-    }
-
-    private async Task<Guid> RequestAsync(string status, DateTime? closedAt)
-    {
-        var user = await UserAsync();
-        await using var ctx = CreateContext();
-        var trip = new Trip
-        {
-            Id = Guid.NewGuid(), OwnerUserId = user, CityKey = 210000001, CityName = "Nainital", Title = "T", Status = "Completed", PlanJson = "{}",
-            CreatedAt = Now, UpdatedAt = Now,
-        };
-        ctx.Trips.Add(trip);
-        var request = new TaxiRequest
-        {
-            Id = Guid.NewGuid(), TripId = trip.Id, TravellerUserId = user, Status = status, WantPickup = true, PickupCityKey = 210000001,
-            DispatchCityKey = 210000001, MatchToCityKey = 210000001, Seats = 4, Travellers = 2,
-            DateFrom = Today, DateTo = Today, CreatedAt = Now, UpdatedAt = Now, ClosedAt = closedAt,
-        };
-        ctx.Set<TaxiRequest>().Add(request);
-        await ctx.SaveChangesAsync();
-        return request.Id;
     }
 
     private async Task<Guid> DueAsync(string state, DateTime? doneAt)

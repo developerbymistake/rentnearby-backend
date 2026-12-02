@@ -22,7 +22,7 @@ public class PhotoUploadGuardTests
         ["StayHandlers.UploadPhoto"] = "StayEndpoints.cs",
         ["StayHandlers.ReplacePhoto"] = "StayEndpoints.cs",
         ["TaxiHandlers.UploadPlatePhoto"] = "TaxiEndpoints.cs",
-        ["TaxiHandlers.UploadDisplayPhoto"] = "TaxiEndpoints.cs",
+        ["TaxiHandlers.UploadPhoto"] = "TaxiEndpoints.cs",
         ["BannerHandlers.AdminCreateBanner"] = "BannerEndpoints.cs",
         ["UserPhotoHandlers.UploadPhoto"] = "UsersEndpoints.cs",
         ["StayQuotationHandlers.PutLogo"] = "Owner/StayQuotationEndpoints.cs",

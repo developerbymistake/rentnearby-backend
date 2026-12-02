@@ -112,6 +112,8 @@ public static class TaxiSetupRules
 public static class TaxiPhotoRules
 {
     public const long MaxBytes = 10 * 1024 * 1024;
+    // Own limit, not the stay plan's photo ceiling: a taxi has no photo plan key (owner default 2026-12-02).
+    public const int MaxPhotos = 6;
     public const string ProofLockedMessage = "Your number plate photo is verified and cannot be changed.";
     public const string ProofLabel = "Proof (plate)";
     public const string DisplayLabel = "Display";
@@ -162,6 +164,7 @@ public static class TaxiErrorTypes
     public const string TaxiIdentityRequired = "TaxiIdentityRequired";
     public const string IdentityCipherNotConfigured = "IdentityCipherNotConfigured";
     public const string TaxiProofLocked = "TaxiProofLocked";
+    public const string TaxiPhotoLimit = "TaxiPhotoLimit";
 }
 
 // Seeded rows are re-inserted on start when missing, so they can only be switched off, never deleted.

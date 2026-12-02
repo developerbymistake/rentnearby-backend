@@ -164,79 +164,38 @@ public sealed class JourneyHarness : IAsyncDisposable
         return id;
     }
 
-    // Legs in order; Days is the number of days of that leg. One place a day; dates from Start; Normalize makes it v6.
-    public TripPlan BuildPlan(params (string City, long Key, int Days)[] legs)
+
+
+    // An exact-date plan of `days` days (nights = days - 1) in Nainital, owned by the seeker; removed at dispose.
+    public async Task<Guid> AddPlanAsync(Guid owner, int days = 3, int startInDays = 10)
     {
-        var plan = new TripPlan
-        {
-            Legs = legs.Select((l, i) => new TripCityLeg
-            {
-                Index = i + 1, CityKey = l.Key, CityName = l.City,
-                Latitude = 29.39 + i * 0.1, Longitude = 79.45 + i * 0.1,
-            }).ToList(),
-            Settings = new TripSettings { DayLimitMinutes = TripPace.Relaxed, StartDate = Start, Adults = 2, Kids = 0 },
-        };
-        var day = 1;
-        for (var i = 0; i < legs.Length; i++)
-            for (var n = 0; n < legs[i].Days; n++, day++)
-                plan.Days.Add(new TripDay
-                {
-                    Day = day, Leg = i + 1,
-                    Spots =
-                    [
-                        new TripSpot
-                        {
-                            Id = $"spot-{day}", Name = $"Place {day}", Latitude = 29.39 + i * 0.1, Longitude = 79.45 + i * 0.1,
-                            Category = "attraction", VisitMinutes = 60,
-                        },
-                    ],
-                });
-        plan.Normalize();
-        return plan;
+        await using var db = _db.CreateContext();
+        var id = await RentNearBy.Tests.Support.Outings.OutingSeed.PlanAsync(db, owner,
+            RentNearBy.Core.Models.Outings.OutingVisibilities.InviteOnly, startInDays: startInDays, nights: Math.Max(1, days - 1));
+        _trips.Add(id);
+        return id;
     }
 
-    public async Task<Guid> AddTripAsync(Guid seekerId, TripPlan plan)
+    // A rough-date plan (no exact dates); removed at dispose.
+    public async Task<Guid> AddRoughPlanAsync(Guid owner)
     {
-        var id = Guid.NewGuid();
-        var first = plan.Legs![0];
         await using var db = _db.CreateContext();
-        db.Trips.Add(new Trip
-        {
-            Id = id, OwnerUserId = seekerId, CityKey = first.CityKey, CityName = first.CityName,
-            CityLatitude = first.Latitude, CityLongitude = first.Longitude, Title = first.CityName,
-            Status = TripStatuses.Draft, PlanJson = JsonSerializer.Serialize(plan, TripJson.Options),
-            DayCount = plan.Days.Count, SpotCount = plan.Days.Sum(d => d.Spots.Count),
-            StartDate = plan.Settings.StartDate, EndDate = plan.EndDate,
-            CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow,
-        });
-        await db.SaveChangesAsync();
+        var id = await RentNearBy.Tests.Support.Outings.OutingSeed.RoughPlanAsync(db, owner, RentNearBy.Core.Models.Outings.OutingVisibilities.InviteOnly);
+        _trips.Add(id);
+        return id;
+    }
+
+    // An event; removed at dispose.
+    public async Task<Guid> AddEventAsync(Guid owner)
+    {
+        await using var db = _db.CreateContext();
+        var id = await RentNearBy.Tests.Support.Outings.OutingSeed.EventAsync(db, owner, RentNearBy.Core.Models.Outings.OutingVisibilities.InviteOnly);
         _trips.Add(id);
         return id;
     }
 
     // ---------- reads (fresh context, nothing tracked) ----------
 
-    public async Task<(Trip Trip, TripPlan Plan, IReadOnlyList<TripEnquiry> Enquiries)> LoadAsync(Guid tripId)
-    {
-        await using var db = _db.CreateContext();
-        var trip = await db.Trips.AsNoTracking().FirstAsync(t => t.Id == tripId);
-        var enquiries = await new UnitOfWork(db).TripEnquiries.GetByTripAsync(tripId);
-        return (trip, TripPlanReader.Read(trip), enquiries);
-    }
-
-    public async Task<List<TripEasyRow>> RowsAsync(Guid tripId)
-    {
-        var (trip, plan, enquiries) = await LoadAsync(tripId);
-        return TripEasyRows.Build(trip, plan, enquiries, null);
-    }
-
-    public async Task<TripProgress> ProgressAsync(Guid tripId)
-    {
-        var (trip, plan, enquiries) = await LoadAsync(tripId);
-        return TripEasyRows.Compute(trip, plan, enquiries, null);
-    }
-
-    public static TripEasyRow RowOf(IEnumerable<TripEasyRow> rows, string key) => rows.First(r => r.Key.Id == key);
 
     // ---------- handler calls ----------
 
@@ -244,14 +203,17 @@ public sealed class JourneyHarness : IAsyncDisposable
     {
         await using var s = NewScope();
         return await TripEnquiryHandlers.Create(tripId, request, new CreateTripEnquiryRequestValidator(), Principal(callerId),
-            s.Uow, s.Db, s.Conversations, Chat, Notifier, RateLimit, Cache, Loggers, s.Http, new RentNearBy.Infrastructure.Repositories.OutboxWriter(s.Db));
+            s.Uow, s.Db, s.Conversations, Chat, Notifier, RateLimit, Cache, Loggers, s.Http, new RentNearBy.Infrastructure.Repositories.OutboxWriter(s.Db),
+            RentNearBy.Tests.Support.Social.SocialTestSeams.Limits(10, plus: true), new RentNearBy.Infrastructure.Services.Outings.OutingPlacesReader(s.Db));
     }
 
-    public async Task<IResult> TaxiBookAsync(Guid tripId, Guid callerId, CreateTaxiBookingRequest request)
+
+    public async Task<IResult> SimilarStaysAsync(Guid tripId, Guid callerId, ICityResolver resolver, Guid? like = null,
+        DateOnly? checkIn = null, DateOnly? checkOut = null)
     {
         await using var s = NewScope();
-        return await TripEnquiryHandlers.CreateTaxiBooking(tripId, request, new CreateTaxiBookingRequestValidator(), Principal(callerId),
-            s.Uow, s.Db, s.Journeys, Chat, Notifier, RateLimit, Loggers, s.Http, new RentNearBy.Infrastructure.Repositories.OutboxWriter(s.Db));
+        return await TripMyEnquiryHandlers.GetSimilarStays(tripId, TripStayDates.StepKey, like, checkIn, checkOut, null, Principal(callerId),
+            s.Uow, s.Db, resolver, RateLimit, Services, s.Http);
     }
 
     // Either side cancels here, so the principal carries the caller's live role claim, as token validation writes it.
@@ -279,33 +241,9 @@ public sealed class JourneyHarness : IAsyncDisposable
             new AcceptTripOfferRequestValidator(), Principal(callerId), s.Uow, s.Db, Chat, Notifier, Loggers);
     }
 
-    // Saves the stored plan after `edit` changed it (marks, steps); the status stays as it is.
-    public async Task<IResult> UpdatePlanAsync(Guid tripId, Guid callerId, Action<TripPlan> edit)
-    {
-        var (_, plan, _) = await LoadAsync(tripId);
-        edit(plan);
-        await using var s = NewScope();
-        return await TripHandlers.Update(tripId, new SaveTripRequest { Plan = plan }, new SaveTripRequestValidator(), Principal(callerId),
-            s.Uow, s.Db, Chat, Notifier, Loggers, s.Journeys, new NoCatalog());
-    }
 
-    public async Task<IResult> CompleteAsync(Guid tripId, Guid callerId)
-    {
-        await using var s = NewScope();
-        return await TripLifecycleHandlers.Complete(tripId, Principal(callerId), s.Uow, s.Db, Chat, Loggers, s.Journeys, Notifier);
-    }
 
-    public async Task<IResult> SummaryAsync(Guid tripId, Guid callerId)
-    {
-        await using var s = NewScope();
-        return await TripLifecycleHandlers.Summary(tripId, Principal(callerId), s.Uow, s.Journeys, s.Db);
-    }
 
-    public async Task<IResult> DeleteTripAsync(Guid tripId, Guid callerId)
-    {
-        await using var s = NewScope();
-        return await TripHandlers.Delete(tripId, Principal(callerId), s.Uow, s.Closure, s.Journeys);
-    }
 
     // ---------- cleanup ----------
 

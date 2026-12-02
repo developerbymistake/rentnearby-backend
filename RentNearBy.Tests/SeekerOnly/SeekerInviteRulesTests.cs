@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Http;
 using RentNearBy.Api.Handlers;
 using RentNearBy.Core.DTOs.Responses;
 using RentNearBy.Core.Models.Buddy;
-using RentNearBy.Infrastructure.Services.Buddy.Be1;
+using RentNearBy.Infrastructure.Services.Friends;
 using RentNearBy.Infrastructure.Services.Buddy.Be2;
 using RentNearBy.Infrastructure.Services.Buddy.Be4;
 
@@ -16,18 +16,13 @@ public class SeekerInviteRulesTests
 {
     public static TheoryData<string, string> Statements => new()
     {
-        { "BuddyFindService.FindSql", BuddyFindService.FindSql },
-        { "BuddyRequestService.SendStateSql", BuddyRequestService.SendStateSql },
-        { "BuddyRequestService.AcceptStateSql", BuddyRequestService.AcceptStateSql },
-        { "BuddyListService.ReceivedSql", BuddyListService.ReceivedSql },
-        { "BuddyListService.SentSql", BuddyListService.SentSql },
-        { "BuddyListService.SummarySql", BuddyListService.SummarySql },
-        { "BuddyListService.BuddiesSql", BuddyListService.BuddiesSql },
-        { "BuddyListService.CandidatesSql", BuddyListService.CandidatesSql },
-        { "TripMemberService.CanInviteSql", TripMemberService.CanInviteSql },
-        { "TripInviteService.CandidatesSql", TripInviteService.CandidatesSql },
+        { "FriendFindService.FindSql", FriendFindService.FindSql },
+        { "FriendRequestService.SendStateSql", FriendRequestService.SendStateSql },
+        { "FriendRequestService.AcceptStateSql", FriendRequestService.AcceptStateSql },
+        { "FriendListService.ReceivedSql", FriendListService.ReceivedSql },
+        { "FriendListService.SentSql", FriendListService.SentSql },
+        { "FriendListService.FriendsSql", FriendListService.FriendsSql },
         { "Be2Sql.InviteRest", Be2Sql.InviteRest },
-        { "TripSharedListReader.InvitesSql", TripSharedListReader.InvitesSql },
     };
 
     [Theory]
@@ -42,24 +37,24 @@ public class SeekerInviteRulesTests
     [Fact]
     public void Buddy_counts_carry_the_same_role_test_as_the_list()
     {
-        Assert.Equal(3, Count(BuddyListService.SummarySql, TravellerOnly.SeekerRoleSql));
-        Assert.Equal(2, Count(BuddyListService.BuddiesSql, TravellerOnly.SeekerRoleSql));
+        Assert.Equal(1, Count(FriendListService.FriendsSql, TravellerOnly.SeekerRoleSql));
         Assert.Contains("OR o.\"RoleId\" <>", Be2Sql.InviteRest);
         Assert.Contains(Be2Sql.InviteRest, Be2Sql.InviteSql);
         Assert.Contains(Be2Sql.InviteRest, Be2Sql.InviteLeanSql);
     }
 
-    // M9: a JOINED trip keeps its slot whatever the owner's role; SlotsSql has no seeker filter.
+    // A paused person reads like an unknown person: every friend statement that shows or accepts the other person joins him
+    // with the active test and the seeker test on the same Users row.
     [Fact]
-    public void Trip_slots_are_not_filtered_by_role() => Assert.DoesNotContain(TravellerOnly.SeekerRoleSql, TripSlots.SlotsSql);
-
-    // The new role test never adds an active-account test where there was none (paused accounts keep today's behaviour).
-    [Fact]
-    public void Sent_and_buddy_lists_add_only_the_role_test()
+    public void Friend_lists_send_and_accept_leave_a_paused_person_out()
     {
-        Assert.DoesNotContain("IsActive", BuddyListService.SentSql);
-        Assert.DoesNotContain("IsActive", BuddyListService.BuddiesSql);
-        Assert.DoesNotContain("IsActive", BuddyRequestService.AcceptStateSql);
+        Assert.Contains($"JOIN \"Users\" u ON u.\"Id\" = r.\"ToUserId\" AND u.\"IsActive\" AND u.\"RoleId\" = {TravellerOnly.SeekerRoleSql}", FriendListService.SentSql);
+        Assert.Contains($"u.\"IsActive\" AND u.\"RoleId\" = {TravellerOnly.SeekerRoleSql}", FriendListService.ReceivedSql);
+        Assert.Contains($"JOIN \"Users\" u ON u.\"Id\" = f.\"FriendUserId\" AND u.\"IsActive\" AND u.\"RoleId\" = {TravellerOnly.SeekerRoleSql}", FriendListService.FriendsSql);
+        Assert.Contains($"LEFT JOIN \"Users\" t ON t.\"Id\" = @to AND t.\"IsActive\" AND t.\"RoleId\" = {TravellerOnly.SeekerRoleSql}", FriendRequestService.SendStateSql);
+        // Accept: a paused or non-seeker sender leaves SenderOk false, which answers RequestEnded.
+        Assert.Contains($"LEFT JOIN \"Users\" s ON s.\"Id\" = r.\"FromUserId\" AND s.\"IsActive\" AND s.\"RoleId\" = {TravellerOnly.SeekerRoleSql}", FriendRequestService.AcceptStateSql);
+        Assert.Contains("s.\"Id\" IS NOT NULL AS \"SenderOk\"", FriendRequestService.AcceptStateSql);
     }
 
     [Fact]
@@ -132,15 +127,15 @@ public class SeekerInviteRulesTests
         NotificationTypes.TaxiDriverAccepted, NotificationTypes.TaxiSelectionLapsed, NotificationTypes.TaxiBooked,
         NotificationTypes.TaxiRequestEnded, NotificationTypes.TaxiDriverWithdrew, NotificationTypes.TaxiRateDriver,
         NotificationTypes.TaxiChooseDriver,
-        NotificationTypes.BuddyRequestReceived, NotificationTypes.BuddyRequestAccepted, NotificationTypes.TripInvite,
+        NotificationTypes.FriendRequestReceived, NotificationTypes.FriendRequestAccepted, NotificationTypes.TripInvite,
         NotificationTypes.TripMemberJoined, NotificationTypes.TripPlanUpdated, NotificationTypes.TripMemberRemoved,
         NotificationTypes.TripDeletedForViewer, NotificationTypes.TripExpensesUpdated, NotificationTypes.TripSettleReminder,
         NotificationTypes.TripPaymentSaidPaid, NotificationTypes.TripPaymentReceived, NotificationTypes.TripPaymentWithdrawn,
         NotificationTypes.TripPaymentNotReceived,
-        NotificationTypes.SocialFollowRequest, NotificationTypes.SocialNewFollower, NotificationTypes.SocialFollowAccepted,
         NotificationTypes.SocialJoinRequest, NotificationTypes.SocialJoinAccepted, NotificationTypes.SocialChatMessage,
-        NotificationTypes.SocialTripChatMessage, NotificationTypes.SocialTripPosted, NotificationTypes.SocialNearbyTrips,
-        NotificationTypes.SocialJoinRequestsFull,
+        NotificationTypes.SocialTripChatMessage, NotificationTypes.SocialNearbyTrips,
+        NotificationTypes.SocialJoinRequestsFull, NotificationTypes.PlanHidden, NotificationTypes.LinkJoined,
+        NotificationTypes.FriendJoined, NotificationTypes.ProfileViewed,
         NotificationTypes.TravelLevelUp,
     ];
 

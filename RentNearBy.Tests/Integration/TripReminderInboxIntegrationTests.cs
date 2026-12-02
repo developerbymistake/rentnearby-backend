@@ -24,39 +24,4 @@ public class TripReminderInboxIntegrationTests(TestDatabase db) : IntegrationTes
         return id;
     }
 
-    [IntegrationFact]
-    public async Task Host_without_a_push_token_gets_one_inbox_row_and_a_second_run_adds_none()
-    {
-        Guid host;
-        await using (var ctx = CreateContext())
-        {
-            var traveller = await UserAsync(ctx, "Asha");
-            host = await UserAsync(ctx, "Host");
-            var trip = Guid.NewGuid();
-            ctx.Trips.Add(new Trip
-            {
-                Id = trip, OwnerUserId = traveller, CityKey = 210000001, CityName = "Nainital", Title = "Nainital", Status = TripStatuses.Planned,
-                PlanJson = "{}", StartDate = Today.AddDays(30), CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow,
-            });
-            ctx.TripEnquiries.Add(new TripEnquiry
-            {
-                Id = Guid.NewGuid(), TripId = trip, TravellerUserId = traveller, OwnerUserId = host, Kind = "Taxi", ListingId = Guid.NewGuid(),
-                ListingName = "Hill View", Status = "Asked", StepKey = "stay:1", ExpiresAt = RunAt.AddDays(1),
-                CreatedAt = RunAt.AddDays(-1), UpdatedAt = RunAt.AddDays(-1),
-            });
-            await ctx.SaveChangesAsync();
-        }
-
-        for (var i = 0; i < 2; i++)
-        {
-            await using var ctx = CreateContext();
-            await new TripReminderRunner(NullLogger.Instance).RunAsync(ctx, RunAt, CancellationToken.None);
-        }
-
-        await using var check = CreateContext();
-        Assert.Empty(await check.DeviceTokens.Where(d => d.UserId == host).ToListAsync());
-        var rows = await check.NotificationEvents.AsNoTracking().Where(n => n.TargetUserId == host).ToListAsync();
-        Assert.Single(rows);
-        Assert.Equal(NotificationTypes.TripReminder, rows[0].Type);
-    }
 }

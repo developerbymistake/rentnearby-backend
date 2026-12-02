@@ -45,57 +45,13 @@ public static class JoinGenders
     }
 }
 
-// Trips.PostTravelMode: how the poster plans to travel, one value per post (owner 2026-11-28: taxi, bike, bus, train). Null = not set (posts made
-// before the field, or by an older app): the app shows no chip.
-public static class PostTravelModes
-{
-    public const string Taxi = "taxi";
-    public const string Bike = "bike";
-    public const string Bus = "bus";
-    public const string Train = "train";
-    public const int MaxLength = 6;
-
-    public static readonly IReadOnlyList<string> All = [Taxi, Bike, Bus, Train];
-    public static readonly string SqlList = SocialSqlList.List(All);
-
-    // Feed filter `travel`: any (default, every post) | taxi | bike | bus | train.
-    public const string FilterAny = "any";
-
-    public static bool IsValid(string? mode) => mode is null || All.Contains(mode);
-
-    // true = a known value; code = the travel mode to match, null = every post.
-    public static bool TryFilter(string? travel, out string? code)
-    {
-        code = travel is not null && All.Contains(travel) ? travel : null;
-        return travel is null or FilterAny || code is not null;
-    }
-}
-
-public static class FollowStatuses
-{
-    public const string Accepted = "A";
-    public const string Requested = "R";
-
-    public static readonly IReadOnlyList<string> All = [Accepted, Requested];
-    public static readonly string SqlList = SocialSqlList.List(All);
-}
-
-// Wire values of the follow state answers.
-public static class FollowStates
-{
-    public const string Following = "following";
-    public const string Requested = "requested";
-    public const string None = "none";
-    public const string Accepted = "accepted";
-}
-
+// UserProfiles.MessagePolicy: who may start a direct chat.
 public static class MessagePolicies
 {
     public const string Everyone = "Everyone";
-    public const string Following = "Following";
-    public const string Buddies = "Buddies";
+    public const string Friends = "Friends";
 
-    public static readonly IReadOnlyList<string> All = [Everyone, Following, Buddies];
+    public static readonly IReadOnlyList<string> All = [Everyone, Friends];
     public static readonly string SqlList = SocialSqlList.List(All);
 }
 
@@ -107,8 +63,10 @@ public static class JoinRequestStatuses
     public const string Cancelled = "Cancelled";
     public const string Expired = "Expired";
     public const string ClosedByBlock = "ClosedByBlock";
+    // The outing was locked, hidden, completed or deleted while the request waited.
+    public const string Closed = "Closed";
 
-    public static readonly IReadOnlyList<string> All = [Waiting, Accepted, Declined, Cancelled, Expired, ClosedByBlock];
+    public static readonly IReadOnlyList<string> All = [Waiting, Accepted, Declined, Cancelled, Expired, ClosedByBlock, Closed];
     public static readonly string SqlList = SocialSqlList.List(All);
 }
 
@@ -127,8 +85,9 @@ public static class TripJoinedVia
 {
     public const string Invite = "Invite";
     public const string Request = "Request";
+    public const string Link = "Link";
 
-    public static readonly IReadOnlyList<string> All = [Invite, Request];
+    public static readonly IReadOnlyList<string> All = [Invite, Request, Link];
     public static readonly string SqlList = SocialSqlList.List(All);
 }
 
@@ -197,17 +156,26 @@ public static class ChatSystemKinds
 // ListingReports.ListingType values of the social feature (User already exists in ReportScopes).
 public static class SocialReportTypes
 {
-    public const string TripPost = "TripPost";
+    public const string Plan = "Plan";
+    public const string Event = "Event";
     public const string Message = "Message";
 
-    public static readonly IReadOnlyList<string> All = [TripPost, Message];
+    public static readonly IReadOnlyList<string> All = [Plan, Event, Message];
+
+    public static string OfKind(string outingKind) => outingKind == RentNearBy.Core.Models.Outings.OutingKinds.Event ? Event : Plan;
 }
 
-// Scopes of the NotificationHub event SocialChanged.
+// Seeded ReportReasons rows the server acts on.
+public static class SocialReportReasons
+{
+    // Filed by the outing owner, or by 2 Joined members of a gender-limited outing: sets UserProfiles.GenderReviewAt.
+    public static readonly Guid WrongGenderId = new("c2000000-0000-0000-0000-000000000011");
+    public const string WrongGenderName = "Wrong gender";
+}
+
+// Scopes of the hub event SocialChanged. Outing and friend changes use PlanChanged (OutingLive), not this event.
 public static class SocialLiveScopes
 {
-    public const string Followers = "followers";
-    public const string FollowRequests = "followRequests";
     public const string JoinRequests = "joinRequests";
     public const string MyJoinRequests = "myJoinRequests";
     public const string Posts = "posts";

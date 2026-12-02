@@ -18,6 +18,7 @@ public class TaxiListingRepository(ApplicationDbContext context) : Repository<Ta
             .Include(t => t.District)
             .Include(t => t.City)
             .Include(t => t.Routes.OrderBy(r => r.RouteIndex))
+            .Include(t => t.Photos.OrderBy(p => p.PhotoOrder))
             .FirstOrDefaultAsync(t => t.UserId == userId && !t.IsDeleted);
 
     public async Task<string?> GetStatusByUserAsync(Guid userId)
@@ -56,6 +57,7 @@ public class TaxiListingRepository(ApplicationDbContext context) : Repository<Ta
             .Include(t => t.District)
             .Include(t => t.City)
             .Include(t => t.Routes.OrderBy(r => r.RouteIndex))
+            .Include(t => t.Photos.OrderBy(p => p.PhotoOrder))
             .FirstOrDefaultAsync(t => t.Id == id && !t.IsDeleted);
 
     public async Task<TaxiListing?> GetBySlugWithAllAsync(string slug)
@@ -66,6 +68,7 @@ public class TaxiListingRepository(ApplicationDbContext context) : Repository<Ta
             .Include(t => t.District)
             .Include(t => t.City)
             .Include(t => t.Routes.OrderBy(r => r.RouteIndex))
+            .Include(t => t.Photos.OrderBy(p => p.PhotoOrder))
             .FirstOrDefaultAsync(t => t.Slug == slug && !t.IsDeleted && t.Status == TaxiStatuses.Approved && t.IsAvailable);
 
     public async Task<TaxiListing?> GetByIdForAdminAsync(Guid id)
@@ -76,6 +79,7 @@ public class TaxiListingRepository(ApplicationDbContext context) : Repository<Ta
             .Include(t => t.District)
             .Include(t => t.City)
             .Include(t => t.Routes.OrderBy(r => r.RouteIndex))
+            .Include(t => t.Photos.OrderBy(p => p.PhotoOrder))
             .FirstOrDefaultAsync(t => t.Id == id);
 
     public async Task<bool> IsPlateTakenAsync(string numberPlate, Guid exceptUserId)

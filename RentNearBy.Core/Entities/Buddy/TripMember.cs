@@ -19,6 +19,6 @@ public class TripMember
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
     public int Version { get; set; } = 1;
-    // Invite | Request (joined through a public post join request).
+    // Invite | Request (accepted join request, or a friend joining a friends outing) | Link (invite link).
     public string JoinedVia { get; set; } = "Invite";
 }

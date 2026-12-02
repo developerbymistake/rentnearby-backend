@@ -1,9 +1,12 @@
+using RentNearBy.Core.Models.Outings;
+
 namespace RentNearBy.Core.Models.Buddy;
 
 public sealed record NoticeRoute(string Route, IReadOnlyDictionary<string, string> Args);
 
 // Contract 4.1: kind -> app route + args (computed on read, never stored). Owner roles kinds (owner CONTRACT_BACKEND 5.3) route by
 // the viewer's listing kind; TripId is their entity slot (the festival id for FestivalReminder). The reader adds festival dates.
+// JoinRequest: the slot is the request id and RefId the outing.
 public static class NoticeRoutes
 {
     public static NoticeRoute For(string kind, Guid tripId, Guid? refId, string? listingKind = null)
@@ -11,31 +14,31 @@ public static class NoticeRoutes
         var trip = tripId.ToString();
         return kind switch
         {
-            NoticeKinds.BuddyRequest => new(UserNotificationRoutes.Buddies, Args(("tab", "requests"))),
-            NoticeKinds.BuddyAccepted or NoticeKinds.NewBuddy => new(UserNotificationRoutes.Buddies, Args(("tab", "buddies"))),
-            NoticeKinds.TripJoined => new(UserNotificationRoutes.TripTravellers, Args(("tripId", trip))),
-            NoticeKinds.PlanUpdated => new(UserNotificationRoutes.TripView, Args(("tripId", trip))),
-            NoticeKinds.TripInvite => new(UserNotificationRoutes.TripInvite, Args(("memberId", refId?.ToString() ?? string.Empty))),
+            NoticeKinds.FriendRequest => new(OutingRoutes.FriendRequests, Args()),
+            NoticeKinds.FriendAccepted => new(OutingRoutes.Friends, Args()),
+            NoticeKinds.PlanInvite => new(OutingRoutes.Outing, Args(("tripId", trip), ("memberId", refId?.ToString() ?? string.Empty))),
+            NoticeKinds.PlanJoined or NoticeKinds.LinkJoined or NoticeKinds.FriendJoined or NoticeKinds.PlanUpdated
+                or NoticeKinds.JoinAccepted or NoticeKinds.NearbyPosted
+                => new(OutingRoutes.Outing, Args(("tripId", trip))),
+            NoticeKinds.JoinRequest => new(OutingRoutes.Outing, Args(("tripId", refId?.ToString() ?? string.Empty), ("openRequests", "true"))),
+            NoticeKinds.JoinDeclined or NoticeKinds.MemberRemoved or NoticeKinds.PlanDeleted or NoticeKinds.PlanHidden
+                => new(OutingRoutes.MyOutings, Args()),
             NoticeKinds.PaymentSaidPaid => new(UserNotificationRoutes.TripExpenses, Args(("tripId", trip), ("tab", "balances"))),
             NoticeKinds.SettleReminder or NoticeKinds.PaymentNotReceived or NoticeKinds.ExpensesChanged
                 or NoticeKinds.ExpenseAdded or NoticeKinds.ShareChanged
                 => new(UserNotificationRoutes.TripExpenses, Args(("tripId", trip))),
-            NoticeKinds.TripRemoved => new(UserNotificationRoutes.TripView, Args(("tripId", trip))),
-            NoticeKinds.TripDeleted => new(UserNotificationRoutes.MyTrips, Args(("deletedTripId", trip))),
             NoticeKinds.StayEditApproved or NoticeKinds.StayEditRejected => new(UserNotificationRoutes.MyStays, Args()),
             NoticeKinds.FestivalReminder => listingKind == ListingKinds.Taxi
                 ? new(UserNotificationRoutes.TaxiRoutesAndFares, Args(("section", "routes")))
                 : new(UserNotificationRoutes.StaySpecialPrices, Args(("festivalId", trip))),
-            NoticeKinds.PlanLimitsChanged => listingKind == ListingKinds.Taxi
-                ? new(UserNotificationRoutes.TaxiPlanVisible, Args())
-                : new(UserNotificationRoutes.StayPlanVisible, Args()),
+            // A Seeker's lock notice opens his plans; an owner's opens the hidden listings of his kind.
+            NoticeKinds.PlanLimitsChanged => listingKind switch
+            {
+                ListingKinds.Taxi => new(UserNotificationRoutes.TaxiPlanVisible, Args()),
+                ListingKinds.Stay => new(UserNotificationRoutes.StayPlanVisible, Args()),
+                _ => new(OutingRoutes.MyOutings, Args(("locked", "true"))),
+            },
             NoticeKinds.PlansStarting => new(UserNotificationRoutes.Plans, Args()),
-            NoticeKinds.FollowRequest => new(UserNotificationRoutes.People, Args(("tab", "requests"))),
-            NoticeKinds.NewFollower or NoticeKinds.FollowAccepted => new(UserNotificationRoutes.Traveller, Args(("userId", trip))),
-            NoticeKinds.JoinRequest => new(UserNotificationRoutes.JoinRequests, Args(("tripId", refId?.ToString() ?? string.Empty))),
-            NoticeKinds.JoinAccepted => new(UserNotificationRoutes.TripView, Args(("tripId", trip))),
-            NoticeKinds.JoinDeclined => new(UserNotificationRoutes.TravelBuddies, Args()),
-            NoticeKinds.FollowedPosted or NoticeKinds.NearbyPosted => new(UserNotificationRoutes.TripPost, Args(("tripId", trip))),
             _ => new(UserNotificationRoutes.Notifications, Args()),
         };
     }

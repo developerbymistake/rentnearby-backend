@@ -1,3 +1,5 @@
+using RentNearBy.Core.Models.Social;
+
 namespace RentNearBy.Core.Entities.Social;
 
 // Table "UserProfiles": one row per seeker who finished the social onboarding (row exists = profile completed).
@@ -14,33 +16,33 @@ public class UserProfile
     public string[] Places { get; set; } = [];
     public string? HomeCityName { get; set; }
     public string? HomeStateName { get; set; }
+    // "Friends only": a non-friend sees photo, name and age only.
     public bool IsPrivate { get; set; }
-    public string MessagePolicy { get; set; } = "Everyone";
+    public string MessagePolicy { get; set; } = MessagePolicies.Everyone;
     public bool NotifyMessages { get; set; } = true;
-    public bool NotifyFollows { get; set; } = true;
-    public bool NotifyFollowedTrips { get; set; } = true;
-    public int FollowerCount { get; set; }
-    public int FollowingCount { get; set; }
+    public bool NotifyFriends { get; set; } = true;
+    public bool NotifyPlanUpdates { get; set; } = true;
+    public bool NotifyProfileViews { get; set; } = true;
+    // Settings "Trips near me": the 07:00 IST nearby digest.
+    public bool NotifyNearbyTrips { get; set; } = true;
     public DateTime CompletedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
-    // Spec 23.9: last name change by the user (null = never since onboarding; the onboarding name and admin changes do not set it).
+    // Last name change by the user (null = never since onboarding; the onboarding name and admin changes do not set it).
     public DateTime? NameChangedAt { get; set; }
-    // Spec 25: community guidelines accepted (null = never); the version is compared with SocialLimits.GuidelinesVersion.
+    // Community guidelines accepted (null = never); the version is compared with SocialLimits.GuidelinesVersion.
     public DateTime? GuidelinesAcceptedAt { get; set; }
     public int GuidelinesVersion { get; set; }
-    // Post notify (owner 2026-11-27): the district the app last reported (PUT /social/me/area; id only, never coordinates) and
-    // when; the nearby digest skips an area older than 30 days. NotifyNearbyTrips = Settings "Trips near me".
+    // The district the app last reported (id only, never coordinates) and when; the nearby digest skips an area older than 30 days.
     public Guid? LastDistrictId { get; set; }
     public DateTime? LastDistrictAt { get; set; }
-    public bool NotifyNearbyTrips { get; set; } = true;
-    // Abuse caps (rolling 7 days, never refunded by deleting a post): when this user's posts notified anyone, and every
-    // first publish / re-publish. Only in-window times are kept (a few entries).
-    public DateTime[] NotifiedPostTimes { get; set; } = [];
-    public DateTime[] PublishTimes { get; set; } = [];
-    // Discover follow guard (DESIGN 4.6): durable copy of the counted follow requests (rolling 7 days, in-window only) and of the
-    // block ladder, so a Redis flush never resets a limit or a block.
-    public DateTime[] FollowSendTimes { get; set; } = [];
-    public DateTime? FollowBlockUntil { get; set; }
-    public short FollowBlockLevel { get; set; }
-    public DateTime? FollowBlockLevelAt { get; set; }
+    // IST day of the last GET /social/me; never finer than a day.
+    public DateOnly? LastActiveDate { get; set; }
+    // Written only in the accept / unfriend / block / deletion transaction.
+    public int FriendCount { get; set; }
+    // Set by WrongGender reports: while set the user joins Anyone outings only; the admin identity route clears it.
+    public DateTime? GenderReviewAt { get; set; }
+    public bool ShowPlusBadge { get; set; } = true;
+    // The city of the last device point the server resolved (key only, never the point); change allowed after 6 hours.
+    public long? EventCityKey { get; set; }
+    public DateTime? EventCitySetAt { get; set; }
 }

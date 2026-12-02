@@ -6,6 +6,8 @@ using Microsoft.Extensions.Options;
 using RentNearBy.Core.Entities;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Outings;
+using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Repositories;
 
@@ -22,11 +24,12 @@ namespace RentNearBy.Infrastructure.Services;
 //   8. Shortlist items past ClosesAt (72 h) -> Closed/NoReply, silently; the morning run sends the one final push.
 //   9. Trip date reminders: 3 days before (d3, 48 h window), start day (d0, until that day ends), day after the last day
 //      (done, until that day ends); keyed by date, muted trips skipped.
-//  10. Planned trips 7 days past the last day with nothing open -> Completed (no push, runs even when muted).
-//  11. Travel-eve: 18:00 IST the evening before a travel day between two cities, once (trv:{tripId}:{date}); muted trips skipped.
-// Passes 9, 10 and 11 read keyset pages of only un-done work (key not logged / nothing open) until exhausted.
+// Pass 9 reads keyset pages of only un-done work (key not logged) until exhausted.
 //  12. Stay nudges (TripStayNudgeRunner): Quiet and ended pushes to the traveller, host ladder; held 22:00-07:00 IST.
-// Order: 1, 2, 12, 7, 8, 9, 11, 10, 3, 4. Skipped while the trip bookings setting is off.
+// Order: 1, 2, 12, 7, 8, 9, 3, 4. Skipped while the trip bookings setting is off.
+// Outing completion sweep (NOT behind the bookings setting): every 10 min and once after 00:05 IST, active outings whose
+// EndsAt passed become Completed in batches of 200 (ix_trips_active_ends), Waiting requests close set-based; it never touches
+// a lock (locks are sticky). Under a job-pool advisory lock.
 public class TripTimerService(
     IServiceScopeFactory scopeFactory, ITripExecutionFeatureReader reader, ILogger<TripTimerService> logger,
     WorkerHeartbeats? heartbeats = null)
@@ -36,6 +39,8 @@ public class TripTimerService(
     private const int Batch = 200, ShortlistCloseBatch = 2000;
     private bool _loggedDisabled;
     private DateOnly _lastDailyStamp;
+    private DateTime _lastSweepAt = DateTime.MinValue;
+    private DateOnly _lastMidnightSweep;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -68,6 +73,15 @@ public class TripTimerService(
 
     private async Task RunOnceAsync(CancellationToken ct)
     {
+        try
+        {
+            await CompletionSweepIfDueAsync(ct);
+        }
+        catch (Exception ex) when (TripTimerLoop.IsFailure(ex, ct))
+        {
+            logger.LogError(TripTimerLoop.PassFailed, ex, "Trip timer: pass {Pass} failed", "completion");
+        }
+
         if (!await reader.IsEnabledAsync())
         {
             if (!_loggedDisabled) logger.LogInformation("Trip timer: trip execution is disabled, passes skipped");
@@ -85,17 +99,29 @@ public class TripTimerService(
             ("closed", ShortlistClosePassAsync),
             ("bookedsilence", BookedSilencePassAsync),
             ("dates", DateReminderPassAsync),
-            ("traveleve", TravelEvePassAsync),
-            ("completed", AutoCompletePassAsync),
             ("urgent", (sp, _) => UrgentPassAsync(sp)),
             ("purged", DailyStampIfDueAsync),
         ], scopeFactory, logger, ct);
         var (offers, enquiries, nudges, leads, closed) = (c[0], c[1], c[2], c[3], c[4]);
-        var (bookedSilence, dates, travelEve, completed, urgent, purged) = (c[5], c[6], c[7], c[8], c[9], c[10]);
+        var (bookedSilence, dates, urgent, purged) = (c[5], c[6], c[7], c[8]);
         if (c.Sum() > 0)
             logger.LogInformation(
-                "Trip timer: offers={Offers} enquiries={Enquiries} nudges={Nudges} urgent={Urgent} purged={Purged} leads={Leads} closed={Closed} bookedsilence={BookedSilence} dates={Dates} traveleve={TravelEve} completed={Completed}",
-                offers, enquiries, nudges, urgent, purged, leads, closed, bookedSilence, dates, travelEve, completed);
+                "Trip timer: offers={Offers} enquiries={Enquiries} nudges={Nudges} urgent={Urgent} purged={Purged} leads={Leads} closed={Closed} bookedsilence={BookedSilence} dates={Dates}",
+                offers, enquiries, nudges, urgent, purged, leads, closed, bookedSilence, dates);
+    }
+
+    // Every 10 min, and once on the first tick after 00:05 IST (the midnight cliff of the IST day ends).
+    private async Task CompletionSweepIfDueAsync(CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        var today = IstTime.TodayIst(now);
+        var midnight = _lastMidnightSweep != today && IstTime.TimeOfDayIst(now) >= OutingCompletionSweep.MidnightRunAfter;
+        if (!midnight && now - _lastSweepAt < OutingCompletionSweep.Every) return;
+        using var scope = scopeFactory.CreateScope();
+        var completed = await OutingCompletionSweep.RunAsync(scope.ServiceProvider, logger, ct);
+        _lastSweepAt = now;
+        if (midnight) _lastMidnightSweep = today;
+        if (completed > 0) logger.LogInformation("Trip timer: completed={Completed}", completed);
     }
 
     // Once per IST day; a failed run leaves the stamp so the next tick retries.
@@ -347,80 +373,61 @@ public class TripTimerService(
     {
         var db = sp.GetRequiredService<ApplicationDbContext>();
         var unitOfWork = sp.GetRequiredService<IUnitOfWork>();
-        var journeyRepo = sp.GetRequiredService<ISavedJourneyRepository>();
         var notifier = sp.GetRequiredService<ITripNotifier>();
         var now = DateTime.UtcNow;
         var today = TripExecutionRules.TodayIst(now);
         var startsIn = TripReminderRules.StartsInOpenDates(now);
         var startsToday = TripReminderRules.TodayOpenDates(now);
-        var markComplete = TripReminderRules.MarkCompleteOpenDates(now);
         var done = 0;
         Guid? after = null;
         do
         {
             if (ct.IsCancellationRequested) break;
-            var (trips, next) = await unitOfWork.Trips.GetDateReminderCandidatesAsync(startsIn, startsToday, markComplete, after, Batch);
+            var (trips, next) = await unitOfWork.Trips.GetDateReminderCandidatesAsync(startsIn, startsToday, after, Batch);
             after = next;
-            done += await DateReminderPageAsync(trips, today, now, db, unitOfWork, journeyRepo, notifier, ct);
+            done += await DateReminderPageAsync(trips, today, now, db, unitOfWork, notifier, ct);
         }
         while (after != null);
         return done;
     }
 
+    // The owner's own reminders only: the push names no title, city or date of the plan (push copy rule).
     private async Task<int> DateReminderPageAsync(
         IReadOnlyList<Trip> trips, DateOnly today, DateTime now, ApplicationDbContext db, IUnitOfWork unitOfWork,
-        ISavedJourneyRepository journeyRepo, ITripNotifier notifier, CancellationToken ct)
+        ITripNotifier notifier, CancellationToken ct)
     {
-        var done = 0;
-        var rows = await LoadPageRowsAsync(trips, unitOfWork, journeyRepo, "date reminder", ct);
-        if (rows == null) return 0;
-        Dictionary<Guid, TripTaxiRequestSummary> taxiRequests;
+        if (trips.Count == 0) return 0;
+        ILookup<Guid, TripEnquiry> enquiries;
         try
         {
-            taxiRequests = await TripTaxiRequestReads.ReadManyAsync(db, trips, ct);
+            enquiries = (await unitOfWork.TripEnquiries.GetByTripsAsync(trips.Select(t => t.Id).ToList()))
+                .Where(e => e.TripId != null).ToLookup(e => e.TripId!.Value);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogError(ex, "Trip timer: date reminder taxi request load failed");
+            logger.LogError(ex, "Trip timer: date reminder page load failed for {Count} trips", trips.Count);
             return 0;
         }
+        var done = 0;
         foreach (var trip in trips)
         {
             if (ct.IsCancellationRequested) break;
+            if (trip.OwnerUserId is not { } owner || trip.StartDate is not { } start) continue;
             try
             {
-                var plan = ReadPlan(trip);
-                var (enquiries, linked) = rows[trip.Id];
-                var taxiRequest = taxiRequests.GetValueOrDefault(trip.Id);
-
-                if (trip.StartDate is { } start)
-                {
-                    if (TripReminderRules.StartsInOpen(start, now)
-                        && TripReminderRules.ShouldSendStartsIn(trip, plan, enquiries, today, linked, taxiRequest)
-                        && await TripRemindableAsync(db, trip.Id, ct)
-                        && await notifier.SendOnceAsync(
-                            TripReminderNotifications.StartsIn(
-                                trip.OwnerUserId, trip.Id,
-                                plan.Legs is { Count: > 1 } ? TripReminderRules.RouteTitle(plan.LegCities) : trip.CityName,
-                                TripReminderRules.DaysLeft(start, today),
-                                TripReminderRules.StartsInBody(trip, plan, enquiries, today, linked, taxiRequest)),
-                            TripReminderRules.StartsInKey(trip.Id, start), trip.Id, null))
-                        done++;
-
-                    if (TripReminderRules.TodayOpen(start, now)
-                        && await TripRemindableAsync(db, trip.Id, ct)
-                        && await notifier.SendOnceAsync(
-                            TripReminderNotifications.StartsToday(trip.OwnerUserId, trip.Id, TripReminderRules.TodayBody(enquiries, start)),
-                            TripReminderRules.TodayKey(trip.Id, start), trip.Id, null))
-                        done++;
-                }
-
-                if (trip.EndDate is { } end
-                    && TripReminderRules.MarkCompleteOpen(end, now)
+                if (TripReminderRules.StartsInOpen(start, now)
+                    && TripReminderRules.DaysLeft(start, today) > 0
                     && await TripRemindableAsync(db, trip.Id, ct)
                     && await notifier.SendOnceAsync(
-                        TripReminderNotifications.MarkComplete(trip.OwnerUserId, trip.Id, trip.CityName),
-                        TripReminderRules.MarkCompleteKey(trip.Id, end), trip.Id, null))
+                        TripReminderNotifications.StartsIn(owner, trip.Id, ReminderTitle, TripReminderRules.DaysLeft(start, today), StartsInBody),
+                        TripReminderRules.StartsInKey(trip.Id, start), trip.Id, null))
+                    done++;
+
+                if (TripReminderRules.TodayOpen(start, now)
+                    && await TripRemindableAsync(db, trip.Id, ct)
+                    && await notifier.SendOnceAsync(
+                        TripReminderNotifications.StartsToday(owner, trip.Id, TripReminderRules.TodayBody(enquiries[trip.Id].ToList(), start)),
+                        TripReminderRules.TodayKey(trip.Id, start), trip.Id, null))
                     done++;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -435,166 +442,13 @@ public class TripTimerService(
         return done;
     }
 
-    // At most one travel day per date per trip (4 legs max), so at most one push per trip per tick.
-    private async Task<int> TravelEvePassAsync(IServiceProvider sp, CancellationToken ct)
-    {
-        var db = sp.GetRequiredService<ApplicationDbContext>();
-        var unitOfWork = sp.GetRequiredService<IUnitOfWork>();
-        var journeyRepo = sp.GetRequiredService<ISavedJourneyRepository>();
-        var notifier = sp.GetRequiredService<ITripNotifier>();
-        var now = DateTime.UtcNow;
-        var tomorrow = TripExecutionRules.TodayIst(now).AddDays(1);
-        if (!TripReminderRules.TravelEveInWindow(tomorrow, now)) return 0;
-        var done = 0;
-        Guid? after = null;
-        do
-        {
-            if (ct.IsCancellationRequested) break;
-            var (trips, next) = await unitOfWork.Trips.GetTravelEveCandidatesAsync(tomorrow, after, Batch);
-            after = next;
-            done += await TravelEvePageAsync(trips, tomorrow, db, unitOfWork, journeyRepo, notifier, ct);
-        }
-        while (after != null);
-        return done;
-    }
+    private const string ReminderTitle = "Your plan";
+    private const string StartsInBody = "Check your taxi and stay.";
 
-    private async Task<int> TravelEvePageAsync(
-        IReadOnlyList<Trip> trips, DateOnly tomorrow, ApplicationDbContext db, IUnitOfWork unitOfWork,
-        ISavedJourneyRepository journeyRepo, ITripNotifier notifier, CancellationToken ct)
-    {
-        var done = 0;
-        // Pure plan filters first (a bad plan is logged per trip as before), then one batch load for the trips that pass.
-        var due = new List<(Trip Trip, TripPlan Plan, List<TripCityLeg> Legs, int K)>();
-        foreach (var trip in trips)
-        {
-            if (ct.IsCancellationRequested) break;
-            try
-            {
-                if (trip.StartDate is not { } start) continue;
-                var plan = ReadPlan(trip);
-                if (plan.Legs is not { Count: > 1 } legs) continue;
-                var day = tomorrow.DayNumber - start.DayNumber + 1;
-                if (!plan.IsTravelDay(day)) continue;
-                due.Add((trip, plan, legs, plan.LegIndexOf(day)));
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                logger.LogError(ex, "Trip timer: travel-eve reminder failed for {TripId}", trip.Id);
-            }
-        }
-        if (due.Count == 0) return 0;
-        var rows = await LoadPageRowsAsync(due.Select(d => d.Trip).ToList(), unitOfWork, journeyRepo, "travel-eve reminder", ct);
-        if (rows == null) return 0;
-
-        foreach (var (trip, plan, legs, k) in due)
-        {
-            if (ct.IsCancellationRequested) break;
-            try
-            {
-                if (!await TripRemindableAsync(db, trip.Id, ct)) continue;
-
-                var (enquiries, linked) = rows[trip.Id];
-                var arrival = legs[k - 1]?.Arrival;
-                SavedJourney? journey = null;
-                IReadOnlyDictionary<Guid, JourneyTaxiInfo> taxis = new Dictionary<Guid, JourneyTaxiInfo>();
-                if (TripTravelRules.JourneyIdOf(arrival) is { } journeyId)
-                {
-                    journey = linked.FirstOrDefault(j => j.Id == journeyId);
-                    if (journey != null)
-                        taxis = await journeyRepo.LoadTaxisAsync(journey.Legs.Select(l => l.DriverTaxiId).ToList());
-                }
-
-                var (title, body) = TripTravelEveReminder.Build(plan, k, tomorrow, enquiries, journey, taxis);
-                if (await notifier.SendOnceAsync(
-                        TripReminderNotifications.TravelEve(trip.OwnerUserId, trip.Id, title, body),
-                        TripReminderRules.TravelEveKey(trip.Id, tomorrow), trip.Id, null))
-                    done++;
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                logger.LogError(ex, "Trip timer: travel-eve reminder failed for {TripId}", trip.Id);
-            }
-            finally
-            {
-                db.ChangeTracker.Clear();
-            }
-        }
-        return done;
-    }
-
-    private async Task<int> AutoCompletePassAsync(IServiceProvider sp, CancellationToken ct)
-    {
-        var unitOfWork = sp.GetRequiredService<IUnitOfWork>();
-        var journeyRepo = sp.GetRequiredService<ISavedJourneyRepository>();
-        var now = DateTime.UtcNow;
-        var endBefore = TripExecutionRules.TodayIst(now).AddDays(-TripReminderRules.AutoCompleteDays);
-        var done = 0;
-        Guid? after = null;
-        do
-        {
-            if (ct.IsCancellationRequested) break;
-            var (trips, next) = await unitOfWork.Trips.GetAutoCompleteCandidatesAsync(endBefore, after, Batch);
-            after = next;
-            var rows = await LoadPageRowsAsync(trips, unitOfWork, journeyRepo, "auto-complete", ct);
-            if (rows == null) continue;
-            Dictionary<Guid, TripTaxiRequestSummary> taxiRequests;
-            try
-            {
-                taxiRequests = await TripTaxiRequestReads.ReadManyAsync(sp.GetRequiredService<ApplicationDbContext>(), trips, ct);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                logger.LogError(ex, "Trip timer: auto-complete taxi request load failed");
-                continue;
-            }
-            foreach (var trip in trips)
-            {
-                if (ct.IsCancellationRequested) break;
-                try
-                {
-                    var (enquiries, linked) = rows[trip.Id];
-                    // An open row, taxi request or booking keeps the trip; a trip nobody worked on is left for the traveller.
-                    if (!TripCompleteRules.AutoCompletes(trip, ReadPlan(trip), enquiries, linked, taxiRequests.GetValueOrDefault(trip.Id))) continue;
-                    if (await unitOfWork.Trips.TryCompleteAsync(trip.Id, now) == 0) continue;
-                    logger.LogInformation("trip.completed {TripId} auto", trip.Id);
-                    done++;
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    logger.LogError(ex, "Trip timer: auto-complete failed for {TripId}", trip.Id);
-                }
-            }
-        }
-        while (after != null);
-        return done;
-    }
-
-    // One enquiry query and one journey query per page instead of two per trip. Null = the load failed (logged; the page
-    // is skipped, as every trip of it would have failed its own load before).
-    private async Task<Dictionary<Guid, TripTimerBatch.TripRows>?> LoadPageRowsAsync(
-        IReadOnlyList<Trip> trips, IUnitOfWork unitOfWork, ISavedJourneyRepository journeyRepo, string pass, CancellationToken ct)
-    {
-        if (trips.Count == 0) return new Dictionary<Guid, TripTimerBatch.TripRows>();
-        try
-        {
-            var ids = trips.Select(t => t.Id).ToList();
-            var enquiries = await unitOfWork.TripEnquiries.GetByTripsAsync(ids);
-            var journeys = await journeyRepo.GetByTripIdsAsync(ids, ct);
-            return TripTimerBatch.Group(enquiries, journeys, trips.Select(t => (t.Id, t.OwnerUserId)));
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.LogError(ex, "Trip timer: {Pass} page load failed for {Count} trips", pass, trips.Count);
-            return null;
-        }
-    }
-
-    // Mute silences traveller reminders only; a Completed trip gets none.
+    // Mute silences the owner's reminders; a completed, locked or hidden plan gets none.
     private static async Task<bool> TripRemindableAsync(ApplicationDbContext db, Guid tripId, CancellationToken ct)
         => await db.Trips.AsNoTracking().AnyAsync(
-            t => t.Id == tripId && t.MutedAt == null && t.Status != TripStatuses.Completed, ct);
-
-    private static TripPlan ReadPlan(Trip trip) => TripPlanReader.Read(trip);
+            t => t.Id == tripId && t.MutedAt == null && t.State == OutingStates.Active && t.LockedAt == null && t.HiddenByAdminAt == null, ct);
 
     private static async Task<int> UrgentPassAsync(IServiceProvider sp)
     {
@@ -682,5 +536,69 @@ internal static class TripTimerBatch
                 journeysByTrip[tripId].Where(j => j.UserId == ownerUserId).OrderByDescending(j => j.UpdatedAt).ToList());
         }
         return result;
+    }
+}
+
+// The completion sweep of plans and events (ix_trips_active_ends). Per batch of 200: ONE statement completes the rows,
+// closes their Waiting join requests and removes the owner's join-request notices of those requests; then the two
+// set-based completion counters. Constant statements per batch; never calls the lock reconcile (locks are sticky).
+public static class OutingCompletionSweep
+{
+    public const int BatchSize = 200;
+    public const int MaxBatchesPerRun = 50;
+    public const string LockName = "outing.completion.sweep";
+    public static readonly TimeSpan Every = TimeSpan.FromMinutes(10);
+    public static readonly TimeSpan MidnightRunAfter = TimeSpan.FromMinutes(5);
+
+    public static readonly string BatchSql = $"""
+        WITH done AS (
+          UPDATE "Trips" t SET "State" = '{OutingStates.Completed}', "CompletedAt" = now(), "UpdatedAt" = now()
+          WHERE t."Id" IN (
+            SELECT x."Id" FROM "Trips" x
+            WHERE x."State" = '{OutingStates.Active}' AND x."EndsAt" <= now()
+            ORDER BY x."EndsAt"
+            LIMIT @take
+            {OutingSql.RowLock} SKIP LOCKED)
+          RETURNING t."Id"),
+        closed AS (
+          UPDATE "TripJoinRequests" r SET "Status" = '{JoinRequestStatuses.Closed}', "EndedAt" = now()
+          WHERE r."TripId" IN (SELECT "Id" FROM done) AND r."Status" = '{JoinRequestStatuses.Waiting}'
+          RETURNING r."Id"),
+        gone AS (
+          DELETE FROM "UserNotices" n
+          WHERE n."Kind" = '{RentNearBy.Core.Models.Buddy.NoticeKinds.JoinRequest}' AND n."TripId" IN (SELECT "Id" FROM closed))
+        SELECT "Id" AS "Value" FROM done
+        """;
+
+    public static async Task<int> RunAsync(IServiceProvider sp, ILogger logger, CancellationToken ct)
+    {
+        var jobs = sp.GetService<IJobDb>();
+        await using var held = jobs is null ? null : await PgAdvisoryLock.TryAcquireAsync(jobs, LockName, ct);
+        if (jobs is not null && held is null) return 0;
+        await using var jobDb = jobs?.Create();
+        var db = jobDb ?? sp.GetRequiredService<ApplicationDbContext>();
+        var total = 0;
+        for (var batch = 0; batch < MaxBatchesPerRun && !ct.IsCancellationRequested; batch++)
+        {
+            // A deadlock with an owner complete or the lock reconcile is retried once.
+            var ids = await RunBatchWithRetryAsync(db, logger, ct);
+            total += ids.Count;
+            if (ids.Count > 0) logger.LogInformation("outing.completed {Count} sweep", ids.Count);
+            if (ids.Count < BatchSize) break;
+        }
+        return total;
+    }
+
+    public static Task<IReadOnlyList<Guid>> RunBatchWithRetryAsync(ApplicationDbContext db, ILogger logger, CancellationToken ct)
+        => TaxiRequests.PgRetry.OnceAsync(db, c => RunBatchAsync(db, c), ct, logger);
+
+    public static async Task<IReadOnlyList<Guid>> RunBatchAsync(ApplicationDbContext db, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var ids = await db.Database.SqlQueryRaw<Guid>(BatchSql,
+            new Npgsql.NpgsqlParameter("take", NpgsqlTypes.NpgsqlDbType.Integer) { Value = BatchSize }).ToListAsync(ct);
+        if (ids.Count > 0) await TripCompletionCounter.CountCompletedTripsInTxAsync(db, ids, IstTime.TodayIst(DateTime.UtcNow), ct);
+        await tx.CommitAsync(ct);
+        return ids;
     }
 }

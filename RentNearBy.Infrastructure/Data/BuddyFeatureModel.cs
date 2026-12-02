@@ -6,62 +6,12 @@ using RentNearBy.Core.Models.Buddy;
 
 namespace RentNearBy.Infrastructure.Data;
 
-// Buddies, trip sharing and expenses (CONTRACT_BACKEND section 1.2). No DbSet properties: code uses Set<T>().
+// Trip sharing, expenses and notices. The friend tables live in FriendFeatureModel. No DbSet properties: code uses Set<T>().
 // Transitions are conditional updates; no xmin. Never a foreign key to or an update of Trips beyond ON DELETE CASCADE.
 public static class BuddyFeatureModel
 {
     public static void Configure(ModelBuilder modelBuilder)
     {
-        modelBuilder.Entity<BuddyRequest>(e =>
-        {
-            e.ToTable("BuddyRequests", t =>
-            {
-                t.HasCheckConstraint("ck_buddyrequests_status", $"\"Status\" IN ({BuddyRequestStatuses.SqlList})");
-                t.HasCheckConstraint("ck_buddyrequests_pair", "\"PairLowId\" < \"PairHighId\"");
-                t.HasCheckConstraint("ck_buddyrequests_not_self", "\"FromUserId\" <> \"ToUserId\"");
-                t.HasCheckConstraint("ck_buddyrequests_source", $"\"Source\" IN ({BuddyRequestSources.SqlList})");
-            });
-            e.HasKey(x => x.Id);
-            e.Property(x => x.Id).HasDefaultValueSql("gen_random_uuid()");
-            e.Property(x => x.Status).HasMaxLength(20).IsRequired();
-            e.Property(x => x.Source).HasMaxLength(10).IsRequired();
-            e.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
-            e.Property(x => x.BlockedSender).HasDefaultValue(false);
-
-            e.HasOne<User>().WithMany().HasForeignKey(x => x.FromUserId).OnDelete(DeleteBehavior.Cascade);
-            e.HasOne<User>().WithMany().HasForeignKey(x => x.ToUserId).OnDelete(DeleteBehavior.Cascade);
-
-            e.HasIndex(x => new { x.PairLowId, x.PairHighId }, "ux_buddyrequests_pair_open")
-             .IsUnique()
-             .HasFilter($"\"Status\" = '{BuddyRequestStatuses.Pending}'");
-            e.HasIndex(x => new { x.FromUserId, x.ClientRequestId }, "ux_buddyrequests_from_client").IsUnique();
-            e.HasIndex(x => new { x.ToUserId, x.CreatedAt, x.Id }, "ix_buddyrequests_to_pending")
-             .IsDescending(false, true, true)
-             .HasFilter($"\"Status\" = '{BuddyRequestStatuses.Pending}'");
-            e.HasIndex(x => x.ToUserId, "ix_buddyrequests_to");
-            e.HasIndex(x => new { x.FromUserId, x.CreatedAt, x.Id }, "ix_buddyrequests_from_created")
-             .IsDescending(false, true, true);
-            e.HasIndex(x => new { x.PairLowId, x.PairHighId, x.CreatedAt }, "ix_buddyrequests_pair_created")
-             .IsDescending(false, false, true);
-            e.HasIndex(x => x.ExpiresAt, "ix_buddyrequests_pending_expires")
-             .HasFilter($"\"Status\" = '{BuddyRequestStatuses.Pending}'");
-            e.HasIndex(x => x.EndedAt, "ix_buddyrequests_ended")
-             .HasFilter("\"EndedAt\" IS NOT NULL");
-        });
-
-        modelBuilder.Entity<BuddyLink>(e =>
-        {
-            e.ToTable("Buddies", t => t.HasCheckConstraint("ck_buddies_not_self", "\"UserId\" <> \"BuddyUserId\""));
-            e.HasKey(x => new { x.UserId, x.BuddyUserId });
-            e.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
-
-            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
-            e.HasOne<User>().WithMany().HasForeignKey(x => x.BuddyUserId).OnDelete(DeleteBehavior.Cascade);
-
-            e.HasIndex(x => x.BuddyUserId, "ix_buddies_buddy");
-            e.HasIndex(x => x.UserId, "ix_buddies_user_unseen").HasFilter("\"SeenAt\" IS NULL");
-        });
-
         modelBuilder.Entity<TripMember>(e =>
         {
             e.ToTable("TripMembers", t =>
@@ -81,11 +31,21 @@ public static class BuddyFeatureModel
             e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
 
             e.HasIndex(x => new { x.TripId, x.UserId }, "ux_tripmembers_trip_user").IsUnique();
-            e.HasIndex(x => new { x.TripId, x.Status }, "ix_tripmembers_trip_status");
+            // Member lists and the block-with-members predicate, answered from the index.
+            e.HasIndex(x => new { x.TripId, x.Status }, "ix_tripmembers_trip_status")
+             .IncludeProperties(x => new { x.UserId });
             e.HasIndex(x => new { x.UserId, x.JoinedAt, x.Id }, "ix_tripmembers_user_joined")
              .IsDescending(false, true, true)
              .HasFilter($"\"Status\" = '{TripMemberStatuses.Joined}'");
-            e.HasIndex(x => new { x.UserId, x.Status }, "ix_tripmembers_user_status");
+            // My Trips "Joined" and the past list (keyset on JoinedAt).
+            e.HasIndex(x => new { x.UserId, x.Status, x.JoinedAt, x.TripId }, "ix_tripmembers_user_status")
+             .IsDescending(false, false, true, false);
+            // Requests inbox: invites waiting for me.
+            e.HasIndex(x => new { x.UserId, x.InvitedAt, x.Id }, "ix_tripmembers_user_invited")
+             .IsDescending(false, true, true)
+             .HasFilter($"\"Status\" = '{TripMemberStatuses.Invited}'");
+            // Daily invite cap per inviter (TripInviteService SentToday), read under the trip row lock.
+            e.HasIndex(x => new { x.InvitedByUserId, x.InvitedAt }, "ix_tripmembers_inviter_invited");
             e.HasIndex(x => x.InviteExpiresAt, "ix_tripmembers_invite_expires")
              .HasFilter($"\"Status\" = '{TripMemberStatuses.Invited}'");
             e.HasIndex(x => x.EndedAt, "ix_tripmembers_ended")
@@ -215,6 +175,8 @@ public static class BuddyFeatureModel
             e.Property(x => x.Kind).HasMaxLength(20).IsRequired();
             e.Property(x => x.TripId).HasDefaultValue(NoticeKinds.NoTrip);
             e.Property(x => x.Count).HasDefaultValue(1).HasSentinel(1);
+            // Rows are upserted in place all day: vacuum early.
+            e.HasAnnotation(StorageParameters.VacuumScaleFactor, StorageParameters.BusyVacuumScaleFactor);
             e.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
             e.Property(x => x.UpdatedAt).HasDefaultValueSql("now()");
 

@@ -2,19 +2,44 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using NpgsqlTypes;
 using RentNearBy.Core.DTOs.Buddy;
+using RentNearBy.Core.DTOs.Outings;
+using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Buddy;
+using RentNearBy.Core.Models.Friends;
+using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.Social;
 using RentNearBy.Core.Utils;
 using RentNearBy.Infrastructure.Data;
+using RentNearBy.Infrastructure.Services.Outings.Join;
 
 namespace RentNearBy.Infrastructure.Services.Buddy.Be4;
 
-// N1, N2 and the counts of the old inbox routes. Trip title and actor name are read live; nothing stored is text.
-public sealed class NoticeReader(ApplicationDbContext db)
+// N1, N2 and the counts of the old inbox routes. Trip title and actor name are read live; nothing stored is text. An outing's
+// title is shown only while the caller may still see the outing (owner, member, or visible and not blocked); else null.
+// GET /notices?tab=all|requests|plans is the traveller list (NoticeRowDto); without tab the owner roles' list stays as it was.
+public sealed class NoticeReader(ApplicationDbContext db, IPaymentFeatureReader? payment = null, TimeProvider? clock = null)
 {
+    // The caller (@user) may still see the outing of alias a, by the rule of IOutingAccess: hidden still reads for its owner and
+    // members, a tombstone for nobody; an invitee needs no block with the owner; anyone else needs a live public outing (or a
+    // friends outing of a friend) and no block with the owner or a member.
+    private static string Sees(string a) => $"""
+        ({OutingSql.Visible(a)} AND ({OutingSql.IsOwner(a, "@user")} OR {OutingSql.IsJoined(a, "@user")}
+          OR ({a}."HiddenByAdminAt" IS NULL AND {OutingSql.NotBlocked(a, "@user")}
+              AND ({OutingSql.IsInvitee(a, "@user")}
+                   OR ({OutingSql.NoBlockWithMembers(a, "@user")}
+                       AND ({OutingSql.LivePublic(a)}
+                            OR ({a}."Visibility" = '{OutingVisibilities.Friends}' AND {FriendSql.AreFriends($"{a}.\"OwnerUserId\"", "@user")})))))))
+        """;
+
+    // The actor of a notice is shown only without a block either way; his username only to a friend.
+    private static readonly string ActorShown = $"""
+        NOT EXISTS (SELECT 1 FROM "UserBlocks" ab WHERE (ab."BlockerId" = @user AND ab."BlockedId" = n."ActorUserId")
+                                                     OR (ab."BlockerId" = n."ActorUserId" AND ab."BlockedId" = @user))
+        """;
+
     // One statement: the page, then live trip title, actor name, expense title and traveller count joined to it (the count is
-    // one grouped read over the page's TripJoined trips).
+    // one grouped read over the page's PlanJoined outings).
     private static string PageSql(string keyset) => $"""
         WITH p AS (
           SELECT n.* FROM "UserNotices" n
@@ -24,29 +49,34 @@ public sealed class NoticeReader(ApplicationDbContext db)
         j AS (
           SELECT m."TripId", count(*)::int AS "Joined" FROM "TripMembers" m
           WHERE m."Status" = '{TripMemberStatuses.Joined}'
-            AND m."TripId" IN (SELECT p."TripId" FROM p WHERE p."Kind" = '{NoticeKinds.TripJoined}')
+            AND m."TripId" IN (SELECT p."TripId" FROM p WHERE p."Kind" = '{NoticeKinds.PlanJoined}')
           GROUP BY m."TripId")
-        SELECT n."Id", n."Kind", n."TripId", COALESCE(t."Title", jt."Title") AS "TripTitle",
-               CASE WHEN n."Kind" IN ('{NoticeKinds.JoinRequest}', '{NoticeKinds.JoinAccepted}', '{NoticeKinds.JoinDeclined}', '{NoticeKinds.FollowedPosted}',
-                                   '{NoticeKinds.NearbyPosted}')
-                    THEN COALESCE(NULLIF((COALESCE(jt."PostCityNames", t."PostCityNames"))[1], ''), NULLIF(COALESCE(jt."CityName", t."CityName"), '')) END AS "TripCity",
-               n."ActorUserId", a."Name" AS "ActorName",
-               a."ProfilePhotoUrl" AS "ActorPhotoUrl", a."Username" AS "ActorUsername", left(jr."Note", {SocialLimits.JoinNoticePreviewMax}) AS "Preview",
+        SELECT n."Id", n."Kind", n."TripId",
+               CASE WHEN t."Id" IS NOT NULL THEN t."Title" WHEN jt."Id" IS NOT NULL THEN jt."Title" END AS "TripTitle",
+               CASE WHEN n."Kind" IN ('{NoticeKinds.JoinRequest}', '{NoticeKinds.JoinAccepted}', '{NoticeKinds.JoinDeclined}', '{NoticeKinds.NearbyPosted}')
+                    THEN NULLIF(COALESCE(jt."CityName", t."CityName"), '') END AS "TripCity",
+               CASE WHEN {ActorShown} THEN n."ActorUserId" END AS "ActorUserId",
+               CASE WHEN {ActorShown} THEN a."Name" END AS "ActorName",
+               CASE WHEN {ActorShown} THEN a."ProfilePhotoUrl" END AS "ActorPhotoUrl",
+               CASE WHEN {FriendSql.AreFriends("@user", "n.\"ActorUserId\"")} THEN a."Username" END AS "ActorUsername",
+               CASE WHEN {ActorShown} THEN left(jr."Note", {SocialLimits.JoinNoticePreviewMax}) END AS "Preview",
                n."RefId", n."Amount",
                n."Count", n."CreatedAt", n."UpdatedAt", n."ReadAt",
                COALESCE(e."Title", f."Name",
                         CASE WHEN n."Kind" = '{NoticeKinds.StayEditApproved}' THEN s."Name"
                              WHEN n."Kind" = '{NoticeKinds.StayEditRejected}' THEN s."PendingEditRejectReason" END) AS "RefTitle",
                f."DateFrom" AS "RefDateFrom", f."DateTo" AS "RefDateTo", me."RoleId" AS "ViewerRoleId",
-               CASE WHEN n."Kind" = '{NoticeKinds.TripJoined}' AND t."Id" IS NOT NULL THEN 1 + COALESCE(j."Joined", 0) END AS "Travellers"
+               CASE WHEN n."Kind" = '{NoticeKinds.PlanJoined}' AND t."Id" IS NOT NULL THEN 1 + COALESCE(j."Joined", 0) END AS "Travellers"
         FROM p n
-        LEFT JOIN "Trips" t ON t."Id" = n."TripId"
+        LEFT JOIN "Trips" t ON t."Id" = n."TripId" AND {Sees("t")}
         LEFT JOIN "Users" a ON a."Id" = n."ActorUserId"
         LEFT JOIN "TripJoinRequests" jr ON jr."Id" = n."TripId" AND n."Kind" = '{NoticeKinds.JoinRequest}'
-        LEFT JOIN "Trips" jt ON jt."Id" = n."RefId" AND n."Kind" = '{NoticeKinds.JoinRequest}'
+        LEFT JOIN "Trips" jt ON jt."Id" = n."RefId" AND n."Kind" = '{NoticeKinds.JoinRequest}' AND {Sees("jt")}
         LEFT JOIN "Users" me ON me."Id" = @user
         LEFT JOIN "TripExpenses" e ON e."Id" = n."RefId" AND e."TripId" = n."TripId" AND e."DeletedAt" IS NULL
           AND n."Kind" IN ('{NoticeKinds.ExpenseAdded}', '{NoticeKinds.ShareChanged}')
+          AND EXISTS (SELECT 1 FROM "Trips" et WHERE et."Id" = n."TripId" AND {OutingSql.Visible("et")}
+                      AND ({OutingSql.IsOwner("et", "@user")} OR {OutingSql.IsJoined("et", "@user")}))
         LEFT JOIN "FestivalDates" f ON f."Id" = n."RefId" AND n."Kind" = '{NoticeKinds.FestivalReminder}'
         LEFT JOIN "StayListings" s ON s."Id" = n."RefId" AND n."Kind" IN ('{NoticeKinds.StayEditApproved}', '{NoticeKinds.StayEditRejected}')
         LEFT JOIN j ON j."TripId" = n."TripId"
@@ -123,13 +153,13 @@ public sealed class NoticeReader(ApplicationDbContext db)
         if (r.Kind == NoticeKinds.FestivalReminder && r.RefDateFrom is { } from && r.RefDateTo is { } to && route.Args.ContainsKey("festivalId"))
             route = route with { Args = new Dictionary<string, string>(route.Args) { ["dateFrom"] = from.ToString("yyyy-MM-dd"), ["dateTo"] = to.ToString("yyyy-MM-dd") } };
         var isJoin = r.Kind == NoticeKinds.JoinRequest;
-        var isFollow = r.Kind is NoticeKinds.FollowRequest or NoticeKinds.NewFollower or NoticeKinds.FollowAccepted;
+        var isFriend = r.Kind is NoticeKinds.FriendRequest or NoticeKinds.FriendAccepted;
         return new NoticeItemDto
         {
             Id = r.Id,
             Kind = r.Kind,
-            // JoinRequest: the slot is the request id and RefId the trip; follow kinds: the slot is the actor, not a trip.
-            TripId = isJoin ? r.RefId : isFollow || r.TripId == NoticeKinds.NoTrip ? null : r.TripId,
+            // JoinRequest: the slot is the request id and RefId the outing; friend kinds carry no outing.
+            TripId = isJoin ? r.RefId : isFriend || r.TripId == NoticeKinds.NoTrip ? null : r.TripId,
             TripTitle = r.TripTitle,
             TripCity = r.TripCity,
             ActorUserId = r.ActorUserId,
@@ -150,6 +180,82 @@ public sealed class NoticeReader(ApplicationDbContext db)
             Route = route.Route,
             Args = route.Args,
         };
+    }
+
+    // ------------------------------------------------------------------ GET /notices?tab= (traveller tabs, frames N1)
+
+    public static IReadOnlyList<string>? KindsOfTab(string? tab) => tab switch
+    {
+        NoticeTabs.All => NoticeKinds.All.Where(k => !NoticeKinds.Owner.Contains(k) || k == NoticeKinds.PlanLimitsChanged).ToList(),
+        NoticeTabs.Requests => NoticeKinds.Requests,
+        NoticeTabs.Plans => [.. NoticeKinds.Plans, NoticeKinds.PlanLimitsChanged],
+        _ => null,
+    };
+
+    // ONE statement: the page with the actor as a person and the outing title only while the caller still sees the outing.
+    // Keyset over (UpdatedAt, Id) on ix_usernotices_user_updated.
+    private static readonly string TabPageSql = $"""
+        WITH p AS (
+          SELECT n.* FROM "UserNotices" n
+          WHERE n."UserId" = @user AND n."Kind" = ANY(@kinds) AND (@first OR (n."UpdatedAt", n."Id") < (@at, @id))
+          ORDER BY n."UpdatedAt" DESC, n."Id" DESC
+          LIMIT @take)
+        SELECT n."Id", n."Kind", n."UpdatedAt", n."ReadAt", n."TripId" AS "Slot", n."RefId",
+               t."Title" AS "TripTitle",
+               (n."ActorUserId" IS NOT NULL AND a."Id" IS NOT NULL AND NOT EXISTS (
+                  SELECT 1 FROM "UserBlocks" b WHERE (b."BlockerId" = @user AND b."BlockedId" = n."ActorUserId")
+                                                OR (b."BlockerId" = n."ActorUserId" AND b."BlockedId" = @user))) AS "HasActor",
+               {OutingPeople.Columns("a", "ap")}
+        FROM p n
+        LEFT JOIN "Trips" t ON t."Id" = (CASE WHEN n."Kind" = '{NoticeKinds.JoinRequest}' THEN n."RefId" ELSE n."TripId" END) AND {Sees("t")}
+        LEFT JOIN "Users" a ON a."Id" = n."ActorUserId"
+        LEFT JOIN "UserProfiles" ap ON ap."UserId" = a."Id"
+        ORDER BY n."UpdatedAt" DESC, n."Id" DESC
+        """;
+
+    public async Task<PageDto<NoticeRowDto>> TabPageAsync(Guid userId, string tab, (DateTime At, Guid Id, int Depth)? cursor, int limit,
+        CancellationToken ct = default)
+    {
+        var kinds = KindsOfTab(tab) ?? throw new ArgumentException("Unknown notice tab.", nameof(tab));
+        var rows = await db.Database.SqlQueryRaw<TabRow>(TabPageSql, User(userId),
+            new NpgsqlParameter("kinds", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = kinds.ToArray() },
+            new NpgsqlParameter("first", NpgsqlDbType.Boolean) { Value = cursor is null },
+            new NpgsqlParameter("at", NpgsqlDbType.TimestampTz) { Value = DateTime.SpecifyKind(cursor?.At ?? DateTime.UtcNow, DateTimeKind.Utc) },
+            new NpgsqlParameter("id", NpgsqlDbType.Uuid) { Value = cursor?.Id ?? Guid.Empty },
+            new NpgsqlParameter("take", NpgsqlDbType.Integer) { Value = limit + 1 }).ToListAsync(ct);
+        var paymentOn = payment is not null && (await payment.GetAsync()).Enabled;
+        var today = IstTime.TodayIst((clock ?? TimeProvider.System).GetUtcNow().UtcDateTime);
+        var page = rows.Take(limit).ToList();
+        var last = page.LastOrDefault();
+        return new PageDto<NoticeRowDto>
+        {
+            Items = page.Select(r => ToRow(r, today, paymentOn)).ToList(),
+            NextCursor = rows.Count > limit && last is not null ? KeysetCursor.Sign(last.UpdatedAt, last.Id, (cursor?.Depth ?? 1) + 1) : null,
+        };
+    }
+
+    internal static NoticeRowDto ToRow(TabRow r, DateOnly todayIst, bool paymentOn) => new()
+    {
+        Id = r.Id,
+        Kind = r.Kind,
+        Actor = r.HasActor ? OutingPeople.Lite(r, todayIst, paymentOn) : null,
+        TripId = r.Kind == NoticeKinds.JoinRequest ? r.RefId
+            : NoticeKinds.Outing.Contains(r.Kind) && r.Slot != NoticeKinds.NoTrip ? r.Slot : null,
+        TripTitle = r.TripTitle,
+        CreatedAt = DateTime.SpecifyKind(r.UpdatedAt, DateTimeKind.Utc),
+        Read = r.ReadAt != null,
+    };
+
+    internal sealed class TabRow : OutingPersonCols
+    {
+        public Guid Id { get; set; }
+        public string Kind { get; set; } = string.Empty;
+        public DateTime UpdatedAt { get; set; }
+        public DateTime? ReadAt { get; set; }
+        public Guid Slot { get; set; }
+        public Guid? RefId { get; set; }
+        public string? TripTitle { get; set; }
+        public bool HasActor { get; set; }
     }
 
     private static NpgsqlParameter User(Guid userId) => new("user", NpgsqlDbType.Uuid) { Value = userId };

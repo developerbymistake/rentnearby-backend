@@ -26,11 +26,11 @@ public class SeekerRouteTableTests
     }
 
     [Fact]
-    public void Gate_total_is_131()
+    public void Gate_total_is_124()
     {
-        Assert.Equal(131, Seeker.Length);
-        Assert.Equal(131, Seeker.Distinct().Count());
-        Assert.Equal(131, Routes.Values.Count(r => r.Policies.Contains(AuthPolicies.SeekerOnly)));
+        Assert.Equal(124, Seeker.Length);
+        Assert.Equal(124, Seeker.Distinct().Count());
+        Assert.Equal(124, Routes.Values.Count(r => r.Policies.Contains(AuthPolicies.SeekerOnly)));
     }
 
     [Fact]
@@ -89,6 +89,6 @@ public class SeekerRouteTableTests
         Assert.Contains("GET /api/v1/trips/cities/{cityKey:long}/spots", Seeker);
         Assert.Contains("GET /api/v1/trips/cities", OpenUser);
         Assert.Contains("GET /api/v1/trips/cities/version", OpenUser);
-        Assert.Contains("GET /api/v1/trips/cities/nearest", OpenUser);
+        Assert.Contains("POST /api/v1/trips/cities/nearest", OpenUser);
     }
 }

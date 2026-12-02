@@ -5,8 +5,9 @@ using RentNearBy.Infrastructure.Data;
 
 namespace RentNearBy.Infrastructure.Services.Social;
 
-// Contract 3.7: every 10 minutes, expired chat messages go in batches with the unread correction; then previews of rooms
-// whose newest message expired are cleared and every affected user gets one DmUnread.
+// Contract 3.7: every 10 minutes, expired chat messages go in batches: direct rooms get the stored unread correction, trip rooms
+// move FirstLiveSeq up in the same statement (their unread is computed from it); then previews of rooms whose newest message
+// expired are cleared and every affected user gets one DmUnread.
 public sealed class ChatExpiryPurgeJob(ApplicationDbContext db, SocialAfterCommit afterCommit) : IBuddyFeatureJob
 {
     public string Name => "social-chat-expiry";
@@ -26,12 +27,22 @@ public sealed class ChatExpiryPurgeJob(ApplicationDbContext db, SocialAfterCommi
           UPDATE "ChatRoomMembers" cm SET "UnreadCount" = GREATEST(0, cm."UnreadCount" - x.n)
           FROM (SELECT mm."RoomId", mm."UserId", count(*)::int AS n
                 FROM d JOIN "ChatRoomMembers" mm ON mm."RoomId" = d."RoomId"
+                JOIN "ChatRooms" dr ON dr."Id" = d."RoomId" AND dr."Kind" = '{ChatKinds.Direct}'
                 WHERE mm."LeftAt" IS NULL AND d."Seq" > mm."LastReadSeq" AND d."Seq" > mm."JoinedSeq"
                   AND (d."SenderId" IS NULL OR d."SenderId" <> mm."UserId")
                 GROUP BY mm."RoomId", mm."UserId") x
           WHERE cm."RoomId" = x."RoomId" AND cm."UserId" = x."UserId" AND x.n > 0
-          RETURNING cm."UserId")
-        SELECT (SELECT count(*) FROM d)::int AS "Deleted", ARRAY(SELECT DISTINCT u."UserId" FROM u) AS "Users"
+          RETURNING cm."UserId"),
+        dmax AS (SELECT d."RoomId", max(d."Seq") AS "Seq" FROM d GROUP BY d."RoomId"),
+        f AS (
+          UPDATE "ChatRooms" r SET "FirstLiveSeq" = GREATEST(r."FirstLiveSeq", dmax."Seq" + 1)
+          FROM dmax WHERE r."Id" = dmax."RoomId" AND r."Kind" = '{ChatKinds.Trip}'
+          RETURNING r."Id", r."FirstLiveSeq"),
+        tu AS (
+          SELECT tm."UserId" FROM f JOIN "ChatRoomMembers" tm ON tm."RoomId" = f."Id"
+          WHERE tm."LeftAt" IS NULL AND GREATEST(tm."LastReadSeq", tm."JoinedSeq") < f."FirstLiveSeq" - 1)
+        SELECT (SELECT count(*) FROM d)::int AS "Deleted",
+               ARRAY(SELECT u."UserId" FROM u UNION SELECT tu."UserId" FROM tu) AS "Users"
         """;
 
     // Spec section 1: the preview goes only when the room's NEWEST message expired (a waiting first message of a Request room

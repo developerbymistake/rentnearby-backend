@@ -56,12 +56,14 @@ public static class AdminTaxiHandlers
         return dto;
     }
 
-    // Proof (plate) first, then Display; a missing one is left out.
+    // Proof (plate) first, then every Display photo in order (the cover column when the list is not loaded); a missing one is left out.
     public static void AddPhotos(AdminTaxiDto dto, TaxiListing taxi)
     {
         dto.Photos.Clear();
         if (taxi.PlatePhotoUrl != null) dto.Photos.Add(new(TaxiPhotoRules.ProofKind, TaxiPhotoRules.ProofLabel, taxi.PlatePhotoUrl));
-        if (taxi.DisplayPhotoUrl != null) dto.Photos.Add(new(TaxiPhotoRules.DisplayKind, TaxiPhotoRules.DisplayLabel, taxi.DisplayPhotoUrl));
+        if (taxi.Photos.Count > 0)
+            foreach (var p in taxi.Photos.OrderBy(p => p.PhotoOrder)) dto.Photos.Add(new(TaxiPhotoRules.DisplayKind, TaxiPhotoRules.DisplayLabel, p.PhotoUrl));
+        else if (taxi.DisplayPhotoUrl != null) dto.Photos.Add(new(TaxiPhotoRules.DisplayKind, TaxiPhotoRules.DisplayLabel, taxi.DisplayPhotoUrl));
     }
 
     private static async Task<List<AdminTaxiDto>> WithReportCountsAsync(
@@ -357,6 +359,11 @@ public static class AdminTaxiHandlers
         RETURNING old."UserId" AS "UserId", old."DisplayPhotoPath" AS "OldPath", old."DistrictId" AS "DistrictId", old."Status" AS "Status"
         """;
 
+    private sealed class PhotoPathRow
+    {
+        public string FilePath { get; set; } = string.Empty;
+    }
+
     private sealed class DisplayPhotoClearRow
     {
         public Guid UserId { get; set; }
@@ -368,12 +375,13 @@ public static class AdminTaxiHandlers
     public const string DisplayPhotoRemovedTitle = "Your taxi photo was removed";
     public const string DisplayPhotoRemovedBody = "Your taxi photo did not meet our rules. Your taxi stays live; you can add a new photo.";
 
-    // Removes only the display photo (the taxi stays live, no review); the proof is untouched. The file goes after the commit.
+    // Removes every display photo (cover column and the list; the taxi stays live, no review); the proof is untouched. Files go after the commit.
     public static async Task<IResult> RemoveDisplayPhoto(
         Guid id, IUnitOfWork unitOfWork, ApplicationDbContext db, IPhotoService photoService, IServiceProvider sp,
         IHubContext<NotificationHub> hubContext, IRabbitMqPublisher publisher)
     {
         DisplayPhotoClearRow? cleared;
+        List<string> listPaths = [];
         NotificationEvent? notification = null;
         await unitOfWork.BeginTransactionAsync();
         try
@@ -383,6 +391,9 @@ public static class AdminTaxiHandlers
                 .ToListAsync()).FirstOrDefault();
             if (cleared != null)
             {
+                listPaths = (await db.Database.SqlQueryRaw<PhotoPathRow>(
+                        "DELETE FROM \"TaxiPhotos\" WHERE \"TaxiListingId\" = {0} RETURNING \"FilePath\"", id).ToListAsync())
+                    .Select(r => r.FilePath).ToList();
                 notification = BuildTaxiNotification(cleared.UserId, NotificationTypes.DriverPhotoRemoved,
                     DisplayPhotoRemovedTitle, DisplayPhotoRemovedBody);
                 db.NotificationEvents.Add(notification);
@@ -398,7 +409,8 @@ public static class AdminTaxiHandlers
         }
         if (cleared == null) return NotFoundResponse("No display photo");
 
-        await PhotoCleanup.TryDeleteAsync(photoService, cleared.OldPath, PhotoCleanup.Logger(sp));
+        foreach (var path in listPaths.Append(cleared.OldPath).Where(x => x != null).Distinct())
+            await PhotoCleanup.TryDeleteAsync(photoService, path, PhotoCleanup.Logger(sp));
         if (cleared.Status == TaxiStatuses.Approved)
             await TaxiCache.InvalidateAsync(sp.GetService<IConnectionMultiplexer>(), cleared.DistrictId);
         await AdminHandlers.SendGoLiveNotificationAsync(hubContext, publisher, notification!);

@@ -22,7 +22,9 @@ public class AdminUserDto
     public string RoleName { get; set; } = string.Empty;
 
     public string? Username { get; set; }
-    public DateTime? BuddyRequestsHeldUntil { get; set; }
+    // Admin app wire name kept.
+    [System.Text.Json.Serialization.JsonPropertyName("buddyRequestsHeldUntil")]
+    public DateTime? FriendRequestsHeldUntil { get; set; }
     public string? ProfilePhotoUrl { get; set; }   // list: 160 face thumb; detail: the stored 640 picture
 
     // Lifetime counters, admin user detail only (D-25): the one that matches the current role, the other key absent.

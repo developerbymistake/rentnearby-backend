@@ -1,0 +1,9 @@
+{
+  "when": {
+    "mode": "rough",
+    "months": 3
+  },
+  "adults": 2,
+  "children": 0,
+  "version": 3
+}

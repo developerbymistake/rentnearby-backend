@@ -1,0 +1,23 @@
+{
+  "version": 4,
+  "items": [
+    {
+      "spotId": "naini-lake",
+      "name": "Naini Lake",
+      "category": "Lake",
+      "latitude": 29.3857,
+      "longitude": 79.4591,
+      "imageUrl": "https://atlas.developerbymistake.tech/img/naini-lake.jpg",
+      "day": 1
+    },
+    {
+      "spotId": "snow-view",
+      "name": "Snow View Point",
+      "category": "Viewpoint",
+      "latitude": 29.4011,
+      "longitude": 79.4637,
+      "imageUrl": null,
+      "day": null
+    }
+  ]
+}

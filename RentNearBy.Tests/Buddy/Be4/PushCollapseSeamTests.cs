@@ -59,7 +59,7 @@ public class PushCollapseSeamTests
     [Fact]
     public async Task Expense_update_push_collapses_on_its_tag()
     {
-        var push = BuddyPushCopy.TripExpensesUpdated(User, Trip, "Rahul", "T", DateTime.UtcNow);
+        var push = BuddyPushCopy.TripExpensesUpdated(User, Trip, "Rahul", DateTime.UtcNow);
         var spec = await SendAsync(push);
         Assert.Equal(push.Tag, spec.Tag);
         Assert.Equal(push.Tag, spec.CollapseKey);
@@ -73,8 +73,8 @@ public class PushCollapseSeamTests
     {
         PushSpec[] pushes =
         [
-            BuddyPushCopy.ManualReminder(User, Trip, "T", [("Rahul", 100L)], new DateOnly(2026, 5, 19)),
-            BuddyPushCopy.PaymentSaidPaid(User, Guid.NewGuid(), Trip, "Aman", 100, "T", "Rahul", toOwner: true),
+            BuddyPushCopy.ManualReminder(User, Trip, [("Rahul", 100L)], new DateOnly(2026, 5, 19)),
+            BuddyPushCopy.PaymentSaidPaid(User, Guid.NewGuid(), Trip, "Aman", 100, "Rahul", toOwner: true),
             BuddyPushCopy.PaymentNotReceived(User, Guid.NewGuid(), Trip, "Rahul", 100),
         ];
         foreach (var push in pushes)

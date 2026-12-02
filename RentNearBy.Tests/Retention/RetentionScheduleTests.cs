@@ -87,8 +87,13 @@ public class RetentionScheduleTests
         Assert.True(o.ToList().IndexOf("TripEnquiries") < o.ToList().IndexOf("Chat"));
         Assert.Equal(new[] { "OwnerCalendarEntries", "StayBlockedRanges", "StaySpecialPrices", "FestivalReminderSent", "OwnerReminderRuns", "OwnerWeeklyStats", "TaxiDayOffs", "StayQuoteIssues" },
             o.Skip(o.ToList().IndexOf("Chat") + 1));
-        // 32 since trip compaction (TripCompaction, in the housekeeping slot before Sessions), StayQuoteIssues and DiscoverHides.
-        Assert.Equal(32, o.Distinct().Count());
+        // 34 ordered names: ProfileViews, ProfileViewDays and UserFeedback came in, DiscoverHides went out. A rule with no place
+        // here (DeletedPlans, TripJoinRequests, MessageSnapshots, DirectChatRooms) runs after the ordered rules of its slot.
+        Assert.Equal(34, o.Count);
+        Assert.Equal(34, o.Distinct().Count());
+        Assert.Equal(new[] { "ProfileViews", "ProfileViewDays", "UserFeedback", "TripCompaction", "Sessions" }, o.Skip(o.ToList().IndexOf("ProfileViews")).Take(5));
+        Assert.DoesNotContain("DiscoverHides", o);
+        Assert.Equal(o.Count, RetentionSchedule.OrderOf("DeletedPlans"));
         Assert.True(o.ToList().IndexOf("TripPaymentsEnded") < o.ToList().IndexOf("TripCompaction"));
         Assert.True(o.ToList().IndexOf("TripCompaction") < o.ToList().IndexOf("Sessions"));
         Assert.Equal(o.Count, RetentionSchedule.OrderOf("Nope"));

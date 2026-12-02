@@ -1,0 +1,7 @@
+{
+  "type": "TripGenderMismatch",
+  "status": 409,
+  "data": {
+    "joinGender": "F"
+  }
+}

@@ -1,28 +1,33 @@
 using RentNearBy.Core.DTOs.TaxiRequests;
 using RentNearBy.Core.Entities;
+using RentNearBy.Core.Models.Outings;
+using RentNearBy.Core.Models.Social;
 
 namespace RentNearBy.Core.Models.TaxiRequests;
 
 public sealed record TaxiRequestError(int Status, string Type, string Message, object? Data = null);
 
-// What the server knows when it checks a create (contract T2). Pickup and drop keys are the live T1 lists. SightseeingCityKey
-// = city of the first chosen sightseeing day (O4; null = the first city) and SightseeingDrivers counts the pool for it.
+// What the server knows when it checks a create (07 section 3.3). Kind = the stored outing code (P / E). Start / End =
+// the exact plan dates (arrival and leaving day). Pickup and drop keys are the live T1 lists of the outing city;
+// CityDrivers counts the pool of drivers with a route into the city.
 public sealed record TaxiCreateFacts(
-    DateOnly? TripStart,
-    int DayCount,
+    string Kind,
+    DateOnly? Start,
+    DateOnly? End,
+    bool Rough,
+    int? WindowMonths,
     bool TripCompleted,
     DateOnly TodayIst,
-    long FirstCityKey,
-    long LastCityKey,
+    DateTime NowUtc,
+    long CityKey,
     IReadOnlyCollection<long> PickupKeys,
     IReadOnlyCollection<long> DropKeys,
-    int SightseeingDrivers,
-    long? SightseeingCityKey = null,
-    int Travellers = 1);
+    int CityDrivers,
+    int Travellers,
+    DateTime? EventAt);
 
 // A create that passed every rule: what the request row stores besides the snapshot.
 public sealed record TaxiCreatePlan(
-    DateOnly TripStart,
     TaxiDateRange Occupied,
     long DispatchCityKey,
     long MatchToCityKey,
@@ -30,8 +35,9 @@ public sealed record TaxiCreatePlan(
     long? PickupCityKey,
     long? DropCityKey,
     bool DropSameAsPickup,
-    IReadOnlyList<int> SightseeingDays,
-    int Seats);
+    IReadOnlyList<DateOnly> SightseeingDates,
+    int Seats,
+    DateTime? EventAt);
 
 public sealed record TaxiCreateCheck(TaxiCreatePlan? Plan, TaxiRequestError? Error);
 
@@ -56,28 +62,45 @@ public static class TaxiRequestCreateRules
     public const string ChipMessage = "Choose a valid reason";
     public const string TripCompletedMessage = "This trip is complete. Plan changes are off.";
 
+    // At most one taxi day per trip day: a plan is 5 nights at most, so 6 dates.
+    public const int MaxSightseeingDates = 6;
+    // A ring (5 min) and a confirm (15 min) need time; a taxi asked for less than this before the event is refused.
+    public const int EventMinLeadMinutes = 60;
+
     public static TaxiCreateCheck Check(CreateTaxiRequestDto body, TaxiCreateFacts facts)
     {
+        var isEvent = facts.Kind == OutingKinds.Event;
         var pickupOn = body.Pickup?.On == true;
         var sightseeingOn = body.Sightseeing?.On == true;
         var dropOn = body.Drop?.On == true;
 
-        if (!pickupOn && !sightseeingOn && !dropOn) return Fail(400, TaxiRequestErrorTypes.TaxiSectionsRequired);
+        if (isEvent && (sightseeingOn || dropOn)) return Fail(400, SocialErrorTypes.EventTaxiShape);
+        if (!isEvent && !pickupOn && !sightseeingOn && !dropOn) return Fail(400, TaxiRequestErrorTypes.TaxiSectionsRequired);
         if (!TaxiRequestSeats.IsValid(body.Seats)) return Fail(400, BadRequestType, SeatsMessage);
         if (facts.Travellers > TaxiRequestSeats.MaxTravellers) return Fail(400, TaxiRequestErrorTypes.TooManyTravellers);
         if (!TaxiRequestSeats.Holds(body.Seats, facts.Travellers)) return Fail(400, TaxiRequestErrorTypes.SeatsTooFew);
         if (facts.TripCompleted) return Fail(409, TripEnquiryErrorTypes.TripCompleted, TripCompletedMessage);
-        if (facts.TripStart is not { } start || facts.DayCount < 1) return Fail(409, TaxiRequestErrorTypes.TripDatesRequired);
 
-        var days = sightseeingOn ? (body.Sightseeing!.Days ?? []).Distinct().Order().ToList() : [];
-        if (sightseeingOn && (days.Count == 0 || days.Any(d => d < 1 || d > facts.DayCount || DateOf(start, d) < facts.TodayIst)))
-            return Fail(400, TaxiRequestErrorTypes.SightseeingDaysInvalid);
+        if (isEvent) return CheckEvent(body, facts, pickupOn);
+
+        if (facts.Rough || facts.Start is not { } start || facts.End is not { } end || end < start)
+            return new TaxiCreateCheck(null, DatesRequired(facts.WindowMonths));
+
+        List<DateOnly> dates = [];
+        if (sightseeingOn)
+        {
+            dates = [.. body.Sightseeing!.Dates ?? []];
+            if (dates.Count == 0 || dates.Count > MaxSightseeingDates || dates.Distinct().Count() != dates.Count
+                || dates.Any(d => d < start || d > end))
+                return Fail(400, SocialErrorTypes.SightseeingDatesInvalid);
+            dates.Sort();
+        }
 
         var sameAsPickup = dropOn && body.Drop!.SameAsPickup;
         if (sameAsPickup && !pickupOn) return Fail(409, TaxiRequestErrorTypes.DropNotAvailable);
 
-        if (pickupOn && DateOf(start, 1) < facts.TodayIst) return Fail(409, TaxiRequestErrorTypes.DayInPast);
-        if (dropOn && DateOf(start, facts.DayCount) < facts.TodayIst) return Fail(409, TaxiRequestErrorTypes.DayInPast);
+        if ((pickupOn && start < facts.TodayIst) || (dropOn && end < facts.TodayIst) || dates.Any(d => d < facts.TodayIst))
+            return Fail(409, TaxiRequestErrorTypes.DayInPast);
 
         long? pickupKey = null;
         if (pickupOn)
@@ -94,14 +117,40 @@ public static class TaxiRequestCreateRules
             else return Fail(409, TaxiRequestErrorTypes.DropNotAvailable);
         }
 
-        if (!pickupOn && !dropOn && facts.SightseeingDrivers < 1) return Fail(409, TaxiRequestErrorTypes.NoDriversNearHere);
+        if (!pickupOn && !dropOn && facts.CityDrivers < 1) return Fail(409, TaxiRequestErrorTypes.NoDriversNearHere);
 
-        var occupied = TaxiDateRange.Occupied(pickupOn, sightseeingOn, dropOn, start, facts.DayCount, days)
+        var occupied = TaxiDateRange.Occupied(pickupOn, dropOn, start, end, dates)
             ?? throw new InvalidOperationException("A checked create always occupies a range");
-        var (dispatch, matchTo, matchFrom) = DispatchKeys(pickupKey, dropKey, facts.FirstCityKey, facts.LastCityKey,
-            facts.SightseeingCityKey ?? facts.FirstCityKey);
-        return new TaxiCreateCheck(new TaxiCreatePlan(start, occupied, dispatch, matchTo, matchFrom, pickupKey, dropKey, sameAsPickup, days, body.Seats), null);
+        var (dispatch, matchTo, matchFrom) = DispatchKeys(pickupKey, dropKey, facts.CityKey);
+        return new TaxiCreateCheck(new TaxiCreatePlan(occupied, dispatch, matchTo, matchFrom, pickupKey, dropKey, sameAsPickup, dates, body.Seats, null), null);
     }
+
+    // Event: only pickup and car. Pickup on = a hub of the pickup list to the event; pickup off = an in-city ride from the
+    // event city pool. Drop = the event place (set by the server), date and time from the event.
+    private static TaxiCreateCheck CheckEvent(CreateTaxiRequestDto body, TaxiCreateFacts facts, bool pickupOn)
+    {
+        if (facts.EventAt is not { } eventAt) return Fail(400, SocialErrorTypes.EventTaxiShape);
+        var at = DateTime.SpecifyKind(eventAt.ToUniversalTime(), DateTimeKind.Utc);
+        if (at <= facts.NowUtc) return Fail(409, TaxiRequestErrorTypes.DayInPast);
+        if (at - facts.NowUtc < TimeSpan.FromMinutes(EventMinLeadMinutes)) return Fail(409, SocialErrorTypes.EventTooSoon);
+
+        long? pickupKey = null;
+        if (pickupOn)
+        {
+            if (body.Pickup!.CityKey is not { } key || !facts.PickupKeys.Contains(key)) return Fail(409, TaxiRequestErrorTypes.PickupNotAvailable);
+            pickupKey = key;
+        }
+        else if (facts.CityDrivers < 1) return Fail(409, TaxiRequestErrorTypes.NoDriversNearHere);
+
+        var occupied = TaxiDateRange.Single(OutingClock.EventDate(at));
+        var (dispatch, matchTo, matchFrom) = DispatchKeys(pickupKey, null, facts.CityKey);
+        return new TaxiCreateCheck(new TaxiCreatePlan(occupied, dispatch, matchTo, matchFrom, pickupKey, null, false, [], body.Seats, at), null);
+    }
+
+    // 409 TripDatesRequired {dateMode:"rough", windowMonths}: the app opens the travel details screen once and retries.
+    public static TaxiRequestError DatesRequired(int? windowMonths)
+        => Error(409, TaxiRequestErrorTypes.TripDatesRequired,
+            data: new TripDatesRequiredData { DateMode = OutingDateModes.WireRough, WindowMonths = windowMonths });
 
     // A request nobody can be rung for would only expire later; it is refused at once instead. Busy = drivers a ring can
     // reach exist but all are booked on these dates; otherwise nobody is ready.
@@ -109,46 +158,20 @@ public static class TaxiRequestCreateRules
         => readiness.Ringable > 0 ? null
             : Error(409, readiness.RingReady > 0 ? TaxiRequestErrorTypes.AllDriversBusy : TaxiRequestErrorTypes.NoReadyDriver);
 
-    // MASTER_PLAN 2.2 and P18. Pickup = routes from the pickup city to the first city; drop without pickup = routes from
-    // the drop city to the last city; sightseeing only = any route to the sightseeing city (O4). The pool key follows the same order.
-    public static (long Dispatch, long MatchTo, long? MatchFrom) DispatchKeys(long? pickupKey, long? dropKey, long firstCityKey, long lastCityKey,
-        long sightseeingCityKey)
+    // One city per outing. Pickup = routes from the pickup hub into the city; drop without pickup = routes from the drop
+    // hub into the city; sightseeing only (or an event without pickup) = any route into the city. The pool key follows.
+    public static (long Dispatch, long MatchTo, long? MatchFrom) DispatchKeys(long? pickupKey, long? dropKey, long cityKey)
     {
-        if (pickupKey is { } p) return (p, firstCityKey, p);
-        if (dropKey is { } d) return (d, lastCityKey, d);
-        return (sightseeingCityKey, sightseeingCityKey, null);
+        if (pickupKey is { } p) return (p, cityKey, p);
+        if (dropKey is { } d) return (d, cityKey, d);
+        return (cityKey, cityKey, null);
     }
 
-    // O4: the city of the first chosen sightseeing day; no day or no legs = the first city.
-    public static long SightseeingCityOf(TripPlan plan, IEnumerable<int>? days, long firstCityKey)
-    {
-        var chosen = days?.Where(d => d >= 1).ToList();
-        if (chosen is not { Count: > 0 }) return firstCityKey;
-        return plan.LegOf(chosen.Min())?.CityKey is { } key and > 0 ? key : firstCityKey;
-    }
+    // Party of one taxi / stay ask: the stored adults + children, else the going count (owner + joined) as adults.
+    public static int TravellersOf(short? adults, short? children, int goingCount)
+        => adults is { } a ? Math.Clamp(a + (children ?? 0), 1, short.MaxValue) : PartyDefault(goingCount);
 
-    // O4 for T1: each plan city with its days, in day order (one entry for a one-city trip).
-    public static IReadOnlyList<(long CityKey, string Name, List<int> Days)> SightseeingCityDays(TripPlan plan, long firstCityKey)
-    {
-        var days = plan.Days?.Where(d => d != null).Select(d => d.Day).Distinct().Order().ToList() ?? [];
-        var cities = new List<(long CityKey, string Name, List<int> Days)>();
-        foreach (var day in days)
-        {
-            var leg = plan.LegOf(day);
-            var key = leg?.CityKey is { } k and > 0 ? k : firstCityKey;
-            var name = leg?.CityName is { Length: > 0 } n ? n : plan.CityName;
-            var at = cities.FindIndex(c => c.CityKey == key);
-            if (at < 0) cities.Add((key, name, [day]));
-            else cities[at].Days.Add(day);
-        }
-        return cities;
-    }
-
-    public static DateOnly DateOf(DateOnly tripStart, int day) => tripStart.AddDays(day - 1);
-
-    // Plan people are optional; a request always has at least one traveller.
-    public static int TravellersOf(TripSettings? settings)
-        => Math.Clamp((settings?.Adults ?? 0) + (settings?.Kids ?? 0), 1, short.MaxValue);
+    public static int PartyDefault(int goingCount) => Math.Clamp(goingCount, 1, TaxiRequestSeats.MaxTravellers);
 
     // P25: an open local taxi ask or booking from the old routes blocks a new request. Journey cars never block.
     public static LegacyTaxiActiveData? LegacyBlock(IEnumerable<TripEnquiry> rows)
@@ -209,7 +232,8 @@ public static class TaxiRequestCreateRules
     }
 
     public static TaxiRequestError Error(int status, string type, string? message = null, object? data = null)
-        => new(status, type, message ?? TaxiRequestErrorTypes.Messages.GetValueOrDefault(type) ?? type, data);
+        => new(status, type, message ?? TaxiRequestErrorTypes.Messages.GetValueOrDefault(type)
+            ?? (SocialErrorTypes.Contract.ContainsKey(type) ? SocialErrorTypes.MessageOf(type) : type), data);
 
     private static TaxiCreateCheck Fail(int status, string type, string? message = null) => new(null, Error(status, type, message));
 

@@ -8,6 +8,7 @@ using RentNearBy.Core.DTOs.TaxiRequests;
 using RentNearBy.Core.Entities;
 using RentNearBy.Core.Entities.TaxiRequests;
 using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.TaxiRequests;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Services.TaxiRequests;
@@ -76,7 +77,7 @@ public static class TaxiDriverViews
         var r = s.Request;
         var active = BookingActive(s.Booking);
         var snapshot = TaxiTripSnapshot.FromJson(r.TripSnapshotJson);
-        var cities = snapshot?.CityNames ?? [];
+        IReadOnlyList<string> cities = snapshot is { City.Length: > 0 } ? [snapshot.City] : [];
         var days = Math.Max(1, r.DateTo.DayNumber - r.DateFrom.DayNumber + 1);
 
         return new DriverOfferDto
@@ -89,14 +90,16 @@ public static class TaxiDriverViews
             Bucket = BucketOf(o.Status, active),
             ExpiresAt = o.Status == OfferStates.Ringing ? Utc(o.ExpiresAt) : null,
             ConfirmBy = o.Status == OfferStates.Selected && o.ConfirmBy is { } by ? Utc(by) : null,
-            PickupName = r.PickupCityName ?? r.DropCityName ?? cities.FirstOrDefault() ?? string.Empty,
+            PickupName = r.PickupCityName ?? (r.EventAt is null ? r.DropCityName : null) ?? cities.FirstOrDefault() ?? string.Empty,
             Sections = new TaxiSectionsDto { Pickup = r.WantPickup, Sightseeing = r.WantSightseeing, Drop = r.WantDrop },
-            SightseeingDayCount = CountItems(r.SightseeingDaysJson),
+            SightseeingDayCount = CountItems(r.SightseeingDatesJson),
             DateFrom = r.DateFrom,
             DateTo = r.DateTo,
             DayCount = days,
             NightCount = days - 1,
-            RouteLine = TaxiRingPayload.RouteLine(r.PickupCityName, cities),
+            RouteLine = r.EventAt is not null
+                ? TaxiRingPayload.EventRouteLine(r.PickupCityName ?? cities.FirstOrDefault(), r.DropPlaceName ?? r.DropCityName)
+                : TaxiRingPayload.RouteLine(r.PickupCityName, cities),
             Seats = r.Seats,
             Travellers = r.Travellers,
             Traveller = TravellerVisible(o.Status, active)
@@ -190,17 +193,24 @@ public static class TaxiDriverViews
         };
     }
 
+    // 07 section 3.4: the frozen snapshot; times "HH:mm" IST; never km, minutes or a route.
     public static DriverTripDto TripOf(TaxiTripSnapshot s) => new()
     {
         Name = s.Name,
-        Pickup = s.Pickup is { } p ? new DriverTripPickupDto { Name = p.Name, Date = p.Date } : null,
-        Drop = s.Drop is { } d ? new DriverTripDropDto { Name = d.Name, SameAsPickup = d.SameAsPickup, Date = d.Date } : null,
-        Cities = (s.Cities ?? []).Select(c => new DriverTripCityDto { Name = c.Name, Nights = c.Nights, From = c.From, To = c.To }).ToList(),
-        Days = (s.Days ?? []).Select(d => new DriverTripDayDto
-        {
-            Day = d.Day, Date = d.Date, City = d.City, Taxi = d.Taxi, Km = d.Km, Minutes = d.Minutes, Places = [.. d.Places ?? []],
-        }).ToList(),
+        Kind = string.IsNullOrEmpty(s.Kind) ? OutingKinds.WirePlan : s.Kind,
+        City = s.City,
+        Adults = s.Adults,
+        Children = s.Children,
+        EventAt = s.EventAt,
+        Pickup = s.Pickup is { } p ? new DriverTripPickupDto { Name = p.Name, Date = p.Date, Time = TimeText(p.Time) } : null,
+        Drop = s.Drop is { } d
+            ? new DriverTripDropDto { Name = d.Name, SameAsPickup = d.SameAsPickup, Date = d.Date, Time = TimeText(d.Time), EventPlace = d.EventPlace }
+            : null,
+        Days = s.Days.Select(d => new DriverTripDayDto { Date = d.Date, Taxi = d.Taxi, Places = [.. d.Places ?? []] }).ToList(),
+        Places = [.. s.Places],
     };
+
+    private static string? TimeText(TimeOnly? t) => t?.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
 
     // ---- reads ----
 

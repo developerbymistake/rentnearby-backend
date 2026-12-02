@@ -29,22 +29,6 @@ public class TripCardAndAccessRulesTests
         => Assert.Equal(expected, TripAccessRules.DetailsLocked(joinedByRequest, stay, taxi));
 
     [Fact]
-    public void Join_request_count_gives_back_declined_and_cancelled_only()
-    {
-        Assert.Contains("NOT IN ('Declined', 'Cancelled')", SocialSql.JoinRequestsUsedSql);
-        Assert.DoesNotContain("'Accepted'", SocialSql.JoinRequestsUsedSql);
-        Assert.DoesNotContain("'Waiting'", SocialSql.JoinRequestsUsedSql);
-        Assert.Contains("r.\"CreatedAt\" >= @month", SocialSql.JoinRequestsUsedSql);
-    }
-
-    [Fact]
-    public void Free_plan_has_two_active_trips_and_plus_six()
-    {
-        Assert.Equal(2, SeekerPlanKeys.FreeDefault(SeekerPlanKeys.ActiveTrips));
-        Assert.Equal(6, SeekerPlanKeys.PlusDefault(SeekerPlanKeys.ActiveTrips));
-    }
-
-    [Fact]
     public void Joined_people_is_one_grouped_statement_of_joined_members_only()
     {
         var sql = TripJoinedPeople.PageSql;
@@ -78,16 +62,4 @@ public class TripCardAndAccessRulesTests
         Assert.Equal(TripJoinedPeopleSet.None, new TripJoinedPeopleSet(0, TripJoinedPeopleSet.None.People));
     }
 
-    [Fact]
-    public void List_dtos_carry_the_card_fields_with_safe_defaults()
-    {
-        var summary = new TripSummaryDto();
-        Assert.False(summary.IsPublicPost);
-        Assert.Equal(0, summary.JoinedCount);
-        Assert.Empty(summary.JoinedPeople);
-        var shared = new TripSharedItemDto();
-        Assert.Equal(0, shared.JoinedCount);
-        Assert.Empty(shared.JoinedPeople);
-        Assert.Equal(0, new TripSlotTripDto().CityKey);
-    }
 }

@@ -6,7 +6,10 @@ using RentNearBy.Core.Entities;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Interfaces.Owner;
 using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Outings;
+using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Data;
+using RentNearBy.Infrastructure.Services.Outings;
 
 namespace RentNearBy.Infrastructure.Services;
 
@@ -15,7 +18,10 @@ namespace RentNearBy.Infrastructure.Services;
 //      transaction under the owner lock, then its listing effects run (ranks back to free) and a PlanExpired inbox row is written. A renew that moved EndsAt first wins (0 rows).
 //   2. Reminder: one claim of ReminderSentAt per plan (7 days ahead, half the term for short plans).
 //   3. Daily (or at once on the payment switch): set-based rank reconcile per kind (drift repair), then the plan limits
-//      reconcile (rows hidden or shown by plan, contract 3.4).
+//      reconcile (rows hidden or shown by plan, contract 3.4), then every Seeker's plan and event locks (batched).
+//   4. Outing lock sweep, every tick: seekers whose plan row changed since the last tick and a keyset slice of the owners
+//      that hold a lock (2,000 per tick); each is reconciled only on drift. The cursor lives in this process: a restart
+//      begins again from the first owner, which is safe because the reconcile is idempotent.
 // Pushes go to notification.push after commit; caches are busted once per batch and kind.
 // Play-owned rows (PlaySubscriptionId set) are expired by the Play sync, not by this clock. Two safety nets
 // only: 72 h past EndsAt with Google unreachable (one sync first, claim only on ApiError), or a subscription
@@ -30,8 +36,14 @@ public class PlanLifecycleService(IServiceScopeFactory scopeFactory, IRabbitMqPu
     internal static readonly TimeSpan ReminderEvery = TimeSpan.FromHours(1);
     private const int Batch = 500;
 
+    private const string SweepBeat = "outing.lock.sweep";
+    // Plan rows changed up to this long before the last tick are looked at again (clock skew, a commit that landed late).
+    private static readonly TimeSpan SweepOverlap = TimeSpan.FromMinutes(2);
+
     private DateOnly? _lastReconcileDay;
     private DateTime _lastReminder = DateTime.MinValue;
+    private Guid _sweepAfter = Guid.Empty;
+    private DateTime? _lastSweep;
 
     // The reconcile runs when the IST day of now differs from the day of the last run (null = never ran, or the switch asked).
     internal static bool ReconcileDue(DateOnly? lastReconcileDay, DateTime nowUtc) => lastReconcileDay != IstTime.TodayIst(nowUtc);
@@ -114,8 +126,10 @@ public class PlanLifecycleService(IServiceScopeFactory scopeFactory, IRabbitMqPu
             if (ReconcileDue(_lastReconcileDay, now))
             {
                 await ReconcilePassAsync();
+                await OutingLockPassAsync(ct);
                 _lastReconcileDay = IstTime.TodayIst(now);
             }
+            await OutingLockSweepAsync(ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -359,6 +373,8 @@ public class PlanLifecycleService(IServiceScopeFactory scopeFactory, IRabbitMqPu
                     var n = p.PlaySubscriptionId == null
                         ? PlanNotifications.Expiring(p.UserId, p.FeatureKey, name, p.EndsAt)
                         : PlanNotifications.ExpiringCancelled(p.UserId, p.FeatureKey, name, p.EndsAt);
+                    if (p.FeatureKey == PlanFeatures.Seeker)
+                        n.Body += SeekerPlanCopy.WillLock(await SeekerWillLockAsync(db, snapshot, p.UserId, ct));
                     db.NotificationEvents.Add(n);
                     notifications.Add(n);
                 }
@@ -378,6 +394,55 @@ public class PlanLifecycleService(IServiceScopeFactory scopeFactory, IRabbitMqPu
         }
         return total;
     }
+
+    // Open plans and events above the Free limits: what the end of Plus would lock.
+    private static async Task<int> SeekerWillLockAsync(ApplicationDbContext db, PlanCatalogSnapshot snapshot, Guid userId, CancellationToken ct)
+    {
+        var counts = await OutingLimitFacts.ReadCountsAsync(db, userId, ct);
+        var free = snapshot.DefaultPlan(PlanFeatures.Seeker)?.Features;
+        int Free(string key) => free != null && free.TryGetValue(key, out var v) ? v : SeekerPlanKeys.FreeDefault(key);
+        return Math.Max(0, counts.OpenPlans - Free(SeekerPlanKeys.Plans)) + Math.Max(0, counts.OpenEvents - Free(SeekerPlanKeys.Events));
+    }
+
+    // ---------------------------------------------------------------- pass 4: outing locks
+
+    // Daily and on the payment switch: every Seeker with outings, 200 owners per batch with a pause.
+    private async Task OutingLockPassAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var scope = scopeFactory.CreateScope();
+            if (scope.ServiceProvider.GetService<OutingLockReconcile>() is { } reconcile) await reconcile.ReconcileAllAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "Outing lock reconcile failed; the sweep repairs what is left");
+        }
+    }
+
+    private async Task OutingLockSweepAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var scope = scopeFactory.CreateScope();
+            var sp = scope.ServiceProvider;
+            if (sp.GetService<OutingLockReconcile>() is not { } reconcile) return;
+            var started = DateTime.UtcNow;
+            var since = SweepSince(_lastSweep, started);
+            var (next, _) = await reconcile.SweepAsync(_sweepAfter, since, OutingLockRules.SweepOwnersPerTick, ct);
+            _sweepAfter = next;
+            _lastSweep = started;
+            sp.GetService<WorkerHeartbeats>()?.Beat(SweepBeat);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "Outing lock sweep failed; retried next tick");
+        }
+    }
+
+    // First tick after a start: one day back, so a crash between a plan commit and its effects is found.
+    internal static DateTime SweepSince(DateTime? lastSweep, DateTime nowUtc)
+        => (lastSweep ?? nowUtc.AddDays(-1)) - SweepOverlap;
 
     // ---------------------------------------------------------------- pass 3: rank reconcile
 

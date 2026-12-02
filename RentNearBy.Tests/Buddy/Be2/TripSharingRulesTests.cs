@@ -1,5 +1,6 @@
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Buddy;
+using RentNearBy.Core.Models.Outings;
 
 namespace RentNearBy.Tests.Buddy.Be2;
 
@@ -67,21 +68,23 @@ public class TripSharingRulesTests
         => Assert.Equal(InviteOutcomes.Invited, TripSharingRules.Classify(Candidate(status: status, expires: Now.AddDays(-1)), Owner, Now));
 
     [Theory]
-    [InlineData(0, 0, 11)]
-    [InlineData(2, 1, 8)]
-    [InlineData(11, 0, 0)]
-    [InlineData(10, 5, 0)]
+    [InlineData(0, 0, OutingLimits.SeatsMax)]
+    [InlineData(2, 1, OutingLimits.SeatsMax - 3)]
+    [InlineData(OutingLimits.SeatsMax, 0, 0)]
+    [InlineData(OutingLimits.SeatsMax - 1, 1, 0)]
+    [InlineData(OutingLimits.SeatsMax - 1, 5, 0)]
     public void Seats_left_counts_joined_viewers_and_waiting_invites(int joined, int waiting, int expected)
         => Assert.Equal(expected, TripSharingRules.SeatsLeft(joined, waiting));
 
     [Fact]
     public void Option_order_is_ontrip_invitesent_noplaces_full_available()
     {
-        Assert.Equal(InviteOptions.OnTrip, TripSharingRules.Option(TripMemberStatuses.Joined, null, null, 0, 11, 0, Now));
-        Assert.Equal(InviteOptions.InviteSent, TripSharingRules.Option(TripMemberStatuses.Invited, Now.AddDays(1), null, 0, 11, 0, Now));
+        Assert.Equal(InviteOptions.OnTrip, TripSharingRules.Option(TripMemberStatuses.Joined, null, null, 0, OutingLimits.SeatsMax, 0, Now));
+        Assert.Equal(InviteOptions.InviteSent, TripSharingRules.Option(TripMemberStatuses.Invited, Now.AddDays(1), null, 0, OutingLimits.SeatsMax, 0, Now));
         Assert.Equal(InviteOptions.InviteSent, TripSharingRules.Option(TripMemberStatuses.Declined, null, Now.AddDays(-1), 5, 0, 0, Now));
         Assert.Equal(InviteOptions.NoPlaces, TripSharingRules.Option(null, null, null, 0, 0, 0, Now));
-        Assert.Equal(InviteOptions.Full, TripSharingRules.Option(null, null, null, 5, 10, 1, Now));
+        Assert.Equal(InviteOptions.Full, TripSharingRules.Option(null, null, null, 5, OutingLimits.SeatsMax - 1, 1, Now));
+        Assert.Equal(InviteOptions.Available, TripSharingRules.Option(null, null, null, 5, OutingLimits.SeatsMax - 2, 1, Now));
         Assert.Equal(InviteOptions.Available, TripSharingRules.Option(TripMemberStatuses.Left, null, null, 5, 2, 0, Now));
     }
 
@@ -100,10 +103,10 @@ public class TripSharingRulesTests
     public void Trip_end_rules_use_status_and_ist_date()
     {
         var today = new DateOnly(2026, 5, 10);
-        Assert.True(TripSharingRules.IsEnded(TripStatuses.Completed, null, today));
-        Assert.True(TripSharingRules.IsEnded(TripStatuses.Planned, today.AddDays(-1), today));
-        Assert.False(TripSharingRules.IsEnded(TripStatuses.Planned, today, today));
-        Assert.True(TripSharingRules.IsUpcoming(TripStatuses.Draft, null, today));
+        Assert.True(TripSharingRules.IsEnded(RentNearBy.Core.Models.Outings.OutingStates.Completed, null, today));
+        Assert.True(TripSharingRules.IsEnded(RentNearBy.Core.Models.Outings.OutingStates.Active, today.AddDays(-1), today));
+        Assert.False(TripSharingRules.IsEnded(RentNearBy.Core.Models.Outings.OutingStates.Active, today, today));
+        Assert.True(TripSharingRules.IsUpcoming(RentNearBy.Core.Models.Outings.OutingStates.Active, null, today));
     }
 
     [Fact]

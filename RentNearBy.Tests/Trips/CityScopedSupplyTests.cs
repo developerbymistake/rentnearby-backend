@@ -132,6 +132,10 @@ internal static class CityFixture
 
 public class CityScopedSupplyTests
 {
+    private static Task<IResult> Nearest(ICityResolver resolver, double lat, double lng) =>
+        TripHandlers.NearestCity(new RentNearBy.Core.DTOs.Outings.NearestCityRequest { Latitude = lat, Longitude = lng },
+            new RentNearBy.Api.Validators.NearestCityRequestValidator(), CityFixture.Caller(), resolver, new CityFixture.AllowAll(), new DefaultHttpContext());
+
     [Fact]
     public async Task Pin_resolves_to_exactly_one_city_never_the_neighbour()
     {
@@ -314,22 +318,51 @@ public class CityScopedSupplyTests
         Assert.NotEqual(before, await TripSupplyCache.AllVersionAsync(null));
     }
 
-    private static Task<IResult> Nearest(ICityResolver resolver, double lat, double lng) =>
-        TripHandlers.GetNearestCity(lat, lng, CityFixture.Caller(), resolver, new CityFixture.AllowAll(), new DefaultHttpContext());
+    private static readonly JsonSerializerOptions Wire = new(JsonSerializerDefaults.Web);
 
+    // The body of a 200 answer of POST /trips/cities/nearest, as the app reads it (camelCase).
+    private static JsonElement WireData(IResult result)
+    {
+        Assert.Equal(200, ((IStatusCodeHttpResult)result).StatusCode ?? 200);
+        var value = result.GetType().GetProperty("Value")!.GetValue(result)!;
+        return JsonSerializer.SerializeToElement(value.GetType().GetProperty("Data")!.GetValue(value), Wire);
+    }
+
+    // POST {latitude, longitude} -> {available, withinGuard, city?: {key, name, state}}; no resolver = 503 CityCatalogUnavailable.
     [Fact]
-    public async Task Nearest_city_endpoint_answers_one_city_a_miss_or_unavailable()
+    public async Task Nearest_city_post_answers_one_city_a_miss_or_unavailable()
     {
         var r = CityFixture.Resolver(CityFixture.Haldwani, CityFixture.Kathgodam);
 
-        var hit = CityFixture.Read(await Nearest(r, CityFixture.NearKathgodam.Lat, CityFixture.NearKathgodam.Lng)).Data;
-        var miss = CityFixture.Read(await Nearest(r, CityFixture.Nowhere.Lat, CityFixture.Nowhere.Lng)).Data;
-        var down = CityFixture.Read(await Nearest(CityFixture.NoSnapshot(), 29.2, 79.5)).Data;
+        var hit = WireData(await Nearest(r, CityFixture.NearKathgodam.Lat, CityFixture.NearKathgodam.Lng));
+        var miss = WireData(await Nearest(r, CityFixture.Nowhere.Lat, CityFixture.Nowhere.Lng));
+        var down = CityFixture.Read(await Nearest(CityFixture.NoSnapshot(), 29.2, 79.5));
 
-        Assert.Equal(CityFixture.Kathgodam.CityKey, hit.GetProperty("CityKey").GetInt64());
-        Assert.True(hit.GetProperty("WithinGuard").GetBoolean());
-        Assert.True(miss.GetProperty("Available").GetBoolean());
-        Assert.False(miss.GetProperty("WithinGuard").GetBoolean());
-        Assert.False(down.GetProperty("Available").GetBoolean());
+        Assert.True(hit.GetProperty("available").GetBoolean());
+        Assert.True(hit.GetProperty("withinGuard").GetBoolean());
+        var city = hit.GetProperty("city");
+        Assert.Equal(CityFixture.Kathgodam.CityKey, city.GetProperty("key").GetInt64());
+        Assert.Equal(CityFixture.Kathgodam.Name, city.GetProperty("name").GetString());
+        Assert.True(city.TryGetProperty("state", out _));
+        Assert.False(hit.TryGetProperty("cityKey", out _));
+
+        Assert.True(miss.GetProperty("available").GetBoolean());
+        Assert.False(miss.GetProperty("withinGuard").GetBoolean());
+        Assert.False(miss.TryGetProperty("city", out _));
+
+        Assert.Equal(503, down.Status);
+        Assert.Equal(RentNearBy.Core.Models.Social.SocialErrorTypes.CityCatalogUnavailable, down.ErrorType);
+    }
+
+    [Fact]
+    public void Nearest_city_answer_carries_key_name_and_state()
+    {
+        var pin = new CityPin(true, new TripCityInfo { CityKey = 210000002, Name = "Kathgodam", StateName = "Uttarakhand", Latitude = 29.2656, Longitude = 79.5262 });
+
+        var json = JsonSerializer.SerializeToElement(TripHandlers.NearestDto(pin), Wire);
+
+        Assert.Equal(["available", "withinGuard", "city"], json.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(["key", "name", "state"], json.GetProperty("city").EnumerateObject().Select(p => p.Name));
+        Assert.Equal("Uttarakhand", json.GetProperty("city").GetProperty("state").GetString());
     }
 }

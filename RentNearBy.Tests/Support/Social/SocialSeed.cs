@@ -8,15 +8,17 @@ namespace RentNearBy.Tests.Support.Social;
 public static class SocialSeed
 {
     public static async Task ProfileAsync(ApplicationDbContext db, Guid userId, string gender = SocialGenders.Male, bool isPrivate = false,
-        bool guidelines = true, string messagePolicy = MessagePolicies.Everyone, bool notifyMessages = true, bool notifyFollows = true,
-        bool notifyFollowedTrips = true)
+        bool guidelines = true, string messagePolicy = MessagePolicies.Everyone, bool notifyMessages = true, bool notifyFriends = true,
+        bool notifyPlanUpdates = true, bool notifyProfileViews = true, bool showPlusBadge = true, long? eventCityKey = null)
     {
         var now = DateTime.UtcNow;
         db.Set<UserProfile>().Add(new UserProfile
         {
             UserId = userId, Gender = gender, BirthMonth = 5, BirthYear = 1995, About = "Weekend trekker.",
             Interests = ["Treks", "Food", "Culture"], Skills = ["Driver"], Places = ["Manali"], IsPrivate = isPrivate,
-            MessagePolicy = messagePolicy, NotifyMessages = notifyMessages, NotifyFollows = notifyFollows, NotifyFollowedTrips = notifyFollowedTrips,
+            MessagePolicy = messagePolicy, NotifyMessages = notifyMessages, NotifyFriends = notifyFriends,
+            NotifyPlanUpdates = notifyPlanUpdates, NotifyProfileViews = notifyProfileViews, ShowPlusBadge = showPlusBadge,
+            EventCityKey = eventCityKey, EventCitySetAt = eventCityKey is null ? null : now.AddDays(-1),
             GuidelinesAcceptedAt = guidelines ? now : null, GuidelinesVersion = guidelines ? SocialLimits.GuidelinesVersion : 0,
             CompletedAt = now, UpdatedAt = now,
         });

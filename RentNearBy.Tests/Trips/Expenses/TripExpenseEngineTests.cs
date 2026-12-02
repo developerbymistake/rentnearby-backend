@@ -30,7 +30,7 @@ public class TripExpenseEngineTests
     {
         var kinds = Cases.Value.Select(c => c.GetProperty("kind").GetString()).Distinct().OrderBy(k => k, StringComparer.Ordinal).ToArray();
         Assert.Equal(new[] { "canonicalOrder", "customSplit", "equalSplit", "settle", "shareWith", "sheet" }, kinds);
-        Assert.Equal(89, Cases.Value.Length);
+        Assert.Equal(93, Cases.Value.Length);
     }
 
     [Theory]

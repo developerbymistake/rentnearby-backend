@@ -9,7 +9,7 @@ public class QuoteRequestValidator : AbstractValidator<QuoteRequest>
     public QuoteRequestValidator()
     {
         RuleFor(x => x.PlanId).NotEmpty();
-        RuleFor(x => x.CycleMonths).Must(PlanCycles.IsValid).WithMessage("CycleMonths must be 1, 3 or 12");
+        RuleFor(x => x.CycleMonths).Must(PlanCycles.IsValid).WithMessage(PlanCycles.InvalidMessage);
         RuleFor(x => x.CouponCode).MaximumLength(PlanRules.MaxCouponCodeLength);
     }
 }
@@ -19,7 +19,7 @@ public class CreatePlanOrderRequestValidator : AbstractValidator<CreatePlanOrder
     public CreatePlanOrderRequestValidator()
     {
         RuleFor(x => x.PlanId).NotEmpty();
-        RuleFor(x => x.CycleMonths).Must(PlanCycles.IsValid).WithMessage("CycleMonths must be 1, 3 or 12");
+        RuleFor(x => x.CycleMonths).Must(PlanCycles.IsValid).WithMessage(PlanCycles.InvalidMessage);
         RuleFor(x => x.CouponCode).MaximumLength(PlanRules.MaxCouponCodeLength);
     }
 }

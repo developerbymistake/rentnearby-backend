@@ -1,4 +1,6 @@
 using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Outings;
+using RentNearBy.Core.Models.Social;
 
 namespace RentNearBy.Infrastructure.Services.Retention.GroupB;
 
@@ -34,6 +36,15 @@ public sealed class GroupBRetentionRules : IRetentionRuleSource
         new("TripEnquiryOrphans", RetentionGroups.TripEnquiries, "TripEnquiries", "Id",
             $"""t."TripId" IS NULL AND t."UpdatedAt" < @cutoff AND {TripRetentionSql.EnquiryDeletable("t")}""",
             """t."UpdatedAt" """, 180),
+
+        // Tombstones of deleted plans and events (ix_trips_deleted): hard delete after 30 days unless a report still waits.
+        new("DeletedPlans", RetentionGroups.TripHousekeeping, "Trips", "Id",
+            $"""
+            t."State" = '{OutingStates.Deleted}' AND t."DeletedAt" < @cutoff
+            AND NOT EXISTS (SELECT 1 FROM "ListingReports" p WHERE p."Status" = 'Pending'
+              AND p."ListingType" IN ('{SocialReportTypes.Plan}', '{SocialReportTypes.Event}') AND p."ListingId" = t."Id")
+            """,
+            """t."DeletedAt" """, OutingLimits.DeletedKeepDays),
     ];
 
     public IEnumerable<IRetentionRule> Create() => Definitions.Select(d => new DeclarativeRetentionRule(d));

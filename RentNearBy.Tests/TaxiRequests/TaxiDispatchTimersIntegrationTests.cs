@@ -58,7 +58,7 @@ public class TaxiDispatchTimersIntegrationTests(TestDatabase db) : IntegrationTe
     private static async Task<Guid> AddRequestAsync(JourneyHarness h, Guid travellerId, string status, long matchTo = City, int acceptedCount = 0,
         int acceptTarget = TaxiDispatchRules.DefaultAcceptTarget, bool exhausted = false, int daysAhead = 20)
     {
-        var tripId = await h.AddTripAsync(travellerId, h.BuildPlan(("Nainital", City, 3)));
+        var tripId = await h.AddPlanAsync(travellerId, 3);
         var id = Guid.NewGuid();
         await using var s = h.NewScope();
         s.Db.Set<TaxiRequest>().Add(new TaxiRequest
@@ -262,7 +262,7 @@ public class TaxiDispatchTimersIntegrationTests(TestDatabase db) : IntegrationTe
         await AddOfferAsync(h, request, b, OfferStates.Accepted, 2);
         var dateFrom = (await RequestAsync(request)).DateFrom;
 
-        await InTxAsync(h, async d => { await ChooseReminders.ArmAsync(new DueActionScheduler(), d, request, dateFrom, default); return 0; });
+        await InTxAsync(h, async d => { await ChooseReminders.ArmAsync(new DueActionScheduler(), d, request, dateFrom, null, default); return 0; });
         var armed = await RemindersAsync(request);
         Assert.Equal(2, armed.Count);
         var first = armed.Single(r => r.Kind == DueActionKinds.ChooseReminderFirst);
@@ -296,8 +296,8 @@ public class TaxiDispatchTimersIntegrationTests(TestDatabase db) : IntegrationTe
 
         var tomorrow = await AddRequestAsync(h, traveller, RequestStates.Collecting, acceptedCount: 1, daysAhead: 0);
         var dateFrom = (await RequestAsync(tomorrow)).DateFrom;
-        await InTxAsync(h, async d => { await ChooseReminders.ArmAsync(new DueActionScheduler(), d, tomorrow, dateFrom, default); return 0; });
-        var stale = TaxiDispatchRules.StaleDueAt(dateFrom);
+        await InTxAsync(h, async d => { await ChooseReminders.ArmAsync(new DueActionScheduler(), d, tomorrow, dateFrom, null, default); return 0; });
+        var stale = TaxiDispatchRules.StaleDueAt(dateFrom, null);
         Assert.All(await RemindersAsync(tomorrow), r => Assert.True(r.DueAt < stale));
         Assert.DoesNotContain(await RemindersAsync(tomorrow), r => r.Kind == DueActionKinds.ChooseReminderSecond);
     }

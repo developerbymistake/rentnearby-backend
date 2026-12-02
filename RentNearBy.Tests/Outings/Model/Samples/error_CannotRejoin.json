@@ -1,0 +1,5 @@
+{
+  "type": "CannotRejoin",
+  "status": 409,
+  "data": null
+}

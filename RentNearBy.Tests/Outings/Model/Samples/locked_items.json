@@ -1,0 +1,31 @@
+{
+  "items": [
+    {
+      "tripId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "kind": "plan",
+      "title": "Old plan",
+      "when": {
+        "mode": "exact",
+        "startDate": "2026-12-12",
+        "endDate": "2026-12-14"
+      },
+      "goingCount": 3,
+      "lockedAt": "2026-12-01T18:30:00Z",
+      "lockReason": "plan"
+    },
+    {
+      "tripId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      "kind": "event",
+      "title": "Sunset at the boat club",
+      "when": {
+        "mode": "at",
+        "eventAt": "2026-12-07T12:30:00Z"
+      },
+      "goingCount": 1,
+      "lockedAt": "2026-12-01T18:30:00Z",
+      "lockReason": "overLimit"
+    }
+  ],
+  "freePlans": 4,
+  "freeEvents": 2
+}

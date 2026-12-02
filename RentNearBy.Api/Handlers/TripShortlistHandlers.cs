@@ -94,7 +94,7 @@ public static class TripShortlistHandlers
         ClaimsPrincipal principal, IUnitOfWork unitOfWork, ApplicationDbContext db)
     {
         if (!UsersHandlers.TryGetUserId(principal, out var callerId)) return UnauthorizedResponse();
-        if (!TripStepKeys.IsValid(stepKey)) return BadStep();
+        if (!TripStayDates.IsStepKey(stepKey)) return BadStep();
         var validation = await validator.ValidateAsync(request);
         if (!validation.IsValid) return BadRequestResponse(validation.Errors[0].ErrorMessage);
         if (listingId == Guid.Empty) return BadRequestResponse("Invalid listing");
@@ -102,11 +102,17 @@ public static class TripShortlistHandlers
         var (trip, error) = await LoadTripAsync(tripId, callerId, unitOfWork, db);
         if (error != null) return error;
         if (TripArchive.IsArchived(trip!)) return TripHandlers.TripArchivedResponse();
-        if (trip!.Status == TripStatuses.Completed)
+        if (trip!.State != RentNearBy.Core.Models.Outings.OutingStates.Active)
             return ConflictResponse("This trip is complete. Plan changes are off.", TripEnquiryErrorTypes.TripCompleted);
 
-        // The step must be in the plan and fit the kind (stay under stay:k, taxi under taxi, car under a travel step).
-        if (TripGuards.StepMismatch(TripPlanReader.Read(trip), stepKey, request.Kind) is { } mismatch)
+        if (trip.Kind == RentNearBy.Core.Models.Outings.OutingKinds.Event)
+            return RentNearBy.Api.Handlers.Social.SocialHttp.Error(RentNearBy.Core.Models.Social.SocialErrorTypes.StayNotForEvents);
+        if (trip.LockedAt != null || trip.HiddenByAdminAt != null)
+            return RentNearBy.Api.Handlers.Social.SocialHttp.Error(trip.HiddenByAdminAt != null
+                ? RentNearBy.Core.Models.Social.SocialErrorTypes.OutingHidden : RentNearBy.Core.Models.Social.SocialErrorTypes.ItemLockedByPlan);
+
+        // A plan has one city, so the one stay step is the only shortlist step.
+        if (TripGuards.StepMismatch(stepKey, request.Kind) is { } mismatch)
             return TripGuards.StepMismatchError(mismatch);
 
         // The listing is read from the server: it must exist as this kind, be open for asks and not be the caller's own.
@@ -121,7 +127,7 @@ public static class TripShortlistHandlers
         try
         {
             // The step cap is counted under the trip row lock, so two taps cannot both take the last place.
-            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Trips\" WHERE \"Id\" = {trip.Id} FOR UPDATE");
+            await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Trips\" WHERE \"Id\" = {trip.Id} FOR NO KEY UPDATE");
 
             var existing = await unitOfWork.TripShortlist.FindActiveAsync(trip.Id, stepKey, listingId);
             if (existing == null)
@@ -214,7 +220,7 @@ public static class TripShortlistHandlers
         Guid tripId, string stepKey, Guid listingId, ClaimsPrincipal principal, IUnitOfWork unitOfWork, ApplicationDbContext db)
     {
         if (!UsersHandlers.TryGetUserId(principal, out var callerId)) return UnauthorizedResponse();
-        if (!TripStepKeys.IsValid(stepKey)) return BadStep();
+        if (!TripStayDates.IsStepKey(stepKey)) return BadStep();
         var (trip, error) = await LoadTripAsync(tripId, callerId, unitOfWork, db);
         if (error != null) return error;
 
@@ -228,14 +234,14 @@ public static class TripShortlistHandlers
         ClaimsPrincipal principal, IUnitOfWork unitOfWork, ApplicationDbContext db)
     {
         if (!UsersHandlers.TryGetUserId(principal, out var callerId)) return UnauthorizedResponse();
-        if (!TripStepKeys.IsValid(stepKey)) return BadStep();
+        if (!TripStayDates.IsStepKey(stepKey)) return BadStep();
         var validation = await validator.ValidateAsync(request);
         if (!validation.IsValid) return BadRequestResponse(validation.Errors[0].ErrorMessage);
         var (trip, error) = await LoadTripAsync(tripId, callerId, unitOfWork, db);
         if (error != null) return error;
 
         if (TripGuards.TripNotCompleted(trip!) is { } completed) return completed;
-        if (!TripEasyRows.StepKeysOf(TripPlanReader.Read(trip!)).Contains(stepKey)) return BadStep();
+        if (!TripStayDates.IsStepKey(stepKey)) return BadStep();
 
         var now = DateTime.UtcNow;
         // The open-row check and the close run under the trip lock, so a parallel send cannot slip in between.
@@ -270,13 +276,13 @@ public static class TripShortlistHandlers
         ClaimsPrincipal principal, IUnitOfWork unitOfWork, ApplicationDbContext db, ITripChatService chat, ILoggerFactory loggers)
     {
         if (!UsersHandlers.TryGetUserId(principal, out var callerId)) return UnauthorizedResponse();
-        if (!TripStepKeys.IsValid(stepKey)) return BadStep();
+        if (!TripStayDates.IsStepKey(stepKey)) return BadStep();
         var validation = await validator.ValidateAsync(request);
         if (!validation.IsValid) return BadRequestResponse(validation.Errors[0].ErrorMessage);
         var (trip, error) = await LoadTripAsync(tripId, callerId, unitOfWork, db);
         if (error != null) return error;
         if (TripGuards.TripNotCompleted(trip!) is { } completed) return completed;
-        if (!TripEasyRows.StepKeysOf(TripPlanReader.Read(trip!)).Contains(stepKey)) return BadStep();
+        if (!TripStayDates.IsStepKey(stepKey)) return BadStep();
 
         var now = DateTime.UtcNow;
         var result = new MarkBookedResultDto();

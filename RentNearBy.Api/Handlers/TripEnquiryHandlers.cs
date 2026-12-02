@@ -11,8 +11,12 @@ using RentNearBy.Core.DTOs.Requests;
 using RentNearBy.Core.DTOs.Responses;
 using RentNearBy.Core.Entities;
 using RentNearBy.Core.Interfaces;
+using RentNearBy.Core.Interfaces.Outings;
+using RentNearBy.Core.Interfaces.Social;
 using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.Owner;
+using RentNearBy.Core.Models.Social;
 using RentNearBy.Core.Models.TaxiRequests;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Services;
@@ -74,8 +78,7 @@ public static class TripEnquiryAuth
 
 public static class TripEnquiryHandlers
 {
-    internal const string OpenUniqueIndex = "ix_tripenquiries_open_unique";
-    private const string OpenTaxiUniqueIndex = "ix_tripenquiries_open_taxi_unique";
+    internal const string OpenUniqueIndex = TripEnquiryIndexes.OpenStay;
     private static readonly TimeSpan Hour = TimeSpan.FromHours(1);
     private static readonly TimeSpan Day24 = TimeSpan.FromHours(24);
 
@@ -85,7 +88,7 @@ public static class TripEnquiryHandlers
     private static IResult Closed(string message)
         => ConflictResponse(message, TripEnquiryErrorTypes.TripEnquiryClosed);
 
-    private static IResult TripNotFound() => ErrorResponse(404, "Trip not found", TripErrorTypes.TripNotFound);
+    private static IResult TripNotFound() => ErrorResponse(404, "Trip not found", SocialErrorTypes.TripNotFound);
 
     private static IResult Invalid(FluentValidation.Results.ValidationResult v) => BadRequestResponse(v.Errors[0].ErrorMessage);
 
@@ -95,7 +98,7 @@ public static class TripEnquiryHandlers
         Guid tripId, CreateTripEnquiryRequest request, IValidator<CreateTripEnquiryRequest> validator, ClaimsPrincipal principal,
         IUnitOfWork unitOfWork, ApplicationDbContext db, IConversationFactory conversations, ITripChatService chat,
         ITripNotifier notifier, IRateLimitService rateLimiter, IMemoryCache cache, ILoggerFactory loggers, HttpContext http,
-        IOutboxWriter outbox)
+        IOutboxWriter outbox, ISeekerLimits seekerLimits, IOutingPlacesReader outingPlaces)
     {
         if (!UsersHandlers.TryGetUserId(principal, out var callerId)) return UnauthorizedResponse();
 
@@ -105,11 +108,16 @@ public static class TripEnquiryHandlers
                 ? BadRequestResponse(TripExecutionRules.PickMessage, TripEnquiryErrorTypes.TooManyRecipients)
                 : Invalid(validation);
 
-        var trip = await unitOfWork.Trips.GetByIdForOwnerAsync(tripId, callerId);
+        // Only the owner asks stays for his plan (07 D16): one query, owner in the predicate.
+        var trip = await db.Trips.AsNoTracking()
+            .FirstOrDefaultAsync(t => t.Id == tripId && t.OwnerUserId == callerId && t.State != OutingStates.Deleted);
         if (trip == null) return TripNotFound();
+        if (await TaxiOutingGate.RefusalAsync(trip, callerId, seekerLimits, http.RequestAborted) is { } gated)
+            return ErrorResponse(gated.Status, gated.Message, gated.Type, gated.Data);
 
         request.ClientRequestId = TripBulk.RequestId(request.ClientRequestId, http);
-        return await CreateCoreAsync(trip, request, callerId, [], unitOfWork, db, conversations, chat, notifier, rateLimiter, cache, loggers, http, outbox);
+        return await CreateCoreAsync(trip, request, callerId, [], unitOfWork, db, conversations, chat, notifier, rateLimiter, cache, loggers, http,
+            outbox, outingPlaces);
     }
 
     // The whole send path of Create after the trip is loaded; Ask again reuses it. preSkipped rows lead the Skipped list.
@@ -117,33 +125,18 @@ public static class TripEnquiryHandlers
         Trip trip, CreateTripEnquiryRequest request, Guid callerId, IReadOnlyList<TripSkippedDto> preSkipped,
         IUnitOfWork unitOfWork, ApplicationDbContext db, IConversationFactory conversations, ITripChatService chat,
         ITripNotifier notifier, IRateLimitService rateLimiter, IMemoryCache cache, ILoggerFactory loggers, HttpContext http,
-        IOutboxWriter outbox)
+        IOutboxWriter outbox, IOutingPlacesReader outingPlaces)
     {
-        if (TripArchive.IsArchived(trip)) return TripHandlers.TripArchivedResponse();
-        if (trip.Status == TripStatuses.Completed)
-            return ConflictResponse("This trip is complete. Plan changes are off.", TripEnquiryErrorTypes.TripCompleted);
-
-        if (request.Kind == TripEnquiryKinds.Taxi)
-            return await CreateLeadsAsync(trip, request, callerId, preSkipped, unitOfWork, db, notifier, chat, rateLimiter, cache, loggers, http, outbox);
+        if (request.Kind != TripEnquiryKinds.Stay)
+            return ErrorResponse(400, "Ask taxis with a taxi request.", SocialErrorTypes.InvalidPlan, new { field = "kind" });
 
         var now = DateTime.UtcNow;
-        if (CheckNight(trip, request.Day, now) is { } nightError) return nightError;
-        var plan = ReadPlan(trip);
-        if (request.StepKey is { } sendStep
-            && TripGuards.StepMismatch(plan, sendStep, TripShortlistKinds.Stay, request.Day) is { } mismatch) return TripGuards.StepMismatchError(mismatch);
-        // No stepKey: the step is derived from the nights, so a settled step stays closed to a forged send. A shortlist send
-        // names its step and reopens it (Complete my plan skipped it, or an old build marked it own): the mark is cleared
-        // under the trip lock once something was sent.
-        var reopenStep = false;
-        if (TripGuards.StepClosed(plan, request.StepKey ?? TripGuards.DerivedStayStep(plan, request.Day)))
-        {
-            if (request.StepKey == null) return TripGuards.StepClosedError();
-            if (TripPlanCompat.NeedsUpdate(TripHandlers.StoredPlanVersion(trip)))
-                return ConflictResponse("Update the app to edit this trip.", TripEnquiryErrorTypes.TripNeedsUpdate);
-            reopenStep = true;
-        }
-        var (checkIn, checkOut) = Nights(trip, plan, request.Day, request.AllNights, request.Nights);
-        var multiNight = request.Nights != null ? TripExecutionRules.Nights(checkIn, checkOut) > 1 : request.AllNights;
+        var checkIn = request.CheckIn!.Value;
+        var checkOut = request.CheckOut!.Value;
+        if (TripStayDates.Check(StayFacts(trip), checkIn, checkOut, TripExecutionRules.TodayIst(now)) is { } dateError)
+            return StayDateRefusal(dateError, trip);
+        if (request.StepKey is { } sendStep && !TripStayDates.IsStepKey(sendStep))
+            return ErrorResponse(400, "Invalid step", SocialErrorTypes.InvalidPlan, new { field = "stepKey" });
 
         var tabs = await ConfigHandlers.GetAppTabsCachedAsync(unitOfWork, cache);
         if (!TabState.IsKindActive(tabs, ListingKinds.Stay))
@@ -153,15 +146,14 @@ public static class TripEnquiryHandlers
             await db.Users.AsNoTracking().Where(u => u.Id == callerId).Select(u => u.Name).FirstOrDefaultAsync());
 
         var tripOpen = (await unitOfWork.TripEnquiries.GetOpenByTripAsync(trip.Id, TripEnquiryKinds.Stay)).ToList();
-        // The area of the leg these nights are in: a host moved to another district or state since the shortlist is not asked.
-        var legDistrict = LegDistrict(trip, plan, request.Day);
+        // One city per plan: a host moved to another district or state since the shortlist is not asked.
+        var legDistrict = trip.DistrictId;
         var items = new List<TripEnquiry>();
         var skipped = new List<TripSkippedDto>(preSkipped);
         var candidates = new List<StaySnapshot>();
         var stayMerges = new List<TripEnquiry>();
         var created = new HashSet<Guid>();
         var live = new List<NotificationEvent>();
-        var day = (short)request.Day;
 
         // Duplicates dropped; a retry of the same clientRequestId never sends again (its rows come back as Replayed).
         var requested = request.ListingIds.Distinct().ToList();
@@ -198,7 +190,7 @@ public static class TripEnquiryHandlers
         // Owner roles T4: rooms, live rules and blocks of every asked stay in one statement. Nights touching a block skip the stay;
         // a new row stores the listed total of the party for these nights (server only, never changed afterwards).
         var priceFacts = await StayPriceFacts.LoadAsync(db, toProcess, TripExecutionRules.TodayIst(now));
-        var partyGuests = (plan.Settings?.Adults ?? 0) + (plan.Settings?.Kids ?? 0);
+        var partyGuests = TaxiRequestCreateRules.TravellersOf(trip.Adults, trip.Children, trip.MemberCount + 1);
         var askedNights = TripExecutionRules.Nights(checkIn, checkOut);
         var blockedOwners = await TripBulk.BlockedOwnersAsync(db, callerId, staysById.Values.Select(x => x.UserId).Distinct().ToList());
         var mineByListing = (await unitOfWork.TripEnquiries.GetOpenByTravellerListingsAsync(callerId, TripEnquiryKinds.Stay, toProcess))
@@ -220,8 +212,8 @@ public static class TripEnquiryHandlers
                 continue;
             }
 
-            // Matched by the night's date: a row whose check-in moved no longer stands for its old Day number.
-            var same = tripOpen.FirstOrDefault(x => x.ListingId == listingId && CoversDay(x, day, checkIn));
+            // Matched by the night's date (07 D10: the dates are the identity of a stay ask).
+            var same = tripOpen.FirstOrDefault(x => x.ListingId == listingId && Covers(x, checkIn));
             if (same != null && same.CheckIn <= checkIn && checkOut <= same.CheckOut)
             {
                 items.Add(same);
@@ -242,8 +234,7 @@ public static class TripEnquiryHandlers
             // an Asked row next to or overlapping the new nights takes their union; any other unconfirmed row blocks a second one.
             var unconfirmed = tripOpen.FirstOrDefault(x => x.ListingId == listingId && TripEnquiryStatuses.IsUnconfirmed(x.Status));
             var joinable = unconfirmed is { Status: TripEnquiryStatuses.Asked }
-                && (Adjacent(unconfirmed, checkIn, checkOut) || Overlaps(unconfirmed, checkIn, checkOut))
-                && JoinStaysInOneLeg(trip, plan, unconfirmed, checkIn, checkOut);
+                && (Adjacent(unconfirmed, checkIn, checkOut) || Overlaps(unconfirmed, checkIn, checkOut));
 
             // Open rows of this traveller for the same host and nights: one of this trip means the host knows; another trip's row
             // means nothing was sent for this trip.
@@ -298,15 +289,29 @@ public static class TripEnquiryHandlers
 
         if (candidates.Count > 0 || stayMerges.Count > 0)
         {
-            var context = BuildContext(trip, plan, request.Day, checkIn, checkOut, multiNight, travellerName, request.SharePhone);
+            // D5: the places are read from the stored plan by the server (one indexed read), never from the body.
+            var places = await outingPlaces.ReadAsync(trip.Id, http.RequestAborted);
+            var context = BuildStayContext(trip, places, checkIn, checkOut, travellerName, request.SharePhone);
             var contextJson = JsonSerializer.Serialize(context, TripJson.Options);
             var isUrgent = TripExecutionRules.IsUrgent(trip.StartDate!.Value, now);
 
             await unitOfWork.BeginTransactionAsync();
             try
             {
-                // Parallel sends on one trip are serialised here; the overlap and night-cap rules are re-checked on fresh rows.
-                await db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Trips\" WHERE \"Id\" = {trip.Id} FOR UPDATE");
+                // Parallel sends on one trip are serialised here; the write gate, the dates and the overlap and night-cap rules
+                // are re-checked on fresh rows.
+                var lockedTrip = await TripGuards.LockTripRowAsync(db, trip.Id);
+                var gateNow = lockedTrip == null ? SocialErrorTypes.TripNotFound
+                    : OutingWriteGate.Refusal(lockedTrip.State, lockedTrip.LockedAt, lockedTrip.HiddenByAdminAt, true);
+                var datesNow = lockedTrip == null ? null : TripStayDates.Check(StayFacts(lockedTrip), checkIn, checkOut, TripExecutionRules.TodayIst(now));
+                if (gateNow != null || datesNow != null)
+                {
+                    await unitOfWork.RollbackTransactionAsync();
+                    await asks.ReleaseAllAsync();
+                    return gateNow != null
+                        ? ErrorResponse(SocialErrorTypes.StatusOf(gateNow), SocialErrorTypes.MessageOf(gateNow), gateNow)
+                        : StayDateRefusal(datesNow!, lockedTrip!);
+                }
                 var fresh = await db.TripEnquiries.AsNoTracking()
                     .Where(x => x.TripId == trip.Id && x.Kind == TripEnquiryKinds.Stay && TripEnquiryStatuses.Open.Contains(x.Status))
                     .ToListAsync();
@@ -332,16 +337,14 @@ public static class TripEnquiryHandlers
 
                 // Next to an Asked row of the same stay: the row takes the joined nights and the host is told again.
                 var reRings = new List<StayRingRequest>();
+                var nightsPushes = new List<(TripEnquiry Row, NotificationEvent Push)>();
                 foreach (var row in mergesNow)
                 {
                     var start = trip.StartDate!.Value;
                     var mergedIn = row.CheckIn!.Value < checkIn ? row.CheckIn.Value : checkIn;
                     var mergedOut = row.CheckOut!.Value > checkOut ? row.CheckOut.Value : checkOut;
-                    var mergedDay = mergedIn.DayNumber - start.DayNumber + 1;
-                    var allNights = mergedOut == Nights(trip, plan, mergedDay, allNights: true).CheckOut;
-                    var mergedContext = BuildContext(trip, plan, mergedDay, mergedIn, mergedOut, allNights, travellerName,
+                    var mergedContext = BuildStayContext(trip, places, mergedIn, mergedOut, travellerName,
                         request.SharePhone == true || TripEnquiryContexts.Read(row.ContextJson).PhoneShared == true);
-                    row.Day = (short)mergedDay;
                     row.CheckIn = mergedIn;
                     row.CheckOut = mergedOut;
                     row.ContextJson = JsonSerializer.Serialize(mergedContext, TripJson.Options);
@@ -363,12 +366,12 @@ public static class TripEnquiryHandlers
                     // The "updated nights" push is an outbox row of this transaction (durable), one unique key per change.
                     var mergeArgs = rowConversation != null && staysById.TryGetValue(row.ListingId, out var mergeStay)
                         ? StayChatArgs(row, mergeStay, rowConversation, travellerName) : null;
-                    TripBulk.StagePush(db, outbox,
-                        EnquiryNightsUpdated(row, new TripPushContext(row.OwnerUserId ?? Guid.Empty, travellerName, row.ListingName, mergeArgs)),
-                        row.Id, now, live, TripBulkRules.UpdateKey(row.Id, "upd", now));
+                    nightsPushes.Add((row, EnquiryNightsUpdated(row, new TripPushContext(row.OwnerUserId ?? Guid.Empty, travellerName, row.ListingName, mergeArgs))));
                     reRings.Add(new StayRingRequest(row, travellerName, mergedContext.Adults, mergedContext.Kids, mergedContext.Rooms));
                 }
-                await StayRingWriter.StageReRingsAsync(db, reRings, now);
+                var reRung = await StayRingWriter.StageReRingsAsync(db, reRings, now);
+                foreach (var (row, n) in nightsPushes)
+                    StageOwnerPush(db, outbox, n, row.Id, now, live, reRung.Contains(row.Id), TripBulkRules.UpdateKey(row.Id, "upd", now));
 
                 var newRows = new List<(TripEnquiry Row, StaySnapshot Stay, Conversation Conversation)>();
                 foreach (var stay in candidatesNow)
@@ -400,7 +403,7 @@ public static class TripEnquiryHandlers
                         ListingName = ListingName(stay),
                         ListingLatitude = stay.Latitude,
                         ListingLongitude = stay.Longitude,
-                        Day = day,
+                        Day = null,
                         CheckIn = checkIn,
                         CheckOut = checkOut,
                         ConversationId = conv.Conversation.Id,
@@ -420,11 +423,12 @@ public static class TripEnquiryHandlers
                 // One SaveChanges for every new row; a parallel send that took a night answers with that row.
                 var lost = await TripBulk.SaveRowsAsync(db, newRows.Select(x => x.Row).ToList(), IsOpenUniqueViolation);
                 var rings = new List<StayRingRequest>();
+                var newPushes = new List<(TripEnquiry Row, NotificationEvent Push)>();
                 foreach (var (e, stay, conversation) in newRows)
                 {
                     if (lost.Contains(e))
                     {
-                        var winner = await unitOfWork.TripEnquiries.FindOpenAsync(trip.Id, TripEnquiryKinds.Stay, stay.Id, day);
+                        var winner = await unitOfWork.TripEnquiries.FindOpenStayAsync(trip.Id, stay.Id);
                         if (winner != null && TripGuards.CoversNights(winner, checkIn, checkOut)) items.Add(winner);
                         else skipped.Add(Skip(stay.Id, winner != null ? TripSkipReasons.OpenForOtherNights : TripSkipReasons.AlreadyOpen));
                         continue;
@@ -435,11 +439,14 @@ public static class TripEnquiryHandlers
                     created.Add(e.Id);
                     items.Add(e);
                     var pushContext = new TripPushContext(stay.UserId, travellerName, e.ListingName, StayChatArgs(e, stay, conversation, travellerName));
-                    TripBulk.StagePush(db, outbox, TripNotifications.TripEnquiryReceived(e, pushContext), e.Id, now, live);
+                    newPushes.Add((e, TripNotifications.TripEnquiryReceived(e, pushContext)));
                     rings.Add(new StayRingRequest(e, travellerName, context.Adults, context.Kids, context.Rooms));
                 }
-                // Stay enquiry ring: outbox rows of this same transaction, next to the "new enquiry" push (which is unchanged).
-                await StayRingWriter.StageRingsAsync(db, rings, now);
+                // Stay enquiry ring: outbox rows of this same transaction. The inbox row is always written; its phone push goes only
+                // when the enquiry does not ring (switch off, stay not live, or a ring without a missed-ring fallback).
+                var rung = await StayRingWriter.StageRingsAsync(db, rings, now);
+                foreach (var (e, n) in newPushes)
+                    StageOwnerPush(db, outbox, n, e.Id, now, live, rung.Contains(e.Id));
 
                 var sentIds = newRows.Where(x => created.Contains(x.Row.Id)).Select(x => x.Stay.Id).ToList();
                 if (sentIds.Count > 0)
@@ -447,9 +454,7 @@ public static class TripEnquiryHandlers
                     counted.AddRange(sentIds);
                     await unitOfWork.TripShortlist.MarkSentAsync(trip.Id, request.StepKey, sentIds, now);
                 }
-                if (reopenStep && (created.Count > 0 || updated.Count > 0)) await ReopenStayStepAsync(db, trip, request.StepKey!, now);
                 await db.SaveChangesAsync();
-                await PromoteToPlannedAsync(db, trip.Id);
                 await unitOfWork.CommitTransactionAsync();
             }
             catch (DbUpdateConcurrencyException)
@@ -581,6 +586,20 @@ public static class TripEnquiryHandlers
         text = context.Text,
     };
 
+    // A ringing enquiry keeps its inbox row and live event, but its phone push is the ring alone (like a taxi ring).
+    internal static void StageOwnerPush(ApplicationDbContext db, IOutboxWriter outbox, NotificationEvent n, Guid enquiryId, DateTime now,
+        ICollection<NotificationEvent> live, bool rings, string? key = null)
+    {
+        if (!rings)
+        {
+            TripBulk.StagePush(db, outbox, n, enquiryId, now, live, key);
+            return;
+        }
+        if (n.TargetUserId is null) return;
+        db.NotificationEvents.Add(n);
+        live.Add(n);
+    }
+
     private static NotificationEvent EnquiryNightsUpdated(TripEnquiry e, TripPushContext ctx)
     {
         var n = TripNotifications.TripEnquiryReceived(e, ctx);
@@ -592,878 +611,16 @@ public static class TripEnquiryHandlers
     private static bool Adjacent(TripEnquiry x, DateOnly checkIn, DateOnly checkOut)
         => x.CheckIn is { } a && x.CheckOut is { } b && (checkOut == a || checkIn == b);
 
-    // ---------- POST /trips/{tripId}/enquiries, kind Taxi (one-way lead, no conversation) ----------
-
-    private static async Task<IResult> CreateLeadsAsync(
-        Trip trip, CreateTripEnquiryRequest request, Guid callerId, IReadOnlyList<TripSkippedDto> preSkipped,
-        IUnitOfWork unitOfWork, ApplicationDbContext db,
-        ITripNotifier notifier, ITripChatService chat, IRateLimitService rateLimiter, IMemoryCache cache, ILoggerFactory loggers,
-        HttpContext http, IOutboxWriter outbox)
-    {
-        var now = DateTime.UtcNow;
-        var days = (request.Days ?? []).Distinct().OrderBy(d => d).ToList();
-        if (CheckTaxiDays(trip, days, now) is { } dayError) return dayError;
-        var plan = ReadPlan(trip);
-        if (CheckDaysInOneLeg(trip, plan, days) is { } legError) return legError;
-        var leg = (short)plan.LegIndexOf(days[0]);
-        if (request.StepKey is { } sendStep
-            && TripGuards.StepMismatch(plan, sendStep, TripShortlistKinds.Taxi) is { } mismatch) return TripGuards.StepMismatchError(mismatch);
-        if (TripGuards.StepClosed(plan, request.StepKey ?? TripRowKinds.Taxi)) return TripGuards.StepClosedError();
-        var (checkIn, checkOut) = TaxiSpan(trip, days);
-
-        var tabs = await ConfigHandlers.GetAppTabsCachedAsync(unitOfWork, cache);
-        if (!TabState.IsKindActive(tabs, ListingKinds.Taxi))
-            return ForbiddenResponse("Taxis are not available right now.", TabGateFilter.ErrorType);
-
-        var travellerName = TripTextSafety.Clean(
-            await db.Users.AsNoTracking().Where(u => u.Id == callerId).Select(u => u.Name).FirstOrDefaultAsync());
-
-        // Journey cars between cities run beside local taxis: they never merge, block or count against the lead cap.
-        var tripOpen = (await unitOfWork.TripEnquiries.GetOpenByTripAsync(trip.Id, TripEnquiryKinds.Taxi))
-            .Where(x => !TripSegmentRows.IsSegment(x)).ToList();
-        // A taxi based in another district or state than this leg is not on this leg.
-        var legDistrict = LegDistrict(trip, plan, days[0]);
-        var items = new List<TripEnquiry>();
-        var skipped = new List<TripSkippedDto>(preSkipped);
-        var candidates = new List<TaxiSnapshot>();
-        var merges = new List<(TripEnquiry Row, List<int> Days)>();
-        var created = new HashSet<Guid>();
-        var live = new List<NotificationEvent>();
-
-        // Duplicates dropped; a retry of the same clientRequestId never sends again (its rows come back as Replayed).
-        var requested = request.ListingIds.Distinct().ToList();
-        var toProcess = requested;
-        var staleIds = new HashSet<Guid>();
-        if (request.ClientRequestId is { } requestId)
-        {
-            var (replay, stale) = TripGuards.SplitReplay(
-                await unitOfWork.TripEnquiries.GetByClientRequestAsync(callerId, requestId, requested), trip.Id, TripEnquiryKinds.Taxi, request.StepKey, now);
-            staleIds = stale;
-            items.AddRange(replay);
-            var replayed = replay.Select(r => r.ListingId).ToHashSet();
-            toProcess = requested.Where(id => !replayed.Contains(id)).ToList();
-        }
-
-        if (request.StepKey is { } shortStep && toProcess.Count > 0)
-        {
-            var open = tripOpen.Where(x => x.StepKey == shortStep).Select(x => x.ListingId).ToHashSet();
-            if ((await TripGuards.NotShortlistedAsync(db, trip.Id, callerId, shortStep, toProcess, open)).Count > 0)
-                return TripGuards.NotShortlistedError();
-        }
-
-        // Lock-free so a send that would write nothing is refused too; writes check again under the trip lock.
-        if (toProcess.Count > 0
-            && TripPlanLock.LegacyTaxiBlock(await TripPlanLockReader.HasActiveRequestAsync(db, trip.Id)) is { } requestActiveEarly)
-            return TripHandlers.LockRefusal(requestActiveEarly);
-
-        // One query each for the taxis, the blocks and the traveller's own open rows (no per-listing lookups).
-        var taxisById = await LoadTaxisAsync(db, toProcess);
-        var blockedOwners = await TripBulk.BlockedOwnersAsync(db, callerId, taxisById.Values.Select(x => x.UserId).Distinct().ToList());
-        var mineByListing = (await unitOfWork.TripEnquiries.GetOpenByTravellerListingsAsync(callerId, TripEnquiryKinds.Taxi, toProcess))
-            .ToLookup(x => x.ListingId);
-
-        foreach (var listingId in toProcess)
-        {
-            taxisById.TryGetValue(listingId, out var taxi);
-            if (taxi == null || taxi.IsDeleted || taxi.Status != TaxiStatuses.Approved || !taxi.IsAvailable
-                || taxi.LocalDayRate == null || taxi.UserId == callerId || !TripBulkRules.HostInLegArea(taxi.DistrictId, legDistrict))
-            {
-                skipped.Add(Skip(listingId, TripSkipReasons.NotAvailable));
-                continue;
-            }
-            if (blockedOwners.Contains(taxi.UserId))
-            {
-                skipped.Add(Skip(listingId, TripSkipReasons.Blocked));
-                continue;
-            }
-
-            // Journey leads (no trip) are a separate kind: the same driver can be the journey car and the local taxi.
-            var mine = mineByListing[listingId].Where(x => x.TripId != null && !TripSegmentRows.IsSegment(x)).ToList();
-
-            var same = tripOpen.FirstOrDefault(x => x.ListingId == listingId && x.Day == null && x.CityLeg == leg);
-            if (same != null)
-            {
-                // Held days by date (D7): a start move keeps the row's dates, so they are renumbered from the current start.
-                var held = CurrentTaxiDays(same, trip.StartDate!.Value);
-                var merged = TripLeadRules.MergeDays(held, days);
-                if (merged == null)
-                {
-                    // Nothing new to ask: the driver already has these days.
-                    skipped.Add(Skip(listingId, TripSkipReasons.AlreadyOpen));
-                    continue;
-                }
-                if (!TripLeadRules.CanMergeDays(same.Status))
-                {
-                    skipped.Add(Skip(listingId, TripSkipReasons.AlreadyBooked));
-                    continue;
-                }
-                var (mergedIn, mergedOut) = TaxiSpan(trip, merged);
-                var mergeOverlap = mine.Where(x => x.Id != same.Id && Overlaps(x, mergedIn, mergedOut)).ToList();
-                if (mergeOverlap.Count > 0)
-                {
-                    skipped.Add(Skip(listingId, TripBulkRules.OverlapSkipReason(mergeOverlap, trip.Id)));
-                    continue;
-                }
-                if (!FitsLeadCap(tripOpen, listingId, candidates.Count + merges.Count, DatesOf(trip.StartDate!.Value, merged.Except(held))))
-                {
-                    skipped.Add(Skip(listingId, TripSkipReasons.LimitReached));
-                    continue;
-                }
-                merges.Add((same, merged));
-                continue;
-            }
-
-            var overlapping = mine.Where(x => Overlaps(x, checkIn, checkOut)).ToList();
-            if (overlapping.Count > 0)
-            {
-                skipped.Add(Skip(listingId, TripBulkRules.OverlapSkipReason(overlapping, trip.Id)));
-                continue;
-            }
-
-            if (!FitsLeadCap(tripOpen, listingId, candidates.Count + merges.Count, DatesOf(trip.StartDate!.Value, days)))
-            {
-                skipped.Add(Skip(listingId, TripSkipReasons.LimitReached));
-                continue;
-            }
-            candidates.Add(taxi);
-        }
-
-        // Only a request that sends or widens a lead spends the ask and lead quotas; a request that writes nothing gives them back.
-        var quotas = new RateLimitPermits(rateLimiter);
-        if (candidates.Count > 0 || merges.Count > 0)
-        {
-            if (await EnquiryRateLimitedAsync(quotas, http, callerId, asksHeader: true) is { } limited) return limited;
-            var leadLimit = await quotas.TakeAsync($"trip:lead:{trip.Id}", TripLeadRules.LeadsPerTripPerDay, Day24);
-            if (!leadLimit.IsAllowed)
-            {
-                http.Response.Headers["Retry-After"] = ((int)Math.Ceiling((leadLimit.RetryAfter ?? Day24).TotalSeconds)).ToString();
-                return ErrorResponse(429, $"Up to {TripLeadRules.LeadsPerTripPerDay} taxi enquiries a day for this trip.", TripEnquiryErrorTypes.LeadLimitReached);
-            }
-        }
-
-        var (expiresAt, veryShortNotice) = TripExecutionRules.EnquiryExpiry(trip.StartDate!.Value, checkIn, now);
-        var pushes = new List<TripPendingPush>();
-        var updated = new List<Guid>();
-        var counted = new List<Guid>();
-
-        if (candidates.Count > 0 || merges.Count > 0)
-        {
-            var context = BuildLeadContext(trip, plan, days, checkIn, checkOut, travellerName, request.PickupTime, request.PickupPlace);
-            var contextJson = JsonSerializer.Serialize(context, TripJson.Options);
-            var daysJson = JsonSerializer.Serialize(days, TripJson.Options);
-            var isUrgent = TripExecutionRules.IsUrgent(trip.StartDate!.Value, now);
-
-            await unitOfWork.BeginTransactionAsync();
-            try
-            {
-                // Parallel sends on one trip run one after the other; the per-day and per-step caps are re-checked on fresh rows.
-                await TripGuards.LockTripAsync(db, trip.Id);
-                if (TripPlanLock.LegacyTaxiBlock(await TripPlanLockReader.HasActiveRequestAsync(db, trip.Id)) is { } requestActive)
-                {
-                    await unitOfWork.RollbackTransactionAsync();
-                    await quotas.ReleaseAllAsync();
-                    return TripHandlers.LockRefusal(requestActive);
-                }
-                var fresh = (await db.TripEnquiries.AsNoTracking()
-                    .Where(x => x.TripId == trip.Id && x.Kind == TripEnquiryKinds.Taxi && TripEnquiryStatuses.Open.Contains(x.Status))
-                    .ToListAsync()).Where(x => !TripSegmentRows.IsSegment(x)).ToList();
-                var added = 0;
-                var mergesNow = new List<(TripEnquiry Row, List<int> Days)>();
-                foreach (var m in merges)
-                {
-                    var rowNow = fresh.FirstOrDefault(x => x.Id == m.Row.Id);
-                    if (rowNow == null || rowNow.Status != m.Row.Status)
-                    {
-                        await unitOfWork.RollbackTransactionAsync();
-                        await quotas.ReleaseAllAsync();
-                        return Concurrent();
-                    }
-                    var heldNow = CurrentTaxiDays(m.Row, trip.StartDate!.Value);
-                    if (!FitsLeadCap(fresh, m.Row.ListingId, added, DatesOf(trip.StartDate!.Value, m.Days.Except(heldNow))))
-                    {
-                        skipped.Add(Skip(m.Row.ListingId, TripSkipReasons.LimitReached));
-                        continue;
-                    }
-                    mergesNow.Add(m);
-                    added++;
-                }
-                var candidatesNow = new List<TaxiSnapshot>();
-                foreach (var taxi in candidates)
-                {
-                    if (!FitsLeadCap(fresh, taxi.Id, added, DatesOf(trip.StartDate!.Value, days)))
-                    {
-                        skipped.Add(Skip(taxi.Id, TripSkipReasons.LimitReached));
-                        continue;
-                    }
-                    candidatesNow.Add(taxi);
-                    added++;
-                }
-                merges = mergesNow;
-                candidates = candidatesNow;
-                if (request.StepKey is { } capStep && candidates.Count > 0)
-                {
-                    var stepRows = await TripGuards.OpenStepRowsAsync(db, trip.Id, capStep);
-                    var slots = TripStepSlotRules.Compute(stepRows, 0, now);
-                    if (TripStepSlotRules.FullCase(slots, candidates.Count, addingIsShortlistRow: false) is { } fullCase)
-                    {
-                        await unitOfWork.RollbackTransactionAsync();
-                        await quotas.ReleaseAllAsync();
-                        return TripGuards.StepFullError(slots, fullCase, stepRows, now);
-                    }
-                }
-
-                // Same driver, more days: the open lead takes the union in place and the driver is told again.
-                foreach (var (row, mergedDays) in merges)
-                {
-                    var (mergedIn, mergedOut) = TaxiSpan(trip, mergedDays);
-                    var mergedContext = BuildLeadContext(trip, plan, mergedDays, mergedIn, mergedOut, travellerName,
-                        string.IsNullOrWhiteSpace(request.PickupTime) ? row.PickupTime : request.PickupTime,
-                        string.IsNullOrWhiteSpace(request.PickupPlace) ? row.PickupPlace : request.PickupPlace);
-                    row.DaysJson = JsonSerializer.Serialize(mergedDays, TripJson.Options);
-                    row.CheckIn = mergedIn;
-                    row.CheckOut = mergedOut;
-                    row.ContextJson = JsonSerializer.Serialize(mergedContext, TripJson.Options);
-                    row.PickupTime = mergedContext.PickupTime;
-                    row.PickupPlace = mergedContext.PickupPlace;
-                    row.ExpiresAt = TripExecutionRules.EnquiryExpiry(trip.StartDate!.Value, mergedIn, now).ExpiresAt;
-                    row.IsUrgent = isUrgent;
-                    row.UpdatedAt = now;
-                    if (row.Status == TripEnquiryStatuses.FareSent) TripLeadRules.ResetForMerge(row);
-                    await db.SaveChangesAsync();
-
-                    items.Add(row);
-                    updated.Add(row.Id);
-                    TripBulk.StagePush(db, outbox,
-                        LeadDaysUpdated(row, new TripPushContext(row.OwnerUserId ?? Guid.Empty, travellerName, row.ListingName, null)),
-                        row.Id, now, live, TripBulkRules.UpdateKey(row.Id, "upd", now));
-                }
-
-                var newRows = candidates.Select(taxi => (Taxi: taxi, Row: new TripEnquiry
-                {
-                    Id = Guid.NewGuid(),
-                    TripId = trip.Id,
-                    TravellerUserId = callerId,
-                    OwnerUserId = taxi.UserId,
-                    Kind = TripEnquiryKinds.Taxi,
-                    ListingId = taxi.Id,
-                    ListingName = TaxiName(taxi),
-                    ListingLatitude = taxi.Latitude,
-                    ListingLongitude = taxi.Longitude,
-                    Day = null,
-                    DaysJson = daysJson,
-                    CityLeg = leg,
-                    CheckIn = checkIn,
-                    CheckOut = checkOut,
-                    ConversationId = null,
-                    ContextJson = contextJson,
-                    Status = TripEnquiryStatuses.Asked,
-                    ExpiresAt = expiresAt,
-                    IsUrgent = isUrgent,
-                    ListedRateSnapshot = taxi.LocalDayRate,
-                    PickupTime = context.PickupTime,
-                    PickupPlace = context.PickupPlace,
-                    StepKey = request.StepKey,
-                    ClientRequestId = staleIds.Contains(taxi.Id) ? null : request.ClientRequestId,
-                    CreatedAt = now,
-                    UpdatedAt = now,
-                })).ToList();
-
-                // One SaveChanges for every new row; a parallel send that took a driver answers with that row.
-                var lost = await TripBulk.SaveRowsAsync(db, newRows.Select(x => x.Row).ToList(), ex => ex.InnerException is PostgresException
-                    { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: OpenTaxiUniqueIndex });
-                foreach (var (taxi, row) in newRows)
-                {
-                    if (lost.Contains(row))
-                    {
-                        var winner = await unitOfWork.TripEnquiries.FindOpenTaxiAsync(trip.Id, taxi.Id, leg);
-                        if (winner != null) items.Add(winner);
-                        else skipped.Add(Skip(taxi.Id, TripSkipReasons.AlreadyOpen));
-                        continue;
-                    }
-                    created.Add(row.Id);
-                    items.Add(row);
-                    var pushContext = new TripPushContext(taxi.UserId, travellerName, row.ListingName, null);
-                    TripBulk.StagePush(db, outbox, TripNotifications.TripLeadReceived(row, pushContext), row.Id, now, live);
-                }
-
-                var sentIds = newRows.Where(x => created.Contains(x.Row.Id)).Select(x => x.Taxi.Id).ToList();
-                if (sentIds.Count > 0)
-                {
-                    counted.AddRange(sentIds);
-                    await unitOfWork.TripShortlist.MarkSentAsync(trip.Id, request.StepKey, sentIds, now);
-                }
-                await db.SaveChangesAsync();
-                await PromoteToPlannedAsync(db, trip.Id);
-                await unitOfWork.CommitTransactionAsync();
-            }
-            catch (DbUpdateConcurrencyException)
-            {
-                // The driver answered the lead while its days were being merged.
-                await unitOfWork.RollbackTransactionAsync();
-                await quotas.ReleaseAllAsync();
-                return Concurrent();
-            }
-            catch
-            {
-                await unitOfWork.RollbackTransactionAsync();
-                await quotas.ReleaseAllAsync();
-                throw;
-            }
-        }
-
-        if (counted.Count > 0)
-            await db.TaxiListings.Where(t => counted.Contains(t.Id))
-                .ExecuteUpdateAsync(x => x.SetProperty(y => y.TripLeadsReceived, y => y.TripLeadsReceived + 1));
-
-        await TripBulk.CloseUnavailableAsync(db, trip.Id, request.StepKey, skipped.Select(x => (x.ListingId, x.Reason)), now, loggers.CreateLogger("TripBulk"));
-
-        if (updated.Count == 0 && created.Count == 0) await quotas.ReleaseAllAsync();
-        outbox.Wake();
-        await notifier.PublishLiveAsync(live);
-        await AfterCommitAsync(chat, [], pushes, unitOfWork, notifier, loggers);
-
-        return BatchResponse(trip, new TripEnquiryBatchDto
-        {
-            Items = await TripEnquiryDtoBuilder.BuildManyAsync(unitOfWork, items, callerId, now),
-            Skipped = skipped,
-            Updated = updated,
-            VeryShortNotice = veryShortNotice,
-            Results = TripBulk.BuildResults(requested, created, updated, skipped.Select(x => (x.ListingId, x.Reason)), items, request.ClientRequestId),
-        }, http, replayOnly: created.Count == 0 && updated.Count == 0 && request.ClientRequestId != null && items.Count > 0 && toProcess.Count == 0);
-    }
-
-    private static NotificationEvent LeadDaysUpdated(TripEnquiry e, TripPushContext ctx)
-    {
-        var n = TripNotifications.TripLeadReceived(e, ctx);
-        n.Title += " (updated days)";
-        return n;
-    }
-
-    // The row keeps only `kept` (current day numbers of its own dates): days, span and the lead text follow.
-    // An open lead gets a fresh reply window from its first kept day; a booked row's window is the caller's.
-    private static void ShrinkLead(Trip trip, TripPlan plan, TripEnquiry row, List<int> kept, string travellerName, DateTime now)
-    {
-        var (keptIn, keptOut) = TaxiSpan(trip, kept);
-        var context = BuildLeadContext(trip, plan, kept, keptIn, keptOut, travellerName, row.PickupTime, row.PickupPlace);
-        row.DaysJson = JsonSerializer.Serialize(kept, TripJson.Options);
-        row.CheckIn = keptIn;
-        row.CheckOut = keptOut;
-        row.ContextJson = JsonSerializer.Serialize(context, TripJson.Options);
-        if (TripEnquiryStatuses.IsWithdrawable(row.Status))
-            row.ExpiresAt = TripExecutionRules.EnquiryExpiry(trip.StartDate!.Value, keptIn, now).ExpiresAt;
-        row.UpdatedAt = now;
-    }
-
-    private static string DayDates(DateOnly start, IEnumerable<int> days)
-        => string.Join(", ", days.OrderBy(d => d).Select(d => TripDateText.Day(TripExecutionRules.NightDate(start, d))));
-
-    private static Func<TripEnquiry, TripPushContext, NotificationEvent> LeadDaysRemoved(string removed) => (e, ctx) =>
-    {
-        var n = TripNotifications.TripBookingChanged(e, ctx);
-        n.Title = (e.IsUrgent ? "Urgent · " : string.Empty) + $"{TripDateText.FirstName(ctx.TravellerName)} booked another taxi for {removed}";
-        n.Body = $"You keep {TripNotifications.Dates(e)}{TripNotifications.FareSuffix(e.AgreedFare)}.";
-        return n;
-    };
-
-    // ---------- POST /trips/{tripId}/taxi-bookings ("I booked") ----------
-
-    public static async Task<IResult> CreateTaxiBooking(
-        Guid tripId, CreateTaxiBookingRequest request, IValidator<CreateTaxiBookingRequest> validator, ClaimsPrincipal principal,
-        IUnitOfWork unitOfWork, ApplicationDbContext db, ISavedJourneyRepository journeys, ITripChatService chat, ITripNotifier notifier,
-        IRateLimitService rateLimiter, ILoggerFactory loggers, HttpContext http, IOutboxWriter outbox)
-    {
-        if (!UsersHandlers.TryGetUserId(principal, out var callerId)) return UnauthorizedResponse();
-
-        var validation = await validator.ValidateAsync(request);
-        if (!validation.IsValid) return Invalid(validation);
-
-        var trip = await unitOfWork.Trips.GetByIdForOwnerAsync(tripId, callerId);
-        if (trip == null) return TripNotFound();
-        if (TripGuards.TripNotCompleted(trip) is { } tripDone) return tripDone;
-
-        if (trip.StartDate is not { } tripStart)
-            return ErrorResponse(422, "Add your trip dates first.", TripEnquiryErrorTypes.TripDatesRequired);
-        if (request.JourneyId is { } journeyId && request.JourneyLegIndex is { } carIndex)
-            return await CreateSegmentBookingAsync(trip, request, journeyId, carIndex, callerId,
-                unitOfWork, db, journeys, chat, notifier, rateLimiter, loggers, http, outbox);
-
-        var now = DateTime.UtcNow;
-        var requested = request.Days.Distinct().OrderBy(d => d).ToList();
-
-        // Availability and rate are not required (the deal was made by phone); the taxi must still be approved and on this leg.
-        var taxi = await LoadTaxiAsync(db, request.TaxiId);
-        if (taxi == null || taxi.IsDeleted) return NotFoundResponse("Taxi not found");
-        if (taxi.UserId == callerId) return BadRequestResponse("This is your own taxi.");
-        if (taxi.Status != TaxiStatuses.Approved)
-            return ConflictResponse("This listing is not available any more.", TripEnquiryErrorTypes.ListingNotAvailable);
-        if (await IsBlockedAsync(unitOfWork, callerId, taxi.UserId))
-            return ForbiddenResponse("You can't book this driver", TripSkipReasons.Blocked);
-
-        var plan = ReadPlan(trip);
-        if (requested.Count > 0 && CheckDaysInOneLeg(trip, plan, requested) is { } requestedLegError) return requestedLegError;
-        if (!TripBulkRules.HostInLegArea(taxi.DistrictId, LegDistrict(trip, plan, requested.Count > 0 ? requested[0] : 1)))
-            return ConflictResponse("This taxi is not in the area of these days.", TripEnquiryErrorTypes.ListingNotAvailable);
-        var leg = (short)plan.LegIndexOf(requested.Count > 0 ? requested[0] : 1);
-        var existing = await unitOfWork.TripEnquiries.FindOpenTaxiAsync(trip.Id, taxi.Id, leg);
-        var created = existing == null;
-        var wasBooked = existing != null && TripEnquiryStatuses.IsBooked(existing.Status);
-
-        // An edit mid-trip keeps the days already travelled: they stay on the booking even when the app leaves them out.
-        var keptPast = wasBooked
-            ? TripLeadRules.KeptPastDays(TripEnquiryDtoBuilder.ReadDays(existing!.DaysJson), existing.CheckIn, tripStart, trip.DayCount,
-                TripExecutionRules.TodayIst(now))
-            : new List<int>();
-        var newDays = requested.Where(d => !keptPast.Contains(d)).ToList();
-        if (newDays.Count == 0) return BadRequestResponse("Pick at least one day from today on");
-        if (CheckTaxiDays(trip, newDays, now) is { } dayError) return dayError;
-        if (CheckDaysInOneLeg(trip, plan, newDays) is { } newLegError) return newLegError;
-        var days = keptPast.Concat(newDays).Distinct().OrderBy(d => d).ToList();
-        if (CheckDaysInOneLeg(trip, plan, days) is { } legError) return legError;
-        var (checkIn, checkOut) = TaxiSpan(trip, days);
-
-        var bookingPermit = new RateLimitPermits(rateLimiter);
-        var bookingLimit = await bookingPermit.TakeAsync($"trip:booking:{callerId}", TripLeadRules.BookingsPerHour, Hour);
-        if (!bookingLimit.IsAllowed)
-        {
-            http.Response.Headers["Retry-After"] = ((int)Math.Ceiling((bookingLimit.RetryAfter ?? Hour).TotalSeconds)).ToString();
-            return TooManyRequestsResponse();
-        }
-
-        var travellerName = TripTextSafety.Clean(
-            await db.Users.AsNoTracking().Where(u => u.Id == callerId).Select(u => u.Name).FirstOrDefaultAsync());
-        var pickupTime = request.PickupTime.Trim();
-        var pickupPlace = TripTextSafety.CleanOrNull(request.PickupPlace, TripLeadRules.PickupPlaceMax);
-        var live = new List<NotificationEvent>();
-        var replaceIds = (request.ReplaceEnquiryIds ?? new List<Guid>())
-            .Take(TripLeadRules.MaxReplaceIds)
-            .Append(request.ReplaceEnquiryId ?? Guid.Empty)
-            .Where(x => x != Guid.Empty)
-            .ToHashSet();
-        TripEnquiry target;
-
-        await unitOfWork.BeginTransactionAsync();
-        try
-        {
-            await TripGuards.LockTripAsync(db, trip.Id);
-            if (TripPlanLock.LegacyTaxiBlock(await TripPlanLockReader.HasActiveRequestAsync(db, trip.Id)) is { } requestActive)
-            {
-                await unitOfWork.RollbackTransactionAsync();
-                await bookingPermit.ReleaseAllAsync();
-                return TripHandlers.LockRefusal(requestActive);
-            }
-            var others =(await db.TripEnquiries
-                .Where(x => x.TripId == trip.Id && x.Kind == TripEnquiryKinds.Taxi && x.ListingId != taxi.Id
-                    && TripEnquiryStatuses.Open.Contains(x.Status))
-                .ToListAsync())
-                .Where(x => !TripSegmentRows.IsSegment(x)).ToList();
-            var newDates = DatesOf(tripStart, newDays);
-            var sharing = others.Where(x => SharesDate(x, newDates)).ToList();
-            var booked = sharing.Where(x => TripEnquiryStatuses.IsBooked(x.Status)).ToList();
-
-            var blocking = booked.FirstOrDefault(x => !replaceIds.Contains(x.Id));
-            if (blocking != null)
-            {
-                await unitOfWork.RollbackTransactionAsync();
-                return ErrorResponse(409, $"This day already has {blocking.ListingName}.", TripEnquiryErrorTypes.DayAlreadyBooked,
-                    new TripNightConflictDto { EnquiryId = blocking.Id, ListingName = blocking.ListingName });
-            }
-
-            // A replaced driver loses only the days taken; his other days stay booked at a prorated fare.
-            foreach (var replaced in booked)
-            {
-                var rowDays = CurrentTaxiDays(replaced, tripStart);
-                var kept = TripLeadRules.RemainingDays(rowDays, newDays);
-                if (kept.Count == 0)
-                {
-                    replaced.Status = TripEnquiryStatuses.CancelledByTraveller;
-                    replaced.CancelledAt = now;
-                    replaced.CancelledByUserId = callerId;
-                    replaced.UpdatedAt = now;
-                    await StageAsync(unitOfWork, db, outbox, replaced, replaced.OwnerUserId, TripNotifications.TripTravellerCancelled, "cancel", now, live);
-                    continue;
-                }
-                var removed = rowDays.Except(kept).ToList();
-                ShrinkLead(trip, plan, replaced, kept, travellerName, now);
-                replaced.AgreedFare = TripLeadRules.ProrateFare(replaced.AgreedFare, kept.Count, Math.Max(1, rowDays.Count));
-                replaced.ExpiresAt = TripExecutionRules.IstMidnightUtc(replaced.CheckOut!.Value);
-                await StageAsync(unitOfWork, db, outbox, replaced, replaced.OwnerUserId, LeadDaysRemoved(DayDates(tripStart, removed)), "dayscut", now, live);
-            }
-
-            if (request.CloseOthers)
-            {
-                foreach (var other in sharing.Where(x => x.Status is TripEnquiryStatuses.Asked or TripEnquiryStatuses.FareSent))
-                {
-                    var rowDays = CurrentTaxiDays(other, tripStart);
-                    var kept = TripLeadRules.RemainingDays(rowDays, newDays);
-                    if (kept.Count == 0)
-                    {
-                        other.Status = TripEnquiryStatuses.Closed;
-                        other.FailReason = TripCloseReasons.BookedElsewhere;
-                        other.UpdatedAt = now;
-                        continue;
-                    }
-                    // The fare was for the old day set, so the driver quotes again for the days left; both sides are told.
-                    var removed = DayDates(tripStart, rowDays.Except(kept));
-                    var hadFare = other.Status == TripEnquiryStatuses.FareSent;
-                    ShrinkLead(trip, plan, other, kept, travellerName, now);
-                    if (hadFare) TripLeadRules.ResetForMerge(other);
-                    await StageAsync(unitOfWork, db, outbox, other, other.OwnerUserId,
-                        (row, ctx) => TripNotifications.TripLeadDaysTaken(row, ctx, removed, hadFare), "daystaken", now, live);
-                    if (hadFare) await StageAsync(unitOfWork, db, outbox, other, other.TravellerUserId, TripNotifications.TripFareCleared, "farecleared", now, live);
-                }
-            }
-
-            var context = BuildLeadContext(trip, plan, days, checkIn, checkOut, travellerName, pickupTime, pickupPlace);
-
-            if (existing != null)
-            {
-                target = existing;
-            }
-            else
-            {
-                target = new TripEnquiry
-                {
-                    Id = Guid.NewGuid(),
-                    TripId = trip.Id,
-                    TravellerUserId = callerId,
-                    OwnerUserId = taxi.UserId,
-                    Kind = TripEnquiryKinds.Taxi,
-                    ListingId = taxi.Id,
-                    ListingName = TaxiName(taxi),
-                    ListingLatitude = taxi.Latitude,
-                    ListingLongitude = taxi.Longitude,
-                    Day = null,
-                    CityLeg = leg,
-                    ConversationId = null,
-                    ListedRateSnapshot = taxi.LocalDayRate,
-                    CreatedAt = now,
-                };
-            }
-
-            target.Status = TripEnquiryStatuses.BookedByTraveller;
-            target.FailReason = null;
-            target.ConfirmedByOwnerAt = null;
-            target.ConfirmedByTravellerAt ??= now;
-            target.BookedByTravellerAt ??= now;
-            target.DaysJson = JsonSerializer.Serialize(days, TripJson.Options);
-            target.CheckIn = checkIn;
-            target.CheckOut = checkOut;
-            target.ContextJson = JsonSerializer.Serialize(context, TripJson.Options);
-            target.AgreedFare = request.AgreedFare;
-            target.TollExtra = request.TollExtra;
-            target.PickupTime = pickupTime;
-            target.PickupPlace = pickupPlace;
-            target.ExpiresAt = TripExecutionRules.IstMidnightUtc(checkOut);
-            target.IsUrgent = TripExecutionRules.IsUrgent(trip.StartDate!.Value, now);
-            target.UpdatedAt = now;
-            if (target.StepKey is { } bookedStep)
-                await unitOfWork.TripShortlist.MarkBookedAsync(trip.Id, bookedStep, null, now);
-
-            await StageAsync(unitOfWork, db, outbox, target, target.OwnerUserId,
-                wasBooked ? TripNotifications.TripBookingChanged : TripNotifications.TripTaxiBookedByTraveller, "booked", now, live);
-            if (created) db.TripEnquiries.Add(target);
-            try
-            {
-                await db.SaveChangesAsync();
-            }
-            catch (DbUpdateException ex) when (created && ex.InnerException is PostgresException
-                { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: OpenTaxiUniqueIndex })
-            {
-                await unitOfWork.RollbackTransactionAsync();
-                return Concurrent();
-            }
-            await PromoteToPlannedAsync(db, trip.Id);
-            await unitOfWork.CommitTransactionAsync();
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            await unitOfWork.RollbackTransactionAsync();
-            return Concurrent();
-        }
-        catch
-        {
-            await unitOfWork.RollbackTransactionAsync();
-            throw;
-        }
-
-        outbox.Wake();
-        await notifier.PublishLiveAsync(live);
-        await AfterCommitAsync(chat, [], [], unitOfWork, notifier, loggers);
-
-        var dto = await TripEnquiryDtoBuilder.BuildOneAsync(unitOfWork, target, callerId, now);
-        return created ? CreatedResponse(dto, $"/api/v1/trips/enquiries/{target.Id}") : OkResponse(dto);
-    }
-
-    // "I booked" for one car of a journey the trip uses: Getting there, Coming back or travel between two cities
-    // (Day = DayOf(start, travel date), informational for the step roles). Only another booked driver of the same car
-    // blocks; local taxis and other cars never do.
-    private static async Task<IResult> CreateSegmentBookingAsync(
-        Trip trip, CreateTaxiBookingRequest request, Guid journeyId, int carIndex, Guid callerId,
-        IUnitOfWork unitOfWork, ApplicationDbContext db, ISavedJourneyRepository journeys, ITripChatService chat, ITripNotifier notifier,
-        IRateLimitService rateLimiter, ILoggerFactory loggers, HttpContext http, IOutboxWriter outbox)
-    {
-        var now = DateTime.UtcNow;
-        var tripStart = trip.StartDate!.Value;
-
-        var journey = await journeys.GetOwnedAsync(journeyId, callerId, tracked: true);
-        if (journey == null) return JourneyHandlers.NotFound();
-        var plan = ReadPlan(trip);
-        var link = journey.TripId == trip.Id ? TripJourneyLinks.Resolve(plan, journey.Id) : null;
-        var cityLeg = link == null ? null : TripStepDates.LegFor(link.Role, plan, link.LegIndex);
-        if (link == null || cityLeg == null || (link.Role == TripStepRoles.Segment && link.LegIndex is not >= 2))
-            return ConflictResponse("Your trip is still saving. Try again.", JourneyErrorTypes.JourneyNotInPlan);
-        if (TripStepDates.Expected(link.Role, plan, link.LegIndex) is not { } date)
-            return ErrorResponse(422, "Add your trip dates first.", TripEnquiryErrorTypes.TripDatesRequired);
-        var travelDay = (int)TripExecutionRules.DayOf(tripStart, date);
-
-        var car = journey.Legs.FirstOrDefault(l => l.LegIndex == carIndex);
-        if (car == null) return BadRequestResponse("Unknown leg");
-        var requested = (request.Days ?? new List<int>()).Distinct().ToList();
-        if (requested.Count > 1 || (requested.Count == 1 && requested[0] != travelDay))
-            return BadRequestResponse("Journey cars travel on the travel day");
-        List<int> days = [travelDay];
-        if (date < TripExecutionRules.TodayIst(now))
-            return ErrorResponse(422, "This day has already passed.", TripEnquiryErrorTypes.DayInPast);
-        if (journey.TravelDate != date)
-            return ConflictResponse("Your trip date changed. Search again.", TripEnquiryErrorTypes.TravelDateChanged);
-
-        var taxi = await LoadTaxiAsync(db, request.TaxiId);
-        if (taxi == null || taxi.IsDeleted) return NotFoundResponse("Taxi not found");
-        if (taxi.UserId == callerId) return BadRequestResponse("This is your own taxi.");
-        if (taxi.Status != TaxiStatuses.Approved)
-            return ConflictResponse("This listing is not available any more.", TripEnquiryErrorTypes.ListingNotAvailable);
-        if (await IsBlockedAsync(unitOfWork, callerId, taxi.UserId))
-            return ForbiddenResponse("You can't book this driver", TripSkipReasons.Blocked);
-
-        if (await RateLimitedAsync(rateLimiter, http, $"trip:booking:{callerId}", TripLeadRules.BookingsPerHour, Hour) is { } limited)
-            return limited;
-
-        var day = (short)travelDay;
-        var existing = await unitOfWork.TripEnquiries.FindOpenAsync(trip.Id, TripEnquiryKinds.Taxi, taxi.Id, day);
-        var existingKind = existing == null ? null : TripSegmentRows.Classify(existing, plan, journey.Id, carIndex);
-        if (existingKind != TripSegmentRows.RowOwn
-            && taxi.Id != car.DriverTaxiId && taxi.Id != car.Backup1TaxiId && taxi.Id != car.Backup2TaxiId)
-            return BadRequestResponse("This driver is not on this car");
-        if (existing != null && existingKind != TripSegmentRows.RowOwn && TripEnquiryStatuses.IsBooked(existing.Status))
-            return ErrorResponse(409, $"{existing.ListingName} is already booked on this day.", TripEnquiryErrorTypes.DayAlreadyBooked,
-                new TripNightConflictDto { EnquiryId = existing.Id, ListingName = existing.ListingName });
-        if (existing != null && existingKind == TripSegmentRows.RowOther)
-            return ErrorResponse(409, $"{existing.ListingName} is asked for another car on this day.", TripEnquiryErrorTypes.DayAlreadyBooked,
-                new TripNightConflictDto { EnquiryId = existing.Id, ListingName = existing.ListingName });
-        // A row of a replaced or removed journey gives way: it is withdrawn in the booking transaction, never taken over.
-        var staleRow = existingKind == TripSegmentRows.RowStale ? existing : null;
-        if (staleRow != null && !TripEnquiryStatuses.IsWithdrawable(staleRow.Status))
-            return ErrorResponse(409, $"{staleRow.ListingName} is already booked on this day.", TripEnquiryErrorTypes.DayAlreadyBooked,
-                new TripNightConflictDto { EnquiryId = staleRow.Id, ListingName = staleRow.ListingName });
-        if (staleRow != null) existing = null;
-        var created = existing == null;
-        var wasBooked = existing != null && TripEnquiryStatuses.IsBooked(existing.Status);
-
-        var travellerName = TripTextSafety.Clean(
-            await db.Users.AsNoTracking().Where(u => u.Id == callerId).Select(u => u.Name).FirstOrDefaultAsync());
-        var seats = await db.TaxiListings.AsNoTracking().Where(t => t.Id == taxi.Id).Select(t => t.Seats).FirstOrDefaultAsync();
-        var pickupTime = request.PickupTime.Trim();
-        var pickupPlace = TripTextSafety.CleanOrNull(request.PickupPlace, TripLeadRules.PickupPlaceMax);
-        var comesFrom = journey.Legs.FirstOrDefault(l => l.LegIndex == carIndex - 1)?.FromName;
-        var context = TripSegmentContext.Build(
-            trip, plan, cityLeg, travelDay, date, journey.Id, carIndex, journey.Legs.Count,
-            car.FromName, car.ToName, comesFrom, journey.People, TaxiWaysRanking.CarsNeeded(journey.People, seats),
-            travellerName, pickupTime, pickupPlace, link.Role);
-        var live = new List<NotificationEvent>();
-        var replaceIds = (request.ReplaceEnquiryIds ?? new List<Guid>())
-            .Take(TripLeadRules.MaxReplaceIds)
-            .Append(request.ReplaceEnquiryId ?? Guid.Empty)
-            .Where(x => x != Guid.Empty)
-            .ToHashSet();
-        TripEnquiry target;
-
-        await unitOfWork.BeginTransactionAsync();
-        try
-        {
-            var sameCar = (await db.TripEnquiries
-                .Where(x => x.TripId == trip.Id && x.Kind == TripEnquiryKinds.Taxi && x.ListingId != taxi.Id && x.Day != null
-                    && TripEnquiryStatuses.Open.Contains(x.Status))
-                .ToListAsync())
-                .Where(x => TripSegmentRows.IsSegment(x)
-                    && TripEnquiryContexts.Read(x.ContextJson) is { } c && c.JourneyId == journey.Id && c.LegIndex == carIndex)
-                .ToList();
-            var booked = sameCar.Where(x => TripEnquiryStatuses.IsBooked(x.Status)).ToList();
-
-            var blocking = booked.FirstOrDefault(x => !replaceIds.Contains(x.Id));
-            if (blocking != null)
-            {
-                await unitOfWork.RollbackTransactionAsync();
-                return ErrorResponse(409, $"This car already has {blocking.ListingName}.", TripEnquiryErrorTypes.DayAlreadyBooked,
-                    new TripNightConflictDto { EnquiryId = blocking.Id, ListingName = blocking.ListingName });
-            }
-
-            foreach (var replaced in booked)
-            {
-                replaced.Status = TripEnquiryStatuses.CancelledByTraveller;
-                replaced.CancelledAt = now;
-                replaced.CancelledByUserId = callerId;
-                replaced.UpdatedAt = now;
-                await StageAsync(unitOfWork, db, outbox, replaced, replaced.OwnerUserId, TripNotifications.TripTravellerCancelled, "cancel", now, live);
-            }
-
-            if (request.CloseOthers)
-            {
-                foreach (var other in sameCar.Where(x => x.Status is TripEnquiryStatuses.Asked or TripEnquiryStatuses.FareSent))
-                {
-                    other.Status = TripEnquiryStatuses.Closed;
-                    other.FailReason = TripCloseReasons.BookedElsewhere;
-                    other.UpdatedAt = now;
-                }
-            }
-
-            if (staleRow != null)
-            {
-                staleRow.Status = TripEnquiryStatuses.Closed;
-                staleRow.FailReason = TripCloseReasons.Withdrawn;
-                staleRow.UpdatedAt = now;
-                await db.SaveChangesAsync();
-                await JourneyLegSync.SyncAsync(db, staleRow, now);
-                await StageAsync(unitOfWork, db, outbox, staleRow, staleRow.OwnerUserId, EnquiryWithdrawn, "wd", now, live);
-            }
-
-            if (existing != null)
-            {
-                target = existing;
-            }
-            else
-            {
-                target = new TripEnquiry
-                {
-                    Id = Guid.NewGuid(),
-                    TripId = trip.Id,
-                    TravellerUserId = callerId,
-                    OwnerUserId = taxi.UserId,
-                    Kind = TripEnquiryKinds.Taxi,
-                    ListingId = taxi.Id,
-                    ListingName = TaxiName(taxi),
-                    ListingLatitude = taxi.Latitude,
-                    ListingLongitude = taxi.Longitude,
-                    Day = day,
-                    ConversationId = null,
-                    CreatedAt = now,
-                };
-            }
-
-            target.Status = TripEnquiryStatuses.BookedByTraveller;
-            target.FailReason = null;
-            target.ConfirmedByOwnerAt = null;
-            target.ConfirmedByTravellerAt ??= now;
-            target.BookedByTravellerAt ??= now;
-            target.DaysJson = JsonSerializer.Serialize(days, TripJson.Options);
-            target.CheckIn = date;
-            target.CheckOut = date.AddDays(1);
-            target.ContextJson = JsonSerializer.Serialize(context, TripJson.Options);
-            target.ListedRateSnapshot = car.ListedFare;
-            target.AgreedFare = request.AgreedFare;
-            target.TollExtra = request.TollExtra;
-            target.PickupTime = pickupTime;
-            target.PickupPlace = pickupPlace;
-            target.ExpiresAt = TripExecutionRules.IstMidnightUtc(date.AddDays(1));
-            target.IsUrgent = TripExecutionRules.IsUrgent(tripStart, now);
-            target.UpdatedAt = now;
-            if (target.StepKey is { } bookedStep)
-                await unitOfWork.TripShortlist.MarkBookedAsync(trip.Id, bookedStep, null, now);
-
-            await StageAsync(unitOfWork, db, outbox, target, target.OwnerUserId,
-                wasBooked ? TripNotifications.TripBookingChanged : TripNotifications.TripTaxiBookedByTraveller, "booked", now, live);
-            if (created) db.TripEnquiries.Add(target);
-            try
-            {
-                await db.SaveChangesAsync();
-            }
-            catch (DbUpdateException ex) when (created && ex.InnerException is PostgresException
-                { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: OpenUniqueIndex })
-            {
-                // A parallel ask or booking won this driver's travel-day row: the app retries onto it.
-                await unitOfWork.RollbackTransactionAsync();
-                return Concurrent();
-            }
-
-            car.LastEnquiryId = target.Id;
-            car.LastKnownStatus = JourneyLegStatuses.Free;
-            car.LastQuotedFare = request.AgreedFare;
-            car.LastKnownAt = now;
-            car.UpdatedAt = now;
-            if (journey.Status != JourneyStatuses.Completed) journey.Status = JourneyRules.JourneyStatusOf(journey.Legs);
-            journey.UpdatedAt = now;
-            await db.SaveChangesAsync();
-            await PromoteToPlannedAsync(db, trip.Id);
-            await unitOfWork.CommitTransactionAsync();
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            await unitOfWork.RollbackTransactionAsync();
-            return Concurrent();
-        }
-        catch
-        {
-            await unitOfWork.RollbackTransactionAsync();
-            throw;
-        }
-
-        outbox.Wake();
-        await notifier.PublishLiveAsync(live);
-        await AfterCommitAsync(chat, [], [], unitOfWork, notifier, loggers);
-
-        var dto = await TripEnquiryDtoBuilder.BuildOneAsync(unitOfWork, target, callerId, now);
-        return created ? CreatedResponse(dto, $"/api/v1/trips/enquiries/{target.Id}") : OkResponse(dto);
-    }
-
-    // ---------- POST /trips/enquiries/{id}/lead-update ----------
-
-    // The traveller tells the driver the day's new stops or start: the lead context is rebuilt from the saved plan.
-    public static async Task<IResult> UpdateLead(
-        Guid id, ClaimsPrincipal principal, IUnitOfWork unitOfWork, ApplicationDbContext db, ITripChatService chat,
-        ITripNotifier notifier, ILoggerFactory loggers)
-    {
-        if (!UsersHandlers.TryGetUserId(principal, out var callerId)) return UnauthorizedResponse();
-
-        var e = await unitOfWork.TripEnquiries.GetByIdTrackedAsync(id);
-        if (TripEnquiryAuth.RequireTraveller(e, callerId) is { } denied) return denied;
-        if (e!.Kind != TripEnquiryKinds.Taxi || TripSegmentRows.IsSegment(e) || e.TripId is not { } tripId
-            || TripEnquiryStatuses.IsTerminal(e.Status))
-            return Closed("This lead is closed.");
-
-        var trip = await unitOfWork.Trips.GetByIdForOwnerAsync(tripId, callerId);
-        if (trip != null && TripGuards.TripNotCompleted(trip) is { } tripDone) return tripDone;
-        if (trip?.StartDate is not { } start) return Closed("This lead is closed.");
-        var days = CurrentTaxiDays(e, start).Where(d => d >= 1).ToList();
-        if (days.Count == 0) return Closed("This lead is closed.");
-
-        var now = DateTime.UtcNow;
-        var old = TripEnquiryDtoBuilder.ReadContext(e.ContextJson);
-        var plan = ReadPlan(trip);
-        var context = BuildLeadContext(trip, plan, days,
-            e.CheckIn ?? TripExecutionRules.NightDate(start, days[0]),
-            e.CheckOut ?? TripExecutionRules.NightDate(start, days[^1]).AddDays(1),
-            ReadTravellerName(e), e.PickupTime, e.PickupPlace);
-        if (DaysKey(context.Days) != DaysKey(old.Days))
-        {
-            e.PickupPlace = context.PickupPlace;
-            e.ContextJson = JsonSerializer.Serialize(context, TripJson.Options);
-            e.UpdatedAt = now;
-            try { await db.SaveChangesAsync(); }
-            catch (DbUpdateConcurrencyException) { return Concurrent(); }
-            await AfterCommitAsync(chat, [], [new TripPendingPush(e, e.OwnerUserId, LeadPlanUpdated)], unitOfWork, notifier, loggers);
-        }
-        return OkResponse(await TripEnquiryDtoBuilder.BuildOneAsync(unitOfWork, e, callerId, now));
-    }
-
     // ---------- POST /trips/enquiries/{id}/refresh-context ----------
 
     public const string ContextRefreshLimitType = "ContextRefreshLimit";
     public const int MaxContextRefreshes = 3;
 
-    // The traveller sends the host the day's current places: the stay row's context is rebuilt from the saved plan.
-    // A refresh that changes nothing is free; each real one counts, three at most per row.
+    // The traveller sends the host the plan's current places and people (07 3.8): the row's dates stay, the context and text
+    // are rebuilt from the stored plan. A refresh that changes nothing is free; each real one counts, three at most per row.
     public static async Task<IResult> RefreshContext(
         Guid id, ClaimsPrincipal principal, IUnitOfWork unitOfWork, ApplicationDbContext db, ITripChatService chat,
-        ITripNotifier notifier, ILoggerFactory loggers)
+        ITripNotifier notifier, ILoggerFactory loggers, IOutingPlacesReader outingPlaces)
     {
         if (!UsersHandlers.TryGetUserId(principal, out var callerId)) return UnauthorizedResponse();
 
@@ -1473,31 +630,22 @@ public static class TripEnquiryHandlers
             || e.CheckIn is not { } checkIn || e.CheckOut is not { } checkOut)
             return Closed("This enquiry is closed.");
 
-        var trip = await unitOfWork.Trips.GetByIdForOwnerAsync(tripId, callerId);
+        var trip = await db.Trips.AsNoTracking()
+            .FirstOrDefaultAsync(t => t.Id == tripId && t.OwnerUserId == callerId && t.State != OutingStates.Deleted);
         if (trip != null && TripGuards.TripNotCompleted(trip) is { } tripDone) return tripDone;
-        if (trip?.StartDate is not { } start) return Closed("This enquiry is closed.");
+        if (trip == null) return Closed("This enquiry is closed.");
 
         var now = DateTime.UtcNow;
-        var originalJson = e.ContextJson;
-        var context = TripEnquiryDtoBuilder.ReadContext(e.ContextJson);
-        var before = DaysKey(context.Days);
-        context.Days = [];
-        RebuildStayContext(e, context, ReadPlan(trip), start, checkIn, checkOut);
-        var rebuilt = TripEnquiryDtoBuilder.ReadContext(e.ContextJson);
-        if (DaysKey(rebuilt.Days) == before)
-        {
-            e.ContextJson = originalJson;
-            db.Entry(e).State = EntityState.Unchanged;
+        var old = TripEnquiryDtoBuilder.ReadContext(e.ContextJson);
+        var places = await outingPlaces.ReadAsync(tripId);
+        var context = BuildStayContext(trip, places, checkIn, checkOut, ReadTravellerName(e), old.PhoneShared);
+        if (ContextKey(context) == ContextKey(old))
             return OkResponse(await TripEnquiryDtoBuilder.BuildOneAsync(unitOfWork, e, callerId, now));
-        }
-
         if (e.ContextRefreshCount >= MaxContextRefreshes)
-        {
-            e.ContextJson = originalJson;
-            db.Entry(e).State = EntityState.Unchanged;
             return ConflictResponse("You already sent the host the new plan 3 times.", ContextRefreshLimitType);
-        }
 
+        context.Rooms = old.Rooms;
+        e.ContextJson = JsonSerializer.Serialize(context, TripJson.Options);
         e.ContextRefreshCount++;
         e.UpdatedAt = now;
         try { await db.SaveChangesAsync(); }
@@ -1514,16 +662,9 @@ public static class TripEnquiryHandlers
         return n;
     }
 
-    private static string DaysKey(IEnumerable<TripEnquiryContextDay> days) =>
-        JsonSerializer.Serialize(days.Select(d => new { d.Day, d.Date, d.Minutes, d.Spots }), TripJson.Options);
-
-    private static NotificationEvent LeadPlanUpdated(TripEnquiry e, TripPushContext ctx)
-    {
-        var n = TripNotifications.TripLeadReceived(e, ctx);
-        n.Title = (e.IsUrgent ? "Urgent · " : string.Empty) + "Trip plan updated";
-        n.Body = $"New stops or start for {TripNotifications.Dates(e)}.";
-        return n;
-    }
+    // What the host is told about the plan: places and people (the dates of the row never move here).
+    private static string ContextKey(TripEnquiryContext c) =>
+        JsonSerializer.Serialize(new { c.Places, c.Adults, c.Kids }, TripJson.Options);
 
     // ---------- POST /trips/enquiries/{id}/withdraw ----------
 
@@ -1683,7 +824,7 @@ public static class TripEnquiryHandlers
         return OkResponse(await TripEnquiryDtoBuilder.BuildOneAsync(unitOfWork, e, callerId, now));
     }
 
-    private static IResult UndoOver() => ConflictResponse("This can no longer be undone.", TripErrorTypes.UndoWindowOver);
+    private static IResult UndoOver() => ConflictResponse("This can no longer be undone.", TripEnquiryErrorTypes.UndoWindowOver);
 
     private static Guid? NotificationIdOf(string payload)
     {
@@ -1857,14 +998,13 @@ public static class TripEnquiryHandlers
                 return conflict;
             }
 
-            if (tripStart is { } planStart && (e.CheckIn != checkIn || e.CheckOut != checkOut))
-                RebuildStayContext(e, TripEnquiryDtoBuilder.ReadContext(e.ContextJson), await LoadPlanAsync(db, e.TripId), planStart, checkIn.Value, checkOut.Value);
+            if (e.CheckIn != checkIn || e.CheckOut != checkOut)
+                RebuildStayContext(e, TripEnquiryDtoBuilder.ReadContext(e.ContextJson), checkIn.Value, checkOut.Value);
             e.Status = TripEnquiryStatuses.ConfirmedByBoth;
             e.AcceptedOfferId = offer.Id;
             e.AgreedTotal = offer.Total;
             e.CheckIn = checkIn;
             e.CheckOut = checkOut;
-            if (tripStart is { } start) e.Day = TripExecutionRules.DayOf(start, checkIn.Value);
             e.ConfirmedByTravellerAt = now;
             e.ConfirmedByOwnerAt = now;
             e.UpdatedAt = now;
@@ -2258,11 +1398,9 @@ public static class TripEnquiryHandlers
             $"/api/v1/trips/enquiries/{e.Id}");
     }
 
-    // Stay row: the night's date is inside [CheckIn, CheckOut). Taxi row: the date is one of its chosen days' dates (D7).
-    private static bool CoversDay(TripEnquiry x, int day, DateOnly date)
-        => x.Kind == TripEnquiryKinds.Taxi
-            ? TaxiDates(x).Contains(date)
-            : x.CheckIn is { } a && x.CheckOut is { } b && a <= date && date < b;
+    // Stay row: the night's date is inside [CheckIn, CheckOut).
+    private static bool Covers(TripEnquiry x, DateOnly date)
+        => x.CheckIn is { } a && x.CheckOut is { } b && a <= date && date < b;
 
     internal static async Task<DateOnly?> TripStartAsync(ApplicationDbContext db, Guid? tripId)
         => tripId is not { } id ? null
@@ -2275,7 +1413,7 @@ public static class TripEnquiryHandlers
         return (row?.StartDate, row?.EndDate);
     }
 
-    // A dated trip only books nights inside it (check-out the morning after the last day).
+    // A dated trip only books nights inside it (check-out on the leaving day at the latest).
     private static IResult? OutsideTrip(DateOnly? start, DateOnly? end, DateOnly checkIn, DateOnly checkOut)
         => start is { } s && end is { } t && !TripDateRules.InsideTrip(s, t, checkIn, checkOut)
             ? ErrorResponse(422, TripDateRules.OutsideTripMessage, TripEnquiryErrorTypes.OfferOutsideTrip)
@@ -2346,8 +1484,8 @@ public static class TripEnquiryHandlers
                     posts.Add(staleRewrite);
             }
 
-            if (tripStart is { } planStart && (e.CheckIn != checkIn || e.CheckOut != checkOut))
-                RebuildStayContext(e, TripEnquiryDtoBuilder.ReadContext(e.ContextJson), await LoadPlanAsync(db, e.TripId), planStart, checkIn, checkOut);
+            if (e.CheckIn != checkIn || e.CheckOut != checkOut)
+                RebuildStayContext(e, TripEnquiryDtoBuilder.ReadContext(e.ContextJson), checkIn, checkOut);
             offer.Status = TripOfferStatuses.Accepted;
             if (e.TripId is { } bookedTrip && e.StepKey is { } bookedStep)
                 await unitOfWork.TripShortlist.MarkBookedAsync(bookedTrip, bookedStep, null, now);
@@ -2356,7 +1494,6 @@ public static class TripEnquiryHandlers
             e.AgreedTotal = offer.Total;
             e.CheckIn = checkIn;
             e.CheckOut = checkOut;
-            if (tripStart is { } start) e.Day = TripExecutionRules.DayOf(start, checkIn);
             e.UpdatedAt = now;
             await db.SaveChangesAsync();
 
@@ -2612,136 +1749,32 @@ public static class TripEnquiryHandlers
         datesDiffer = false,
     };
 
-    // The stay row's context covers exactly [checkIn, checkOut): known days stay, new nights come from the plan, the text follows.
-    public static void RebuildStayContext(
-        TripEnquiry e, TripEnquiryContext context, TripPlan? plan, DateOnly start, DateOnly checkIn, DateOnly checkOut)
+    // The stay row's context follows a new range [checkIn, checkOut) (offer accepted on other dates): people, places and
+    // phone stay, the nights and the text follow.
+    public static void RebuildStayContext(TripEnquiry e, TripEnquiryContext context, DateOnly checkIn, DateOnly checkOut)
     {
-        var days = new List<TripEnquiryContextDay>();
-        for (var date = checkIn; date < checkOut; date = date.AddDays(1))
-        {
-            if (context.Days.FirstOrDefault(d => d.Date == date) is { } known)
-            {
-                days.Add(known);
-                continue;
-            }
-            var day = (int)TripExecutionRules.DayOf(start, date);
-            var planDay = plan?.Days?.FirstOrDefault(x => x.Day == day);
-            days.Add(new TripEnquiryContextDay
-            {
-                Day = day,
-                Date = date,
-                Minutes = planDay?.Spots.Sum(s => s.VisitMinutes) ?? 0,
-                Spots = planDay?.Spots
-                    .Select(s => TripTextSafety.Clean(s.Name))
-                    .Where(n => n.Length > 0)
-                    .ToList() ?? new List<string>(),
-            });
-        }
-        context.Days = days;
-        if (context.CityCount > 1 && plan?.Days is { Count: > 0 } planDays) context.TripDayCount = planDays.Count;
-        context.Text = TripEnquiryText.Build(context, checkIn, checkOut, checkOut.DayNumber - checkIn.DayNumber > 1);
+        context.Days = [];
+        context.Nights = TripStayDates.Nights(checkIn, checkOut);
+        context.Text = TripEnquiryText.BuildStay(context, checkIn, checkOut);
         e.ContextJson = JsonSerializer.Serialize(context, TripJson.Options);
     }
 
-    // An ask or a booking makes a Draft trip Planned, so reminders and auto-complete see it. Never touches the tracked Trip.
-    // Under the trip row lock: the stored plan is read fresh and only the sent step's mark is cleared. UpdatedAt moves so an
-    // app save on the old base answers TripChanged and reloads instead of writing the mark back.
-    internal static async Task ReopenStayStepAsync(ApplicationDbContext db, Trip trip, string stepKey, DateTime now)
-    {
-        await db.Entry(trip).ReloadAsync();
-        var plan = ReadPlan(trip);
-        if (!TripGuards.ReopenStayStep(plan, stepKey)) return;
-        plan.Version = TripPlan.CurrentVersion;
-        trip.PlanJson = JsonSerializer.Serialize(plan, TripJson.Options);
-        trip.UpdatedAt = now;
-    }
-
-    internal static Task<int> PromoteToPlannedAsync(ApplicationDbContext db, Guid tripId)
-        => db.Trips.Where(t => t.Id == tripId && t.Status == TripStatuses.Draft)
-            .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, TripStatuses.Planned));
-
-    // A racing write took the same stay and night (ix_tripenquiries_open_unique): answered as a concurrent change, never a 500.
+    // A racing write took the same stay (ux_tripenquiries_open_stay): answered as a concurrent change, never a 500.
     internal static bool IsOpenUniqueViolation(DbUpdateException ex)
         => ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: OpenUniqueIndex };
 
-    internal static async Task<TripPlan?> LoadPlanAsync(ApplicationDbContext db, Guid? tripId)
-    {
-        if (tripId is not { } id) return null;
-        var json = await db.Trips.AsNoTracking().Where(t => t.Id == id).Select(t => t.PlanJson).FirstOrDefaultAsync();
-        if (string.IsNullOrWhiteSpace(json)) return null;
-        var plan = TripPlanReader.Parse(json);
-        plan.Normalize();
-        return plan;
-    }
+    public static TripStayFacts StayFacts(Trip trip)
+        => new(trip.Kind, trip.DateMode, trip.StartDate, trip.EndDate, trip.WindowMonths);
 
-    private static IResult? CheckNight(Trip trip, int day, DateTime now)
-    {
-        if (trip.StartDate is not { } start)
-            return ErrorResponse(422, "Add your trip dates first.", TripEnquiryErrorTypes.TripDatesRequired);
-        if (day < 1 || day > trip.DayCount) return BadRequestResponse("This day has no night to book");
-        if (TripExecutionRules.NightDate(start, day) < TripExecutionRules.TodayIst(now))
-            return ErrorResponse(422, "This day has already passed.", TripEnquiryErrorTypes.DayInPast);
-        return null;
-    }
-
-    // Every day has a night. All nights = this night through the leg's last night (check-out the next leg's travel-day morning,
-    // or the morning after the trip's last day).
-    private static (DateOnly CheckIn, DateOnly CheckOut) Nights(Trip trip, TripPlan plan, int day, bool allNights, int? nights = null)
-    {
-        var start = trip.StartDate!.Value;
-        var checkIn = TripExecutionRules.NightDate(start, day);
-        var checkOut = TripLegRules.StayCheckOut(plan, start, day, allNights, nights);
-        return (checkIn, checkOut);
-    }
-
-    // A taxi row serves one city: every chosen day must be in the same leg.
-    private static IResult? CheckDaysInOneLeg(Trip trip, TripPlan plan, IEnumerable<int> days)
-    {
-        var inTrip = days.Where(d => d >= 1 && d <= trip.DayCount).Distinct().OrderBy(d => d).ToList();
-        return TripLegRules.DaysInOneLeg(plan, inTrip)
-            ? null
-            : BadRequestResponse("Pick days in one city", TripEnquiryErrorTypes.DaysAcrossCities);
-    }
-
-    // Same stay only inside one leg: an Asked row takes new nights only when the joined nights stay in one city.
-    private static bool JoinStaysInOneLeg(Trip trip, TripPlan plan, TripEnquiry row, DateOnly checkIn, DateOnly checkOut)
-    {
-        if (row.CheckIn is not { } a || row.CheckOut is not { } b) return false;
-        var start = trip.StartDate!.Value;
-        var first = a < checkIn ? a : checkIn;
-        var last = b > checkOut ? b : checkOut;
-        var nights = new List<int>();
-        for (var d = first; d < last; d = d.AddDays(1))
-        {
-            var day = d.DayNumber - start.DayNumber + 1;
-            if (day >= 1 && day <= trip.DayCount) nights.Add(day);
-        }
-        return TripLegRules.DaysInOneLeg(plan, nights);
-    }
+    // 07 D14: rough dates = 409 TripDatesRequired {dateMode:"rough", windowMonths} (the app opens travel details once).
+    public static IResult StayDateRefusal(TripStayDateError error, Trip trip)
+        => ErrorResponse(error.Status, SocialErrorTypes.MessageOf(error.Type), error.Type,
+            error.Type == SocialErrorTypes.TripDatesRequired
+                ? new RentNearBy.Core.DTOs.TaxiRequests.TripDatesRequiredData { DateMode = OutingDateModes.WireRough, WindowMonths = trip.WindowMonths }
+                : null);
 
     private static bool Overlaps(TripEnquiry x, DateOnly checkIn, DateOnly checkOut)
         => x.CheckIn is { } a && x.CheckOut is { } b && TripExecutionRules.NightsOverlap(a, b, checkIn, checkOut);
-
-    // Taxi days: dates set, every day inside the trip and not in the past.
-    private static IResult? CheckTaxiDays(Trip trip, IReadOnlyList<int> days, DateTime now)
-    {
-        if (trip.StartDate is not { } start)
-            return ErrorResponse(422, "Add your trip dates first.", TripEnquiryErrorTypes.TripDatesRequired);
-        if (days.Count == 0) return BadRequestResponse("Pick at least one day");
-        foreach (var d in days)
-            if (d < 1 || d > trip.DayCount) return BadRequestResponse($"This trip has no day {d}");
-        var today = TripExecutionRules.TodayIst(now);
-        if (days.Any(d => TripExecutionRules.NightDate(start, d) < today))
-            return ErrorResponse(422, "This day has already passed.", TripEnquiryErrorTypes.DayInPast);
-        return null;
-    }
-
-    // CheckIn = first chosen day, CheckOut = last chosen day + 1, so overlap, urgency and expiry reuse the stay rules.
-    private static (DateOnly CheckIn, DateOnly CheckOut) TaxiSpan(Trip trip, IReadOnlyList<int> days)
-    {
-        var start = trip.StartDate!.Value;
-        return (TripExecutionRules.NightDate(start, days.Min()), TripExecutionRules.NightDate(start, days.Max()).AddDays(1));
-    }
 
     // D7: a taxi row covers {CheckIn + (d - min(days))}, so it keeps its dates when the trip start moves.
     public static List<DateOnly> TaxiDates(TripEnquiry x)
@@ -2758,140 +1791,29 @@ public static class TripEnquiryHandlers
         return dates;
     }
 
-    // The row's dates as day numbers of the current trip start (may fall outside 1..DayCount after a start move).
-    private static List<int> CurrentTaxiDays(TripEnquiry x, DateOnly start)
-        => TaxiDates(x).Select(d => (int)TripExecutionRules.DayOf(start, d)).Distinct().OrderBy(d => d).ToList();
-
-    private static List<DateOnly> DatesOf(DateOnly start, IEnumerable<int> days)
-        => days.Distinct().OrderBy(d => d).Select(d => TripExecutionRules.NightDate(start, d)).ToList();
-
-    private static bool SharesDate(TripEnquiry x, IReadOnlyCollection<DateOnly> dates) => TaxiDates(x).Any(dates.Contains);
-
-    // At most MaxOpenLeadsPerDay open taxi rows on every chosen date, this taxi's own rows not counted.
-    private static bool FitsLeadCap(List<TripEnquiry> tripOpen, Guid listingId, int alreadyAdded, IReadOnlyList<DateOnly> dates)
+    // 07 3.6: the context a host reads. People = the stored adults / children (else the going count as adults); places = the
+    // plan's place names, cleaned and cut (null when none); the text is D13 word for word.
+    internal static TripEnquiryContext BuildStayContext(
+        Trip trip, OutingPlaces places, DateOnly checkIn, DateOnly checkOut, string travellerName, bool? sharePhone)
     {
-        foreach (var date in dates)
-        {
-            var count = tripOpen.Count(x => x.ListingId != listingId && SharesDate(x, [date])) + alreadyAdded;
-            if (count >= TripLeadRules.MaxOpenLeadsPerDay) return false;
-        }
-        return true;
-    }
-
-    // Lead context from the trip row: chosen days only; pickup time and place from the request only.
-    private static TripEnquiryContext BuildLeadContext(
-        Trip trip, TripPlan plan, IReadOnlyList<int> chosen, DateOnly checkIn, DateOnly checkOut, string travellerName,
-        string? pickupTime, string? pickupPlace)
-    {
-        var settings = plan.Settings ?? new TripSettings();
-        var days = chosen.Select(d =>
-        {
-            var planDay = plan.Days?.FirstOrDefault(x => x.Day == d);
-            return new TripEnquiryContextDay
-            {
-                Day = d,
-                Date = TripExecutionRules.NightDate(trip.StartDate!.Value, d),
-                Minutes = planDay?.Spots.Sum(s => s.VisitMinutes) ?? 0,
-                Spots = planDay?.Spots
-                    .Select(s => TripTextSafety.Clean(s.Name))
-                    .Where(n => n.Length > 0)
-                    .ToList() ?? new List<string>(),
-            };
-        }).ToList();
-
-        var time = !string.IsNullOrWhiteSpace(pickupTime) ? pickupTime.Trim() : null;
-        if (time != null && !System.Text.RegularExpressions.Regex.IsMatch(time, TripLeadRules.PickupTimePattern)) time = null;
-        var place = TripTextSafety.CleanOrNull(pickupPlace, TripLeadRules.PickupPlaceMax);
-
+        var names = places.All.Select(p => TripTextSafety.Clean(p.Name, TaxiTripSnapshot.MaxPlaceLength))
+            .Where(n => n.Length > 0).Distinct().Take(TaxiTripSnapshot.MaxPlaces).ToList();
         var context = new TripEnquiryContext
         {
             TripTitle = null,
-            Adults = settings.Adults,
-            Kids = settings.Kids,
+            City = TripTextSafety.Clean(trip.CityName),
+            Adults = trip.Adults ?? TaxiRequestCreateRules.PartyDefault(trip.MemberCount + 1),
+            Kids = trip.Adults is null ? 0 : trip.Children ?? 0,
             Rooms = null,
             TravellerName = travellerName.Length == 0 ? null : travellerName,
-            Days = days,
-            PickupTime = time,
-            PickupPlace = place,
-        };
-        ApplyCity(context, trip, plan, chosen.Count == 0 ? 1 : chosen.Min());
-        context.Text = TripEnquiryText.BuildLead(context, checkIn, checkOut);
-        return context;
-    }
-
-    private sealed record TaxiSnapshot(
-        Guid Id, Guid UserId, string? DriverName, string? VehicleTypeName, string Status, bool IsAvailable, bool IsDeleted,
-        int? LocalDayRate, double? Latitude, double? Longitude, Guid? DistrictId);
-
-    // One query for every requested taxi.
-    private static async Task<Dictionary<Guid, TaxiSnapshot>> LoadTaxisAsync(ApplicationDbContext db, IReadOnlyCollection<Guid> taxiIds)
-        => taxiIds.Count == 0
-            ? []
-            : (await db.TaxiListings.AsNoTracking()
-                .Where(t => taxiIds.Contains(t.Id))
-                .Select(t => new TaxiSnapshot(
-                    t.Id, t.UserId, t.User.Name, t.VehicleType != null ? t.VehicleType.Name : null, t.Status, t.IsAvailable, t.IsDeleted,
-                    t.LocalDayRate,
-                    t.Latitude == null ? null : (double?)t.Latitude, t.Longitude == null ? null : (double?)t.Longitude, t.DistrictId))
-                .ToListAsync()).ToDictionary(x => x.Id);
-
-    private static async Task<TaxiSnapshot?> LoadTaxiAsync(ApplicationDbContext db, Guid taxiId)
-        => await db.TaxiListings.AsNoTracking()
-            .Where(t => t.Id == taxiId)
-            .Select(t => new TaxiSnapshot(
-                t.Id, t.UserId, t.User.Name, t.VehicleType != null ? t.VehicleType.Name : null, t.Status, t.IsAvailable, t.IsDeleted,
-                t.LocalDayRate,
-                t.Latitude == null ? null : (double?)t.Latitude, t.Longitude == null ? null : (double?)t.Longitude, t.DistrictId))
-            .FirstOrDefaultAsync();
-
-    // The driver's name, as the taxi browse cards show it.
-    private static string TaxiName(TaxiSnapshot taxi) => TripBulk.TaxiLeadName(taxi.DriverName, taxi.VehicleTypeName);
-
-    // The district of the city leg a day is in (the trip's own district for a single-city plan); null = unknown.
-    public static Guid? LegDistrict(Trip trip, TripPlan plan, int day)
-        => plan.LegOf(day) is { } leg ? leg.DistrictId : trip.DistrictId;
-
-    private static TripEnquiryContext BuildContext(
-        Trip trip, TripPlan plan, int firstDay, DateOnly checkIn, DateOnly checkOut, bool allNights, string travellerName,
-        bool? sharePhone = null)
-    {
-        var settings = plan.Settings ?? new TripSettings();
-        var nights = Math.Max(1, checkOut.DayNumber - checkIn.DayNumber);
-        var days = new List<TripEnquiryContextDay>();
-        for (var d = firstDay; d < firstDay + nights; d++)
-        {
-            var planDay = plan.Days?.FirstOrDefault(x => x.Day == d);
-            days.Add(new TripEnquiryContextDay
-            {
-                Day = d,
-                Date = TripExecutionRules.NightDate(trip.StartDate!.Value, d),
-                Minutes = planDay?.Spots.Sum(s => s.VisitMinutes) ?? 0,
-                Spots = planDay?.Spots
-                    .Select(s => TripTextSafety.Clean(s.Name))
-                    .Where(n => n.Length > 0)
-                    .ToList() ?? new List<string>(),
-            });
-        }
-
-        var context = new TripEnquiryContext
-        {
-            TripTitle = null,
-            Adults = settings.Adults,
-            Kids = settings.Kids,
-            Rooms = null,
-            TravellerName = travellerName.Length == 0 ? null : travellerName,
-            Days = days,
+            Days = [],
+            Nights = TripStayDates.Nights(checkIn, checkOut),
+            Places = names.Count == 0 ? null : names,
             PhoneShared = sharePhone == true ? true : null,
         };
-        ApplyCity(context, trip, plan, firstDay);
-        context.Text = TripEnquiryText.Build(context, checkIn, checkOut, allNights);
+        context.Text = TripEnquiryText.BuildStay(context, checkIn, checkOut);
         return context;
     }
-
-    private static void ApplyCity(TripEnquiryContext context, Trip trip, TripPlan plan, int day)
-        => TripEnquiryCity.Apply(context, plan, day, trip.CityName, trip.DayCount);
-
-    private static TripPlan ReadPlan(Trip trip) => TripPlanReader.Read(trip);
 
     public sealed record StaySnapshot(
         Guid Id, Guid UserId, string? Name, string Status, bool AcceptingGuests, bool IsDeleted, double? Latitude, double? Longitude,

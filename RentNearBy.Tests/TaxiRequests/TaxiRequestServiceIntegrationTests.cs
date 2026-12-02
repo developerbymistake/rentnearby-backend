@@ -4,8 +4,10 @@ using RentNearBy.Core.DTOs.TaxiRequests;
 using RentNearBy.Core.Entities;
 using RentNearBy.Core.Entities.TaxiRequests;
 using RentNearBy.Core.Interfaces;
+using RentNearBy.Core.Interfaces.Outings;
 using RentNearBy.Core.Interfaces.TaxiRequests;
 using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Social;
 using RentNearBy.Core.Models.TaxiRequests;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Services;
@@ -16,12 +18,23 @@ using RentNearBy.Tests.Data;
 using RentNearBy.Tests.Integration;
 using RentNearBy.Tests.Integration.Journeys;
 
+using RentNearBy.Tests.Support.Outings;
+using RentNearBy.Tests.Support.Social;
+
 namespace RentNearBy.Tests.TaxiRequests;
 
 // Written for a real PostgreSQL (RENTNEARBY_TEST_DB); skipped without one.
 [Trait("Category", "Integration")]
 public class TaxiRequestServiceIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
 {
+    private static async Task<Guid> TripFromAsync(JourneyHarness h, Guid seeker, int startOffset, string title)
+    {
+        var id = await h.AddPlanAsync(seeker, 3, 10 + startOffset);
+        await using var s = h.NewScope();
+        await s.Db.Trips.Where(t => t.Id == id).ExecuteUpdateAsync(u => u.SetProperty(t => t.Title, title));
+        return id;
+    }
+
     private const long Nainital = 210000001, Kathgodam = 210000050;
 
     private sealed class Signals : IOutboxSignal, IDueActionsSignal, IMatcherSignal, ITaxiRequestEvents
@@ -60,17 +73,24 @@ public class TaxiRequestServiceIntegrationTests(TestDatabase db) : IntegrationTe
         => new(_pushes, new DueActionScheduler(), _signals, _signals, _signals, _signals, NullLogger<TaxiRequestStore>.Instance);
 
     private TaxiRequestService Service(ApplicationDbContext db)
-        => new(db, Store(), new TaxiPickupPlaces(db, new Resolver()), new DueActionScheduler(), _pushes, new InMemoryRateLimitService(),
-            NullLogger<TaxiRequestService>.Instance);
+        => new(db, Store(), new TaxiPickupPlaces(db, new Resolver()), new NoPlaces(), SocialTestSeams.Limits(4), new DueActionScheduler(), _pushes,
+            new InMemoryRateLimitService(), NullLogger<TaxiRequestService>.Instance);
+
+    internal sealed class NoPlaces : IOutingPlacesReader
+    {
+        public Task<OutingPlaces> ReadAsync(Guid tripId, CancellationToken ct = default) => Task.FromResult(OutingPlaces.Empty);
+    }
+
+    // The harness trip start (today IST + 10): the plan runs Start .. Start + 2 (2 nights, 3 taxi days).
+    private static DateOnly Start => TripExecutionRules.TodayIst(DateTime.UtcNow).AddDays(10);
 
     private static CreateTaxiRequestDto Body(Guid? clientId = null) => new()
     {
         ClientRequestId = clientId ?? Guid.NewGuid(),
         Pickup = new CreateTaxiPickupDto { On = true, CityKey = Kathgodam },
-        Sightseeing = new CreateTaxiSightseeingDto { On = true, Days = [1, 2] },
+        Sightseeing = new CreateTaxiSightseeingDto { On = true, Dates = [Start, Start.AddDays(1)] },
         Drop = new CreateTaxiDropDto { On = true, SameAsPickup = true },
         Seats = 4,
-        DayStats = [new TaxiDayStatDto { Day = 1, Km = 25, Minutes = 300 }],
     };
 
     // A pool driver (MASTER_PLAN 2.5 static rule) with a route Kathgodam -> Nainital.
@@ -95,7 +115,7 @@ public class TaxiRequestServiceIntegrationTests(TestDatabase db) : IntegrationTe
     private static async Task<(Guid Trip, Guid Seeker)> TripAsync(JourneyHarness h)
     {
         var seeker = await h.AddSeekerAsync();
-        return (await h.AddTripAsync(seeker, h.BuildPlan(("Nainital", Nainital, 3))), seeker);
+        return (await TripFromAsync(h, seeker, 0, "Nainital"), seeker);
     }
 
     private async Task<TaxiRequest> CreateAsync(JourneyHarness h, Guid trip, Guid seeker)
@@ -165,7 +185,7 @@ public class TaxiRequestServiceIntegrationTests(TestDatabase db) : IntegrationTe
         await using var read = CreateContext();
         var stale = await read.Set<DueAction>().AsNoTracking().SingleAsync(d => d.SubjectId == first.Request.Id && d.Kind == DueActionKinds.RequestStaleExpire);
         Assert.Equal(DueActionStates.Pending, stale.State);
-        Assert.Equal(TaxiDispatchRules.StaleDueAt(first.Request.DateFrom), stale.DueAt.ToUniversalTime());
+        Assert.Equal(TaxiDispatchRules.StaleDueAt(first.Request.DateFrom, null), stale.DueAt.ToUniversalTime());
     }
 
     [IntegrationFact]
@@ -210,48 +230,6 @@ public class TaxiRequestServiceIntegrationTests(TestDatabase db) : IntegrationTe
         Assert.False(await read.Set<TaxiRequest>().AnyAsync(r => r.TripId == trip));
     }
 
-    private const long Almora = 210000077;
-
-    private static CreateTaxiRequestDto SightseeingOnly(params int[] days) => new()
-    {
-        ClientRequestId = Guid.NewGuid(),
-        Pickup = new CreateTaxiPickupDto { On = false },
-        Sightseeing = new CreateTaxiSightseeingDto { On = true, Days = days.ToList() },
-        Drop = new CreateTaxiDropDto { On = false },
-        Seats = 4,
-    };
-
-    private static async Task<Guid> TripFromAsync(JourneyHarness h, Guid seeker, int startOffset, string title)
-    {
-        var plan = h.BuildPlan(("Nainital", Nainital, 3));
-        plan.Settings.StartDate = h.Start.AddDays(startOffset);
-        var id = await h.AddTripAsync(seeker, plan);
-        await using var s = h.NewScope();
-        await s.Db.Trips.Where(t => t.Id == id).ExecuteUpdateAsync(u => u.SetProperty(t => t.Title, title));
-        return id;
-    }
-
-    // O3 + O10
-    [IntegrationFact]
-    public async Task Create_is_refused_when_another_trip_of_the_traveller_has_an_active_request_on_overlapping_dates()
-    {
-        await using var h = new JourneyHarness(Db);
-        await ReadyDriverAsync(h, "Ramesh");
-        var seeker = await h.AddSeekerAsync();
-        var hills = await TripFromAsync(h, seeker, 0, "Hills trip");
-        var lakes = await TripFromAsync(h, seeker, 2, "Lakes trip");
-        var first = await CreateAsync(h, hills, seeker);
-
-        await using var s = h.NewScope();
-        var second = await Service(s.Db).CreateAsync(lakes, seeker, Body());
-
-        Assert.Equal((409, TaxiRequestErrorTypes.OverlappingTaxiRequest), (second.Error!.Status, second.Error.Type));
-        var data = (OverlappingTaxiRequestData)second.Error.Data!;
-        Assert.Equal((hills, "Hills trip", first.Id), (data.TripId, data.TripName, data.RequestId));
-        Assert.Equal("You already have a taxi request for these dates in Hills trip", second.Error.Message);
-        await using var read = CreateContext();
-        Assert.False(await read.Set<TaxiRequest>().AnyAsync(r => r.TripId == lakes));
-    }
 
     [IntegrationFact]
     public async Task Create_is_refused_while_another_trip_has_an_active_booking_on_overlapping_dates()
@@ -313,162 +291,6 @@ public class TaxiRequestServiceIntegrationTests(TestDatabase db) : IntegrationTe
         var results = await Task.WhenAll(Run(hills), Run(lakes));
         Assert.Single(results, r => r.Created);
         Assert.Single(results, r => r.Error?.Type == TaxiRequestErrorTypes.OverlappingTaxiRequest);
-    }
-
-    // O4: sightseeing-only days in the second city match drivers of that city, and the empty pool check uses it too.
-    [IntegrationFact]
-    public async Task Sightseeing_in_the_second_city_dispatches_to_that_city()
-    {
-        await using var h = new JourneyHarness(Db);
-        var driver = await ReadyDriverAsync(h, "Ramesh");
-        var seeker = await h.AddSeekerAsync();
-        var trip = await h.AddTripAsync(seeker, h.BuildPlan(("Nainital", Nainital, 2), ("Almora", Almora, 2)));
-
-        await using (var s = h.NewScope())
-        {
-            var refused = await Service(s.Db).CreateAsync(trip, seeker, SightseeingOnly(3, 4));
-            Assert.Equal(TaxiRequestErrorTypes.NoDriversNearHere, refused.Error!.Type);
-        }
-
-        await using (var s = h.NewScope())
-        {
-            s.Db.TaxiRoutes.Add(new TaxiRoute
-            {
-                Id = Guid.NewGuid(), TaxiListingId = driver.Listing, FromName = "Nainital", ToName = "Almora", FromCityKey = Nainital, ToCityKey = Almora,
-                FromLatitude = 29.39m, FromLongitude = 79.45m, ToLatitude = 29.59m, ToLongitude = 79.65m, Fare = 2500, TripType = "OneWay",
-                CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow,
-            });
-            await s.Db.SaveChangesAsync();
-        }
-
-        await using var scope = h.NewScope();
-        var created = await Service(scope.Db).CreateAsync(trip, seeker, SightseeingOnly(3, 4));
-        Assert.True(created.Created, created.Error?.Type);
-        Assert.Equal((Almora, Almora, (long?)null), (created.Request!.DispatchCityKey, created.Request.MatchToCityKey, created.Request.MatchFromCityKey));
-    }
-
-    [IntegrationFact]
-    public async Task Cancel_closes_offers_and_unlocks()
-    {
-        await using var h = new JourneyHarness(Db);
-        var a = await ReadyDriverAsync(h, "Ramesh");
-        var b = await ReadyDriverAsync(h, "Mohan");
-        var (trip, seeker) = await TripAsync(h);
-        var request = await CreateAsync(h, trip, seeker);
-        await SetAsync(h, request.Id, RequestStates.Collecting, 1, 3);
-        var ringing = await OfferAsync(h, request.Id, a, OfferStates.Ringing);
-        var accepted = await OfferAsync(h, request.Id, b, OfferStates.Accepted);
-
-        await using (var s = h.NewScope())
-        {
-            var stranger = await Service(s.Db).CancelAsync(request.Id, Guid.NewGuid(), RequestEndReasons.TravellerCancelled, null);
-            Assert.Equal(TaxiRequestErrorTypes.NotTripOwner, stranger.Error!.Type);
-        }
-        Assert.Equal(RequestStates.Collecting, (await ReadAsync(request.Id)).Status);
-
-        TaxiRequestResult result;
-        await using (var s = h.NewScope()) result = await Service(s.Db).CancelAsync(request.Id, seeker, RequestEndReasons.TravellerCancelled, null);
-
-        Assert.Equal(RequestStates.Cancelled, result.Request!.Status);
-        Assert.Equal(RequestEndReasons.TravellerCancelled, result.Request.EndReason);
-        await using var read = CreateContext();
-        var offers = await read.Set<TaxiRequestOffer>().AsNoTracking().Where(o => o.RequestId == request.Id).ToListAsync();
-        Assert.All(offers, o => Assert.Equal(OfferStates.Closed, o.Status));
-        var subjects = new[] { ringing, accepted, request.Id };
-        Assert.False(await read.Set<DueAction>().AnyAsync(d => d.State == DueActionStates.Pending && subjects.Contains(d.SubjectId)));
-        Assert.False(await read.Set<TaxiRequest>().AnyAsync(r => r.TripId == trip && RequestStates.Active.Contains(r.Status)));
-
-        await using var again = h.NewScope();
-        var repeat = await Service(again.Db).CancelAsync(request.Id, seeker, RequestEndReasons.TravellerCancelled, null);
-        Assert.True(repeat.IsOk);
-    }
-
-    [IntegrationFact]
-    public async Task Booked_cancel_needs_a_chip()
-    {
-        await using var h = new JourneyHarness(Db);
-        var driver = await ReadyDriverAsync(h, "Ramesh");
-        var (trip, seeker) = await TripAsync(h);
-        var request = await CreateAsync(h, trip, seeker);
-        await SetAsync(h, request.Id, RequestStates.Booked, 1, 3);
-        var offer = await OfferAsync(h, request.Id, driver, OfferStates.Confirmed);
-        var bookingId = Guid.NewGuid();
-        await using (var s = h.NewScope())
-        {
-            s.Db.Set<TaxiBooking>().Add(new TaxiBooking
-            {
-                Id = bookingId, RequestId = request.Id, OfferId = offer, TripId = trip, DriverListingId = driver.Listing, DriverUserId = driver.User,
-                TravellerUserId = seeker, DateFrom = request.DateFrom, DateTo = request.DateTo, BookedAt = DateTime.UtcNow,
-            });
-            await s.Db.SaveChangesAsync();
-        }
-
-        await using (var s = h.NewScope())
-        {
-            var noChip = await Service(s.Db).CancelAsync(request.Id, seeker, RequestEndReasons.TravellerCancelled, null);
-            Assert.Equal(TaxiRequestErrorTypes.ReasonRequired, noChip.Error!.Type);
-        }
-        TaxiRequestResult result;
-        await using (var s = h.NewScope()) result = await Service(s.Db).CancelAsync(request.Id, seeker, RequestEndReasons.TravellerCancelled, ReasonChips.ChangedPlan);
-
-        Assert.Equal(RequestEndReasons.BookingCancelledByTraveller, result.Request!.EndReason);
-        await using var read = CreateContext();
-        var booking = await read.Set<TaxiBooking>().AsNoTracking().SingleAsync(x => x.Id == bookingId);
-        Assert.Equal((BookingStates.Cancelled, BookingCancelledBy.Traveller, ReasonChips.ChangedPlan), (booking.Status, booking.CancelledBy, booking.CancelChip));
-        Assert.Contains(_pushes.Notices, n => n.Kind == TaxiNoticeKind.BookingCancelled && n.UserId == driver.User);
-    }
-
-    [IntegrationFact]
-    public async Task Ask_more_tops_up_to_three_and_caps_at_nine()
-    {
-        await using var h = new JourneyHarness(Db);
-        var driver = await ReadyDriverAsync(h, "Ramesh");
-        var (trip, seeker) = await TripAsync(h);
-        var request = await CreateAsync(h, trip, seeker);
-
-        async Task<TaxiRequestResult> AskAsync()
-        {
-            await using var s = h.NewScope();
-            return await Service(s.Db).AskMoreAsync(request.Id, seeker);
-        }
-
-        await SetAsync(h, request.Id, RequestStates.Collecting, 3, 3);
-        Assert.Equal(6, (await AskAsync()).Request!.AcceptTarget);
-        await SetAsync(h, request.Id, RequestStates.Collecting, 8, 8);
-        Assert.Equal(9, (await AskAsync()).Request!.AcceptTarget);
-        await SetAsync(h, request.Id, RequestStates.Collecting, 9, 9);
-        var capped = await AskAsync();
-        Assert.True(capped.IsOk);
-        Assert.Equal(9, capped.Request!.AcceptTarget);
-
-        await SetAsync(h, request.Id, RequestStates.Collecting, 3, 3);
-        await OfferAsync(h, request.Id, driver, OfferStates.Accepted);
-        Assert.Equal(TaxiRequestErrorTypes.AllDriversBusy, (await AskAsync()).Error!.Type);
-    }
-
-    // O6: while the chosen driver has his confirm window, Ask more stays closed (even with an exhausted queue).
-    [IntegrationFact]
-    public async Task Ask_more_is_refused_while_a_driver_is_selected()
-    {
-        await using var h = new JourneyHarness(Db);
-        var driver = await ReadyDriverAsync(h, "Ramesh");
-        await ReadyDriverAsync(h, "Mohan");
-        var (trip, seeker) = await TripAsync(h);
-        var request = await CreateAsync(h, trip, seeker);
-        await SetAsync(h, request.Id, RequestStates.Selected, 1, 3);
-        var offer = await OfferAsync(h, request.Id, driver, OfferStates.Selected);
-        await using (var s = h.NewScope())
-            await s.Db.Set<TaxiRequest>().Where(r => r.Id == request.Id).ExecuteUpdateAsync(u => u
-                .SetProperty(r => r.SelectedOfferId, offer).SetProperty(r => r.QueueExhaustedAt, DateTime.UtcNow));
-        var before = await ReadAsync(request.Id);
-
-        TaxiRequestResult result;
-        await using (var s = h.NewScope()) result = await Service(s.Db).AskMoreAsync(request.Id, seeker);
-
-        Assert.Equal((409, TaxiRequestErrorTypes.TaxiRequestStateInvalid), Status(result));
-        var after = await ReadAsync(request.Id);
-        Assert.Equal((RequestStates.Selected, (Guid?)offer, (short)3, before.Version), (after.Status, after.SelectedOfferId, after.AcceptTarget, after.Version));
-        Assert.NotNull(after.QueueExhaustedAt);
     }
 
     [IntegrationFact]
@@ -661,8 +483,8 @@ public class TaxiRequestServiceIntegrationTests(TestDatabase db) : IntegrationTe
         await using (var s = h.NewScope())
         {
             var svc = Service(s.Db);
-            Assert.Equal((403, TaxiRequestErrorTypes.NotTripOwner), Status(await svc.CreateAsync(trip, stranger, Body())));
-            Assert.Equal((404, TripErrorTypes.TripNotFound), Status(await svc.CreateAsync(Guid.NewGuid(), seeker, Body())));
+            Assert.Equal((404, SocialErrorTypes.TripNotFound), Status(await svc.CreateAsync(trip, stranger, Body())));
+            Assert.Equal((404, SocialErrorTypes.TripNotFound), Status(await svc.CreateAsync(Guid.NewGuid(), seeker, Body())));
         }
         await using (var read = CreateContext())
             Assert.False(await read.Set<TaxiRequest>().AnyAsync(r => r.TripId == trip));

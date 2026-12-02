@@ -1,167 +1,132 @@
 using System.Security.Claims;
 using FluentValidation;
 using Microsoft.AspNetCore.Mvc;
+using RentNearBy.Api.Handlers.Social;
+using RentNearBy.Api.Handlers.Trips;
 using RentNearBy.Core.DTOs.Buddy;
+using RentNearBy.Core.DTOs.Outings;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Models;
-using RentNearBy.Core.Models.Buddy;
+using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.Social;
-using RentNearBy.Api.Handlers.Social;
+using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Services.Buddy.Be2;
+using RentNearBy.Infrastructure.Services.Requests;
+using RentNearBy.Infrastructure.Services.Social;
 using static RentNearBy.Api.Extensions.ApiResults;
 
 namespace RentNearBy.Api.Handlers.Buddy.Be2;
 
-// Trip sharing S1 to S17 (contract 2.2). Thin: caller, limit, validate, call the service, map the result.
+// Members, banned list, invites, the requests inbox and chat mute of plans and events. Thin: caller, limit, cursor, call the
+// service, map the result. Every array GET is keyset with limit 1..50 (default 30) and a signed cursor (bad = 400).
 public static class TripSharingHandlers
 {
-    // S1
-    public static async Task<IResult> Members(Guid id, ClaimsPrincipal principal, HttpContext http, IRateLimitService limiter,
-        [FromServices] TripMemberService service, CancellationToken ct)
+    // ------------------------------------------------------------------ members
+
+    public static Task<IResult> Members(Guid id, ClaimsPrincipal principal, HttpContext http, IRateLimitService limiter,
+        [FromServices] TripMemberService service, CancellationToken ct, string? cursor = null, int? limit = null)
     {
-        if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
-        if (await BuddyHttp.ReadLimitAsync(limiter, http, BuddyRateLimitKeys.TripView(me)) is { } denied) return denied;
-        return From(await service.GetMembersAsync(id, me, ct));
+        if (!TryCursor(cursor, out var key)) return Task.FromResult(BuddyHttp.BadCursor());
+        return SocialHttp.ReadAsync(principal, limiter, http, async me => SocialHttp.From(await service.MembersAsync(id, me, key, Take(limit), ct)));
     }
 
-    // S2: permits = number of ids; the permits of people not invited are given back.
-    public static async Task<IResult> Invite(Guid id, TripInviteRequest request, ClaimsPrincipal principal, HttpContext http,
-        IRateLimitService limiter, IValidator<TripInviteRequest> validator, [FromServices] TripInviteService service, CancellationToken ct)
-    {
-        if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
-        var validation = await validator.ValidateAsync(request, ct);
-        if (!validation.IsValid) return BuddyHttp.Invalid(validation);
-
-        var limit = BuddyRateLimitKeys.TripInvite(me);
-        var lease = new RateLimitPermits(limiter);
-        if (await BuddyHttp.TakeAsync(lease, http, limit, request.UserIds.Count) is { } denied) return denied;
-        SharingResult<TripInviteResultDto> result;
-        try
-        {
-            result = await service.InviteAsync(id, me, request.UserIds, ct);
-        }
-        catch
-        {
-            await lease.ReleaseAllAsync();
-            throw;
-        }
-        var invited = result.Ok ? result.Value!.Results.Count(r => r.Outcome == InviteOutcomes.Invited)
-            : BuddyHttp.GivesPermitBack(result.ErrorType!) ? 0 : request.UserIds.Count;
-        if (invited < request.UserIds.Count)
-        {
-            await lease.ReleaseAllAsync();
-            if (invited > 0) await limiter.CheckAsync(limit.Key, limit.Max, limit.Window, invited);
-        }
-        return From(result);
-    }
-
-    // S3
-    public static Task<IResult> CancelInvite(Guid id, Guid userId, ClaimsPrincipal principal, HttpContext http, IRateLimitService limiter,
-        [FromServices] TripInviteService service, CancellationToken ct)
-    {
-        if (!BuddyHttp.TryCaller(principal, out var me)) return Task.FromResult(UnauthorizedResponse());
-        return BuddyHttp.ActionLimitAsync(limiter, http, BuddyRateLimitKeys.TripMembers(me),
-            async () => From(await service.CancelAsync(id, me, userId, ct)));
-    }
-
-    // S7
-    public static async Task<IResult> Preview(Guid memberId, ClaimsPrincipal principal, HttpContext http, IRateLimitService limiter,
-        [FromServices] TripInviteService service, CancellationToken ct)
-    {
-        if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
-        if (await BuddyHttp.ReadLimitAsync(limiter, http, BuddyRateLimitKeys.TripView(me)) is { } denied) return denied;
-        return From(await service.PreviewAsync(memberId, me, ct));
-    }
-
-    // S8
-    public static Task<IResult> Accept(Guid memberId, ClaimsPrincipal principal, HttpContext http, IRateLimitService limiter,
-        [FromServices] TripInviteService service, CancellationToken ct)
-    {
-        if (!BuddyHttp.TryCaller(principal, out var me)) return Task.FromResult(UnauthorizedResponse());
-        return BuddyHttp.ActionLimitAsync(limiter, http, BuddyRateLimitKeys.TripJoin(me),
-            async () => From(await service.AcceptAsync(memberId, me, ct)));
-    }
-
-    // S9
-    public static Task<IResult> Decline(Guid memberId, ClaimsPrincipal principal, HttpContext http, IRateLimitService limiter,
-        [FromServices] TripInviteService service, CancellationToken ct)
-    {
-        if (!BuddyHttp.TryCaller(principal, out var me)) return Task.FromResult(UnauthorizedResponse());
-        return BuddyHttp.ActionLimitAsync(limiter, http, BuddyRateLimitKeys.TripJoin(me),
-            async () => From(await service.DeclineAsync(memberId, me, ct)));
-    }
-
-    // S12
+    // Remove = ban (also on a locked outing: the owner frees seats).
     public static Task<IResult> Remove(Guid id, Guid userId, ClaimsPrincipal principal, HttpContext http, IRateLimitService limiter,
-        [FromServices] TripMemberService service, CancellationToken ct)
+        ApplicationDbContext db, [FromServices] TripMemberService service, CancellationToken ct)
+        => SocialHttp.WriteAsync(principal, db, limiter, http, OutingRateLimits.Write(Caller(principal)), false,
+            async me => TripJoinHandlers.WithRetryAfter(http, await service.RemoveAsync(id, me, userId, ct)), ct);
+
+    public static Task<IResult> Banned(Guid id, ClaimsPrincipal principal, HttpContext http, IRateLimitService limiter,
+        [FromServices] TripMemberService service, CancellationToken ct, string? cursor = null, int? limit = null)
     {
-        if (!BuddyHttp.TryCaller(principal, out var me)) return Task.FromResult(UnauthorizedResponse());
-        return BuddyHttp.ActionLimitAsync(limiter, http, BuddyRateLimitKeys.TripMembers(me),
-            async () => From(await service.RemoveAsync(id, me, userId, ct)));
+        if (!TryCursor(cursor, out var key)) return Task.FromResult(BuddyHttp.BadCursor());
+        return SocialHttp.ReadAsync(principal, limiter, http, async me => SocialHttp.From(await service.BannedAsync(id, me, key, Take(limit), ct)));
     }
 
-    // S13
+    public static Task<IResult> Unban(Guid id, Guid userId, ClaimsPrincipal principal, HttpContext http, IRateLimitService limiter,
+        ApplicationDbContext db, [FromServices] TripMemberService service, CancellationToken ct)
+        => SocialHttp.WriteAsync(principal, db, limiter, http, OutingRateLimits.Write(Caller(principal)), false,
+            async me => SocialHttp.From(await service.UnbanAsync(id, me, userId, ct)), ct);
+
     public static Task<IResult> Leave(Guid id, ClaimsPrincipal principal, HttpContext http, IRateLimitService limiter,
+        ApplicationDbContext db, [FromServices] TripMemberService service, CancellationToken ct)
+        => SocialHttp.WriteAsync(principal, db, limiter, http, OutingRateLimits.Write(Caller(principal)), false,
+            async me => TripJoinHandlers.WithRetryAfter(http, await service.LeaveAsync(id, me, ct)), ct);
+
+    public static Task<IResult> ExpenseCount(Guid id, Guid userId, ClaimsPrincipal principal, HttpContext http, IRateLimitService limiter,
         [FromServices] TripMemberService service, CancellationToken ct)
+        => SocialHttp.ReadAsync(principal, limiter, http, async me => SocialHttp.From(await service.ExpenseCountAsync(id, me, userId, ct)));
+
+    // ------------------------------------------------------------------ invites
+
+    // Friends of the owner only; q = name prefix.
+    public static Task<IResult> InviteCandidates(Guid id, ClaimsPrincipal principal, HttpContext http, IRateLimitService limiter,
+        [FromServices] TripInviteService service, CancellationToken ct, string? q = null, string? cursor = null, int? limit = null)
     {
-        if (!BuddyHttp.TryCaller(principal, out var me)) return Task.FromResult(UnauthorizedResponse());
-        return BuddyHttp.ActionLimitAsync(limiter, http, BuddyRateLimitKeys.TripJoin(me),
-            async () => From(await service.LeaveAsync(id, me, ct)));
+        if (!TryCursor(cursor, out var key)) return Task.FromResult(BuddyHttp.BadCursor());
+        if (q is { Length: > 40 }) return Task.FromResult(BadRequestResponse("Search is too long."));
+        return SocialHttp.ReadAsync(principal, limiter, http,
+            async me => SocialHttp.From(await service.CandidatesAsync(me, id, q, key, Take(limit), ct)));
     }
 
-    // S14: ETag + If-None-Match (304).
-    public static async Task<IResult> View(Guid id, ClaimsPrincipal principal, HttpContext http, IRateLimitService limiter,
-        [FromServices] TripViewerReader reader, CancellationToken ct)
+    public static async Task<IResult> Invite(Guid id, TripInviteRequest request, ClaimsPrincipal principal, HttpContext http,
+        IRateLimitService limiter, ApplicationDbContext db, IValidator<TripInviteRequest> validator, [FromServices] TripInviteService service,
+        CancellationToken ct)
     {
-        if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
-        if (await BuddyHttp.ReadLimitAsync(limiter, http, BuddyRateLimitKeys.TripView(me)) is { } denied) return denied;
-        var result = await reader.GetAsync(id, me, http.Request.Headers.IfNoneMatch.ToString(), ct);
-        if (!result.Ok) return Fail(result);
-        http.Response.Headers.ETag = result.Value!.ETag;
-        http.Response.Headers.CacheControl = "private, no-cache";
-        return result.Value.NotModified ? Results.StatusCode(StatusCodes.Status304NotModified) : OkResponse(result.Value.View);
+        var validation = await validator.ValidateAsync(request, ct);
+        if (!validation.IsValid) return SocialHttp.Invalid(validation);
+        return await SocialHttp.WriteAsync(principal, db, limiter, http, OutingRateLimits.Invite(Caller(principal)), false,
+            async me => TripJoinHandlers.WithRetryAfter(http, await service.InviteAsync(id, me, request.UserIds, ct)), ct);
     }
 
-    // S15
-    public static async Task<IResult> Shared(string? state, string? cursor, int? limit, ClaimsPrincipal principal, HttpContext http,
-        IRateLimitService limiter, [FromServices] TripSharedListReader reader, CancellationToken ct)
+    public static Task<IResult> CancelInvite(Guid id, Guid userId, ClaimsPrincipal principal, HttpContext http, IRateLimitService limiter,
+        ApplicationDbContext db, [FromServices] TripInviteService service, CancellationToken ct)
+        => SocialHttp.WriteAsync(principal, db, limiter, http, OutingRateLimits.Write(Caller(principal)), false,
+            async me => SocialHttp.From(await service.CancelAsync(id, me, userId, ct)), ct);
+
+    // The invitee's own invite (InviteDto); anything else 404.
+    public static Task<IResult> GetInvite(Guid memberId, ClaimsPrincipal principal, HttpContext http, IRateLimitService limiter,
+        [FromServices] TripInviteService service, CancellationToken ct)
+        => SocialHttp.ReadAsync(principal, limiter, http, async me => SocialHttp.From(await service.GetAsync(memberId, me, ct)));
+
+    public static Task<IResult> AcceptInvite(Guid memberId, ClaimsPrincipal principal, HttpContext http, IRateLimitService limiter,
+        ApplicationDbContext db, [FromServices] TripInviteService service, CancellationToken ct)
+        => SocialHttp.WriteAsync(principal, db, limiter, http, OutingRateLimits.Write(Caller(principal)), false,
+            async me => TripJoinHandlers.WithRetryAfter(http, await service.AcceptAsync(memberId, me, ct)), ct);
+
+    public static Task<IResult> DeclineInvite(Guid memberId, ClaimsPrincipal principal, HttpContext http, IRateLimitService limiter,
+        ApplicationDbContext db, [FromServices] TripInviteService service, CancellationToken ct)
+        => SocialHttp.WriteAsync(principal, db, limiter, http, OutingRateLimits.Write(Caller(principal)), false,
+            async me => SocialHttp.From(await service.DeclineAsync(memberId, me, ct)), ct);
+
+    // ------------------------------------------------------------------ requests inbox and chat mute
+
+    // GET /requests/inbox: friend, join and invite rows waiting for the caller, newest first.
+    public static Task<IResult> Inbox(ClaimsPrincipal principal, HttpContext http, IRateLimitService limiter,
+        [FromServices] RequestsInboxReader reader, CancellationToken ct, string? cursor = null, int? limit = null)
     {
-        if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
-        if (await BuddyHttp.ReadLimitAsync(limiter, http, BuddyRateLimitKeys.TripView(me)) is { } denied) return denied;
-        var listState = string.IsNullOrEmpty(state) ? SharedListStates.Upcoming : state;
-        if (!SharedListStates.IsValid(listState)) return BadRequestResponse("state must be upcoming or past");
-        if (!BuddyHttp.TryKeyset(cursor, out var key)) return BuddyHttp.BadCursor();
-        var take = BuddyHttp.ClampLimit(limit, BuddyLimits.SharedTripsPageMax, BuddyLimits.SharedTripsPageMax);
-        return OkResponse(await reader.GetAsync(me, listState, key, take, ct));
+        if (!TryCursor(cursor, out var key)) return Task.FromResult(BuddyHttp.BadCursor());
+        return SocialHttp.ReadAsync(principal, limiter, http, async me => OkResponse(await reader.PageAsync(me, key, Take(limit), ct)));
     }
 
-    // S16
-    public static async Task<IResult> ExpenseCount(Guid id, Guid userId, ClaimsPrincipal principal, HttpContext http, IRateLimitService limiter,
-        [FromServices] TripMemberService service, CancellationToken ct)
+    // PUT /social/chat/rooms/{roomId}/mute {muted}.
+    public static Task<IResult> ChatMute(Guid roomId, ChatMuteRequest body, ClaimsPrincipal principal, HttpContext http,
+        IRateLimitService limiter, ApplicationDbContext db, SocialChatService chat, CancellationToken ct)
+        => SocialHttp.WriteAsync(principal, db, limiter, http, SocialRateLimits.ChatMute(Caller(principal)), false,
+            async me => SocialHttp.From(await chat.SetMuteAsync(me, roomId, body.Muted, ct)), ct);
+
+    // ------------------------------------------------------------------ helpers
+
+    public static bool TryCursor(string? cursor, out (DateTime At, Guid Id, int Depth)? key)
     {
-        if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
-        if (await BuddyHttp.ReadLimitAsync(limiter, http, BuddyRateLimitKeys.TripView(me)) is { } denied) return denied;
-        return From(await service.ExpenseCountAsync(id, me, userId, ct));
+        key = null;
+        if (string.IsNullOrEmpty(cursor)) return true;
+        if (!KeysetCursor.TryRead(cursor, out var at, out var id, out var depth)) return false;
+        key = (at, id, depth);
+        return true;
     }
 
-    // S17
-    public static async Task<IResult> InviteOptions(Guid? userId, ClaimsPrincipal principal, HttpContext http, IRateLimitService limiter,
-        [FromServices] TripMemberService service, CancellationToken ct)
-    {
-        if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
-        if (await BuddyHttp.ReadLimitAsync(limiter, http, BuddyRateLimitKeys.TripView(me)) is { } denied) return denied;
-        if (userId is not { } other || other == Guid.Empty) return BadRequestResponse("userId is required");
-        return From(await service.InviteOptionsAsync(me, other, ct));
-    }
+    public static int Take(int? limit) => Math.Clamp(limit ?? OutingLimits.PeoplePage, 1, OutingLimits.PageMax);
 
-    public static IResult From<T>(SharingResult<T> result) => result.Ok ? OkResponse(result.Value) : Fail(result);
-
-    public static IResult Fail<T>(SharingResult<T> result)
-    {
-        if (result.ErrorType == BuddyErrorTypes.TripNotFound) return BuddyHttp.TripNotFound();
-        if (result.ErrorType == SocialErrorTypes.TripInactiveByPlan) return SocialHttp.Error(result.ErrorType, result.ErrorData);
-        return result.Status is { } status
-            ? BuddyHttp.Error(status, result.ErrorType!, result.ErrorData)
-            : BuddyHttp.Error(result.ErrorType!, result.ErrorData);
-    }
+    private static Guid Caller(ClaimsPrincipal principal) => BuddyHttp.TryCaller(principal, out var me) ? me : Guid.Empty;
 }

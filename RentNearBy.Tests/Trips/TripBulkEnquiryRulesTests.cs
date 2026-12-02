@@ -9,11 +9,15 @@ namespace RentNearBy.Tests.Trips;
 // Bulk enquiry rules: caps of 3, results cover every requested id once, replay and idempotency key.
 public class TripBulkEnquiryRulesTests
 {
+    private static CreateTripEnquiryRequest StayRequest(params Guid[] ids)
+    {
+        var checkIn = IstTime.TodayIst(DateTime.UtcNow).AddDays(10);
+        return new() { Kind = TripEnquiryKinds.Stay, CheckIn = checkIn, CheckOut = checkIn.AddDays(1), ListingIds = ids.ToList() };
+    }
+
     private static readonly CreateTripEnquiryRequestValidator Validator = new();
 
     private static Guid[] Ids(int n) => Enumerable.Range(0, n).Select(_ => Guid.NewGuid()).ToArray();
-
-    private static CreateTripEnquiryRequest StayRequest(params Guid[] ids) => new() { Kind = TripEnquiryKinds.Stay, Day = 1, ListingIds = ids.ToList() };
 
     private static TripEnquiry Row(Guid listingId, Guid? requestId = null) => new() { Id = Guid.NewGuid(), ListingId = listingId, ClientRequestId = requestId };
 
@@ -52,11 +56,15 @@ public class TripBulkEnquiryRulesTests
     public void Step_key_and_request_id_are_checked()
     {
         var request = StayRequest(Ids(1));
-        request.StepKey = "stay:1";
+        request.StepKey = TripStayDates.StepKey;
         request.ClientRequestId = Guid.NewGuid();
         Assert.True(Validator.Validate(request).IsValid);
-        request.StepKey = "stay:0";
-        Assert.False(Validator.Validate(request).IsValid);
+        foreach (var old in new[] { "stay:1", "stay:0", "taxi" })
+        {
+            request.StepKey = old;
+            Assert.False(Validator.Validate(request).IsValid);
+        }
+        request.StepKey = TripStayDates.StepKey;
         request.StepKey = null;
         request.ClientRequestId = Guid.Empty;
         Assert.False(Validator.Validate(request).IsValid);

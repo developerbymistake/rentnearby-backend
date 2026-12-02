@@ -7,16 +7,10 @@ using static RentNearBy.Infrastructure.Services.Social.SocialSql;
 
 namespace RentNearBy.Infrastructure.Services.Social;
 
-// Contract 1.10, inside the block transaction (after the pair lock): both follow rows go (counters and buddy rows with them),
-// waiting join requests between the two close, their direct room is blocked and hidden for both.
+// Inside the block transaction (after the pair lock): waiting join requests between the two close, their direct room is
+// blocked and hidden for both. The friendship goes in UserBlockService; outing membership in OutingBlockParticipant.
 public sealed class SocialBlockParticipant(ApplicationDbContext db) : IUserBlockParticipant
 {
-    private static readonly string FollowNoticesSql = $"""
-        DELETE FROM "UserNotices"
-        WHERE "Kind" IN ('{NoticeKinds.FollowRequest}', '{NoticeKinds.NewFollower}', '{NoticeKinds.FollowAccepted}')
-          AND (("UserId" = @a AND "TripId" = @b) OR ("UserId" = @b AND "TripId" = @a))
-        """;
-
     private static readonly string CloseJoinSql = $"""
         WITH r AS (
           UPDATE "TripJoinRequests" SET "Status" = '{JoinRequestStatuses.ClosedByBlock}', "EndedAt" = now()
@@ -47,9 +41,6 @@ public sealed class SocialBlockParticipant(ApplicationDbContext db) : IUserBlock
 
     public async Task OnBlockedAsync(Guid blockerId, Guid blockedId, CancellationToken ct = default)
     {
-        await DeleteFollowAsync(db, blockerId, blockedId, ct);
-        await DeleteFollowAsync(db, blockedId, blockerId, ct);
-        await db.Database.ExecuteSqlRawAsync(FollowNoticesSql, [Uuid("a", blockerId), Uuid("b", blockedId)], ct);
         await db.Database.ExecuteSqlRawAsync(CloseJoinSql, [Uuid("a", blockerId), Uuid("b", blockedId)], ct);
         await db.Database.ExecuteSqlRawAsync(BlockRoomSql, [Uuid("a", blockerId), Uuid("b", blockedId)], ct);
     }

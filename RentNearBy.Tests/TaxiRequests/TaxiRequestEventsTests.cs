@@ -151,13 +151,13 @@ public class TaxiRequestEventsTests
     [Fact]
     public async Task Hub_subscribe_with_a_bad_id_or_no_user_claim_joins_nothing_and_never_reads()
     {
-        // A null context proves no database read happens.
+        // A null context proves no database read happens; a null limiter proves no permit is taken.
         var (hub, groups) = Hub(Caller(Guid.NewGuid()));
-        await hub.SubscribeTaxiRequest("not-a-guid", null!);
-        await hub.SubscribeTaxiRequest("", null!);
+        await hub.SubscribeTaxiRequest("not-a-guid", null!, null!);
+        await hub.SubscribeTaxiRequest("", null!, null!);
 
         var (anon, anonGroups) = Hub(Caller(null));
-        await anon.SubscribeTaxiRequest(RequestId.ToString(), null!);
+        await anon.SubscribeTaxiRequest(RequestId.ToString(), null!, null!);
 
         Assert.Empty(groups.Added);
         Assert.Empty(anonGroups.Added);
@@ -171,7 +171,7 @@ public class TaxiRequestEventsTests
     public async Task Hub_subscribe_by_a_non_seeker_joins_nothing_and_never_reads(string? role)
     {
         var (hub, groups) = Hub(Caller(Guid.NewGuid(), role));
-        await hub.SubscribeTaxiRequest(RequestId.ToString(), null!);
+        await hub.SubscribeTaxiRequest(RequestId.ToString(), null!, null!);
         Assert.Empty(groups.Added);
     }
 

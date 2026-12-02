@@ -1,14 +1,22 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Npgsql;
+using RentNearBy.Core.DTOs.Friends;
+using RentNearBy.Core.DTOs.Outings;
 using RentNearBy.Core.DTOs.Social;
 using RentNearBy.Core.Entities.Social;
+using RentNearBy.Core.Interfaces;
+using RentNearBy.Core.Interfaces.Friends;
+using RentNearBy.Core.Interfaces.Outings;
 using RentNearBy.Core.Interfaces.Social;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Buddy;
+using RentNearBy.Core.Models.Friends;
+using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Data;
-using RentNearBy.Infrastructure.Services.Buddy.Be2;
+using RentNearBy.Infrastructure.Services.Friends;
+using RentNearBy.Infrastructure.Services.Outings.Join;
 using RentNearBy.Infrastructure.Services.TaxiRequests;
 using static RentNearBy.Infrastructure.Services.Social.SocialSql;
 
@@ -16,10 +24,12 @@ namespace RentNearBy.Infrastructure.Services.Social;
 
 public sealed record ProfileBuild(UserProfile? Profile, string? ErrorType, object? ErrorData);
 
-// Contract 2.2: social profile, onboarding, privacy, traveller profile, limits and the admin identity correction.
+// Own profile (/social/me), onboarding, edit, privacy and notification switches, the other-person profile, event city,
+// Plus badge and the admin identity correction.
 public sealed class SocialProfileService(
-    ApplicationDbContext db, ISeekerLimits seekerLimits, PublicTripReader trips, SocialAfterCommit afterCommit,
-    TimeProvider clock, ILogger<SocialProfileService> logger, SeekerPlanReconcile? seekerPlans = null, DiscoverCache? discover = null)
+    ApplicationDbContext db, ISeekerLimits seekerLimits, IOutingLimitFacts facts, IOutingLockReconcile locks,
+    IFriendRelationReader relations, IProfileViewRecorder views, IReturningAccount returning, ICityResolver cities,
+    PlusPlans plusPlans, TimeProvider clock, ILogger<SocialProfileService> logger)
 {
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
 
@@ -29,11 +39,11 @@ public sealed class SocialProfileService(
         if (r.Gender is null || !SocialGenders.All.Contains(r.Gender)) return Invalid("gender");
         if (r.BirthMonth is not { } month || r.BirthYear is not { } year || !SocialRules.IsValidBirth(year, month)) return Invalid("birth");
         if (!SocialRules.IsAdult(year, month, todayIst)) return new ProfileBuild(null, SocialErrorTypes.Under18, null);
-        var interests = SocialRules.CatalogList(r.Interests, SocialCatalog.Interests, SocialLimits.InterestsMin, SocialLimits.InterestsMax);
+        var interests = SocialRules.CatalogList(r.Interests ?? [], SocialCatalog.Interests, SocialLimits.InterestsMin, SocialLimits.InterestsMax);
         if (interests is null) return Invalid("interests");
-        var skills = SocialRules.CatalogList(r.Skills, SocialCatalog.Skills, SocialLimits.SkillsMin, SocialLimits.SkillsMax);
+        var skills = SocialRules.CatalogList(r.Skills ?? [], SocialCatalog.Skills, SocialLimits.SkillsMin, SocialLimits.SkillsMax);
         if (skills is null) return Invalid("skills");
-        var places = SocialRules.Places(r.Places);
+        var places = SocialRules.Places(r.Places ?? []);
         if (places is null) return Invalid("places");
         if (places.Any(SocialRules.PlaceHasContact)) return NotAllowed("places");
         var about = CleanAbout(r.About);
@@ -48,13 +58,14 @@ public sealed class SocialProfileService(
         {
             UserId = userId, Gender = r.Gender, BirthMonth = (short)month, BirthYear = (short)year, About = about.Text!,
             Interests = interests, Skills = skills, Places = places, HomeCityName = city.Value, HomeStateName = state.Value,
-            IsPrivate = false, MessagePolicy = MessagePolicies.Everyone, NotifyMessages = true, NotifyFollows = true, NotifyFollowedTrips = true,
+            IsPrivate = false, MessagePolicy = MessagePolicies.Everyone, NotifyMessages = true, NotifyFriends = true, NotifyPlanUpdates = true,
+            NotifyProfileViews = true, ShowPlusBadge = true,
         }, null, null);
     }
 
-    // All seven required onboarding fields present (the optional block of complete-onboarding for new accounts).
+    // The four required onboarding fields present (interests, skills and places are optional now).
     public static bool HasOnboarding(SocialOnboardingRequest r)
-        => r.Gender != null && r.BirthMonth != null && r.BirthYear != null && r.Interests != null && r.Skills != null && r.Places != null && r.About != null;
+        => r.Gender != null && r.BirthMonth != null && r.BirthYear != null && r.About != null;
 
     private static ProfileBuild Invalid(string field) => new(null, SocialErrorTypes.InvalidProfile, new { field });
 
@@ -83,151 +94,172 @@ public sealed class SocialProfileService(
         return SocialRules.PlaceHasContact(t) ? (null, HomeCheck.NotAllowed) : (t, HomeCheck.Ok);
     }
 
-    // ------------------------------------------------------------------ reads
+    // ------------------------------------------------------------------ /social/me
 
-    private static readonly string MeSql = $"""
-        SELECT u."Id" AS "UserId", COALESCE(u."Name", '') AS "Name", u."Username", u."ProfilePhotoUrl" AS "PhotoUrl",
-               u."CompletedTripsCount", p."UserId" IS NOT NULL AS "HasProfile",
-               p."Gender", p."BirthMonth", p."BirthYear", p."About", p."Interests", p."Skills", p."Places", p."HomeCityName", p."HomeStateName",
-               p."IsPrivate", p."MessagePolicy", p."NotifyMessages", p."NotifyFollows", p."NotifyFollowedTrips",
-               p."NotifyNearbyTrips", p."FollowerCount", p."FollowingCount", p."NameChangedAt", p."GuidelinesAcceptedAt", p."GuidelinesVersion",
-               (SELECT count(*) FROM "Buddies" b JOIN "Users" bu ON bu."Id" = b."BuddyUserId" AND {ActiveSeeker("bu")} WHERE b."UserId" = @me)::int AS "Buddies",
-               (SELECT count(*) FROM "UserBlocks" ub WHERE ub."BlockerId" = @me)::int AS "Blocked"
-        FROM "Users" u LEFT JOIN "UserProfiles" p ON p."UserId" = u."Id"
-        WHERE u."Id" = @me
+    // Statement 3 of GET /social/me (1 = IOutingLimitFacts.HeadAsync, 2 = CountsAsync). Every count is a bounded index scan.
+    internal static readonly string MeCountsSql = $"""
+        SELECT (SELECT count(*) FROM (SELECT 1 FROM {FriendSql.FriendRequests} r
+                  JOIN "Users" s ON s."Id" = r."FromUserId" AND {ActiveSeeker("s")}
+                  WHERE r."ToUserId" = @me AND r."Status" = '{FriendRequestStatuses.Pending}' AND r."ExpiresAt" > now()
+                  LIMIT {FriendLimits.MaxPendingReceived}) x)::int AS "FriendRequests",
+               (SELECT count(*) FROM (SELECT 1 FROM "TripJoinRequests" j
+                  WHERE j."OwnerUserId" = @me AND j."Status" = '{JoinRequestStatuses.Waiting}'
+                    AND NOT {BlockedEitherWay("@me", "j.\"RequesterId\"")}
+                  LIMIT {MeCountCap}) x)::int AS "JoinRequests",
+               (SELECT count(*) FROM (SELECT 1 FROM "TripMembers" m JOIN "Trips" t ON t."Id" = m."TripId"
+                  WHERE m."UserId" = @me AND m."Status" = '{TripMemberStatuses.Invited}' AND m."InviteExpiresAt" > now()
+                    AND {OutingSql.Writable("t")}
+                  LIMIT {MeCountCap}) x)::int AS "Invites",
+               COALESCE((SELECT sum(mm."UnreadCount") FROM "ChatRoomMembers" mm
+                  WHERE mm."UserId" = @me AND mm."ListBucket" = '{ChatBuckets.People}' AND mm."UnreadCount" > 0 AND mm."LeftAt" IS NULL), 0)::int AS "ChatPeople",
+               COALESCE((SELECT sum(mm."UnreadCount") FROM "ChatRoomMembers" mm
+                  WHERE mm."UserId" = @me AND mm."ListBucket" = '{ChatBuckets.Requests}' AND mm."UnreadCount" > 0 AND mm."LeftAt" IS NULL), 0)::int AS "ChatRequests",
+               COALESCE((SELECT sum(GREATEST(cr."LastSeq" - GREATEST(mm."LastReadSeq", cr."FirstLiveSeq" - 1), 0))
+                  FROM "ChatRoomMembers" mm JOIN "ChatRooms" cr ON cr."Id" = mm."RoomId"
+                  WHERE mm."UserId" = @me AND cr."Kind" = '{ChatKinds.Trip}' AND mm."LeftAt" IS NULL), 0)::int AS "ChatTrips",
+               COALESCE((SELECT sum(d."Count") FROM "ProfileViewDays" d
+                  WHERE d."ViewedUserId" = @me AND d."Day" > @today - {OutingLimits.ProfileViewKeepDays}), 0)::int AS "ProfileViews"
         """;
 
-    private static readonly string UsageSql = $"""
-        SELECT (SELECT count(*) FROM "Trips" t WHERE t."OwnerUserId" = @me AND {PublicTripReader.LivePost("t")})::int AS "PublicTrips",
-               {JoinRequestsUsedSql} AS "JoinRequests",
-               (SELECT count(*) FROM "ChatRooms" c WHERE c."RequestedByUserId" = @me AND c."ChargedAt" >= @month)::int AS "NewChats",
-               (SELECT count(*) FROM "Follows" f JOIN "Users" fu ON fu."Id" = f."FollowerId" AND {ActiveSeeker("fu")}
-                WHERE f."FolloweeId" = @me AND f."Status" = '{FollowStatuses.Requested}')::int AS "FollowRequests",
-               (SELECT count(*) FROM "Trips" t WHERE t."OwnerUserId" = @me AND t."InactiveByPlan")::int AS "InactiveTrips",
-               (SELECT count(*) FROM "Trips" t WHERE t."OwnerUserId" = @me AND t."PausedByPlan" AND NOT t."InactiveByPlan")::int AS "PausedPosts",
-               (SELECT p."PublishTimes" FROM "UserProfiles" p WHERE p."UserId" = @me) AS "PublishTimes"
-        """;
+    public const int MeCountCap = 100;
 
-    // Home "Your updates": the same rows as the Shared with me invites list and the join requests screen (ListSql), over all my
-    // live posts (owner index into the Waiting join request index). Needs @me, @today.
-    internal static readonly string HomeUpdatesSql = $"""
-        SELECT (SELECT count(*) {TripSharedListReader.InvitesWaitingFromSql})::int AS "TripInvitesWaiting",
-               j."IncomingJoinRequests"
-        FROM (SELECT count(*)::int AS "IncomingJoinRequests"
-              FROM "Trips" t
-              JOIN "TripJoinRequests" r ON r."TripId" = t."Id" AND r."Status" = '{JoinRequestStatuses.Waiting}'
-              JOIN "Users" u ON u."Id" = r."RequesterId" AND {ActiveSeeker("u")}
-              WHERE t."OwnerUserId" = @me AND {PublicTripReader.LivePost("t")}
-                AND NOT {BlockedEitherWay("@me", "r.\"RequesterId\"")}) j
+    // Activity stamp: at most one write per user per IST day (the second call of the day finds the date equal and skips it).
+    internal const string StampSql = """
+        UPDATE "UserProfiles" SET "LastActiveDate" = @today WHERE "UserId" = @me AND "LastActiveDate" IS DISTINCT FROM @today
         """;
 
     public async Task<SocialMeDto> GetMeAsync(Guid me, CancellationToken ct = default)
     {
-        // PLAN_STATES_SOCIAL 3: the plan reconcile also runs lazily on read (no lock when nothing drifted).
-        if (seekerPlans != null) await seekerPlans.EnsureAsync(me, ct);
-        var row = (await db.Database.SqlQueryRaw<MeRow>(MeSql, Uuid("me", me)).ToListAsync(ct)).FirstOrDefault();
-        var (limits, usage) = await LimitsAndUsageAsync(me, ct);
-        var updates = (await db.Database.SqlQueryRaw<HomeUpdatesRow>(HomeUpdatesSql, Uuid("me", me), Date("today", IstTime.TodayIst(Now)))
-            .ToListAsync(ct))[0];
+        var head = await facts.HeadAsync(me, ct);
+        if (head is null) return new SocialMeDto { ServerNow = Now };
+        var serverNow = head.ServerNow;
+        var today = IstTime.TodayIst(serverNow);
+        var limits = seekerLimits.ComputeFrom(head);
+        var counts = await facts.CountsAsync(me, ct);
+        // Pure pre-filter on the two statements already read (no SQL): the reconcile runs only on real drift.
+        if (!head.OnHold && OutingLockRules.Drifted(counts, limits))
+        {
+            await locks.EnsureAsync(me, ct);
+            counts = await facts.CountsAsync(me, ct);
+        }
+        var c = (await db.Database.SqlQueryRaw<MeCountsRow>(MeCountsSql, Uuid("me", me), Date("today", today)).ToListAsync(ct))[0];
+        var profile = head.Profile;
+        if (profile is not null && profile.LastActiveDate != today)
+            await db.Database.ExecuteSqlRawAsync(StampSql, [Uuid("me", me), Date("today", today)], ct);
+
         var dto = new SocialMeDto
         {
-            GuidelinesAccepted = row is { HasProfile: true } && SocialRules.GuidelinesAccepted(row.GuidelinesAcceptedAt, row.GuidelinesVersion),
-            Limits = limits,
+            GuidelinesAccepted = profile is not null && SocialRules.GuidelinesAccepted(profile.GuidelinesAcceptedAt, profile.GuidelinesVersion),
+            Limits = LimitsOf(limits, counts),
             Counts = new SocialMeCountsDto
             {
-                FollowRequests = usage.FollowRequests, ChatUnread = await SocialChatService.UnreadAsync(db, me, ct), Blocked = row?.Blocked ?? 0,
-                TripInvites = updates.TripInvitesWaiting, JoinRequests = updates.IncomingJoinRequests,
+                Friends = profile?.FriendCount ?? 0, FriendRequests = c.FriendRequests, JoinRequests = c.JoinRequests, Invites = c.Invites,
+                ChatUnread = new ChatUnreadDto
+                {
+                    People = c.ChatPeople, Trips = c.ChatTrips, Requests = c.ChatRequests, Total = c.ChatPeople + c.ChatTrips + c.ChatRequests,
+                },
+                ProfileViews = c.ProfileViews,
             },
-            Catalog = new SocialCatalogDto
-            {
-                Interests = SocialCatalog.Interests, Skills = SocialCatalog.Skills,
-                AboutExamples = SocialCatalog.AboutExamples, PostChips = SocialCatalog.PostChips,
-            },
+            Plus = new PlusStateDto { IsPlus = limits.IsPlus, ShowBadge = profile?.ShowPlusBadge ?? true },
+            ServerNow = serverNow,
         };
-        if (row is { HasProfile: true }) dto.Profile = await MyProfileAsync(me, row, ct);
+        if (profile is not null)
+        {
+            dto.Profile = MyProfileOf(head.UserId, head.Name, head.Username, head.PhotoUrl, head.CompletedTripsCount, profile, Now);
+            if (profile.EventCityKey is { } key && (await cities.FindAsync(key)).City is { } city)
+                dto.EventCity = new CityKeyNameDto { Key = city.CityKey, Name = city.Name };
+        }
         return dto;
     }
 
+    public static SocialLimitsDto LimitsOf(SeekerLimits limits, OwnerCounts counts) => new()
+    {
+        Plans = new ItemLimitDto
+        {
+            Limit = limits.Plans, Used = counts.OpenPlans, Locked = counts.LockedPlans, FreeLimit = limits.FreePlans, PaidLimit = limits.PaidPlans,
+        },
+        Events = new ItemLimitDto
+        {
+            Limit = limits.Events, Used = counts.OpenEvents, Locked = counts.LockedEvents, FreeLimit = limits.FreeEvents, PaidLimit = limits.PaidEvents,
+        },
+        JoinRequests = new LimitUseDto { Limit = limits.OpenJoinRequests, Used = counts.OpenJoinRequests },
+        PlanState = limits.PlanState,
+        GenderOnlyTrips = limits.GenderOnlyTrips,
+        WomenOnlyOpen = counts.HasOpenWomenOnly,
+        NearMe = limits.NearMe,
+        TravelMode = limits.TravelMode,
+        ProfileViews = limits.ProfileViews,
+        GroupChat = limits.GroupChat,
+        CanUpgrade = limits.CanUpgrade,
+    };
+
+    public static MyProfileDto MyProfileOf(Guid userId, string? name, string? username, string? photoUrl, int completedTrips, UserProfile p, DateTime nowUtc) => new()
+    {
+        UserId = userId, Name = name ?? string.Empty, Username = username, PhotoUrl = Face(photoUrl), Initial = SocialRules.Initial(name),
+        NameChangeAllowedAt = SocialRules.NameChangeAllowedAt(p.NameChangedAt, nowUtc),
+        Gender = p.Gender, BirthMonth = p.BirthMonth, BirthYear = p.BirthYear,
+        HomeCity = p.HomeCityName, HomeState = p.HomeStateName, About = p.About,
+        Interests = p.Interests.ToList(), Skills = p.Skills.ToList(), Places = p.Places.ToList(),
+        IsPrivate = p.IsPrivate, MessagePolicy = p.MessagePolicy,
+        NotifyMessages = p.NotifyMessages, NotifyFriends = p.NotifyFriends, NotifyPlanUpdates = p.NotifyPlanUpdates,
+        NotifyNearbyTrips = p.NotifyNearbyTrips, NotifyProfileViews = p.NotifyProfileViews,
+        CompletedTrips = Math.Max(0, completedTrips), Level = TravelLevels.Level(completedTrips),
+    };
+
+    private const string MyProfileSql = """
+        SELECT u."Id" AS "UserId", u."Name", u."Username", u."ProfilePhotoUrl" AS "PhotoUrl", u."CompletedTripsCount" AS "CompletedTrips"
+        FROM "Users" u WHERE u."Id" = @me
+        """;
+
     public async Task<MyProfileDto?> MyProfileAsync(Guid me, CancellationToken ct = default)
     {
-        var row = (await db.Database.SqlQueryRaw<MeRow>(MeSql, Uuid("me", me)).ToListAsync(ct)).FirstOrDefault();
-        if (row is not { HasProfile: true }) return null;
-        return await MyProfileAsync(me, row, ct);
+        var profile = await db.Set<UserProfile>().AsNoTracking().FirstOrDefaultAsync(x => x.UserId == me, ct);
+        if (profile is null) return null;
+        var u = (await db.Database.SqlQueryRaw<UserRow>(MyProfileSql, Uuid("me", me)).ToListAsync(ct)).FirstOrDefault();
+        return u is null ? null : MyProfileOf(u.UserId, u.Name, u.Username, u.PhotoUrl, u.CompletedTrips, profile, Now);
     }
-
-    private async Task<MyProfileDto> MyProfileAsync(Guid me, MeRow row, CancellationToken ct)
-    {
-        var posts = await trips.OfOwnerAsync(me, me, ct);
-        return new MyProfileDto
-        {
-            UserId = row.UserId, Name = row.Name, Username = row.Username, PhotoUrl = Face(row.PhotoUrl), Initial = SocialRules.Initial(row.Name),
-            NameChangeAllowedAt = SocialRules.NameChangeAllowedAt(row.NameChangedAt, Now),
-            Gender = row.Gender ?? string.Empty, BirthMonth = row.BirthMonth ?? 0, BirthYear = row.BirthYear ?? 0,
-            HomeCity = row.HomeCityName, HomeState = row.HomeStateName, About = row.About ?? string.Empty,
-            Interests = (row.Interests ?? []).ToList(), Skills = (row.Skills ?? []).ToList(), Places = (row.Places ?? []).ToList(),
-            IsPrivate = row.IsPrivate ?? false, MessagePolicy = row.MessagePolicy ?? MessagePolicies.Everyone,
-            NotifyMessages = row.NotifyMessages ?? true, NotifyFollows = row.NotifyFollows ?? true, NotifyFollowedTrips = row.NotifyFollowedTrips ?? true,
-            NotifyNearbyTrips = row.NotifyNearbyTrips ?? true,
-            Counters = new MyCountersDto
-            {
-                Trips = row.CompletedTripsCount, Followers = row.FollowerCount ?? 0,
-                Following = row.FollowingCount ?? 0, Buddies = row.Buddies,
-            },
-            CompletedTrips = row.CompletedTripsCount,
-            Level = TravelLevels.Level(row.CompletedTripsCount),
-            PublicTrips = posts,
-        };
-    }
-
-    public async Task<(SocialLimitsDto Limits, UsageRow Usage)> LimitsAndUsageAsync(Guid me, CancellationToken ct = default)
-    {
-        var limits = await seekerLimits.GetAsync(me, ct);
-        var now = Now;
-        var usage = (await db.Database.SqlQueryRaw<UsageRow>(UsageSql, Uuid("me", me), At("month", SocialMonth.StartUtc(now)),
-            Date("today", IstTime.TodayIst(now))).ToListAsync(ct))[0];
-        var published = PostNotifyRules.InWindow(usage.PublishTimes, now);
-        return (new SocialLimitsDto
-        {
-            IsPlus = limits.IsPlus, CanUpgrade = limits.CanUpgrade, ResetsAt = SocialMonth.ResetsAtUtc(now),
-            // The same count as the trip create check (TripSlots), so the limits screen never disagrees with it.
-            ActiveTrips = new LimitUseDto { Limit = limits.ActiveTrips, Used = (await TripSlots.ReadAsync(db, me, limits.ActiveTrips, ct)).Count },
-            PublicTrips = new LimitUseDto { Limit = limits.PublicTrips, Used = usage.PublicTrips },
-            JoinRequests = new LimitUseDto { Limit = limits.JoinRequestsPerMonth, Used = usage.JoinRequests },
-            NewChats = new LimitUseDto { Limit = limits.NewChatsPerMonth, Used = usage.NewChats },
-            GenderOnlyTrips = limits.GenderOnlyTrips, NearMe = limits.NearMe, GroupChat = limits.GroupChat,
-            InactiveTrips = usage.InactiveTrips, PausedPosts = usage.PausedPosts,
-            Publishes = new LimitUseDto { Limit = PostNotifyRules.PublishesPerWeek, Used = published.Length },
-            PublishNextAt = PostNotifyRules.NextAllowedAt(published, PostNotifyRules.PublishesPerWeek),
-        }, usage);
-    }
-
-    // The 429 body of a monthly cap: {limit, used, resetsAt, canUpgrade}.
-    public static object CapData(int limit, int used, bool canUpgrade, DateTime nowUtc)
-        => new { limit, used, resetsAt = SocialMonth.ResetsAtUtc(nowUtc), canUpgrade };
 
     // ------------------------------------------------------------------ writes
 
-    // PUT /social/me/onboarding (existing accounts, any role). Insert once; a second call is IdentityLocked.
+    // PUT /social/me/onboarding (existing accounts, any role). Insert once; a second call is IdentityLocked. A phone that deleted
+    // its account comes back with the same identity, its hold, its blockers and its bans (IReturningAccount), in one transaction.
+    internal const string OnboardSql = """
+        INSERT INTO "UserProfiles" ("UserId", "Gender", "BirthMonth", "BirthYear", "About", "Interests", "Skills", "Places",
+                                    "HomeCityName", "HomeStateName", "IsPrivate", "MessagePolicy", "NotifyMessages", "CompletedAt", "UpdatedAt")
+        SELECT @me, @gender, @bm, @by, @about, @interests, @skills, @places, @city, @state, FALSE, 'Everyone', TRUE, now(), now()
+        WHERE EXISTS (SELECT 1 FROM "Users" u WHERE u."Id" = @me)
+        ON CONFLICT ("UserId") DO NOTHING
+        """;
+
+    private const string PhoneSql = """SELECT u."PhoneNumber" AS "Value" FROM "Users" u WHERE u."Id" = @me""";
+
     public async Task<BuddyResult<MyProfileDto>> OnboardAsync(Guid me, SocialOnboardingRequest request, CancellationToken ct = default)
     {
         var built = Build(me, request, IstTime.TodayIst(Now));
         if (built.Profile is null) return BuddyResult<MyProfileDto>.Fail(built.ErrorType!, built.ErrorData);
         var p = built.Profile;
-        var inserted = await db.Database.ExecuteSqlRawAsync("""
-            INSERT INTO "UserProfiles" ("UserId", "Gender", "BirthMonth", "BirthYear", "About", "Interests", "Skills", "Places",
-                                        "HomeCityName", "HomeStateName", "IsPrivate", "MessagePolicy", "NotifyMessages", "NotifyFollows",
-                                        "NotifyFollowedTrips", "FollowerCount", "FollowingCount", "CompletedAt", "UpdatedAt")
-            SELECT @me, @gender, @bm, @by, @about, @interests, @skills, @places, @city, @state, FALSE, 'Everyone', TRUE, TRUE, TRUE, 0, 0, now(), now()
-            WHERE EXISTS (SELECT 1 FROM "Users" u WHERE u."Id" = @me)
-            ON CONFLICT ("UserId") DO NOTHING
-            """,
+        var outcome = await LockTimeout.RunAsync(() => PgRetry.OnceAsync(db, async c =>
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(c);
+            await LockTimeout.SetAsync(db, c);
+            var inserted = await db.Database.ExecuteSqlRawAsync(OnboardSql,
             [
                 Uuid("me", me), Text("gender", p.Gender), new NpgsqlParameter("bm", NpgsqlTypes.NpgsqlDbType.Smallint) { Value = p.BirthMonth },
                 new NpgsqlParameter("by", NpgsqlTypes.NpgsqlDbType.Smallint) { Value = p.BirthYear }, Text("about", p.About),
                 Texts("interests", p.Interests), Texts("skills", p.Skills), Texts("places", p.Places),
                 NullText("city", p.HomeCityName), NullText("state", p.HomeStateName),
-            ], ct);
-        if (inserted == 0) return BuddyResult<MyProfileDto>.Fail(SocialErrorTypes.IdentityLocked);
+            ], c);
+            if (inserted == 0) return SocialErrorTypes.IdentityLocked;
+            var phone = (await db.Database.SqlQueryRaw<string>(PhoneSql, Uuid("me", me)).ToListAsync(c)).FirstOrDefault();
+            if (!string.IsNullOrEmpty(phone) && await returning.ApplyAsync(me, phone, c) is { Ok: false } refused)
+            {
+                await tx.RollbackAsync(c);
+                return refused.ErrorType;
+            }
+            await tx.CommitAsync(c);
+            return (string?)null;
+        }, ct, logger), SocialErrorTypes.TooManyRequests);
+        if (outcome is not null) return BuddyResult<MyProfileDto>.Fail(outcome);
         return BuddyResult<MyProfileDto>.Success((await MyProfileAsync(me, ct))!);
     }
 
@@ -288,44 +320,35 @@ public sealed class SocialProfileService(
         var user = name != null ? await db.Users.FirstAsync(u => u.Id == me, ct) : null;
         // Spec 23.9: only a different name counts; the stamp and the save commit together (a refused change writes nothing).
         var renamed = user != null && SocialRules.IsNameChange(user.Name, name!);
-        await using (var tx = renamed ? await db.Database.BeginTransactionAsync(ct) : null)
+        profile.UpdatedAt = now;
+        if (renamed)
         {
-            if (renamed)
+            // The retry keeps the tracker: the edited rows are saved again by the second attempt.
+            var refused = await LockTimeout.RunAsync(() => PgRetry.OnceAsync<BuddyResult<MyProfileDto>?>(async c =>
             {
-                var stamp = await NameChangeStamp.TryAsync(db, me, now, ct);
+                await using var tx = await db.Database.BeginTransactionAsync(c);
+                await LockTimeout.SetAsync(db, c);
+                var stamp = await NameChangeStamp.TryAsync(db, me, now, c);
                 if (stamp.Outcome == NameStamp.TooSoon)
-                {
-                    db.ChangeTracker.Clear();
                     return BuddyResult<MyProfileDto>.Fail(SocialErrorTypes.NameChangeTooSoon, new { nextAllowedAt = stamp.NextAllowedAt });
-                }
                 user!.Name = name;
                 user.UpdatedAt = now;
+                await db.SaveChangesAsync(c);
+                await tx.CommitAsync(c);
+                return null;
+            }, ct, logger), BuddyResult<MyProfileDto>.Fail(SocialErrorTypes.TooManyRequests));
+            if (refused is not null)
+            {
+                db.ChangeTracker.Clear();
+                return refused;
             }
-            profile.UpdatedAt = now;
-            await db.SaveChangesAsync(ct);
-            if (tx != null) await tx.CommitAsync(ct);
         }
-        if (r.Interests != null || r.Places != null || r.HomeStateName != null) discover?.Invalidate(me);
+        else await db.SaveChangesAsync(ct);
         return BuddyResult<MyProfileDto>.Success((await MyProfileAsync(me, ct))!);
 
         static BuddyResult<MyProfileDto> Fail(string field) => BuddyResult<MyProfileDto>.Fail(SocialErrorTypes.InvalidProfile, new { field });
         static BuddyResult<MyProfileDto> NotAllowed(string field) => BuddyResult<MyProfileDto>.Fail(SocialErrorTypes.TextNotAllowed, new { field });
     }
-
-    // Private -> public: every waiting follow request becomes accepted in one statement. No inline counters (DESIGN 5.2): both sides
-    // are marked dirty for FollowEffectsJob's recount, and EffectsAt is set so no "new follower" goes out for them.
-    internal static readonly string OpenRequestsSql = $"""
-        WITH a AS (
-          UPDATE "Follows" SET "Status" = '{FollowStatuses.Accepted}', "AcceptedAt" = now(), "EffectsAt" = COALESCE("EffectsAt", now())
-          WHERE "FolloweeId" = @me AND "Status" = '{FollowStatuses.Requested}'
-          RETURNING "FollowerId"),
-        d AS (
-          INSERT INTO "FollowCountDirty" ("UserId", "MarkedAt")
-          SELECT x.id, now() FROM (SELECT @me AS id WHERE EXISTS (SELECT 1 FROM a) UNION SELECT a."FollowerId" FROM a) x
-          ORDER BY x.id
-          ON CONFLICT ("UserId") DO UPDATE SET "MarkedAt" = EXCLUDED."MarkedAt")
-        SELECT "FollowerId" AS "Value" FROM a
-        """;
 
     // Spec 25: stores the acceptance of the current guidelines version; idempotent (a second call keeps the first time).
     private static readonly string AcceptGuidelinesSql = $"""
@@ -365,7 +388,6 @@ public sealed class SocialProfileService(
         var row = (await db.Database.SqlQueryRaw<AreaRow>(AreaSql, Uuid("me", me), Uuid("district", districtId)).ToListAsync(ct)).First();
         if (!row.HasProfile) return BuddyResult<AreaDto>.Fail(SocialErrorTypes.ProfileRequired);
         if (!row.Known) return BuddyResult<AreaDto>.Fail(SocialErrorTypes.InvalidArea, new { field = "districtId" });
-        if (row.Moved) discover?.Invalidate(me);
         return BuddyResult<AreaDto>.Success(new AreaDto { DistrictId = districtId, UpdatedAt = Utc(row.At ?? Now) });
     }
 
@@ -381,98 +403,118 @@ public sealed class SocialProfileService(
     {
         if (r.MessagePolicy != null && !MessagePolicies.All.Contains(r.MessagePolicy))
             return BuddyResult<MyProfileDto>.Fail(SocialErrorTypes.InvalidProfile, new { field = "messagePolicy" });
-        var opened = await PgRetry.OnceAsync(db, async c =>
-        {
-            afterCommit.Clear();
-            await using var tx = await db.Database.BeginTransactionAsync(c);
-            var profile = (await db.Set<UserProfile>().FromSqlRaw("""SELECT * FROM "UserProfiles" WHERE "UserId" = @me FOR UPDATE""", Uuid("me", me))
-                .ToListAsync(c)).FirstOrDefault();
-            if (profile is null) return (List<Guid>?)null;
-            var wasPrivate = profile.IsPrivate;
-            if (r.IsPrivate is { } isPrivate) profile.IsPrivate = isPrivate;
-            if (r.MessagePolicy != null) profile.MessagePolicy = r.MessagePolicy;
-            if (r.NotifyMessages is { } nm) profile.NotifyMessages = nm;
-            if (r.NotifyFollows is { } nf) profile.NotifyFollows = nf;
-            if (r.NotifyFollowedTrips is { } nt) profile.NotifyFollowedTrips = nt;
-            if (r.NotifyNearbyTrips is { } nn) profile.NotifyNearbyTrips = nn;
-            profile.UpdatedAt = Now;
-            await db.SaveChangesAsync(c);
-            List<Guid> accepted = [];
-            if (wasPrivate && !profile.IsPrivate)
-            {
-                accepted = await db.Database.SqlQueryRaw<Guid>(OpenRequestsSql, Uuid("me", me)).ToListAsync(c);
-                if (accepted.Count > 0)
-                    await db.Database.ExecuteSqlRawAsync(
-                        $"""DELETE FROM "UserNotices" WHERE "UserId" = @me AND "Kind" = '{NoticeKinds.FollowRequest}'""", [Uuid("me", me)], c);
-            }
-            await tx.CommitAsync(c);
-            return accepted;
-        }, ct, logger);
-        if (opened is null) return BuddyResult<MyProfileDto>.Fail(SocialErrorTypes.ProfileRequired);
-        if (opened.Count > 0)
-        {
-            afterCommit.Hint(SocialLiveScopes.FollowRequests, me);
-            afterCommit.Hint(SocialLiveScopes.Followers, [me, .. opened]);
-            await afterCommit.FlushAsync();
-        }
+        var profile = await db.Set<UserProfile>().FirstOrDefaultAsync(x => x.UserId == me, ct);
+        if (profile is null) return BuddyResult<MyProfileDto>.Fail(SocialErrorTypes.ProfileRequired);
+        if (r.IsPrivate is { } isPrivate) profile.IsPrivate = isPrivate;
+        if (r.MessagePolicy != null) profile.MessagePolicy = r.MessagePolicy;
+        if (r.NotifyMessages is { } nm) profile.NotifyMessages = nm;
+        if (r.NotifyFriends is { } nf) profile.NotifyFriends = nf;
+        if (r.NotifyPlanUpdates is { } np) profile.NotifyPlanUpdates = np;
+        if (r.NotifyNearbyTrips is { } nn) profile.NotifyNearbyTrips = nn;
+        if (r.NotifyProfileViews is { } nv) profile.NotifyProfileViews = nv;
+        profile.UpdatedAt = Now;
+        await db.SaveChangesAsync(ct);
         return BuddyResult<MyProfileDto>.Success((await MyProfileAsync(me, ct))!);
     }
 
-    private static readonly string TravellerSql = $"""
+    // PUT /social/me/plus-badge {show}: the user's own switch; the badge shows only while he is also entitled.
+    private const string PlusBadgeSql = """
+        UPDATE "UserProfiles" SET "ShowPlusBadge" = @show, "UpdatedAt" = now() WHERE "UserId" = @me
+        """;
+
+    public async Task<BuddyResult<PlusStateDto>> SetPlusBadgeAsync(Guid me, bool show, CancellationToken ct = default)
+    {
+        if (await db.Database.ExecuteSqlRawAsync(PlusBadgeSql, [Uuid("me", me), Bool("show", show)], ct) == 0)
+            return BuddyResult<PlusStateDto>.Fail(SocialErrorTypes.ProfileRequired);
+        var limits = await seekerLimits.GetAsync(me, ct);
+        return BuddyResult<PlusStateDto>.Success(new PlusStateDto { IsPlus = limits.IsPlus, ShowBadge = show });
+    }
+
+    // PUT /social/me/event-city: the device point resolves to a city ONCE (never stored, never logged); only the key is kept.
+    // One conditional UPDATE (the SetAreaAsync shape): the same city is a no-op; a different city is stored only when none is
+    // stored or the stored one is 6 hours old (EventCityChangeHours). Answers the city that is stored after the call.
+    internal static readonly string EventCitySql = $"""
+        WITH u AS (
+          UPDATE "UserProfiles" p SET "EventCityKey" = @key, "EventCitySetAt" = now()
+          WHERE p."UserId" = @me AND p."EventCityKey" IS DISTINCT FROM @key
+            AND (p."EventCityKey" IS NULL OR p."EventCitySetAt" IS NULL OR p."EventCitySetAt" <= now() - interval '{OutingLimits.EventCityChangeHours} hours')
+          RETURNING p."EventCityKey", p."EventCitySetAt")
+        SELECT EXISTS (SELECT 1 FROM "UserProfiles" p WHERE p."UserId" = @me) AS "HasProfile",
+               COALESCE((SELECT u."EventCityKey" FROM u), (SELECT p."EventCityKey" FROM "UserProfiles" p WHERE p."UserId" = @me)) AS "Key",
+               COALESCE((SELECT u."EventCitySetAt" FROM u), (SELECT p."EventCitySetAt" FROM "UserProfiles" p WHERE p."UserId" = @me)) AS "SetAt"
+        """;
+
+    public async Task<BuddyResult<EventCityDto>> SetEventCityAsync(Guid me, double latitude, double longitude, CancellationToken ct = default)
+    {
+        var pin = await cities.ResolveAsync(latitude, longitude);
+        if (!pin.Available) return BuddyResult<EventCityDto>.Fail(SocialErrorTypes.CityCatalogUnavailable);
+        if (pin.City is not { } resolved)
+            return BuddyResult<EventCityDto>.Success(new EventCityDto { Available = true, WithinGuard = false, EventCity = await StoredCityAsync(me, ct) });
+        var row = (await db.Database.SqlQueryRaw<EventCityRow>(EventCitySql, Uuid("me", me), Long("key", resolved.CityKey)).ToListAsync(ct)).First();
+        if (!row.HasProfile) return BuddyResult<EventCityDto>.Fail(SocialErrorTypes.ProfileRequired);
+        var dto = new EventCityDto { Available = true, WithinGuard = true };
+        if (row.Key is { } key)
+        {
+            dto.EventCity = key == resolved.CityKey
+                ? new CityKeyNameDto { Key = key, Name = resolved.Name }
+                : (await cities.FindAsync(key)).City is { } stored ? new CityKeyNameDto { Key = stored.CityKey, Name = stored.Name } : null;
+            if (key != resolved.CityKey && row.SetAt is { } setAt)
+                dto.ChangeAvailableAt = Utc(setAt) + OutingLimits.EventCityChangeAfter;
+        }
+        return BuddyResult<EventCityDto>.Success(dto);
+    }
+
+    private async Task<CityKeyNameDto?> StoredCityAsync(Guid me, CancellationToken ct)
+    {
+        var key = await db.Set<UserProfile>().AsNoTracking().Where(p => p.UserId == me).Select(p => p.EventCityKey).FirstOrDefaultAsync(ct);
+        return key is { } k && (await cities.FindAsync(k)).City is { } c ? new CityKeyNameDto { Key = c.CityKey, Name = c.Name } : null;
+    }
+
+    // ------------------------------------------------------------------ other person
+
+    // Photo, name, age, About, Interests, Skills, friend state, Plus badge. No counts, level, mutuals, plans or similar people.
+    internal static readonly string TravellerSql = $"""
         SELECT u."Id" AS "UserId", COALESCE(u."Name", '') AS "Name", u."Username", u."ProfilePhotoUrl" AS "PhotoUrl",
-               u."CompletedTripsCount", p."Gender", p."About", p."Interests", p."Skills", p."Places", p."HomeCityName",
-               p."IsPrivate", p."MessagePolicy", p."FollowerCount", p."FollowingCount",
-               EXISTS (SELECT 1 FROM "Follows" f WHERE f."FollowerId" = @me AND f."FolloweeId" = u."Id" AND f."Status" = '{FollowStatuses.Accepted}') AS "IFollow",
-               EXISTS (SELECT 1 FROM "Follows" f WHERE f."FollowerId" = @me AND f."FolloweeId" = u."Id" AND f."Status" = '{FollowStatuses.Requested}') AS "FollowRequested",
-               EXISTS (SELECT 1 FROM "Follows" f WHERE f."FollowerId" = u."Id" AND f."FolloweeId" = @me AND f."Status" = '{FollowStatuses.Accepted}') AS "FollowsMe",
-               EXISTS (SELECT 1 FROM "Buddies" b WHERE b."UserId" = @me AND b."BuddyUserId" = u."Id") AS "IsBuddy",
-               EXISTS (SELECT 1 FROM "Buddies" b WHERE b."UserId" = u."Id" AND b."BuddyUserId" = @me) AS "InHisBuddies",
-               {JoinBlocks("@me", "@him")} AS "JoinBlocks",
-               (SELECT r."Status" FROM "ChatRooms" r
-                WHERE r."Kind" = '{ChatKinds.Direct}' AND r."PairLowId" = LEAST(@me, @him) AND r."PairHighId" = GREATEST(@me, @him)
-                  AND {SocialChatService.MemberOf("r.\"Id\"")}) AS "RoomStatus",
-               (SELECT r."RequestedByUserId" FROM "ChatRooms" r
-                WHERE r."Kind" = '{ChatKinds.Direct}' AND r."PairLowId" = LEAST(@me, @him) AND r."PairHighId" = GREATEST(@me, @him)) AS "RoomStarter"
+               p."BirthYear", p."BirthMonth", p."About", p."Interests", p."Skills", p."IsPrivate",
+               {FriendDb.PlusSql("u", "p")} AS "Plus"
         FROM "Users" u JOIN "UserProfiles" p ON p."UserId" = u."Id"
         WHERE u."Id" = @him AND {ActiveSeeker("u")} AND NOT {BlockedEitherWay("@me", "@him")}
         """;
 
-    // null = 404 PersonNotFound (unknown, not a seeker, paused, no profile, blocked either way).
+    // null = 404 PersonNotFound (unknown, not a seeker, paused, no profile, blocked either way). A view is recorded (Redis only)
+    // for anyone but the caller himself; the block check above already ran.
     public async Task<TravellerProfileDto?> TravellerAsync(Guid me, Guid him, CancellationToken ct = default)
     {
-        var r = (await db.Database.SqlQueryRaw<TravellerRow>(TravellerSql, Uuid("me", me), Uuid("him", him)).ToListAsync(ct)).FirstOrDefault();
+        var r = (await db.Database.SqlQueryRaw<TravellerRow>(TravellerSql, Uuid("me", me), Uuid("him", him), await plusPlans.ParameterAsync())
+            .ToListAsync(ct)).FirstOrDefault();
         if (r is null) return null;
         var self = me == him;
-        var locked = r.IsPrivate && !r.IFollow && !self;
-        List<PublicTripDto> posts = locked ? [] : await trips.OfOwnerAsync(me, him, ct);
-        var mutuals = self ? null : (await MutualsAsync(db, me, [him], ct)).GetValueOrDefault(him);
+        var friend = self
+            ? new FriendStateDto { State = FriendStates.Self }
+            : (await relations.ForManyAsync(me, [him], ct))[him];
+        var areFriends = friend.State == FriendStates.Friends;
+        var locked = r.IsPrivate && !areFriends && !self;
+        if (!self) views.Record(me, him);
         return new TravellerProfileDto
         {
-            Person = WithLevel(Person(r.UserId, r.Name, r.Username, r.PhotoUrl, locked ? null : r.HomeCityName, r.Gender), r.CompletedTripsCount),
-            Gender = r.Gender,
-            About = locked ? string.Empty : r.About,
-            Interests = locked ? [] : r.Interests.ToList(),
-            Skills = locked ? [] : r.Skills.ToList(),
-            Places = locked ? [] : r.Places.ToList(),
-            Counters = new TravellerCountersDto { Trips = r.CompletedTripsCount, Followers = r.FollowerCount, Following = r.FollowingCount },
-            Relation = new TravellerRelationDto
-            {
-                IFollow = r.IFollow, FollowRequested = r.FollowRequested, FollowsMe = r.FollowsMe, IsBuddy = r.IsBuddy,
-                CanAddBuddy = r.FollowsMe && !r.IsBuddy && !self,
-                // The preflight's rule (SocialChatService.WithUserAsync): an open room always lets me write, a room I declined never.
-                CanMessage = !self && !(r.RoomStatus == ChatRoomStatuses.Declined && r.RoomStarter != me)
-                    && (r.RoomStatus != null || (SocialChatService.PolicyAllows(r.MessagePolicy, r.FollowsMe, r.InHisBuddies) && !r.JoinBlocks)),
-            },
-            Mutuals = mutuals is { Count: > 0 } ? mutuals : null,
-            PrivateLocked = locked,
-            PublicTrips = posts,
+            UserId = r.UserId, Name = r.Name, PhotoUrl = Face(r.PhotoUrl), Initial = SocialRules.Initial(r.Name),
+            Age = OutingClock.Age(r.BirthYear, r.BirthMonth, IstTime.TodayIst(Now)),
+            Plus = r.Plus, Friend = friend, PrivateProfile = locked,
+            Username = areFriends || self ? r.Username : null,
+            About = locked ? null : r.About,
+            Interests = locked ? null : r.Interests.ToList(),
+            Skills = locked ? null : r.Skills.ToList(),
         };
     }
 
-    // PUT /admin/users/{id}/identity: the only path that changes gender / birth, audited in the same transaction. It may also
+    // PUT /admin/users/{id}/identity: the only path that changes gender / birth, audited in the same transaction; it also clears
+    // the WrongGender review (GenderReviewAt). It may also
     // change the name (spec 23.9: any time, and it never sets NameChangedAt, so the user is not locked by it).
     // ProfileRequired = no social profile (404); Under18 = the corrected birth month is under 18 or in the future (400).
-    public async Task<BuddyResult<AdminIdentityDto>> AdminSetIdentityAsync(Guid adminId, Guid userId, AdminIdentityRequest r, CancellationToken ct = default)
+    // audit = the caller's AdminAuditLog step; it runs on this context inside the transaction, so the change and its audit row
+    // commit together.
+    public async Task<BuddyResult<AdminIdentityDto>> AdminSetIdentityAsync(
+        Guid adminId, Guid userId, AdminIdentityRequest r, Func<CancellationToken, Task>? audit = null, CancellationToken ct = default)
     {
         return await PgRetry.OnceAsync(db, async c =>
         {
@@ -503,9 +545,11 @@ public sealed class SocialProfileService(
             if (r.Gender != null) p.Gender = r.Gender;
             p.BirthMonth = (short)month;
             p.BirthYear = (short)year;
+            p.GenderReviewAt = null;
             p.UpdatedAt = Now;
             // Spec 22: the poster's own gender no longer limits his posts' join rule, so a correction leaves his posts as they are.
             await db.SaveChangesAsync(c);
+            if (audit is not null) await audit(c);
             await tx.CommitAsync(c);
             logger.LogInformation("admin.action {Action} {AdminId} {TargetId}", "social.identity", adminId, userId);
             return BuddyResult<AdminIdentityDto>.Success(new AdminIdentityDto
@@ -515,53 +559,31 @@ public sealed class SocialProfileService(
         }, ct, logger);
     }
 
-    private sealed class MeRow
+    private sealed class MeCountsRow
+    {
+        public int FriendRequests { get; set; }
+        public int JoinRequests { get; set; }
+        public int Invites { get; set; }
+        public int ChatPeople { get; set; }
+        public int ChatRequests { get; set; }
+        public int ChatTrips { get; set; }
+        public int ProfileViews { get; set; }
+    }
+
+    private sealed class UserRow
     {
         public Guid UserId { get; set; }
-        public string Name { get; set; } = string.Empty;
+        public string? Name { get; set; }
         public string? Username { get; set; }
         public string? PhotoUrl { get; set; }
-        public int CompletedTripsCount { get; set; }
+        public int CompletedTrips { get; set; }
+    }
+
+    private sealed class EventCityRow
+    {
         public bool HasProfile { get; set; }
-        public string? Gender { get; set; }
-        public short? BirthMonth { get; set; }
-        public short? BirthYear { get; set; }
-        public string? About { get; set; }
-        public string[]? Interests { get; set; }
-        public string[]? Skills { get; set; }
-        public string[]? Places { get; set; }
-        public string? HomeCityName { get; set; }
-        public string? HomeStateName { get; set; }
-        public bool? IsPrivate { get; set; }
-        public string? MessagePolicy { get; set; }
-        public bool? NotifyMessages { get; set; }
-        public bool? NotifyFollows { get; set; }
-        public bool? NotifyFollowedTrips { get; set; }
-        public bool? NotifyNearbyTrips { get; set; }
-        public int? FollowerCount { get; set; }
-        public int? FollowingCount { get; set; }
-        public DateTime? NameChangedAt { get; set; }
-        public DateTime? GuidelinesAcceptedAt { get; set; }
-        public int? GuidelinesVersion { get; set; }
-        public int Buddies { get; set; }
-        public int Blocked { get; set; }
-    }
-
-    public sealed class UsageRow
-    {
-        public int PublicTrips { get; set; }
-        public int JoinRequests { get; set; }
-        public int NewChats { get; set; }
-        public int FollowRequests { get; set; }
-        public int InactiveTrips { get; set; }
-        public int PausedPosts { get; set; }
-        public DateTime[]? PublishTimes { get; set; }
-    }
-
-    internal sealed class HomeUpdatesRow
-    {
-        public int TripInvitesWaiting { get; set; }
-        public int IncomingJoinRequests { get; set; }
+        public long? Key { get; set; }
+        public DateTime? SetAt { get; set; }
     }
 
     private sealed class TravellerRow
@@ -570,24 +592,12 @@ public sealed class SocialProfileService(
         public string Name { get; set; } = string.Empty;
         public string? Username { get; set; }
         public string? PhotoUrl { get; set; }
-        public int CompletedTripsCount { get; set; }
-        public string Gender { get; set; } = string.Empty;
+        public short BirthYear { get; set; }
+        public short BirthMonth { get; set; }
         public string About { get; set; } = string.Empty;
         public string[] Interests { get; set; } = [];
         public string[] Skills { get; set; } = [];
-        public string[] Places { get; set; } = [];
-        public string? HomeCityName { get; set; }
         public bool IsPrivate { get; set; }
-        public string MessagePolicy { get; set; } = MessagePolicies.Everyone;
-        public int FollowerCount { get; set; }
-        public int FollowingCount { get; set; }
-        public bool IFollow { get; set; }
-        public bool FollowRequested { get; set; }
-        public bool FollowsMe { get; set; }
-        public bool IsBuddy { get; set; }
-        public bool InHisBuddies { get; set; }
-        public bool JoinBlocks { get; set; }
-        public string? RoomStatus { get; set; }
-        public Guid? RoomStarter { get; set; }
+        public bool Plus { get; set; }
     }
 }

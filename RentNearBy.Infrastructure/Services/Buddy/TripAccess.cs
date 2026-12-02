@@ -13,13 +13,13 @@ namespace RentNearBy.Infrastructure.Services.Buddy;
 public sealed class TripAccess(ApplicationDbContext db) : ITripAccess
 {
     internal const string AccessSql = """
-        SELECT t."Id" AS "TripId", t."OwnerUserId", COALESCE(u."Name", '') AS "OwnerName", t."Title", t."Status",
-               t."StartDate", t."EndDate", t."DayCount", t."SpotCount", t."CompletedAt", t."UpdatedAt",
+        SELECT t."Id" AS "TripId", t."OwnerUserId", COALESCE(u."Name", '') AS "OwnerName", t."Title", t."State",
+               t."StartDate", t."EndDate", t."CompletedAt", t."UpdatedAt",
                m."Id" AS "MemberId", m."Status" AS "MemberStatus", m."JoinedAt", m."JoinedVia"
         FROM "Trips" t
         JOIN "Users" u ON u."Id" = t."OwnerUserId"
         LEFT JOIN "TripMembers" m ON m."TripId" = t."Id" AND m."UserId" = @user
-        WHERE t."Id" = @trip
+        WHERE t."Id" = @trip AND t."State" <> 'D'
         """;
 
     // Owner first, then JoinedAt ascending, then UserId ascending (uuid order = lowercase text order).
@@ -52,7 +52,7 @@ public sealed class TripAccess(ApplicationDbContext db) : ITripAccess
         if (level is null) return null;
         var isOwner = level == TripAccessLevel.Owner;
         return new TripAccessInfo(
-            r.TripId, r.OwnerUserId, r.OwnerName, r.Title, r.Status, r.StartDate, r.EndDate, r.DayCount, r.SpotCount,
+            r.TripId, r.OwnerUserId, r.OwnerName, r.Title, r.State, r.StartDate, r.EndDate, TripExpenseRules.DayCount(r.StartDate, r.EndDate),
             r.CompletedAt, r.UpdatedAt, level.Value,
             isOwner ? null : r.MemberId,
             isOwner ? null : r.JoinedAt,
@@ -91,11 +91,9 @@ public sealed class TripAccess(ApplicationDbContext db) : ITripAccess
         public Guid OwnerUserId { get; set; }
         public string OwnerName { get; set; } = string.Empty;
         public string Title { get; set; } = string.Empty;
-        public string Status { get; set; } = string.Empty;
+        public string State { get; set; } = string.Empty;
         public DateOnly? StartDate { get; set; }
         public DateOnly? EndDate { get; set; }
-        public int DayCount { get; set; }
-        public int SpotCount { get; set; }
         public DateTime? CompletedAt { get; set; }
         public DateTime UpdatedAt { get; set; }
         public Guid? MemberId { get; set; }

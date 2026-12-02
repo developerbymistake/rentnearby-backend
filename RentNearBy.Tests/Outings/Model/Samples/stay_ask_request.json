@@ -1,0 +1,11 @@
+{
+  "kind": "Stay",
+  "listingIds": [
+    "12121212-1212-4212-8212-121212121212"
+  ],
+  "checkIn": "2026-12-12",
+  "checkOut": "2026-12-14",
+  "sharePhone": true,
+  "clientRequestId": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+  "stepKey": "stay"
+}

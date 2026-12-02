@@ -13,9 +13,8 @@ namespace RentNearBy.Tests.Buddy.Be4;
 public class InboxRowKindsIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
 {
     [IntegrationTheory]
-    [InlineData(NoticeKinds.BuddyAccepted, false)]
-    [InlineData(NoticeKinds.NewBuddy, false)]
-    [InlineData(NoticeKinds.TripJoined, true)]
+    [InlineData(NoticeKinds.FriendAccepted, false)]
+    [InlineData(NoticeKinds.PlanJoined, true)]
     [InlineData(NoticeKinds.PlanUpdated, true)]
     [InlineData(NoticeKinds.ExpenseAdded, true)]
     [InlineData(NoticeKinds.ShareChanged, true)]
@@ -63,9 +62,9 @@ public class InboxRowKindsIntegrationTests(TestDatabase db) : IntegrationTestBas
             (user, owner) = (p[0], p[1]);
             trip = await BuddySeed.TripAsync(seed, owner);
             await BuddySeed.NoticesAsync(seed, user,
-                [(NoticeKinds.TripJoined, trip), (NoticeKinds.PlanUpdated, trip), (NoticeKinds.ExpenseAdded, trip), (NoticeKinds.ShareChanged, trip)]);
+                [(NoticeKinds.PlanJoined, trip), (NoticeKinds.PlanUpdated, trip), (NoticeKinds.ExpenseAdded, trip), (NoticeKinds.ShareChanged, trip)]);
         }
-        await using (var c = CreateContext()) await new NoticeWriter(c).DeleteForTripAsync(trip, [NoticeKinds.TripDeleted]);
+        await using (var c = CreateContext()) await new NoticeWriter(c).DeleteForTripAsync(trip, [NoticeKinds.PlanDeleted]);
         await using var check = CreateContext();
         Assert.False(await check.Set<UserNotice>().AnyAsync(n => n.TripId == trip));
     }
@@ -87,7 +86,7 @@ public class InboxRowKindsIntegrationTests(TestDatabase db) : IntegrationTestBas
             await new NoticeWriter(c).UpsertAsync(
             [
                 new NoticeUpsert(aman, NoticeKinds.ExpenseAdded, trip, owner, expense, 300),
-                new NoticeUpsert(owner, NoticeKinds.TripJoined, trip, neha),
+                new NoticeUpsert(owner, NoticeKinds.PlanJoined, trip, neha),
             ]);
         await using var ctx = Db.CreateCountingContext(out var counter);
         counter.Reset();

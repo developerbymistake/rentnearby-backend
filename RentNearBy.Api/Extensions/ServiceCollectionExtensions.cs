@@ -16,29 +16,29 @@ public static class ServiceCollectionExtensions
 {
     public static IServiceCollection AddApplicationServices(this IServiceCollection services, IConfiguration configuration)
     {
-        // Maximum Pool Size is set directly in the DATABASE_URL env var on the server (see
-        // SERVER_PERFORMANCE_TUNING.md, Point 4), not hardcoded here — a deployment-level tuning
-        // knob belongs in deployment config, adjustable without a code change/rebuild.
+        // Two pools. Requests: the connection string as deployed (pool size and timeouts are set in DATABASE_URL, see
+        // SCALE_RUNBOOK.md "Connection budget"). Jobs: the same string as Application Name=rnb-jobs with a cap of 20.
         var connectionString = DbLockConnectionString.Resolve(configuration);
-        services.AddSingleton(new DbLockConnectionString(connectionString));
+        var jobConnectionString = JobDb.ConnectionStringFor(connectionString);
+        // PgAdvisoryLock holds one connection for a whole run: it always comes from the job pool.
+        services.AddSingleton(new DbLockConnectionString(jobConnectionString));
 
         // Pooled instead of AddDbContext: reuses ApplicationDbContext instances across requests
         // instead of allocating/disposing one per request. Safe here — audited the whole
         // Backend for the two pooling pitfalls: ApplicationDbContext itself has no custom
-        // fields to leak state between requests, and every consumer (all handlers, all 10
-        // background workers via IServiceScopeFactory.CreateScope(), AccountDeletionService,
-        // the plan services) resolves it as Scoped, never captured by a Singleton.
+        // fields to leak state between requests, and every consumer resolves it as Scoped, never captured by a Singleton.
         // The owner calendar sync interceptor is a singleton on the pooled options (contract 8.1). The HiddenByPlan query filter on
         // TaxiRoutes makes EF warn about the required TaxiRouteGeometry end; geometry rows are read by route id only.
         services.AddSingleton<OwnerCalendarSyncInterceptor>();
         services.AddSingleton(sp => new TaxiAvailabilityBumpInterceptor(sp.GetService<IConnectionMultiplexer>()));
-        services.AddDbContextPool<ApplicationDbContext>((sp, options) =>
+        services.AddDbContextPool<ApplicationDbContext>((sp, options) => ConfigureDb(sp, options, connectionString));
+        services.AddSingleton<IJobDb>(sp =>
         {
-            var availability = sp.GetRequiredService<TaxiAvailabilityBumpInterceptor>();
-            options.UseNpgsql(connectionString, o => o.UseNetTopologySuite())
-                .AddInterceptors(sp.GetRequiredService<OwnerCalendarSyncInterceptor>(), availability, availability.Commits)
-                .ConfigureWarnings(w => w.Ignore(CoreEventId.PossibleIncorrectRequiredNavigationWithQueryFilterInteractionWarning));
+            var options = new DbContextOptionsBuilder<ApplicationDbContext>();
+            ConfigureDb(sp, options, jobConnectionString);
+            return new JobDb(jobConnectionString, options.Options);
         });
+        RouteContextByFlow(services);
 
         services.AddMemoryCache();
         services.AddScoped<IUnitOfWork, UnitOfWork>();
@@ -107,8 +107,6 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ICityResolver, CityResolver>();
         services.AddSingleton<INearbyContext, NearbyContext>();
         services.AddScoped<INearbyFeedQuery, NearbyFeedQuery>();
-        services.AddSingleton<ITripRoadCache, TripRoadCache>();
-        services.AddScoped<ITripPlannerService, TripPlannerService>();
         // Consumes the atlas.city.changed fanout on queue atlas.city.changed.rentnearby.
         services.AddHostedService<AtlasCityChangedWorkerService>();
 
@@ -155,6 +153,12 @@ public static class ServiceCollectionExtensions
             client.Timeout = TimeSpan.FromSeconds(70); // query timeout=60 + buffer
         });
 
+        // Edge walls: Redis breaker, the per-instance limit fallback, the 60 s session cache.
+        services.AddSingleton<EdgeMetrics>();
+        services.AddSingleton<LocalRateLimitFallback>();
+        services.AddSingleton<RedisGuarded>();
+        services.AddScoped<ISessionCache, SessionCache>();
+
         var redisUrl = configuration["REDIS_URL"];
         if (!string.IsNullOrWhiteSpace(redisUrl))
         {
@@ -180,17 +184,20 @@ public static class ServiceCollectionExtensions
                 return ConnectionMultiplexer.Connect(options);
             });
             services.AddSingleton<IRateLimitService, RedisRateLimitService>();
+            services.AddSingleton<IReadLimiter>(sp => (IReadLimiter)sp.GetRequiredService<IRateLimitService>());
             services.AddSingleton<IOtpStore, RedisOtpStore>();
             services.AddSingleton<IPendingUsernameStore, RedisPendingUsernameStore>();
         }
         else
         {
             services.AddSingleton<IRateLimitService, InMemoryRateLimitService>();
+            services.AddSingleton<IReadLimiter>(sp => sp.GetRequiredService<LocalRateLimitFallback>());
             services.AddSingleton<IOtpStore, MemoryOtpStore>();
             services.AddSingleton<IPendingUsernameStore, MemoryPendingUsernameStore>();
         }
 
         services.AddHttpClient<IOtpService, WhatsAppOtpService>();
+        services.AddHttpClient<IOtpOnceService, WhatsAppOtpService>();
 
         // FCM — Singleton: FirebaseApp.Create() must be called only once
         services.AddSingleton<IFcmService, FcmService>();
@@ -251,7 +258,29 @@ public static class ServiceCollectionExtensions
         services.AddBuddyFeature(configuration);
         services.AddSocialFeature(configuration);
         services.AddOwnerFeature(configuration);
+        services.AddEdge(configuration);
         return services;
+    }
+
+    private static void ConfigureDb(IServiceProvider sp, DbContextOptionsBuilder options, string connectionString)
+    {
+        var availability = sp.GetRequiredService<TaxiAvailabilityBumpInterceptor>();
+        options.UseNpgsql(connectionString, o => o.UseNetTopologySuite())
+            .AddInterceptors(sp.GetRequiredService<OwnerCalendarSyncInterceptor>(), availability, availability.Commits)
+            .ConfigureWarnings(w => w.Ignore(CoreEventId.PossibleIncorrectRequiredNavigationWithQueryFilterInteractionWarning));
+    }
+
+    // A scope opened inside a request flow gets the pooled request context; any other scope (hosted services, start-up)
+    // gets a context on the job pool. No hosted service has to know: the choice is made where the context is resolved.
+    private static void RouteContextByFlow(IServiceCollection services)
+    {
+        var pooled = services.Last(d => d.ServiceType == typeof(ApplicationDbContext));
+        var fromRequestPool = pooled.ImplementationFactory
+            ?? throw new InvalidOperationException("ApplicationDbContext is expected to be registered by AddDbContextPool");
+        services.Remove(pooled);
+        services.AddScoped(sp => DbFlow.IsRequest
+            ? (ApplicationDbContext)fromRequestPool(sp)
+            : sp.GetRequiredService<IJobDb>().Create());
     }
 
     // Contract D-13: role change / account deletion queue Cancel or RevokeProrated only; anything else is a config error.

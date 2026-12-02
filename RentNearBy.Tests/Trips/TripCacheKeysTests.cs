@@ -22,22 +22,6 @@ public class TripCacheKeysTests
     }
 
     [Fact]
-    public void Matrix_Keys()
-    {
-        Assert.Equal("trip:matrix:110000001", TripCacheKeys.Matrix(110000001L));
-        Assert.Equal("trip:matrix:110000001:lock", TripCacheKeys.MatrixLock(110000001L));
-    }
-
-    [Fact]
-    public void Keys_AreDistinct()
-    {
-        const long key = 110000003L;
-        var keys = new[] { TripCacheKeys.Spots(key), TripCacheKeys.Stale(key), TripCacheKeys.Lock(key), TripCacheKeys.Matrix(key), TripCacheKeys.MatrixLock(key),
-            TripCacheKeys.Legacy(key), TripCacheKeys.LegacyStale(key) };
-        Assert.Equal(7, keys.Distinct().Count());
-    }
-
-    [Fact]
     public void Route_Key_IsSha256OfLonLatAtFiveDecimals()
         => Assert.Equal("trip:route:adb0cb47c12cfd1db4990f1b5237b5a48e7f4d218dfeac25801c0d8829ba5c65",
             TripCacheKeys.Route(new[] { (29.3919, 79.4542), (29.4, 79.47) }));

@@ -288,7 +288,7 @@ public sealed class TaxiRequestClosure(
         var reopened = await store.ReopenRequestAsync(db, request.Id, TaxiDispatchRules.AcceptBatch, ct);
         if (reopened is not null)
             await scheduler.AddAtAsync(db, DueActionKinds.RequestStaleExpire, request.Id, request.Id, (int)reopened.Version,
-                TaxiDispatchRules.StaleDueAt(request.DateFrom), ct);
+                TaxiDispatchRules.StaleDueAt(request.DateFrom, request.EventAt), ct);
         await pushes.NotifyAsync(db, new TaxiNotice(TaxiNoticeKind.DriverWithdrew, request.TravellerUserId, request.TripId, request.Id, booking.OfferId), ct);
         acc.Touch(request);
     }

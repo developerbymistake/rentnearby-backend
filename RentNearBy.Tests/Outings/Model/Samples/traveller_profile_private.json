@@ -1,0 +1,13 @@
+{
+  "userId": "33333333-3333-4333-8333-333333333333",
+  "name": "Kabir Joshi",
+  "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,w_160,h_160/u/kabir.jpg",
+  "initial": "K",
+  "age": 31,
+  "plus": false,
+  "friend": {
+    "state": "requested",
+    "requestId": "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+  },
+  "privateProfile": true
+}

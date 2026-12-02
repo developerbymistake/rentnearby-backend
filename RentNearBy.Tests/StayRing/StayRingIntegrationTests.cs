@@ -1,3 +1,4 @@
+using RentNearBy.Core.Models;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
@@ -29,16 +30,22 @@ public class StayRingIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
         public void Wake() => Wakes++;
     }
 
-    private static CreateTripEnquiryRequest Ask(Guid stay) => new() { Kind = TripEnquiryKinds.Stay, Day = 1, Nights = 2, ListingIds = [stay] };
+    // The seeded plan starts in 10 days with 2 nights; the ask covers both nights.
+    private static CreateTripEnquiryRequest Ask(Guid stay)
+    {
+        var checkIn = IstTime.TodayIst(DateTime.UtcNow).AddDays(10);
+        return new() { Kind = TripEnquiryKinds.Stay, CheckIn = checkIn, CheckOut = checkIn.AddDays(2), ListingIds = [stay], StepKey = TripStayDates.StepKey };
+    }
 
     private static async Task<(Guid Seeker, Guid Host, Guid Stay, Guid Trip)> SetupAsync(JourneyHarness h, string host = "Host")
     {
         var seeker = await h.AddSeekerAsync("Priya Sharma");
         var owner = await h.AddStayOwnerAsync(host);
         var stay = await h.AddStayAsync(owner, "Pine View Stay");
-        var trip = await h.AddTripAsync(seeker, h.BuildPlan(("Nainital", 210000001, 2)));
+        var trip = await h.AddPlanAsync(seeker, 3);
         return (seeker, owner, stay, trip);
     }
+
 
     private async Task<Guid> AskOneAsync(JourneyHarness h, Guid trip, Guid seeker, Guid stay)
     {
@@ -53,7 +60,8 @@ public class StayRingIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
         return await read.OutboxMessages.AsNoTracking().SingleOrDefaultAsync(o => o.Key == key);
     }
 
-    // Use cases 1, 2, 14: the ring and the missed ring are written with the enquiry; the "new enquiry" push is still there.
+    // Use cases 1, 2, 14: the ring and the missed ring are written with the enquiry. FIX-1: the "new enquiry" inbox row stays, but its
+    // phone push is not sent next to the ring (it reached the phone first and the ring never alerted).
     [IntegrationFact]
     public async Task New_enquiry_rings_the_stay_owner_in_the_same_transaction()
     {
@@ -65,7 +73,9 @@ public class StayRingIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
         var missed = await RowAsync(StayRingPushKinds.MissedKey(id));
         Assert.NotNull(ring);
         Assert.NotNull(missed);
-        Assert.NotNull(await RowAsync($"enq:{id:N}:new"));
+        Assert.Null(await RowAsync($"enq:{id:N}:new"));
+        await using (var inbox = Db.CreateContext())
+            Assert.True(await inbox.NotificationEvents.AsNoTracking().AnyAsync(n => n.TargetUserId == host && n.Type == NotificationTypes.TripEnquiryReceived));
         var push = JsonSerializer.Deserialize<OutboxPushPayload>(ring!.Payload, Json)!;
         Assert.Equal(host, push.UserId);
         Assert.Equal(NotificationTypes.StayEnquiryRing, push.Kind);
@@ -229,6 +239,90 @@ public class StayRingIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
         await using (var w = Db.CreateContext())
             await w.StayListings.Where(x => x.Id == stay).ExecuteUpdateAsync(x => x.SetProperty(y => y.EnquiryRingOn, false));
         Assert.Equal(new[] { live }, (await store.GetEndedStayRingsAsync([live], CancellationToken.None)).ToArray());
+    }
+
+    // V-TS-2: the traveller adds the next night to an Asked enquiry. A still unsent missed ring is moved and covers the re-ring, so
+    // the visible "updated nights" push stays off; a missed ring already sent cannot cover it, so the visible push goes out.
+    [IntegrationTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Re_ring_sends_the_updated_nights_push_when_the_missed_ring_was_already_sent(bool missedSent)
+    {
+        await using var h = new JourneyHarness(Db);
+        var seeker = await h.AddSeekerAsync("Priya Sharma");
+        var host = await h.AddStayOwnerAsync("Host");
+        var stay = await h.AddStayAsync(host, "Pine View Stay");
+        var trip = await h.AddPlanAsync(seeker, 4);
+        var first = await h.AskAsync(trip, seeker, new CreateTripEnquiryRequest
+        {
+            Kind = TripEnquiryKinds.Stay, CheckIn = h.Start, CheckOut = h.Start.AddDays(1), ListingIds = [stay], StepKey = TripStayDates.StepKey,
+        });
+        Assert.Equal(201, StatusOf(first));
+        var id = Assert.Single(DataOf<TripEnquiryBatchDto>(first).Items).Id;
+        if (missedSent)
+            await using (var w = Db.CreateContext())
+                await w.OutboxMessages.Where(o => o.Key == StayRingPushKinds.MissedKey(id))
+                    .ExecuteUpdateAsync(o => o.SetProperty(x => x.PublishedAt, DateTime.UtcNow));
+
+        var next = await h.AskAsync(trip, seeker, new CreateTripEnquiryRequest
+        {
+            Kind = TripEnquiryKinds.Stay, CheckIn = h.Start.AddDays(1), CheckOut = h.Start.AddDays(2), ListingIds = [stay], StepKey = TripStayDates.StepKey,
+        });
+        Assert.True(StatusOf(next) is 200 or 201);
+        Assert.Equal(id, Assert.Single(DataOf<TripEnquiryBatchDto>(next).Items).Id);
+
+        await using var read = Db.CreateContext();
+        var ringPrefix = StayRingPushKinds.RingKey(id) + ":";
+        Assert.True(await read.OutboxMessages.AsNoTracking().AnyAsync(o => o.Key.StartsWith(ringPrefix)));
+        var updPrefix = $"enq:{id:N}:upd:";
+        Assert.Equal(missedSent, await read.OutboxMessages.AsNoTracking().AnyAsync(o => o.Key.StartsWith(updPrefix)));
+        var missed = await read.OutboxMessages.AsNoTracking().SingleAsync(o => o.Key == StayRingPushKinds.MissedKey(id));
+        Assert.Equal(missedSent, missed.PublishedAt != null);
+    }
+
+    // R2-7: a re-ring rewrites the pending missed ring from the new nights; the owner who never answers is told the nights he was rung for.
+    [IntegrationFact]
+    public async Task Re_ring_rewrites_the_pending_missed_ring_with_the_new_nights()
+    {
+        await using var h = new JourneyHarness(Db);
+        var seeker = await h.AddSeekerAsync("Priya Sharma");
+        var host = await h.AddStayOwnerAsync("Host");
+        var stay = await h.AddStayAsync(host, "Pine View Stay");
+        var trip = await h.AddPlanAsync(seeker, 4);
+        var first = await h.AskAsync(trip, seeker, new CreateTripEnquiryRequest
+        {
+            Kind = TripEnquiryKinds.Stay, CheckIn = h.Start, CheckOut = h.Start.AddDays(1), ListingIds = [stay], StepKey = TripStayDates.StepKey,
+        });
+        Assert.Equal(201, StatusOf(first));
+        var id = Assert.Single(DataOf<TripEnquiryBatchDto>(first).Items).Id;
+        var oldLine = StayRingPayload.DatesLine(h.Start, h.Start.AddDays(1));
+        var before = JsonSerializer.Deserialize<OutboxPushPayload>((await RowAsync(StayRingPushKinds.MissedKey(id)))!.Payload, Json)!;
+        Assert.Contains(oldLine, before.Body);
+
+        var next = await h.AskAsync(trip, seeker, new CreateTripEnquiryRequest
+        {
+            Kind = TripEnquiryKinds.Stay, CheckIn = h.Start.AddDays(1), CheckOut = h.Start.AddDays(2), ListingIds = [stay], StepKey = TripStayDates.StepKey,
+        });
+        Assert.True(StatusOf(next) is 200 or 201);
+
+        await using var read = Db.CreateContext();
+        var row = await read.TripEnquiries.AsNoTracking().SingleAsync(e => e.Id == id);
+        var newLine = StayRingPayload.DatesLine(row.CheckIn, row.CheckOut);
+        Assert.NotEqual(oldLine, newLine);
+        var ringPrefix = StayRingPushKinds.RingKey(id) + ":";
+        var reRing = JsonSerializer.Deserialize<OutboxPushPayload>(
+            (await read.OutboxMessages.AsNoTracking().SingleAsync(o => o.Key.StartsWith(ringPrefix))).Payload, Json)!;
+        var missedRow = await read.OutboxMessages.AsNoTracking().SingleAsync(o => o.Key == StayRingPushKinds.MissedKey(id));
+        Assert.Null(missedRow.PublishedAt);
+        var missed = JsonSerializer.Deserialize<OutboxPushPayload>(missedRow.Payload, Json)!;
+        Assert.Equal(StayRingPayload.MissedTitle, missed.Title);
+        Assert.Contains(newLine, missed.Body);
+        Assert.DoesNotContain(oldLine, missed.Body);
+        Assert.Equal(NotificationTypes.StayEnquiryRingMissed, missed.Kind);
+        Assert.InRange((row.ExpiresAt - missed.ExpiresAtUtc!.Value).Duration().TotalSeconds, 0, 1);
+        Assert.Equal(id.ToString("D"), missed.Data!["enquiryId"]);
+        Assert.Equal(host, missed.UserId);
+        Assert.InRange((missedRow.NextAttemptAt - reRing.ExpiresAtUtc!.Value).Duration().TotalSeconds, 0, 1);
     }
 
     // Use case 16: role change / suspend end every live ring of the owner (reason Closed) and cancel the missed rings.

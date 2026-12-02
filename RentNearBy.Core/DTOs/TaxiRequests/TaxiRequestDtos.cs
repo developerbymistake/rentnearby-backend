@@ -15,32 +15,24 @@ public class TaxiPickupPlaceDto
     public int Drivers { get; set; }
 }
 
+// T1 (07 section 3.2). kind "plan" | "event"; event: drop = [], eventAt UTC, dateFrom = dateTo = the event day (IST).
 public class PickupPlacesDto
 {
     public bool Paused { get; set; }
-    public TaxiCityRefDto? FirstCity { get; set; }
-    public TaxiCityRefDto? LastCity { get; set; }
+    public string Kind { get; set; } = string.Empty;
+    public TaxiCityRefDto City { get; set; } = new();
+    public DateOnly DateFrom { get; set; }
+    public DateOnly DateTo { get; set; }
+    public DateTime? EventAt { get; set; }
+    public string? EventPlace { get; set; }
     public List<TaxiPickupPlaceDto> Pickup { get; set; } = new();
     public List<TaxiPickupPlaceDto> Drop { get; set; } = new();
     public int SightseeingDrivers { get; set; }
     public int Travellers { get; set; }
     public int SuggestedSeats { get; set; }
-    // O4: drivers per trip city for sightseeing (the city of the first chosen sightseeing day decides). Additive field.
-    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    public List<TaxiSightseeingCityDto>? SightseeingCities { get; set; }
-    // O2: seat choices of a request and the largest group one request takes.
-    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    public List<int>? SeatOptions { get; set; }
-    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    public int? MaxTravellers { get; set; }
-}
-
-public class TaxiSightseeingCityDto
-{
-    public long CityKey { get; set; }
-    public string Name { get; set; } = string.Empty;
-    public List<int> Days { get; set; } = new();
-    public int Drivers { get; set; }
+    public int PlacesCount { get; set; }
+    public List<int> SeatOptions { get; set; } = new();
+    public int MaxTravellers { get; set; }
 }
 
 public class TaxiSectionsDto
@@ -59,7 +51,7 @@ public class CreateTaxiPickupDto
 public class CreateTaxiSightseeingDto
 {
     public bool On { get; set; }
-    public List<int> Days { get; set; } = new();
+    public List<DateOnly> Dates { get; set; } = new();
 }
 
 public class CreateTaxiDropDto
@@ -69,13 +61,9 @@ public class CreateTaxiDropDto
     public long? CityKey { get; set; }
 }
 
-public class TaxiDayStatDto
-{
-    public int Day { get; set; }
-    public int Km { get; set; }
-    public int Minutes { get; set; }
-}
-
+// T2 (07 section 3.3). Plan: pickup, sightseeing dates, drop, seats, sharePlaces (the server reads the places itself).
+// Event: pickup and seats only. Unknown members are refused (strict JSON).
+[System.Text.Json.Serialization.JsonUnmappedMemberHandling(System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow)]
 public class CreateTaxiRequestDto
 {
     public Guid? ClientRequestId { get; set; }
@@ -83,7 +71,7 @@ public class CreateTaxiRequestDto
     public CreateTaxiSightseeingDto Sightseeing { get; set; } = new();
     public CreateTaxiDropDto Drop { get; set; } = new();
     public int Seats { get; set; }
-    public List<TaxiDayStatDto> DayStats { get; set; } = new();
+    public bool SharePlaces { get; set; }
 }
 
 public class CancelTaxiRequestDto
@@ -97,11 +85,13 @@ public class RateTaxiRequestDto
     public int Stars { get; set; }
 }
 
+// Event: cityKey = the event city, name = the event place, eventPlace true.
 public class TaxiRequestDropDto
 {
     public long CityKey { get; set; }
     public string Name { get; set; } = string.Empty;
     public bool SameAsPickup { get; set; }
+    public bool EventPlace { get; set; }
 }
 
 public class TaxiRequestDriverDto
@@ -163,7 +153,10 @@ public class TaxiRequestDto
     public DateOnly DateFrom { get; set; }
     public DateOnly DateTo { get; set; }
     public int DayCount { get; set; }
-    public List<int> SightseeingDays { get; set; } = new();
+    public string Kind { get; set; } = string.Empty;
+    public List<DateOnly> SightseeingDates { get; set; } = new();
+    public DateTime? EventAt { get; set; }
+    public int PlacesShared { get; set; }
     public int AskedCount { get; set; }
     public int RingingCount { get; set; }
     public int AcceptedCount { get; set; }
@@ -188,6 +181,13 @@ public class LegacyTaxiEnquiryDto
 public class LegacyTaxiActiveData
 {
     public List<LegacyTaxiEnquiryDto> Enquiries { get; set; } = new();
+}
+
+// data of 409 TripDatesRequired (taxi and stay): the plan dates are still rough.
+public class TripDatesRequiredData
+{
+    public string DateMode { get; set; } = string.Empty;
+    public int? WindowMonths { get; set; }
 }
 
 // data of 409 PlanLocked.

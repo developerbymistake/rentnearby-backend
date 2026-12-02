@@ -29,7 +29,7 @@ public sealed class OwnerCalendarSync : IOwnerCalendarSync
         SELECT b."Id", b."Status", b."DriverListingId", b."DriverUserId", b."TravellerUserId", b."DateFrom", b."DateTo", b."CancelledBy",
                b."CancelledAt", b."BookedAt", b."CompletedAt", b."PickupCityName", b."Seats", b."TravellerName",
                r."DropCityName", r."DropSameAsPickup", r."Travellers", r."TripSnapshotJson"::text AS "TripSnapshotJson",
-               r."SightseeingDaysJson"::text AS "SightseeingDaysJson"
+               r."SightseeingDatesJson"::text AS "SightseeingDatesJson"
         FROM "TaxiBookings" b
         LEFT JOIN "TaxiRequests" r ON r."Id" = b."RequestId"
         WHERE b."Id" = @id

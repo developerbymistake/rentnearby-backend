@@ -44,15 +44,11 @@ public static class BuddyPushCopy
 
     private static string TripBalancesArgs(Guid tripId) => Args(("tripId", tripId.ToString()), ("tab", "balances"));
 
-    public static PushSpec BuddyRequestReceived(Guid toUserId, Guid requestId, string fromName, string fromUsername) => new(
-        toUserId, NotificationTypes.BuddyRequestReceived, $"buddyreq:{N(requestId)}",
-        "New buddy request", $"{fromName} ({fromUsername}) wants to be your buddy.",
-        UserNotificationRoutes.Buddies, Args(("tab", "requests")), $"buddyreq:{N(toUserId)}");
-
-    public static PushSpec BuddyRequestAccepted(Guid senderUserId, Guid requestId, string accepterName) => new(
-        senderUserId, NotificationTypes.BuddyRequestAccepted, $"buddyacc:{N(requestId)}",
-        "Request accepted", $"{accepterName} is now your buddy.",
-        UserNotificationRoutes.Buddies, Args(("tab", "buddies")), $"buddyacc:{N(senderUserId)}");
+    // Owner account deletion tombstones his outings: one push per joined member, never the title or a name.
+    public static PushSpec PlanDeletedForMember(Guid userId, Guid tripId) => new(
+        userId, NotificationTypes.TripDeletedForViewer, Outings.OutingPushKeys.Deleted(tripId, userId),
+        "Plan cancelled", "A plan you joined was cancelled.",
+        UserNotificationRoutes.MyTrips, Args(("deletedTripId", tripId.ToString())), $"trip:{N(tripId)}");
 
     public static PushSpec TripInvite(Guid toUserId, Guid memberId, int memberVersion, Guid tripId, string ownerName, string title) => new(
         toUserId, NotificationTypes.TripInvite, $"tripinv:{N(memberId)}:{memberVersion}",
@@ -74,56 +70,60 @@ public static class BuddyPushCopy
         "Removed from a trip", $"{ownerName} removed you from {title}.",
         UserNotificationRoutes.TripView, TripArgs(tripId), $"trip:{N(tripId)}");
 
+    // ARCH 5.12 (rule 12, C21): a push names at most the actor's FIRST name and never the outing title (lock screen); the
+    // title stays in the in-app notice.
+    private static string First(string? name) => Social.SocialRules.FirstName(name);
+
     // ownerName null = the owner's account was deleted.
-    public static PushSpec TripDeletedForViewer(Guid userId, Guid tripId, string? ownerName, string title) => new(
+    public static PushSpec TripDeletedForViewer(Guid userId, Guid tripId, string? ownerName) => new(
         userId, NotificationTypes.TripDeletedForViewer, $"tripdel:{N(tripId)}:{N(userId)}",
-        "Trip deleted", ownerName is null ? $"{title} was deleted." : $"{ownerName} deleted {title}.",
+        "Trip deleted", ownerName is null ? "A trip you joined was deleted." : $"{First(ownerName)} deleted a trip you joined.",
         UserNotificationRoutes.MyTrips, Args(("deletedTripId", tripId.ToString())), $"trip:{N(tripId)}");
 
-    public static PushSpec TripExpensesUpdated(Guid userId, Guid tripId, string ownerName, string title, DateTime nowUtc) => new(
+    public static PushSpec TripExpensesUpdated(Guid userId, Guid tripId, string ownerName, DateTime nowUtc) => new(
         userId, NotificationTypes.TripExpensesUpdated, $"exp:{N(tripId)}:{N(userId)}:{Bucket(nowUtc, BuddyLimits.ExpensePushBucketMinutes)}",
-        "Expenses updated", $"{ownerName} updated the expenses of {title}.",
+        "Expenses updated", $"{First(ownerName)} updated the expenses of your trip.",
         UserNotificationRoutes.TripExpenses, TripArgs(tripId), $"exp:{N(tripId)}", BuddyLimits.ExpensePushDelay);
 
-    private static string ReminderBody(IReadOnlyList<(string ReceiverName, long Amount)> owed, string title)
+    private static string ReminderBody(IReadOnlyList<(string ReceiverName, long Amount)> owed)
     {
-        if (owed.Count == 1) return $"You owe {owed[0].ReceiverName} {Rupees(owed[0].Amount)}.";
-        return $"You owe {Rupees(owed.Sum(o => o.Amount))} on {title}.";
+        if (owed.Count == 1) return $"You owe {First(owed[0].ReceiverName)} {Rupees(owed[0].Amount)}.";
+        return $"You owe {Rupees(owed.Sum(o => o.Amount))} on your trip.";
     }
 
-    public static PushSpec ManualReminder(Guid payerUserId, Guid tripId, string title, IReadOnlyList<(string ReceiverName, long Amount)> owed, DateOnly istDate) => new(
+    public static PushSpec ManualReminder(Guid payerUserId, Guid tripId, IReadOnlyList<(string ReceiverName, long Amount)> owed, DateOnly istDate) => new(
         payerUserId, NotificationTypes.TripSettleReminder, $"remind:{N(tripId)}:{N(payerUserId)}:{istDate:yyyyMMdd}",
-        "Time to settle up", ReminderBody(owed, title),
+        "Time to settle up", ReminderBody(owed),
         UserNotificationRoutes.TripExpenses, TripArgs(tripId), $"settle:{N(tripId)}");
 
-    public static PushSpec AutoReminder(Guid payerUserId, Guid tripId, string title, IReadOnlyList<(string ReceiverName, long Amount)> owed, int daysAfterEnd) => new(
+    public static PushSpec AutoReminder(Guid payerUserId, Guid tripId, IReadOnlyList<(string ReceiverName, long Amount)> owed, int daysAfterEnd) => new(
         payerUserId, NotificationTypes.TripSettleReminder, $"autoremind:{N(tripId)}:{N(payerUserId)}:{daysAfterEnd}",
-        "Time to settle up", ReminderBody(owed, title),
+        "Time to settle up", ReminderBody(owed),
         UserNotificationRoutes.TripExpenses, TripArgs(tripId), $"settle:{N(tripId)}");
 
-    public static PushSpec PaymentSaidPaid(Guid userId, Guid paymentId, Guid tripId, string payerName, long amount, string title, string ownerName, bool toOwner) => new(
+    public static PushSpec PaymentSaidPaid(Guid userId, Guid paymentId, Guid tripId, string payerName, long amount, string ownerName, bool toOwner) => new(
         userId, NotificationTypes.TripPaymentSaidPaid, $"paid:{N(paymentId)}:{N(userId)}",
-        $"{payerName} says paid",
+        $"{First(payerName)} says paid",
         toOwner
-            ? $"{Rupees(amount)} for {title}. Mark it received when it is in your account."
-            : $"{Rupees(amount)} for {title}. {ownerName} will mark it as received.",
+            ? $"{Rupees(amount)}. Mark it received when it is in your account."
+            : $"{Rupees(amount)}. {First(ownerName)} will mark it as received.",
         UserNotificationRoutes.TripExpenses, TripBalancesArgs(tripId), $"pay:{N(tripId)}");
 
     public static PushSpec PaymentReceived(Guid userId, Guid paymentId, Guid tripId, string payerName, string receiverName, long amount, bool toPayer) => new(
         userId, NotificationTypes.TripPaymentReceived, $"recv:{N(paymentId)}:{N(userId)}",
         "Payment received",
         toPayer
-            ? $"{receiverName} got your {Rupees(amount)}."
-            : $"{payerName}'s {Rupees(amount)} to you is marked as received.",
+            ? $"{First(receiverName)} got your {Rupees(amount)}."
+            : $"{First(payerName)}'s {Rupees(amount)} to you is marked as received.",
         UserNotificationRoutes.TripExpenses, TripArgs(tripId), $"pay:{N(tripId)}");
 
-    public static PushSpec PaymentWithdrawn(Guid userId, Guid paymentId, Guid tripId, string payerName, long amount, string title) => new(
+    public static PushSpec PaymentWithdrawn(Guid userId, Guid paymentId, Guid tripId, string payerName, long amount) => new(
         userId, NotificationTypes.TripPaymentWithdrawn, $"wd:{N(paymentId)}:{N(userId)}",
-        $"{payerName} took back a payment", $"{Rupees(amount)} for {title} is open again.",
+        $"{First(payerName)} took back a payment", $"{Rupees(amount)} is open again.",
         UserNotificationRoutes.TripExpenses, TripBalancesArgs(tripId), $"pay:{N(tripId)}");
 
     public static PushSpec PaymentNotReceived(Guid payerUserId, Guid paymentId, Guid tripId, string ownerName, long amount) => new(
         payerUserId, NotificationTypes.TripPaymentNotReceived, $"notrecv:{N(paymentId)}",
-        "Payment not received", $"{ownerName} has not got your {Rupees(amount)} yet. Please check.",
+        "Payment not received", $"{First(ownerName)} has not got your {Rupees(amount)} yet. Please check.",
         UserNotificationRoutes.TripExpenses, TripArgs(tripId), $"pay:{N(tripId)}");
 }

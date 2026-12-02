@@ -45,7 +45,7 @@ public class GroupARuleSqlTests
         Assert.Contains("\"TripEnquiries\"", sql);
         Assert.Contains(TripEnquiryStatuses.OpenSqlList, sql);
         Assert.Contains("\"Trips\"", sql);
-        Assert.Contains("tr.\"Status\" <> 'Completed'", sql);
+        Assert.Contains("tr.\"State\" = 'A'", sql);
         Assert.Contains("tr.\"EndDate\" IS NULL OR tr.\"EndDate\" >= @today", sql);
     }
 

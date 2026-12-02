@@ -1,0 +1,121 @@
+{
+  "seatsMin": 1,
+  "seatsMax": 50,
+  "titleMin": 3,
+  "titleMax": 60,
+  "aboutMax": 500,
+  "noteMax": 200,
+  "maxNights": 5,
+  "windowMonthsMin": 1,
+  "windowMonthsMax": 6,
+  "windowMonthsDefault": 2,
+  "exactStartAheadDays": 365,
+  "eventMinLeadMinutes": 15,
+  "eventAheadDays": 180,
+  "maxPlaces": 60,
+  "partyMax": 12,
+  "adultsMin": 1,
+  "pendingRequestsMax": 50,
+  "createsPerDay": 6,
+  "inviteLinkDays": 7,
+  "invitesPerDay": 30,
+  "chatAfterEndHours": 48,
+  "eventCityChangeHours": 6,
+  "profileViewKeepDays": 30,
+  "plansNearKm": 150,
+  "eventsNearKm": 50,
+  "goingPreviewMax": 5,
+  "pageMax": 50,
+  "feedbackMin": 10,
+  "feedbackMax": 2000,
+  "feedbackPerDay": 5,
+  "maxFriends": 500,
+  "maxWaitingSent": 20,
+  "maxPendingReceived": 100,
+  "kinds": [
+    "plan",
+    "event"
+  ],
+  "visibilities": [
+    "public",
+    "friends",
+    "private"
+  ],
+  "joinGenders": [
+    "A",
+    "M",
+    "F"
+  ],
+  "dateModes": [
+    "exact",
+    "rough"
+  ],
+  "messagePolicies": [
+    "Everyone",
+    "Friends"
+  ],
+  "liveScopes": [
+    "requests",
+    "members",
+    "page",
+    "places",
+    "limits",
+    "friends",
+    "friendRequests"
+  ],
+  "plusFeatures": [
+    "womenOnly",
+    "nearMe",
+    "travelMode",
+    "profileViews",
+    "groupChat"
+  ],
+  "seekerKeys": {
+    "SeekerPlans": {
+      "free": 4,
+      "plus": 10
+    },
+    "SeekerEvents": {
+      "free": 2,
+      "plus": 6
+    },
+    "SeekerFriendRequestsPerDay": {
+      "free": 2,
+      "plus": 10
+    },
+    "SeekerOpenJoinRequests": {
+      "free": 3,
+      "plus": 10
+    },
+    "SeekerNewChatsPerDay": {
+      "free": 3,
+      "plus": 10
+    },
+    "SeekerGenderOnlyTrips": {
+      "free": 0,
+      "plus": 1
+    },
+    "SeekerNearMe": {
+      "free": 0,
+      "plus": 1
+    },
+    "SeekerTravelMode": {
+      "free": 0,
+      "plus": 1
+    },
+    "SeekerProfileViews": {
+      "free": 0,
+      "plus": 1
+    },
+    "SeekerGroupChat": {
+      "free": 0,
+      "plus": 1
+    }
+  },
+  "seekerPlus": {
+    "priceInr": 200,
+    "cycleMonths": 1,
+    "playProductId": "seeker_plus",
+    "playBasePlanId": "cycle-1m"
+  }
+}

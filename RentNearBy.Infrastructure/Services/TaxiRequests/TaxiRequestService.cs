@@ -8,7 +8,11 @@ using RentNearBy.Core.DTOs.TaxiRequests;
 using RentNearBy.Core.Entities;
 using RentNearBy.Core.Entities.TaxiRequests;
 using RentNearBy.Core.Interfaces;
+using RentNearBy.Core.Interfaces.Outings;
+using RentNearBy.Core.Interfaces.Social;
 using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Outings;
+using RentNearBy.Core.Models.Social;
 using RentNearBy.Core.Models.TaxiRequests;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Services.TaxiRequests.Matching;
@@ -34,6 +38,8 @@ public sealed class TaxiRequestService(
     ApplicationDbContext db,
     TaxiRequestStore store,
     TaxiPickupPlaces places,
+    IOutingPlacesReader outingPlaces,
+    ISeekerLimits seekerLimits,
     IDueActionScheduler scheduler,
     ITaxiPushWriter pushes,
     IRateLimitService rateLimiter,
@@ -53,8 +59,8 @@ public sealed class TaxiRequestService(
     public async Task<TaxiRequestResult> CreateAsync(Guid tripId, Guid userId, CreateTaxiRequestDto body, CancellationToken ct = default)
     {
         var trip = await db.Trips.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tripId, ct);
-        if (trip is null) return TaxiRequestResult.Fail(404, TripErrorTypes.TripNotFound, message: "Trip not found");
-        if (trip.OwnerUserId != userId) return TaxiRequestResult.Fail(403, TaxiRequestErrorTypes.NotTripOwner);
+        if (trip is null || trip.State == OutingStates.Deleted) return TaxiRequestResult.Fail(404, SocialErrorTypes.TripNotFound, message: "Trip not found");
+        if (trip.OwnerUserId != userId) return TaxiRequestResult.Fail(404, SocialErrorTypes.TripNotFound, message: "Trip not found");
 
         if (body.ClientRequestId is { } clientId && await FindByClientIdAsync(userId, clientId, ct) is { } replay)
             return ReplayOrConflict(replay, tripId);
@@ -70,86 +76,79 @@ public sealed class TaxiRequestService(
 
     private async Task<TaxiRequestResult> CreateCoreAsync(Trip trip, Guid userId, CreateTaxiRequestDto body, CancellationToken ct)
     {
-        // The pickup lists need the catalog (no call inside a transaction), so they are read first; the trip is checked
-        // again under its lock and a plan whose first or last city moved meanwhile is read once more from the start.
-        for (var attempt = 0; attempt < 2; attempt++)
-        {
-            var cities = CitiesOf(TripPlanReader.Read(trip), body);
-            var lists = await places.GetAsync(cities.First, cities.Last, ct);
-            var sightseeingDrivers = cities.Sightseeing == cities.First ? lists.SightseeingDrivers : await places.CountForAsync(cities.Sightseeing, ct);
-            if (Check(trip, body, lists, cities, sightseeingDrivers).Error is { } early) return TaxiRequestResult.Fail(early);
+        // The pickup lists need the catalog (no call inside a transaction), so they are read first. The city never changes
+        // after insert, so the lists stay right for the checks repeated under the trip lock.
+        if (await TaxiOutingGate.RefusalAsync(trip, userId, seekerLimits, ct) is { } gated) return TaxiRequestResult.Fail(gated);
+        var lists = await places.GetAsync(trip.CityKey, trip.CityKey, ct);
+        if (Check(trip, body, lists).Error is { } early) return TaxiRequestResult.Fail(early);
 
-            var outcome = await PgRetry.OnceAsync(db, c => InsertUnderTripLockAsync(trip.Id, userId, body, lists, cities, sightseeingDrivers, c), ct, logger);
-            if (outcome.Retry is { } fresh)
-            {
-                trip = fresh;
-                continue;
-            }
-            if (outcome.Result is { Created: true, Request: { } created } ok)
-            {
-                await store.AfterCommitAsync(new TaxiClosureResult([created.DispatchCityKey], [],
-                    [new TaxiRequestChange(created.Id, created.TripId, created.TravellerUserId, created.Version, created.Status)]));
-                return ok;
-            }
-            return outcome.Result!;
-        }
-        return TaxiRequestResult.Fail(409, TaxiRequestErrorTypes.TaxiRequestStateInvalid);
+        var result = await PgRetry.OnceAsync(db, c => InsertUnderTripLockAsync(trip.Id, userId, body, lists, c), ct, logger);
+        if (result is { Created: true, Request: { } created })
+            await store.AfterCommitAsync(new TaxiClosureResult([created.DispatchCityKey], [],
+                [new TaxiRequestChange(created.Id, created.TripId, created.TravellerUserId, created.Version, created.Status)]));
+        return result;
     }
 
-    private sealed record InsertOutcome(TaxiRequestResult? Result, Trip? Retry);
-
-    // The plan cities a create depends on: first and last (pickup and drop lists) and the sightseeing city (O4).
-    public sealed record TaxiCreateCities(long First, long Last, long Sightseeing);
-
-    public static TaxiCreateCities CitiesOf(TripPlan plan, CreateTaxiRequestDto body)
-    {
-        var (first, last) = EndCities(plan);
-        var days = body.Sightseeing?.On == true ? body.Sightseeing.Days : null;
-        return new TaxiCreateCities(first, last, TaxiRequestCreateRules.SightseeingCityOf(plan, days, first));
-    }
-
-    private async Task<InsertOutcome> InsertUnderTripLockAsync(Guid tripId, Guid userId, CreateTaxiRequestDto body, TaxiPickupLists lists,
-        TaxiCreateCities cities, int sightseeingDrivers, CancellationToken ct)
+    private async Task<TaxiRequestResult> InsertUnderTripLockAsync(Guid tripId, Guid userId, CreateTaxiRequestDto body, TaxiPickupLists lists,
+        CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
         await store.LockTripAsync(db, tripId, ct);
         var trip = await db.Trips.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tripId, ct);
-        if (trip is null) return new InsertOutcome(TaxiRequestResult.Fail(404, TripErrorTypes.TripNotFound, message: "Trip not found"), null);
-        if (trip.OwnerUserId != userId) return new InsertOutcome(TaxiRequestResult.Fail(403, TaxiRequestErrorTypes.NotTripOwner), null);
-
-        var plan = TripPlanReader.Read(trip);
-        if (CitiesOf(plan, body) != cities) return new InsertOutcome(null, trip);
+        if (trip is null || trip.State == OutingStates.Deleted) return TaxiRequestResult.Fail(404, SocialErrorTypes.TripNotFound, message: "Trip not found");
+        if (trip.OwnerUserId != userId) return TaxiRequestResult.Fail(404, SocialErrorTypes.TripNotFound, message: "Trip not found");
+        if (await TaxiOutingGate.RefusalAsync(trip, userId, seekerLimits, ct) is { } gated) return TaxiRequestResult.Fail(gated);
 
         if (body.ClientRequestId is { } clientId && await FindByClientIdAsync(userId, clientId, ct) is { } replay)
-            return new InsertOutcome(ReplayOrConflict(replay, tripId), null);
+            return ReplayOrConflict(replay, tripId);
 
-        var check = Check(trip, body, lists, cities, sightseeingDrivers);
-        if (check.Error is { } error) return new InsertOutcome(TaxiRequestResult.Fail(error), null);
+        var check = Check(trip, body, lists);
+        if (check.Error is { } error) return TaxiRequestResult.Fail(error);
         var createPlan = check.Plan!;
 
         var legacyRows = await db.TripEnquiries.AsNoTracking()
             .Where(e => e.TripId == tripId && e.Kind == TripEnquiryKinds.Taxi && TripEnquiryStatuses.Open.Contains(e.Status))
             .ToListAsync(ct);
         if (TaxiRequestCreateRules.LegacyBlock(legacyRows) is { } legacy)
-            return new InsertOutcome(TaxiRequestResult.Fail(TaxiRequestCreateRules.LegacyError(legacy)), null);
+            return TaxiRequestResult.Fail(TaxiRequestCreateRules.LegacyError(legacy));
 
         if (await ActiveRequestIdAsync(tripId, ct) is { } activeId)
-            return new InsertOutcome(AlreadyActive(activeId), null);
+            return AlreadyActive(activeId);
 
         // O3 + O10: one traveller, one taxi per date. The traveller lock serialises his creates across trips, so two trips
         // racing cannot both pass the overlap check.
         await db.Database.ExecuteSqlRawAsync(TravellerLockSql, [Uuid("traveller", userId)], ct);
         if (await OverlapOfAsync(userId, tripId, createPlan.Occupied, ct) is { } overlap)
-            return new InsertOutcome(TaxiRequestResult.Fail(TaxiRequestCreateRules.OverlapError(overlap)), null);
+            return TaxiRequestResult.Fail(TaxiRequestCreateRules.OverlapError(overlap));
 
         // The lists count registered drivers; only a driver the matcher can ring makes the request worth creating.
         var readiness = await TaxiCandidateQuery.CountReadyAsync(db, userId, createPlan, ct);
         if (TaxiRequestCreateRules.ReadinessError(readiness) is { } notReady)
-            return new InsertOutcome(TaxiRequestResult.Fail(notReady), null);
+            return TaxiRequestResult.Fail(notReady);
 
+        var isEvent = trip.Kind == OutingKinds.Event;
         var pickupName = lists.PickupName(createPlan.PickupCityKey);
         var dropName = createPlan.DropSameAsPickup ? pickupName : lists.DropName(createPlan.DropCityKey);
-        var snapshot = TaxiTripSnapshot.Build(plan, createPlan.TripStart, trip.Title, body, pickupName, dropName);
+        // D5: places are read from the stored plan by the server, never from the body.
+        var shared = !isEvent && body.SharePlaces ? await outingPlaces.ReadAsync(tripId, ct) : null;
+        var going = trip.MemberCount + 1;
+        var snapshot = TaxiTripSnapshot.Build(new TaxiSnapshotInput(
+            trip.Title,
+            trip.Kind,
+            trip.CityName,
+            isEvent ? createPlan.Occupied.From : trip.StartDate!.Value,
+            isEvent ? createPlan.Occupied.To : trip.EndDate!.Value,
+            trip.Adults ?? TaxiRequestCreateRules.PartyDefault(going),
+            trip.Adults is null ? 0 : trip.Children ?? 0,
+            createPlan.EventAt,
+            trip.PlaceName,
+            body.Pickup?.On == true,
+            pickupName,
+            !isEvent && body.Drop?.On == true,
+            createPlan.DropSameAsPickup,
+            dropName,
+            createPlan.SightseeingDates,
+            shared));
 
         var request = new TaxiRequest
         {
@@ -158,21 +157,24 @@ public sealed class TaxiRequestService(
             TravellerUserId = userId,
             Status = RequestStates.Open,
             WantPickup = body.Pickup?.On == true,
-            WantSightseeing = body.Sightseeing?.On == true,
-            WantDrop = body.Drop?.On == true,
+            WantSightseeing = !isEvent && body.Sightseeing?.On == true,
+            // An event taxi always ends at the event place: that is its drop section.
+            WantDrop = isEvent || body.Drop?.On == true,
             PickupCityKey = createPlan.PickupCityKey,
             PickupCityName = pickupName,
-            DropCityKey = createPlan.DropCityKey,
-            DropCityName = dropName,
+            DropCityKey = isEvent ? trip.CityKey : createPlan.DropCityKey,
+            DropCityName = isEvent ? trip.CityName : dropName,
             DropSameAsPickup = createPlan.DropSameAsPickup,
+            DropPlaceName = isEvent ? TripTextSafety.CleanOrNull(trip.PlaceName, 120) : null,
             DispatchCityKey = createPlan.DispatchCityKey,
             MatchToCityKey = createPlan.MatchToCityKey,
             MatchFromCityKey = createPlan.MatchFromCityKey,
             Seats = (short)createPlan.Seats,
-            Travellers = (short)TaxiRequestCreateRules.TravellersOf(plan.Settings),
+            Travellers = (short)TaxiRequestCreateRules.TravellersOf(trip.Adults, trip.Children, going),
             DateFrom = createPlan.Occupied.From,
             DateTo = createPlan.Occupied.To,
-            SightseeingDaysJson = JsonSerializer.Serialize(createPlan.SightseeingDays),
+            SightseeingDatesJson = JsonSerializer.Serialize(createPlan.SightseeingDates),
+            EventAt = createPlan.EventAt,
             TripSnapshotJson = snapshot.ToJson(),
             ClientRequestId = body.ClientRequestId,
         };
@@ -186,15 +188,16 @@ public sealed class TaxiRequestService(
             // Another create of this trip or this client id won the race (the trip lock makes it rare).
             await tx.RollbackAsync(ct);
             db.ChangeTracker.Clear();
-            return new InsertOutcome(await AfterRaceAsync(tripId, userId, body.ClientRequestId, ct), null);
+            return await AfterRaceAsync(tripId, userId, body.ClientRequestId, ct);
         }
 
-        await scheduler.AddAtAsync(db, DueActionKinds.RequestStaleExpire, request.Id, request.Id, 0, TaxiDispatchRules.StaleDueAt(request.DateFrom), ct);
+        await scheduler.AddAtAsync(db, DueActionKinds.RequestStaleExpire, request.Id, request.Id, 0,
+            TaxiDispatchRules.StaleDueAt(request.DateFrom, request.EventAt), ct);
         await tx.CommitAsync(ct);
         db.ChangeTracker.Clear();
 
         var saved = await LoadAsync(request.Id, ct);
-        return new InsertOutcome(TaxiRequestResult.Ok(saved!, created: true), null);
+        return TaxiRequestResult.Ok(saved!, created: true);
     }
 
     // T5. Booked needs a chip and ends as BookingCancelledByTraveller; InProgress is ended with T9, not cancelled.
@@ -377,23 +380,28 @@ public sealed class TaxiRequestService(
         return fresh is null ? TaxiRequestResult.Fail(404, TaxiRequestErrorTypes.TaxiRequestNotFound) : TaxiRequestResult.Ok(fresh);
     }
 
-    private TaxiCreateCheck Check(Trip trip, CreateTaxiRequestDto body, TaxiPickupLists lists, TaxiCreateCities cities, int sightseeingDrivers)
+    private TaxiCreateCheck Check(Trip trip, CreateTaxiRequestDto body, TaxiPickupLists lists)
     {
-        var plan = TripPlanReader.Read(trip);
-        var facts = new TaxiCreateFacts(
-            plan.Settings?.StartDate,
-            plan.Days?.Count(d => d != null) ?? 0,
-            trip.Status == TripStatuses.Completed,
-            IstTime.TodayIst(_utcNow()),
-            cities.First,
-            cities.Last,
+        var now = _utcNow();
+        return TaxiRequestCreateRules.Check(body, FactsOf(trip, lists, now));
+    }
+
+    public static TaxiCreateFacts FactsOf(Trip trip, TaxiPickupLists lists, DateTime nowUtc)
+        => new(
+            trip.Kind,
+            trip.StartDate,
+            trip.EndDate,
+            trip.Kind == OutingKinds.Plan && trip.DateMode != OutingDateModes.Exact,
+            trip.WindowMonths,
+            trip.State == OutingStates.Completed,
+            IstTime.TodayIst(nowUtc),
+            nowUtc,
+            trip.CityKey,
             lists.PickupKeys,
             lists.DropKeys,
-            sightseeingDrivers,
-            cities.Sightseeing,
-            TaxiRequestCreateRules.TravellersOf(plan.Settings));
-        return TaxiRequestCreateRules.Check(body, facts);
-    }
+            lists.SightseeingDrivers,
+            TaxiRequestCreateRules.TravellersOf(trip.Adults, trip.Children, trip.MemberCount + 1),
+            trip.EventAt);
 
     public const string TravellerLockSql = "SELECT pg_advisory_xact_lock(hashtextextended('taxi-traveller:' || @traveller::text, 0))";
 
@@ -420,15 +428,6 @@ public sealed class TaxiRequestService(
                 orderby b.DateFrom
                 select new TaxiOverlap(b.TripId, t != null ? t.Title : b.TripName, b.RequestId, b.DateFrom, b.DateTo))
             .FirstOrDefaultAsync(ct);
-    }
-
-    // First city = leg of day 1, last city = leg of the last day (a plan without days uses its legs).
-    public static (long First, long Last) EndCities(TripPlan plan)
-    {
-        var days = plan.Days?.Where(d => d != null).Select(d => d.Day).ToList() ?? [];
-        if (days.Count == 0 || plan.Legs is not { Count: > 0 })
-            return (plan.Legs?.FirstOrDefault()?.CityKey ?? plan.CityKey, plan.Legs?.LastOrDefault()?.CityKey ?? plan.CityKey);
-        return (plan.LegOf(days.Min())?.CityKey ?? plan.CityKey, plan.LegOf(days.Max())?.CityKey ?? plan.CityKey);
     }
 
     public const string ClientIdReusedMessage = "Invalid request id";

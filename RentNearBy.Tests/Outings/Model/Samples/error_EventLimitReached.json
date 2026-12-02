@@ -1,0 +1,14 @@
+{
+  "type": "EventLimitReached",
+  "status": 409,
+  "data": {
+    "kind": "event",
+    "limit": 2,
+    "used": 2,
+    "locked": 0,
+    "freeLimit": 2,
+    "paidLimit": 6,
+    "canUpgrade": true,
+    "planState": "Free"
+  }
+}

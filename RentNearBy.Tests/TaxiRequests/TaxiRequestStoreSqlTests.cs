@@ -73,7 +73,7 @@ public class TaxiRequestStoreSqlTests
         Assert.Contains("\"Version\" = \"Version\" + 1", TaxiRequestStoreSql.BumpVersion);
         Assert.Contains("FOR UPDATE OF r", TaxiRequestStoreSql.LockRequestOfOffer);
         Assert.Contains("FOR UPDATE OF r", TaxiRequestStoreSql.LockRequestOfBooking);
-        Assert.Equal("SELECT 1 FROM \"Trips\" WHERE \"Id\" = @id FOR UPDATE", TaxiRequestStoreSql.LockTrip);
+        Assert.Equal("SELECT 1 FROM \"Trips\" WHERE \"Id\" = @id FOR NO KEY UPDATE", TaxiRequestStoreSql.LockTrip);
     }
 
     [Fact]

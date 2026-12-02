@@ -5,29 +5,6 @@ internal static class BuddySql
     public static string List(IEnumerable<string> values) => string.Join(", ", values.Select(v => $"'{v}'"));
 }
 
-public static class BuddyRequestStatuses
-{
-    public const string Pending = "Pending";
-    public const string Accepted = "Accepted";
-    public const string Declined = "Declined";
-    public const string Cancelled = "Cancelled";
-    public const string Expired = "Expired";
-    public const string ClosedByBlock = "ClosedByBlock";
-    public const string ClosedByDeletion = "ClosedByDeletion";
-
-    public static readonly IReadOnlyList<string> All = [Pending, Accepted, Declined, Cancelled, Expired, ClosedByBlock, ClosedByDeletion];
-    public static readonly string SqlList = BuddySql.List(All);
-}
-
-public static class BuddyRequestSources
-{
-    public const string Search = "Search";
-    public const string Qr = "Qr";
-
-    public static readonly IReadOnlyList<string> All = [Search, Qr];
-    public static readonly string SqlList = BuddySql.List(All);
-}
-
 public static class TripMemberStatuses
 {
     public const string Invited = "Invited";
@@ -36,9 +13,12 @@ public static class TripMemberStatuses
     public const string Cancelled = "Cancelled";
     public const string Expired = "Expired";
     public const string Left = "Left";
+    // Removed = banned: no request, invite or link brings the person back until the owner unbans.
     public const string Removed = "Removed";
+    // The owner lifted the ban: the person may ask or be invited again.
+    public const string Unbanned = "Unbanned";
 
-    public static readonly IReadOnlyList<string> All = [Invited, Joined, Declined, Cancelled, Expired, Left, Removed];
+    public static readonly IReadOnlyList<string> All = [Invited, Joined, Declined, Cancelled, Expired, Left, Removed, Unbanned];
     public static readonly IReadOnlyList<string> Former = [Left, Removed];
     public static readonly IReadOnlyList<string> InviteEnded = [Declined, Cancelled, Expired];
     public static readonly string SqlList = BuddySql.List(All);
@@ -124,55 +104,63 @@ public static class PaymentStates
     };
 }
 
-// Kinds stored in UserNotices.
+// Kinds stored in UserNotices. Rows hold ids only (actor, trip, ref): never a title, name or text.
 public static class NoticeKinds
 {
-    public const string BuddyRequest = "BuddyRequest";
-    public const string TripInvite = "TripInvite";
+    public const string FriendRequest = "FriendRequest";
+    public const string FriendAccepted = "FriendAccepted";
+    public const string PlanInvite = "PlanInvite";
+    public const string PlanJoined = "PlanJoined";
+    public const string MemberRemoved = "MemberRemoved";
+    public const string PlanUpdated = "PlanUpdated";
+    public const string PlanDeleted = "PlanDeleted";
+    public const string PlanHidden = "PlanHidden";
+    public const string LinkJoined = "LinkJoined";
+    public const string FriendJoined = "FriendJoined";
     public const string PaymentSaidPaid = "PaymentSaidPaid";
     public const string SettleReminder = "SettleReminder";
     public const string PaymentNotReceived = "PaymentNotReceived";
     public const string ExpensesChanged = "ExpensesChanged";
-    public const string TripRemoved = "TripRemoved";
-    public const string TripDeleted = "TripDeleted";
-    public const string BuddyAccepted = "BuddyAccepted";
-    public const string NewBuddy = "NewBuddy";
-    public const string TripJoined = "TripJoined";
-    public const string PlanUpdated = "PlanUpdated";
     public const string ExpenseAdded = "ExpenseAdded";
     public const string ShareChanged = "ShareChanged";
-    // Owner roles (contract 5.3, R-0). TripId is the entity slot: NoTrip, or the festival id for FestivalReminder.
+    // TripId is the entity slot: NoTrip, or the festival id for FestivalReminder.
     public const string StayEditApproved = "StayEditApproved";
     public const string StayEditRejected = "StayEditRejected";
     public const string FestivalReminder = "FestivalReminder";
+    // Owner roles: listings hidden by the plan. Seeker: plans and events locked by the plan (Count = locked items).
     public const string PlanLimitsChanged = "PlanLimitsChanged";
     public const string PlansStarting = "PlansStarting";
-    // Bakhli social (contract 5). TripId is the entity slot: the actor for follow kinds, the request id for JoinRequest
-    // (RefId = the trip), the trip for the others.
-    public const string FollowRequest = "FollowRequest";
-    public const string NewFollower = "NewFollower";
-    public const string FollowAccepted = "FollowAccepted";
+    // TripId is the entity slot: the request id for JoinRequest (RefId = the trip), the trip for the others.
     public const string JoinRequest = "JoinRequest";
     public const string JoinAccepted = "JoinAccepted";
     public const string JoinDeclined = "JoinDeclined";
-    public const string FollowedPosted = "FollowedPosted";
-    // Post notify (owner 2026-11-27): one row per (traveller, nearby trip) written by the 07:00 IST digest; ActorUserId = poster.
+    // One row per (traveller, nearby outing) written by the 07:00 IST digest; ActorUserId = the owner.
     public const string NearbyPosted = "NearbyPosted";
 
-    public static readonly IReadOnlyList<string> Social =
-        [FollowRequest, NewFollower, FollowAccepted, JoinRequest, JoinAccepted, JoinDeclined, FollowedPosted, NearbyPosted];
+    public static readonly IReadOnlyList<string> Friend = [FriendRequest, FriendAccepted];
+
+    public static readonly IReadOnlyList<string> Social = [JoinRequest, JoinAccepted, JoinDeclined, NearbyPosted, PlanHidden, LinkJoined, FriendJoined];
 
     public static readonly IReadOnlyList<string> Owner = [StayEditApproved, StayEditRejected, FestivalReminder, PlanLimitsChanged, PlansStarting];
 
+    // GET /notices?tab=requests | plans.
+    public static readonly IReadOnlyList<string> Requests = [FriendRequest, JoinRequest, PlanInvite];
+    public static readonly IReadOnlyList<string> Plans =
+        [JoinAccepted, JoinDeclined, PlanJoined, MemberRemoved, PlanUpdated, PlanDeleted, PlanHidden, LinkJoined, FriendJoined, NearbyPosted];
+
+    // Kinds about one outing: the reader joins Trips with the caller's visibility predicate (tripTitle null when not visible).
+    public static readonly IReadOnlyList<string> Outing =
+        [PlanInvite, PlanJoined, MemberRemoved, PlanUpdated, PlanDeleted, PlanHidden, LinkJoined, FriendJoined, JoinRequest, JoinAccepted, JoinDeclined, NearbyPosted];
+
     public static readonly IReadOnlyList<string> All =
     [
-        BuddyRequest, TripInvite, PaymentSaidPaid, SettleReminder, PaymentNotReceived, ExpensesChanged, TripRemoved, TripDeleted,
-        BuddyAccepted, NewBuddy, TripJoined, PlanUpdated, ExpenseAdded, ShareChanged,
+        FriendRequest, FriendAccepted, PlanInvite, PlanJoined, MemberRemoved, PlanUpdated, PlanDeleted, PlanHidden, LinkJoined, FriendJoined,
+        PaymentSaidPaid, SettleReminder, PaymentNotReceived, ExpensesChanged, ExpenseAdded, ShareChanged,
         StayEditApproved, StayEditRejected, FestivalReminder, PlanLimitsChanged, PlansStarting,
-        FollowRequest, NewFollower, FollowAccepted, JoinRequest, JoinAccepted, JoinDeclined, FollowedPosted, NearbyPosted,
+        JoinRequest, JoinAccepted, JoinDeclined, NearbyPosted,
     ];
     public static readonly IReadOnlyList<string> WithAmount = [PaymentSaidPaid, SettleReminder, PaymentNotReceived, ExpenseAdded, ShareChanged];
-    // Rows of a viewer that go when he is removed from the trip (or leaves, plan rows only).
+    // Rows that go with the outing kinds when a person stops being a member (removed, blocked, left): OutingNotices.GoneKinds.
     public static readonly IReadOnlyList<string> GoneOnRemove = [PlanUpdated, ExpenseAdded, ShareChanged];
     public static readonly string SqlList = BuddySql.List(All);
 
@@ -191,15 +179,16 @@ public static class ReportScopes
 public static class UserReportContexts
 {
     public const string Request = "Request";
-    public const string Buddy = "Buddy";
+    public const string Friend = "Friend";
     public const string Find = "Find";
     public const string Trip = "Trip";
     public const string Profile = "Profile";
-    public const string TripPost = "TripPost";
+    public const string Plan = "Plan";
+    public const string Event = "Event";
     public const string Chat = "Chat";
     public const string JoinReq = "JoinReq";
 
-    public static readonly IReadOnlyList<string> All = [Request, Buddy, Find, Trip, Profile, TripPost, Chat, JoinReq];
+    public static readonly IReadOnlyList<string> All = [Request, Friend, Find, Trip, Profile, Plan, Event, Chat, JoinReq];
 }
 
 public static class TripAccessStatuses

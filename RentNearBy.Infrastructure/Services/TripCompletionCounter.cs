@@ -29,7 +29,7 @@ public static class TripCompletionCounter
     internal const string TripSql = """
         WITH c AS (
           UPDATE "Trips" t SET "CompletionCountedAt" = now()
-          WHERE t."Id" = @trip AND t."Status" = @completed
+          WHERE t."Id" = @trip AND t."State" = @completed
             AND t."CompletionCountedAt" IS NULL
             AND t."EndDate" IS NOT NULL AND t."EndDate" < @today
             AND ( EXISTS (SELECT 1 FROM "TripEnquiries" e WHERE e."TripId" = t."Id" AND e."Status" = @confirmed)
@@ -49,7 +49,7 @@ public static class TripCompletionCounter
           UPDATE "TripEnquiries" e SET "CompletionCountedAt" = now()
           WHERE e."TripId" = @trip AND e."Status" = @confirmed AND e."CompletionCountedAt" IS NULL
             AND e."CheckOut" IS NOT NULL AND e."CheckOut" < @today
-            AND EXISTS (SELECT 1 FROM "Trips" t WHERE t."Id" = e."TripId" AND t."Status" = @completed)
+            AND EXISTS (SELECT 1 FROM "Trips" t WHERE t."Id" = e."TripId" AND t."State" = @completed)
           RETURNING e."OwnerUserId"),
         g AS (SELECT "OwnerUserId", count(*)::int AS n FROM c WHERE "OwnerUserId" IS NOT NULL GROUP BY "OwnerUserId")
         UPDATE "Users" u SET "CompletedBookingsCount" = u."CompletedBookingsCount" + g.n
@@ -67,6 +67,68 @@ public static class TripCompletionCounter
         FROM c WHERE u."Id" = c."DriverUserId"
         """;
 
+    // The completion sweep: TripSql and HostsSql over a batch of trips (= ANY(@trips)), two statements per batch.
+    internal const string TripsBatchSql = """
+        WITH c AS (
+          UPDATE "Trips" t SET "CompletionCountedAt" = now()
+          WHERE t."Id" = ANY(@trips) AND t."State" = @completed
+            AND t."CompletionCountedAt" IS NULL
+            AND t."EndDate" IS NOT NULL AND t."EndDate" < @today
+            AND ( EXISTS (SELECT 1 FROM "TripEnquiries" e WHERE e."TripId" = t."Id" AND e."Status" = @confirmed)
+               OR EXISTS (SELECT 1 FROM "TaxiBookings" b WHERE b."TripId" = t."Id" AND b."TravellerUserId" = t."OwnerUserId"
+                          AND b."Status" IN (@booked, @inProgress, @bookingCompleted)) )
+          RETURNING t."OwnerUserId"),
+        g AS (SELECT "OwnerUserId", count(*)::int AS n FROM c WHERE "OwnerUserId" IS NOT NULL GROUP BY "OwnerUserId"),
+        u AS (
+          UPDATE "Users" u SET "CompletedTripsCount" = u."CompletedTripsCount" + g.n
+          FROM g WHERE u."Id" = g."OwnerUserId"
+          RETURNING u."Id", u."CompletedTripsCount", g.n, u."Name", u."IsActive", u."RoleId")
+        SELECT u."Id" AS "UserId", u."CompletedTripsCount" AS "NewCount", u.n AS "Added", u."Name", u."IsActive", u."RoleId" FROM u
+        """;
+
+    internal const string HostsBatchSql = """
+        WITH c AS (
+          UPDATE "TripEnquiries" e SET "CompletionCountedAt" = now()
+          WHERE e."TripId" = ANY(@trips) AND e."Status" = @confirmed AND e."CompletionCountedAt" IS NULL
+            AND e."CheckOut" IS NOT NULL AND e."CheckOut" < @today
+            AND EXISTS (SELECT 1 FROM "Trips" t WHERE t."Id" = e."TripId" AND t."State" = @completed)
+          RETURNING e."OwnerUserId"),
+        g AS (SELECT "OwnerUserId", count(*)::int AS n FROM c WHERE "OwnerUserId" IS NOT NULL GROUP BY "OwnerUserId")
+        UPDATE "Users" u SET "CompletedBookingsCount" = u."CompletedBookingsCount" + g.n
+        FROM g WHERE u."Id" = g."OwnerUserId"
+        """;
+
+    // Level-up notices only for owners whose count crossed a level start (rare): the statement count stays constant otherwise.
+    public static async Task CountCompletedTripsInTxAsync(ApplicationDbContext db, IReadOnlyCollection<Guid> tripIds, DateOnly todayIst, CancellationToken ct = default)
+    {
+        if (tripIds.Count == 0) return;
+        var trips = new NpgsqlParameter("trips", NpgsqlDbType.Array | NpgsqlDbType.Uuid) { Value = tripIds.ToArray() };
+        var rows = await db.Database.SqlQueryRaw<BatchCountedRow>(TripsBatchSql,
+            trips, Date("today", todayIst), Text("completed", RentNearBy.Core.Models.Outings.OutingStates.Completed),
+            Text("confirmed", TripEnquiryStatuses.ConfirmedByBoth), Text("booked", BookingStates.Booked),
+            Text("inProgress", BookingStates.InProgress), Text("bookingCompleted", BookingStates.Completed)).ToListAsync(ct);
+        foreach (var r in rows)
+            for (var count = r.NewCount - r.Added + 1; count <= r.NewCount; count++)
+                if (LevelUpNotice.CopyFor(r.UserId, count, r.Name, r.IsActive && r.RoleId == UserRoles.SeekerId) is { } copy)
+                    await LevelUpNotice.WriteInTxAsync(db, r.UserId, copy, ct);
+        await db.Database.ExecuteSqlRawAsync(HostsBatchSql,
+            [
+                new NpgsqlParameter("trips", NpgsqlDbType.Array | NpgsqlDbType.Uuid) { Value = tripIds.ToArray() },
+                Date("today", todayIst), Text("completed", RentNearBy.Core.Models.Outings.OutingStates.Completed),
+                Text("confirmed", TripEnquiryStatuses.ConfirmedByBoth),
+            ], ct);
+    }
+
+    private sealed class BatchCountedRow
+    {
+        public Guid UserId { get; set; }
+        public int NewCount { get; set; }
+        public int Added { get; set; }
+        public string? Name { get; set; }
+        public bool IsActive { get; set; }
+        public Guid RoleId { get; set; }
+    }
+
     // Both trip statements, in the documented lock order. Called right after the trip's Completed write.
     public static async Task CountCompletedTripInTxAsync(ApplicationDbContext db, Guid tripId, DateOnly todayIst, CancellationToken ct = default)
     {
@@ -79,7 +141,7 @@ public static class TripCompletionCounter
     public static async Task<int> CountTripInTxAsync(ApplicationDbContext db, Guid tripId, DateOnly todayIst, CancellationToken ct = default)
     {
         var rows = await db.Database.SqlQueryRaw<CountedRow>(TripSql,
-            Uuid("trip", tripId), Date("today", todayIst), Text("completed", TripStatuses.Completed),
+            Uuid("trip", tripId), Date("today", todayIst), Text("completed", RentNearBy.Core.Models.Outings.OutingStates.Completed),
             Text("confirmed", TripEnquiryStatuses.ConfirmedByBoth), Text("booked", BookingStates.Booked),
             Text("inProgress", BookingStates.InProgress), Text("bookingCompleted", BookingStates.Completed)).ToListAsync(ct);
         // One trip has one owner: at most one row.
@@ -101,7 +163,7 @@ public static class TripCompletionCounter
     public static Task<int> CountHostsInTxAsync(ApplicationDbContext db, Guid tripId, DateOnly todayIst, CancellationToken ct = default)
         => db.Database.ExecuteSqlRawAsync(HostsSql,
             [
-                Uuid("trip", tripId), Date("today", todayIst), Text("completed", TripStatuses.Completed),
+                Uuid("trip", tripId), Date("today", todayIst), Text("completed", RentNearBy.Core.Models.Outings.OutingStates.Completed),
                 Text("confirmed", TripEnquiryStatuses.ConfirmedByBoth),
             ], ct);
 

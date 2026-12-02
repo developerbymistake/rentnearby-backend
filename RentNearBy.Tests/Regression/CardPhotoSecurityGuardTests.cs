@@ -83,7 +83,7 @@ public class CardPhotoSecurityGuardTests
         foreach (var body in new[]
                  {
                      stay, Method(Taxi, "public static async Task<IResult> UploadPlatePhoto("),
-                     Method(Taxi, "public static async Task<IResult> UploadDisplayPhoto("),
+                     Method(Taxi, "public static async Task<IResult> UploadPhoto("),
                  })
         {
             Assert.DoesNotContain("DeletePhotoAsync(", body);
@@ -124,7 +124,7 @@ public class CardPhotoSecurityGuardTests
     {
         var taxi = Src("RentNearBy.Api", "Endpoints", "TaxiEndpoints.cs");
         var stay = Src("RentNearBy.Api", "Endpoints", "StayEndpoints.cs");
-        foreach (var route in new[] { "TaxiHandlers.UploadPlatePhoto)", "TaxiHandlers.UploadDisplayPhoto)" })
+        foreach (var route in new[] { "TaxiHandlers.UploadPlatePhoto)", "TaxiHandlers.UploadPhoto)" })
             Assert.Contains(".PhotoBodyLimited();", taxi.Split('\n').Single(l => l.Contains(route)));
         foreach (var route in new[] { "StayHandlers.UploadPhoto)", "StayHandlers.ReplacePhoto)" })
             Assert.Contains(".PhotoBodyLimited();", stay.Split('\n').Single(l => l.Contains(route)));
@@ -149,8 +149,15 @@ public class CardPhotoSecurityGuardTests
         Assert.DoesNotContain("Plate", sql);
         Assert.DoesNotContain("\"Status\" =", sql);
         var body = Method(Src("RentNearBy.Api", "Handlers", "AdminTaxiHandlers.cs"), "public static async Task<IResult> RemoveDisplayPhoto(");
-        Assert.True(body.IndexOf("CommitTransactionAsync", StringComparison.Ordinal)
-            < body.IndexOf("TryDeleteAsync(photoService, cleared.OldPath", StringComparison.Ordinal));
+        var commit = body.IndexOf("CommitTransactionAsync", StringComparison.Ordinal);
+        var loop = body.IndexOf("foreach (var path in listPaths.Append(cleared.OldPath)", StringComparison.Ordinal);
+        Assert.True(commit > 0);
+        Assert.True(loop > commit);
+        Assert.Contains("PhotoCleanup.TryDeleteAsync(photoService, path,", body[loop..]);
+        Assert.True(body.IndexOf("TryDeleteAsync", StringComparison.Ordinal) > commit);
+        var listDelete = "DELETE FROM \\\"TaxiPhotos\\\" WHERE \\\"TaxiListingId\\\" = {0} RETURNING \\\"FilePath\\\"";
+        Assert.Contains(listDelete, body);
+        Assert.DoesNotContain("plate", body[..body.IndexOf("return NoContentResponse();", StringComparison.Ordinal)], StringComparison.OrdinalIgnoreCase);
         Assert.Equal("driver_photo_removed", NotificationTypes.ToWireValue(NotificationTypes.DriverPhotoRemoved));
     }
 

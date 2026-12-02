@@ -106,6 +106,7 @@ public static class DtoMappings
             .Map(dest => dest.DistrictName, src => src.District != null ? src.District.Name : null)
             .Map(dest => dest.CityName, src => src.City != null ? src.City.Name : null)
             .Map(dest => dest.Routes, src => ToTaxiRouteDtos(src))
+            .Map(dest => dest.DisplayPhotos, src => ToTaxiPhotoDtos(src))
             .Ignore(dest => dest.PendingReportCount);
 
         TypeAdapterConfig<TaxiListing, TaxiPublicDto>.NewConfig()
@@ -116,6 +117,7 @@ public static class DtoMappings
             .Map(dest => dest.DistrictName, src => src.District != null ? src.District.Name : null)
             .Map(dest => dest.CityName, src => src.City != null ? src.City.Name : null)
             .Map(dest => dest.Routes, src => ToTaxiRouteDtos(src))
+            .Map(dest => dest.DisplayPhotos, src => ToTaxiPhotoDtos(src))
             .Map(dest => dest.TripReplyLabel, src => TaxiTripReplyLabels.Of(src.TripLeadsReceived, src.TripLeadsAnsweredInApp))
             .Ignore(dest => dest.HasReported);
 
@@ -127,7 +129,8 @@ public static class DtoMappings
             .Map(dest => dest.PlateDisplay, src => TaxiPlate.Format(src.NumberPlate))
             .Map(dest => dest.DistrictName, src => src.District != null ? src.District.Name : null)
             .Map(dest => dest.CityName, src => src.City != null ? src.City.Name : null)
-            .Map(dest => dest.Routes, src => ToTaxiRouteDtos(src));
+            .Map(dest => dest.Routes, src => ToTaxiRouteDtos(src))
+            .Map(dest => dest.DisplayPhotos, src => ToTaxiPhotoDtos(src));
 
         // IsRead is deliberately NOT mapped here — it comes from a separate join
         // (NotificationListItem.IsRead), never a column on NotificationEvent itself. Handlers set it
@@ -150,6 +153,9 @@ public static class DtoMappings
                 Floor = r.Floor,
             })
             .ToList();
+
+    private static List<TaxiPhotoDto> ToTaxiPhotoDtos(TaxiListing t) =>
+        t.Photos.OrderBy(p => p.PhotoOrder).Select(p => new TaxiPhotoDto { Id = p.Id, Url = p.PhotoUrl }).ToList();
 
     private static List<TaxiRouteDto> ToTaxiRouteDtos(TaxiListing t) =>
         t.Routes.OrderBy(r => r.RouteIndex)

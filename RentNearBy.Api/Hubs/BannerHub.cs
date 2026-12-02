@@ -3,22 +3,10 @@ using Microsoft.AspNetCore.SignalR;
 
 namespace RentNearBy.Api.Hubs;
 
+// The banner events (BannerCreated and the others) keep this hub as their sender type; they travel on the ChatHub
+// socket (MergedHubContext). A client joins its district with JoinDistrict, never with a query string.
 [Authorize]
 public class BannerHub : Hub
 {
-    public override async Task OnConnectedAsync()
-    {
-        var districtId = Context.GetHttpContext()?.Request.Query["districtId"].FirstOrDefault();
-        if (!string.IsNullOrWhiteSpace(districtId))
-            await Groups.AddToGroupAsync(Context.ConnectionId, $"district_{districtId}");
-        await base.OnConnectedAsync();
-    }
-
-    public override async Task OnDisconnectedAsync(Exception? exception)
-    {
-        var districtId = Context.GetHttpContext()?.Request.Query["districtId"].FirstOrDefault();
-        if (!string.IsNullOrWhiteSpace(districtId))
-            await Groups.RemoveFromGroupAsync(Context.ConnectionId, $"district_{districtId}");
-        await base.OnDisconnectedAsync(exception);
-    }
+    public Task JoinDistrict(string districtId) => HubGroups.JoinDistrictAsync(Context, Groups, districtId);
 }

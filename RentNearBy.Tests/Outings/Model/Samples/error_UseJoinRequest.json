@@ -1,0 +1,7 @@
+{
+  "type": "UseJoinRequest",
+  "status": 409,
+  "data": {
+    "tripId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+  }
+}

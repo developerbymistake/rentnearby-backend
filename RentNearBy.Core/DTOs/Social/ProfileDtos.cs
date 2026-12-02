@@ -1,8 +1,10 @@
 using System.Text.Json.Serialization;
+using RentNearBy.Core.DTOs.Friends;
+using RentNearBy.Core.DTOs.Outings;
 
 namespace RentNearBy.Core.DTOs.Social;
 
-// Contract 2.1 Person. photoUrl is always the 160 face thumb. Never a phone, email or birth field.
+// A person in chat and report rows. photoUrl is always the 160 face thumb. Never a phone, email or birth field.
 public class SocialPersonDto
 {
     public Guid UserId { get; set; }
@@ -11,39 +13,12 @@ public class SocialPersonDto
     public string? PhotoUrl { get; set; }
     public string Initial { get; set; } = string.Empty;
     public string? HomeCity { get; set; }
-    // Male / Female / Other (the profile gender, already public on the traveller profile); drives the row's gender glyph.
+    // Male / Female / Other (the profile gender); drives the row's gender glyph.
     public string? Gender { get; set; }
-
-    // Travel level (spec B): filled only on the trip post / feed / rail owner, the join request requester and the traveller
-    // profile person; left out everywhere else. completedTrips = Users.CompletedTripsCount, level = TravelLevels.Level of it
-    // (0..6, computed, never stored). Only the count and the level, never places or dates.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? CompletedTrips { get; set; }
-
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? Level { get; set; }
-}
-
-public class PersonRowDto : SocialPersonDto
-{
-    public bool FollowsMe { get; set; }
-    public bool IFollow { get; set; }
-    public bool FollowRequested { get; set; }
-    public bool IsBuddy { get; set; }
-    public int MutualCount { get; set; }
-    public string? MutualName { get; set; }
-}
-
-public class FollowRequestRowDto : PersonRowDto
-{
-    public DateTime RequestedAt { get; set; }
-}
-
-public class MutualsDto
-{
-    public int Count { get; set; }
-    public List<string> Names { get; set; } = [];
-    public List<string> PhotoUrls { get; set; } = [];
 }
 
 public class LimitUseDto
@@ -52,29 +27,33 @@ public class LimitUseDto
     public int Used { get; set; }
 }
 
+// One kind of outing: used = OPEN owned items, locked = locked items, freeLimit / paidLimit = the two catalog values.
+public class ItemLimitDto
+{
+    public int Limit { get; set; }
+    public int Used { get; set; }
+    public int Locked { get; set; }
+    public int FreeLimit { get; set; }
+    public int PaidLimit { get; set; }
+}
+
+// /social/me.limits: the ONE source of numbers and planState for the app (the limit gate never calls another route).
+// joinRequests = my Waiting join requests against SeekerOpenJoinRequests. planState = an OwnerPlanCardStates value.
+// nearMe = the Near me key as the server grants it (true for everyone while payment is off); womenOnlyOpen = the caller
+// owns an open women-only outing (it locks when the paid plan ends).
 public class SocialLimitsDto
 {
-    public bool IsPlus { get; set; }
-    public bool CanUpgrade { get; set; }
-    public DateTime ResetsAt { get; set; }
-    public LimitUseDto ActiveTrips { get; set; } = new();
-    public LimitUseDto PublicTrips { get; set; } = new();
+    public ItemLimitDto Plans { get; set; } = new();
+    public ItemLimitDto Events { get; set; } = new();
     public LimitUseDto JoinRequests { get; set; } = new();
-    public LimitUseDto NewChats { get; set; } = new();
+    public string PlanState { get; set; } = string.Empty;
     public bool GenderOnlyTrips { get; set; }
+    public bool WomenOnlyOpen { get; set; }
     public bool NearMe { get; set; }
-    // Owner 2026-11-27: may send in trip group chats (Plus; everyone while payment is off).
+    public bool TravelMode { get; set; }
+    public bool ProfileViews { get; set; }
     public bool GroupChat { get; set; }
-    // PLAN_STATES_SOCIAL 2: trips kept inactive, and posts paused on trips that stay active, after Plus ended (both come back
-    // with Plus). The two never count the same trip.
-    public int InactiveTrips { get; set; }
-    public int PausedPosts { get; set; }
-    // Publishes per rolling 7 days (4), every plan, never refunded; PublishNextAt = when one more is allowed (null = now).
-    // NotifyPosts / NotifyNextAt stay for the wire only: the weekly notified-post cap is gone (owner 2026-11-28), always 0/0 and null.
-    public LimitUseDto NotifyPosts { get; set; } = new();
-    public DateTime? NotifyNextAt { get; set; }
-    public LimitUseDto Publishes { get; set; } = new();
-    public DateTime? PublishNextAt { get; set; }
+    public bool CanUpgrade { get; set; }
 }
 
 public class ChatUnreadDto
@@ -85,21 +64,23 @@ public class ChatUnreadDto
     public int Total { get; set; }
 }
 
-public class MyCountersDto
+// /social/me.counts. friends = the stored FriendCount; friendRequests = received and pending; joinRequests = waiting on my
+// outings (capped at 100); invites = waiting for me; profileViews = views of the last 30 days.
+public class SocialMeCountsDto
 {
-    // Completed trips only (Users.CompletedTripsCount); live posts are not counted.
-    public int Trips { get; set; }
-    public int Followers { get; set; }
-    public int Following { get; set; }
-    public int Buddies { get; set; }
+    public int Friends { get; set; }
+    public int FriendRequests { get; set; }
+    public int JoinRequests { get; set; }
+    public int Invites { get; set; }
+    public ChatUnreadDto ChatUnread { get; set; } = new();
+    public int ProfileViews { get; set; }
 }
 
-public class TravellerCountersDto
+// /social/me.plus. showBadge = the user's own switch (PUT /social/me/plus-badge).
+public class PlusStateDto
 {
-    // Completed trips only (Users.CompletedTripsCount); live posts are not counted.
-    public int Trips { get; set; }
-    public int Followers { get; set; }
-    public int Following { get; set; }
+    public bool IsPlus { get; set; }
+    public bool ShowBadge { get; set; }
 }
 
 // Own profile only: the one DTO that carries birth month and year (never shown to others).
@@ -107,7 +88,7 @@ public class MyProfileDto
 {
     public Guid UserId { get; set; }
     public string Name { get; set; } = string.Empty;
-    // Spec 23.9: when the name may change again (UTC); null = it may change now. Edit profile locks the field until then.
+    // When the name may change again (UTC); null = it may change now.
     public DateTime? NameChangeAllowedAt { get; set; }
     public string? Username { get; set; }
     public string? PhotoUrl { get; set; }
@@ -124,70 +105,51 @@ public class MyProfileDto
     public bool IsPrivate { get; set; }
     public string MessagePolicy { get; set; } = string.Empty;
     public bool NotifyMessages { get; set; }
-    public bool NotifyFollows { get; set; }
-    public bool NotifyFollowedTrips { get; set; }
-    // Settings "Trips near me": the 07:00 IST nearby digest (default on).
+    public bool NotifyFriends { get; set; }
+    public bool NotifyPlanUpdates { get; set; }
     public bool NotifyNearbyTrips { get; set; } = true;
-    public MyCountersDto Counters { get; set; } = new();
-    // Travel level (spec B): Users.CompletedTripsCount and its level 0..6 (TravelLevels, computed, never stored).
+    public bool NotifyProfileViews { get; set; }
+    // Travel level: Users.CompletedTripsCount and its level 0..6 (computed, never stored).
     public int CompletedTrips { get; set; }
     public int Level { get; set; }
-    public List<PublicTripDto> PublicTrips { get; set; } = [];
 }
 
-public class TravellerRelationDto
-{
-    public bool IFollow { get; set; }
-    public bool FollowRequested { get; set; }
-    public bool FollowsMe { get; set; }
-    public bool IsBuddy { get; set; }
-    public bool CanAddBuddy { get; set; }
-    public bool CanMessage { get; set; }
-}
-
-public class TravellerProfileDto
-{
-    public SocialPersonDto Person { get; set; } = new();
-    public string Gender { get; set; } = string.Empty;
-    public string About { get; set; } = string.Empty;
-    public List<string> Interests { get; set; } = [];
-    public List<string> Skills { get; set; } = [];
-    public List<string> Places { get; set; } = [];
-    public TravellerCountersDto Counters { get; set; } = new();
-    public TravellerRelationDto Relation { get; set; } = new();
-    public MutualsDto? Mutuals { get; set; }
-    public bool PrivateLocked { get; set; }
-    public List<PublicTripDto> PublicTrips { get; set; } = [];
-}
-
-public class SocialMeCountsDto
-{
-    public int FollowRequests { get; set; }
-    public ChatUnreadDto ChatUnread { get; set; } = new();
-    // People I blocked (Settings "Blocked people" line).
-    public int Blocked { get; set; }
-    // Invites waiting for me (the My trips "Shared with me" invites).
-    public int TripInvites { get; set; }
-    // Waiting join requests on my live posts.
-    public int JoinRequests { get; set; }
-}
-
-public class SocialCatalogDto
-{
-    public IReadOnlyList<string> Interests { get; set; } = [];
-    public IReadOnlyList<string> Skills { get; set; } = [];
-    public IReadOnlyList<string> AboutExamples { get; set; } = [];
-    public IReadOnlyList<string> PostChips { get; set; } = [];
-}
-
+// GET /social/me: at most 3 SQL statements, under 2 KB. No friend quota (GET /friends/quota) and no static catalog
+// (Interests / Skills / AboutExamples ship in the app).
 public class SocialMeDto
 {
-    // Spec 25: true only when the current version of the community guidelines was accepted.
+    // True only when the current version of the community guidelines was accepted.
     public bool GuidelinesAccepted { get; set; }
     public MyProfileDto? Profile { get; set; }
     public SocialLimitsDto Limits { get; set; } = new();
     public SocialMeCountsDto Counts { get; set; } = new();
-    public SocialCatalogDto Catalog { get; set; } = new();
+    public PlusStateDto Plus { get; set; } = new();
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CityKeyNameDto? EventCity { get; set; }
+    public DateTime ServerNow { get; set; }
+}
+
+// GET /social/travellers/{userId}: another person. Photo, name, age, About, Interests, Skills, the friend state and the Plus
+// badge. No counts, no level, no mutuals, no plans. A "Friends only" profile seen by a non-friend: photo, name and age only,
+// privateProfile true, and about / interests / skills absent.
+public class TravellerProfileDto
+{
+    public Guid UserId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string? PhotoUrl { get; set; }
+    public string Initial { get; set; } = string.Empty;
+    public int? Age { get; set; }
+    public bool Plus { get; set; }
+    public FriendStateDto Friend { get; set; } = new();
+    public bool PrivateProfile { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Username { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? About { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? Interests { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? Skills { get; set; }
 }
 
 public class SocialOnboardingRequest
@@ -203,7 +165,7 @@ public class SocialOnboardingRequest
     public string? HomeStateName { get; set; }
 }
 
-// Absent = keep. Gender / birth present = 409 IdentityLocked. A different name inside 14 days of the last change = 409 NameChangeTooSoon.
+// Absent = keep. Gender / birth present = IdentityLocked. A different name inside 14 days of the last change = 409 NameChangeTooSoon.
 public class UpdateSocialProfileRequest
 {
     public string? Name { get; set; }
@@ -218,14 +180,16 @@ public class UpdateSocialProfileRequest
     public int? BirthYear { get; set; }
 }
 
+// PUT /social/me/privacy. Absent = keep. messagePolicy: Everyone | Friends.
 public class UpdatePrivacyRequest
 {
     public bool? IsPrivate { get; set; }
     public string? MessagePolicy { get; set; }
     public bool? NotifyMessages { get; set; }
-    public bool? NotifyFollows { get; set; }
-    public bool? NotifyFollowedTrips { get; set; }
+    public bool? NotifyFriends { get; set; }
+    public bool? NotifyPlanUpdates { get; set; }
     public bool? NotifyNearbyTrips { get; set; }
+    public bool? NotifyProfileViews { get; set; }
 }
 
 // PUT /social/me/area: the district the app is in (id only, never coordinates). Feeds only the nearby digest.
@@ -240,9 +204,35 @@ public class AreaDto
     public DateTime UpdatedAt { get; set; }
 }
 
+// PUT /social/me/event-city: the device point, once, in a body. Only the resolved city key is stored.
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public class EventCityRequest
+{
+    public double Latitude { get; set; }
+    public double Longitude { get; set; }
+}
+
+// eventCity = the stored city after the call. changeAvailableAt = when a different city may be stored (6 h rule).
+public class EventCityDto
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CityKeyNameDto? EventCity { get; set; }
+    public bool Available { get; set; }
+    public bool WithinGuard { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTime? ChangeAvailableAt { get; set; }
+}
+
+// PUT /social/me/plus-badge.
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public class PlusBadgeRequest
+{
+    public bool Show { get; set; }
+}
+
 public class AdminIdentityRequest
 {
-    // Spec 23.9: the admin may change the name at any time; it never starts the user's 14-day name lock.
+    // The admin may change the name at any time; it never starts the user's 14-day name lock.
     public string? Name { get; set; }
     public string? Gender { get; set; }
     public int? BirthMonth { get; set; }

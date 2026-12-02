@@ -113,19 +113,87 @@ public class TaxiPhotoWireTests
     }
 
     [Fact]
-    public void Display_photo_route_is_photo_limited()
-        => Assert.Contains("UploadDisplayPhoto).RequireAuthorization(\"CanListTaxis\").DisableAntiforgery().OwnerPhotoLimited()",
-            Src("RentNearBy.Api", "Endpoints", "TaxiEndpoints.cs"));
+    public void Taxi_photo_routes_are_limited_and_owner_only()
+    {
+        var endpoints = Src("RentNearBy.Api", "Endpoints", "TaxiEndpoints.cs");
+        Assert.Contains("TaxiHandlers.UploadPhoto).RequireAuthorization(\"CanListTaxis\").DisableAntiforgery().OwnerPhotoLimited()", endpoints);
+        Assert.Contains("MapDelete(\"/me/photos/{photoId:guid}\", TaxiHandlers.DeletePhoto).RequireAuthorization(\"CanListTaxis\").OwnerWriteLimited()", endpoints);
+        Assert.Contains("MapPut(\"/me/photos/{photoId:guid}/cover\", TaxiHandlers.MakeCoverPhoto).RequireAuthorization(\"CanListTaxis\").OwnerWriteLimited()", endpoints);
+        Assert.DoesNotContain("display-photo\", TaxiHandlers", endpoints);
+    }
 
     [Fact]
-    public void Display_photo_handler_never_sends_to_review()
+    public void Taxi_photo_handlers_never_send_to_review_and_run_under_the_taxi_lock()
     {
-        var body = Method(Src("RentNearBy.Api", "Handlers", "TaxiHandlers.cs"), "public static async Task<IResult> UploadDisplayPhoto(");
-        foreach (var banned in new[] { "SendBackToReview", "PublishReviewRequestAsync", "golive.requested", "ListingInReviewAsync", "\"Status\" =" })
-            Assert.DoesNotContain(banned, body);
-        Assert.DoesNotContain("SET \"Status\"", TaxiHandlers.SetDisplayPhotoSql);
-        Assert.Contains("\"UserId\" = @user", TaxiHandlers.SetDisplayPhotoSql);
-        Assert.Contains("FOR UPDATE", TaxiHandlers.SetDisplayPhotoSql);
+        var src = Src("RentNearBy.Api", "Handlers", "TaxiHandlers.cs");
+        foreach (var name in new[] { "UploadPhoto(", "DeletePhoto(", "MakeCoverPhoto(" })
+        {
+            var body = Method(src, "public static async Task<IResult> " + name);
+            foreach (var banned in new[] { "SendBackToReview", "PublishReviewRequestAsync", "golive.requested", "ListingInReviewAsync", "\"Status\" =" })
+                Assert.DoesNotContain(banned, body);
+            Assert.Contains("OwnerLocks.LockTaxiAsync", body);
+        }
+        foreach (var sql in new[] { TaxiHandlers.AddPhotoSql, TaxiHandlers.DeletePhotoSql, TaxiHandlers.MakeCoverSql, TaxiHandlers.SyncCoverSql })
+        {
+            Assert.DoesNotContain("SET \"Status\"", sql);
+            Assert.Contains("\"TaxiListingId\" = @id", sql.Replace("t.\"Id\" = @id", "\"TaxiListingId\" = @id"));
+        }
+        Assert.Contains("cnt.c < @max", TaxiHandlers.AddPhotoSql);
+        Assert.Contains("\"DisplayPhotoUrl\" = (SELECT \"PhotoUrl\"", TaxiHandlers.SyncCoverSql);
+        Assert.Equal(6, TaxiPhotoRules.MaxPhotos);
+    }
+
+    [Fact]
+    public void Public_and_owner_dtos_carry_the_photo_list_and_the_cover()
+    {
+        var id = Guid.NewGuid();
+        var list = new List<TaxiPhotoDto> { new() { Id = id, Url = Url } };
+        foreach (var json in new[]
+                 {
+                     Json(new TaxiPublicDto { DisplayPhotoUrl = Url, DisplayPhotos = list }),
+                     Json(new TaxiPublicSlugDto { DisplayPhotoUrl = Url, DisplayPhotos = list }),
+                     Json(new TaxiOwnerDto { DisplayPhotoUrl = Url, DisplayPhotos = list }),
+                 })
+        {
+            Assert.Equal(Url, json.GetProperty("displayPhotoUrl").GetString());
+            var first = json.GetProperty("displayPhotos")[0];
+            Assert.Equal(id, first.GetProperty("id").GetGuid());
+            Assert.Equal(Url, first.GetProperty("url").GetString());
+        }
+        Assert.Empty(new TaxiPublicDto().DisplayPhotos);
+    }
+
+    [Fact]
+    public void Owner_and_public_mapping_orders_photos_by_photo_order()
+    {
+        MappingsOnce.Ensure();
+        var taxi = new TaxiListing
+        {
+            Id = Guid.NewGuid(), UserId = Guid.NewGuid(), DrivingLicenceNumberEnc = "x", DateOfBirth = new DateOnly(1985, 1, 1),
+            DisplayPhotoUrl = "https://b", User = new User { Name = "Driver" },
+            Photos =
+            [
+                new TaxiPhoto { Id = Guid.NewGuid(), PhotoUrl = "https://c", PhotoOrder = 2 },
+                new TaxiPhoto { Id = Guid.NewGuid(), PhotoUrl = "https://b", PhotoOrder = 0 },
+                new TaxiPhoto { Id = Guid.NewGuid(), PhotoUrl = "https://d", PhotoOrder = 5 },
+            ],
+        };
+        Assert.Equal(["https://b", "https://c", "https://d"], taxi.Adapt<TaxiOwnerDto>().DisplayPhotos.Select(p => p.Url));
+        Assert.Equal(["https://b", "https://c", "https://d"], taxi.Adapt<TaxiPublicDto>().DisplayPhotos.Select(p => p.Url));
+        Assert.Equal(["https://b", "https://c", "https://d"], taxi.Adapt<TaxiPublicSlugDto>().DisplayPhotos.Select(p => p.Url));
+    }
+
+    [Fact]
+    public void Admin_dto_lists_every_display_photo_after_the_proof()
+    {
+        var taxi = new TaxiListing
+        {
+            DrivingLicenceNumberEnc = "x", DateOfBirth = new DateOnly(1985, 1, 1), PlatePhotoUrl = "https://p", DisplayPhotoUrl = "https://a",
+            Photos = [new TaxiPhoto { PhotoUrl = "https://b", PhotoOrder = 1 }, new TaxiPhoto { PhotoUrl = "https://a", PhotoOrder = 0 }],
+        };
+        var dto = new AdminTaxiDto();
+        AdminTaxiHandlers.AddPhotos(dto, taxi);
+        Assert.Equal(["https://p", "https://a", "https://b"], dto.Photos.Select(p => p.Url));
     }
 
     [Fact]

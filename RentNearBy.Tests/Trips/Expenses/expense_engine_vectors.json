@@ -774,7 +774,501 @@
    }
   },
   {
-   "name": "equal 21 sharers refused",
+   "name": "equal 1001 by 25 sharers, leftover to payer (event above 20)",
+   "kind": "equalSplit",
+   "in": {
+    "amount": 1001,
+    "canonical": [
+     "u00",
+     "u01",
+     "u02",
+     "u03",
+     "u04",
+     "u05",
+     "u06",
+     "u07",
+     "u08",
+     "u09",
+     "u10",
+     "u11",
+     "u12",
+     "u13",
+     "u14",
+     "u15",
+     "u16",
+     "u17",
+     "u18",
+     "u19",
+     "u20",
+     "u21",
+     "u22",
+     "u23",
+     "u24"
+    ],
+    "sharers": [
+     "u24",
+     "u23",
+     "u22",
+     "u21",
+     "u20",
+     "u19",
+     "u18",
+     "u17",
+     "u16",
+     "u15",
+     "u14",
+     "u13",
+     "u12",
+     "u11",
+     "u10",
+     "u09",
+     "u08",
+     "u07",
+     "u06",
+     "u05",
+     "u04",
+     "u03",
+     "u02",
+     "u01",
+     "u00"
+    ],
+    "payer": "u03"
+   },
+   "out": {
+    "shares": [
+     {
+      "userId": "u00",
+      "share": 40
+     },
+     {
+      "userId": "u01",
+      "share": 40
+     },
+     {
+      "userId": "u02",
+      "share": 40
+     },
+     {
+      "userId": "u03",
+      "share": 41
+     },
+     {
+      "userId": "u04",
+      "share": 40
+     },
+     {
+      "userId": "u05",
+      "share": 40
+     },
+     {
+      "userId": "u06",
+      "share": 40
+     },
+     {
+      "userId": "u07",
+      "share": 40
+     },
+     {
+      "userId": "u08",
+      "share": 40
+     },
+     {
+      "userId": "u09",
+      "share": 40
+     },
+     {
+      "userId": "u10",
+      "share": 40
+     },
+     {
+      "userId": "u11",
+      "share": 40
+     },
+     {
+      "userId": "u12",
+      "share": 40
+     },
+     {
+      "userId": "u13",
+      "share": 40
+     },
+     {
+      "userId": "u14",
+      "share": 40
+     },
+     {
+      "userId": "u15",
+      "share": 40
+     },
+     {
+      "userId": "u16",
+      "share": 40
+     },
+     {
+      "userId": "u17",
+      "share": 40
+     },
+     {
+      "userId": "u18",
+      "share": 40
+     },
+     {
+      "userId": "u19",
+      "share": 40
+     },
+     {
+      "userId": "u20",
+      "share": 40
+     },
+     {
+      "userId": "u21",
+      "share": 40
+     },
+     {
+      "userId": "u22",
+      "share": 40
+     },
+     {
+      "userId": "u23",
+      "share": 40
+     },
+     {
+      "userId": "u24",
+      "share": 40
+     }
+    ],
+    "each": 40,
+    "leftover": 1,
+    "leftoverUserId": "u03"
+   }
+  },
+  {
+   "name": "equal 5100 by 51 sharers (cap)",
+   "kind": "equalSplit",
+   "in": {
+    "amount": 5101,
+    "canonical": [
+     "u00",
+     "u01",
+     "u02",
+     "u03",
+     "u04",
+     "u05",
+     "u06",
+     "u07",
+     "u08",
+     "u09",
+     "u10",
+     "u11",
+     "u12",
+     "u13",
+     "u14",
+     "u15",
+     "u16",
+     "u17",
+     "u18",
+     "u19",
+     "u20",
+     "u21",
+     "u22",
+     "u23",
+     "u24",
+     "u25",
+     "u26",
+     "u27",
+     "u28",
+     "u29",
+     "u30",
+     "u31",
+     "u32",
+     "u33",
+     "u34",
+     "u35",
+     "u36",
+     "u37",
+     "u38",
+     "u39",
+     "u40",
+     "u41",
+     "u42",
+     "u43",
+     "u44",
+     "u45",
+     "u46",
+     "u47",
+     "u48",
+     "u49",
+     "u50"
+    ],
+    "sharers": [
+     "u00",
+     "u01",
+     "u02",
+     "u03",
+     "u04",
+     "u05",
+     "u06",
+     "u07",
+     "u08",
+     "u09",
+     "u10",
+     "u11",
+     "u12",
+     "u13",
+     "u14",
+     "u15",
+     "u16",
+     "u17",
+     "u18",
+     "u19",
+     "u20",
+     "u21",
+     "u22",
+     "u23",
+     "u24",
+     "u25",
+     "u26",
+     "u27",
+     "u28",
+     "u29",
+     "u30",
+     "u31",
+     "u32",
+     "u33",
+     "u34",
+     "u35",
+     "u36",
+     "u37",
+     "u38",
+     "u39",
+     "u40",
+     "u41",
+     "u42",
+     "u43",
+     "u44",
+     "u45",
+     "u46",
+     "u47",
+     "u48",
+     "u49",
+     "u50"
+    ],
+    "payer": "u60"
+   },
+   "out": {
+    "shares": [
+     {
+      "userId": "u00",
+      "share": 101
+     },
+     {
+      "userId": "u01",
+      "share": 100
+     },
+     {
+      "userId": "u02",
+      "share": 100
+     },
+     {
+      "userId": "u03",
+      "share": 100
+     },
+     {
+      "userId": "u04",
+      "share": 100
+     },
+     {
+      "userId": "u05",
+      "share": 100
+     },
+     {
+      "userId": "u06",
+      "share": 100
+     },
+     {
+      "userId": "u07",
+      "share": 100
+     },
+     {
+      "userId": "u08",
+      "share": 100
+     },
+     {
+      "userId": "u09",
+      "share": 100
+     },
+     {
+      "userId": "u10",
+      "share": 100
+     },
+     {
+      "userId": "u11",
+      "share": 100
+     },
+     {
+      "userId": "u12",
+      "share": 100
+     },
+     {
+      "userId": "u13",
+      "share": 100
+     },
+     {
+      "userId": "u14",
+      "share": 100
+     },
+     {
+      "userId": "u15",
+      "share": 100
+     },
+     {
+      "userId": "u16",
+      "share": 100
+     },
+     {
+      "userId": "u17",
+      "share": 100
+     },
+     {
+      "userId": "u18",
+      "share": 100
+     },
+     {
+      "userId": "u19",
+      "share": 100
+     },
+     {
+      "userId": "u20",
+      "share": 100
+     },
+     {
+      "userId": "u21",
+      "share": 100
+     },
+     {
+      "userId": "u22",
+      "share": 100
+     },
+     {
+      "userId": "u23",
+      "share": 100
+     },
+     {
+      "userId": "u24",
+      "share": 100
+     },
+     {
+      "userId": "u25",
+      "share": 100
+     },
+     {
+      "userId": "u26",
+      "share": 100
+     },
+     {
+      "userId": "u27",
+      "share": 100
+     },
+     {
+      "userId": "u28",
+      "share": 100
+     },
+     {
+      "userId": "u29",
+      "share": 100
+     },
+     {
+      "userId": "u30",
+      "share": 100
+     },
+     {
+      "userId": "u31",
+      "share": 100
+     },
+     {
+      "userId": "u32",
+      "share": 100
+     },
+     {
+      "userId": "u33",
+      "share": 100
+     },
+     {
+      "userId": "u34",
+      "share": 100
+     },
+     {
+      "userId": "u35",
+      "share": 100
+     },
+     {
+      "userId": "u36",
+      "share": 100
+     },
+     {
+      "userId": "u37",
+      "share": 100
+     },
+     {
+      "userId": "u38",
+      "share": 100
+     },
+     {
+      "userId": "u39",
+      "share": 100
+     },
+     {
+      "userId": "u40",
+      "share": 100
+     },
+     {
+      "userId": "u41",
+      "share": 100
+     },
+     {
+      "userId": "u42",
+      "share": 100
+     },
+     {
+      "userId": "u43",
+      "share": 100
+     },
+     {
+      "userId": "u44",
+      "share": 100
+     },
+     {
+      "userId": "u45",
+      "share": 100
+     },
+     {
+      "userId": "u46",
+      "share": 100
+     },
+     {
+      "userId": "u47",
+      "share": 100
+     },
+     {
+      "userId": "u48",
+      "share": 100
+     },
+     {
+      "userId": "u49",
+      "share": 100
+     },
+     {
+      "userId": "u50",
+      "share": 100
+     }
+    ],
+    "each": 100,
+    "leftover": 1,
+    "leftoverUserId": "u00"
+   }
+  },
+  {
+   "name": "equal 52 sharers refused (cap 51)",
    "kind": "equalSplit",
    "in": {
     "amount": 1000,
@@ -799,7 +1293,38 @@
      "u17",
      "u18",
      "u19",
-     "u20"
+     "u20",
+     "u21",
+     "u22",
+     "u23",
+     "u24",
+     "u25",
+     "u26",
+     "u27",
+     "u28",
+     "u29",
+     "u30",
+     "u31",
+     "u32",
+     "u33",
+     "u34",
+     "u35",
+     "u36",
+     "u37",
+     "u38",
+     "u39",
+     "u40",
+     "u41",
+     "u42",
+     "u43",
+     "u44",
+     "u45",
+     "u46",
+     "u47",
+     "u48",
+     "u49",
+     "u50",
+     "u51"
     ],
     "sharers": [
      "u00",
@@ -822,11 +1347,735 @@
      "u17",
      "u18",
      "u19",
-     "u20"
+     "u20",
+     "u21",
+     "u22",
+     "u23",
+     "u24",
+     "u25",
+     "u26",
+     "u27",
+     "u28",
+     "u29",
+     "u30",
+     "u31",
+     "u32",
+     "u33",
+     "u34",
+     "u35",
+     "u36",
+     "u37",
+     "u38",
+     "u39",
+     "u40",
+     "u41",
+     "u42",
+     "u43",
+     "u44",
+     "u45",
+     "u46",
+     "u47",
+     "u48",
+     "u49",
+     "u50",
+     "u51"
     ],
     "payer": "u00"
    },
    "error": true
+  },
+  {
+   "name": "custom 210 as 10 x 21 valid (event above 20)",
+   "kind": "customSplit",
+   "in": {
+    "amount": 210,
+    "canonical": [
+     "u00",
+     "u01",
+     "u02",
+     "u03",
+     "u04",
+     "u05",
+     "u06",
+     "u07",
+     "u08",
+     "u09",
+     "u10",
+     "u11",
+     "u12",
+     "u13",
+     "u14",
+     "u15",
+     "u16",
+     "u17",
+     "u18",
+     "u19",
+     "u20"
+    ],
+    "entries": [
+     {
+      "userId": "u00",
+      "share": 10
+     },
+     {
+      "userId": "u01",
+      "share": 10
+     },
+     {
+      "userId": "u02",
+      "share": 10
+     },
+     {
+      "userId": "u03",
+      "share": 10
+     },
+     {
+      "userId": "u04",
+      "share": 10
+     },
+     {
+      "userId": "u05",
+      "share": 10
+     },
+     {
+      "userId": "u06",
+      "share": 10
+     },
+     {
+      "userId": "u07",
+      "share": 10
+     },
+     {
+      "userId": "u08",
+      "share": 10
+     },
+     {
+      "userId": "u09",
+      "share": 10
+     },
+     {
+      "userId": "u10",
+      "share": 10
+     },
+     {
+      "userId": "u11",
+      "share": 10
+     },
+     {
+      "userId": "u12",
+      "share": 10
+     },
+     {
+      "userId": "u13",
+      "share": 10
+     },
+     {
+      "userId": "u14",
+      "share": 10
+     },
+     {
+      "userId": "u15",
+      "share": 10
+     },
+     {
+      "userId": "u16",
+      "share": 10
+     },
+     {
+      "userId": "u17",
+      "share": 10
+     },
+     {
+      "userId": "u18",
+      "share": 10
+     },
+     {
+      "userId": "u19",
+      "share": 10
+     },
+     {
+      "userId": "u20",
+      "share": 10
+     }
+    ]
+   },
+   "out": {
+    "shares": [
+     {
+      "userId": "u00",
+      "share": 10
+     },
+     {
+      "userId": "u01",
+      "share": 10
+     },
+     {
+      "userId": "u02",
+      "share": 10
+     },
+     {
+      "userId": "u03",
+      "share": 10
+     },
+     {
+      "userId": "u04",
+      "share": 10
+     },
+     {
+      "userId": "u05",
+      "share": 10
+     },
+     {
+      "userId": "u06",
+      "share": 10
+     },
+     {
+      "userId": "u07",
+      "share": 10
+     },
+     {
+      "userId": "u08",
+      "share": 10
+     },
+     {
+      "userId": "u09",
+      "share": 10
+     },
+     {
+      "userId": "u10",
+      "share": 10
+     },
+     {
+      "userId": "u11",
+      "share": 10
+     },
+     {
+      "userId": "u12",
+      "share": 10
+     },
+     {
+      "userId": "u13",
+      "share": 10
+     },
+     {
+      "userId": "u14",
+      "share": 10
+     },
+     {
+      "userId": "u15",
+      "share": 10
+     },
+     {
+      "userId": "u16",
+      "share": 10
+     },
+     {
+      "userId": "u17",
+      "share": 10
+     },
+     {
+      "userId": "u18",
+      "share": 10
+     },
+     {
+      "userId": "u19",
+      "share": 10
+     },
+     {
+      "userId": "u20",
+      "share": 10
+     }
+    ],
+    "assigned": 210,
+    "difference": 0,
+    "isValid": true
+   }
+  },
+  {
+   "name": "custom 52 people above cap 51 not valid",
+   "kind": "customSplit",
+   "in": {
+    "amount": 52,
+    "canonical": [
+     "u00",
+     "u01",
+     "u02",
+     "u03",
+     "u04",
+     "u05",
+     "u06",
+     "u07",
+     "u08",
+     "u09",
+     "u10",
+     "u11",
+     "u12",
+     "u13",
+     "u14",
+     "u15",
+     "u16",
+     "u17",
+     "u18",
+     "u19",
+     "u20",
+     "u21",
+     "u22",
+     "u23",
+     "u24",
+     "u25",
+     "u26",
+     "u27",
+     "u28",
+     "u29",
+     "u30",
+     "u31",
+     "u32",
+     "u33",
+     "u34",
+     "u35",
+     "u36",
+     "u37",
+     "u38",
+     "u39",
+     "u40",
+     "u41",
+     "u42",
+     "u43",
+     "u44",
+     "u45",
+     "u46",
+     "u47",
+     "u48",
+     "u49",
+     "u50",
+     "u51"
+    ],
+    "entries": [
+     {
+      "userId": "u00",
+      "share": 1
+     },
+     {
+      "userId": "u01",
+      "share": 1
+     },
+     {
+      "userId": "u02",
+      "share": 1
+     },
+     {
+      "userId": "u03",
+      "share": 1
+     },
+     {
+      "userId": "u04",
+      "share": 1
+     },
+     {
+      "userId": "u05",
+      "share": 1
+     },
+     {
+      "userId": "u06",
+      "share": 1
+     },
+     {
+      "userId": "u07",
+      "share": 1
+     },
+     {
+      "userId": "u08",
+      "share": 1
+     },
+     {
+      "userId": "u09",
+      "share": 1
+     },
+     {
+      "userId": "u10",
+      "share": 1
+     },
+     {
+      "userId": "u11",
+      "share": 1
+     },
+     {
+      "userId": "u12",
+      "share": 1
+     },
+     {
+      "userId": "u13",
+      "share": 1
+     },
+     {
+      "userId": "u14",
+      "share": 1
+     },
+     {
+      "userId": "u15",
+      "share": 1
+     },
+     {
+      "userId": "u16",
+      "share": 1
+     },
+     {
+      "userId": "u17",
+      "share": 1
+     },
+     {
+      "userId": "u18",
+      "share": 1
+     },
+     {
+      "userId": "u19",
+      "share": 1
+     },
+     {
+      "userId": "u20",
+      "share": 1
+     },
+     {
+      "userId": "u21",
+      "share": 1
+     },
+     {
+      "userId": "u22",
+      "share": 1
+     },
+     {
+      "userId": "u23",
+      "share": 1
+     },
+     {
+      "userId": "u24",
+      "share": 1
+     },
+     {
+      "userId": "u25",
+      "share": 1
+     },
+     {
+      "userId": "u26",
+      "share": 1
+     },
+     {
+      "userId": "u27",
+      "share": 1
+     },
+     {
+      "userId": "u28",
+      "share": 1
+     },
+     {
+      "userId": "u29",
+      "share": 1
+     },
+     {
+      "userId": "u30",
+      "share": 1
+     },
+     {
+      "userId": "u31",
+      "share": 1
+     },
+     {
+      "userId": "u32",
+      "share": 1
+     },
+     {
+      "userId": "u33",
+      "share": 1
+     },
+     {
+      "userId": "u34",
+      "share": 1
+     },
+     {
+      "userId": "u35",
+      "share": 1
+     },
+     {
+      "userId": "u36",
+      "share": 1
+     },
+     {
+      "userId": "u37",
+      "share": 1
+     },
+     {
+      "userId": "u38",
+      "share": 1
+     },
+     {
+      "userId": "u39",
+      "share": 1
+     },
+     {
+      "userId": "u40",
+      "share": 1
+     },
+     {
+      "userId": "u41",
+      "share": 1
+     },
+     {
+      "userId": "u42",
+      "share": 1
+     },
+     {
+      "userId": "u43",
+      "share": 1
+     },
+     {
+      "userId": "u44",
+      "share": 1
+     },
+     {
+      "userId": "u45",
+      "share": 1
+     },
+     {
+      "userId": "u46",
+      "share": 1
+     },
+     {
+      "userId": "u47",
+      "share": 1
+     },
+     {
+      "userId": "u48",
+      "share": 1
+     },
+     {
+      "userId": "u49",
+      "share": 1
+     },
+     {
+      "userId": "u50",
+      "share": 1
+     },
+     {
+      "userId": "u51",
+      "share": 1
+     }
+    ]
+   },
+   "out": {
+    "shares": [
+     {
+      "userId": "u00",
+      "share": 1
+     },
+     {
+      "userId": "u01",
+      "share": 1
+     },
+     {
+      "userId": "u02",
+      "share": 1
+     },
+     {
+      "userId": "u03",
+      "share": 1
+     },
+     {
+      "userId": "u04",
+      "share": 1
+     },
+     {
+      "userId": "u05",
+      "share": 1
+     },
+     {
+      "userId": "u06",
+      "share": 1
+     },
+     {
+      "userId": "u07",
+      "share": 1
+     },
+     {
+      "userId": "u08",
+      "share": 1
+     },
+     {
+      "userId": "u09",
+      "share": 1
+     },
+     {
+      "userId": "u10",
+      "share": 1
+     },
+     {
+      "userId": "u11",
+      "share": 1
+     },
+     {
+      "userId": "u12",
+      "share": 1
+     },
+     {
+      "userId": "u13",
+      "share": 1
+     },
+     {
+      "userId": "u14",
+      "share": 1
+     },
+     {
+      "userId": "u15",
+      "share": 1
+     },
+     {
+      "userId": "u16",
+      "share": 1
+     },
+     {
+      "userId": "u17",
+      "share": 1
+     },
+     {
+      "userId": "u18",
+      "share": 1
+     },
+     {
+      "userId": "u19",
+      "share": 1
+     },
+     {
+      "userId": "u20",
+      "share": 1
+     },
+     {
+      "userId": "u21",
+      "share": 1
+     },
+     {
+      "userId": "u22",
+      "share": 1
+     },
+     {
+      "userId": "u23",
+      "share": 1
+     },
+     {
+      "userId": "u24",
+      "share": 1
+     },
+     {
+      "userId": "u25",
+      "share": 1
+     },
+     {
+      "userId": "u26",
+      "share": 1
+     },
+     {
+      "userId": "u27",
+      "share": 1
+     },
+     {
+      "userId": "u28",
+      "share": 1
+     },
+     {
+      "userId": "u29",
+      "share": 1
+     },
+     {
+      "userId": "u30",
+      "share": 1
+     },
+     {
+      "userId": "u31",
+      "share": 1
+     },
+     {
+      "userId": "u32",
+      "share": 1
+     },
+     {
+      "userId": "u33",
+      "share": 1
+     },
+     {
+      "userId": "u34",
+      "share": 1
+     },
+     {
+      "userId": "u35",
+      "share": 1
+     },
+     {
+      "userId": "u36",
+      "share": 1
+     },
+     {
+      "userId": "u37",
+      "share": 1
+     },
+     {
+      "userId": "u38",
+      "share": 1
+     },
+     {
+      "userId": "u39",
+      "share": 1
+     },
+     {
+      "userId": "u40",
+      "share": 1
+     },
+     {
+      "userId": "u41",
+      "share": 1
+     },
+     {
+      "userId": "u42",
+      "share": 1
+     },
+     {
+      "userId": "u43",
+      "share": 1
+     },
+     {
+      "userId": "u44",
+      "share": 1
+     },
+     {
+      "userId": "u45",
+      "share": 1
+     },
+     {
+      "userId": "u46",
+      "share": 1
+     },
+     {
+      "userId": "u47",
+      "share": 1
+     },
+     {
+      "userId": "u48",
+      "share": 1
+     },
+     {
+      "userId": "u49",
+      "share": 1
+     },
+     {
+      "userId": "u50",
+      "share": 1
+     },
+     {
+      "userId": "u51",
+      "share": 1
+     }
+    ],
+    "assigned": 52,
+    "difference": 0,
+    "isValid": false
+   }
   },
   {
    "name": "equal no sharers refused",

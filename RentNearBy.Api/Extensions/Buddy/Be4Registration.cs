@@ -26,6 +26,7 @@ public static class Be4Registration
         app.MapGroup("/api/v1/trips")
             .WithTags("Trips")
             .AddEndpointFilter<TripPlannerGateFilter>()
+            .WithOutingWriteGate()
             .MapTripPaymentEndpoints();
 
         app.MapGroup("/api/v1/notifications")

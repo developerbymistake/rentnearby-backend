@@ -92,58 +92,6 @@ public class TripTimerBatchLoadTests
         Assert.Equal([j2.Id], rows[t2].Journeys.Select(j => j.Id));
     }
 
-    // N trips in a page: one enquiry query and one journey query, no per-trip query, no completion (all have an open ask).
-    [Fact]
-    public async Task Auto_complete_page_loads_enquiries_and_journeys_once()
-    {
-        var trips = Enumerable.Range(0, 5)
-            .Select(_ => new Trip { Id = Guid.NewGuid(), OwnerUserId = Owner, Status = TripStatuses.Planned }).ToList();
-        var calls = new List<string>();
-
-        var tripRepo = Fake<ITripRepository>.Create((m, args) =>
-        {
-            calls.Add(m.Name);
-            return m.Name switch
-            {
-                nameof(ITripRepository.GetAutoCompleteCandidatesAsync) =>
-                    Task.FromResult<(IReadOnlyList<Trip>, Guid?)>((trips, null)),
-                nameof(ITripRepository.TryCompleteAsync) => Task.FromResult(1),
-                _ => throw new InvalidOperationException(m.Name),
-            };
-        });
-        var enquiryRepo = Fake<ITripEnquiryRepository>.Create((m, args) =>
-        {
-            calls.Add(m.Name);
-            return m.Name == nameof(ITripEnquiryRepository.GetByTripsAsync)
-                ? Task.FromResult<IReadOnlyList<TripEnquiry>>(trips.Select(t => Enquiry(t.Id)).ToList())
-                : throw new InvalidOperationException(m.Name);
-        });
-        var journeyRepo = Fake<ISavedJourneyRepository>.Create((m, args) =>
-        {
-            calls.Add(m.Name);
-            return m.Name == nameof(ISavedJourneyRepository.GetByTripIdsAsync)
-                ? Task.FromResult(new List<SavedJourney>())
-                : throw new InvalidOperationException(m.Name);
-        });
-        var uow = Fake<IUnitOfWork>.Create((m, args) => m.Name switch
-        {
-            "get_Trips" => tripRepo,
-            "get_TripEnquiries" => enquiryRepo,
-            _ => throw new InvalidOperationException(m.Name),
-        });
-
-        var sp = new ServiceCollection().AddSingleton(uow).AddSingleton(journeyRepo).BuildServiceProvider();
-        var service = new TripTimerService(null!, null!, NullLogger<TripTimerService>.Instance);
-        var pass = typeof(TripTimerService).GetMethod("AutoCompletePassAsync", BindingFlags.NonPublic | BindingFlags.Instance)!;
-        var done = await (Task<int>)pass.Invoke(service, [sp, CancellationToken.None])!;
-
-        Assert.Equal(0, done);
-        Assert.Equal(1, calls.Count(c => c == nameof(ITripEnquiryRepository.GetByTripsAsync)));
-        Assert.Equal(1, calls.Count(c => c == nameof(ISavedJourneyRepository.GetByTripIdsAsync)));
-        Assert.DoesNotContain(nameof(ITripEnquiryRepository.GetByTripAsync), calls);
-        Assert.DoesNotContain(nameof(ITripRepository.TryCompleteAsync), calls);
-    }
-
     public class Fake<T> : DispatchProxy where T : class
     {
         private Func<MethodInfo, object?[]?, object?> _handler = null!;

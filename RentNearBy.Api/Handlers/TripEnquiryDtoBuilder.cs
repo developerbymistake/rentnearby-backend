@@ -63,7 +63,7 @@ public static class TripEnquiryDtoBuilder
             ListingName = e.ListingName,
             ListingLatitude = e.ListingLatitude,
             ListingLongitude = e.ListingLongitude,
-            Day = e.Day,
+            Day = e.Kind == TripEnquiryKinds.Stay ? null : e.Day,
             Days = days,
             CityLeg = e.CityLeg,
             CheckIn = e.CheckIn,
@@ -247,19 +247,11 @@ public static class TripEnquiryDtoBuilder
             ? await unitOfWork.TripEnquiries.LoadTaxiContactsAsync(taxiIds)
             : new Dictionary<Guid, (string? Phone, string? WhatsApp)>();
 
-        // One trips query for the whole list: dates for every row, PlanJson only for the viewer's own trips.
+        // One trips query for the whole list: the dates of every row's plan.
         var tripIds = enquiries.Where(e => e.TripId != null).Select(e => e.TripId!.Value).Distinct().ToList();
-        var views = tripIds.Count > 0
-            ? await unitOfWork.Trips.GetDatesAndOwnPlansAsync(tripIds, viewerId)
-            : new Dictionary<Guid, TripEnquiryTripView>();
-        var tripDates = new Dictionary<Guid, (DateOnly? Start, DateOnly? End)>();
-        var tripPlans = new Dictionary<Guid, TripPlan>();
-        foreach (var (tripId, view) in views)
-        {
-            tripDates[tripId] = (view.StartDate, view.EndDate);
-            if (enquiries.Any(e => e.TripId == tripId && e.TravellerUserId == viewerId) && view.Plan() is { } plan)
-                tripPlans[tripId] = plan;
-        }
+        var tripDates = tripIds.Count > 0
+            ? await unitOfWork.TripEnquiries.LoadTripDatesAsync(tripIds)
+            : new Dictionary<Guid, (DateOnly? Start, DateOnly? End)>();
 
         var dtos = enquiries.Select(e =>
         {
@@ -274,8 +266,7 @@ public static class TripEnquiryDtoBuilder
             {
                 dto.TripStartDate = dates.Start?.ToString("yyyy-MM-dd");
                 dto.TripCheckOutLimit = dates.End is { } end ? TripDateRules.CheckOutLimit(end).ToString("yyyy-MM-dd") : null;
-                if (tripPlans.TryGetValue(id, out var plan))
-                    ApplyLegFlags(dto, e, plan, dates.Start, e.TravellerUserId == viewerId);
+                ApplyLegFlags(dto, e, dates.Start, dates.End, e.TravellerUserId == viewerId);
             }
             return dto;
         }).ToList();
@@ -283,27 +274,17 @@ public static class TripEnquiryDtoBuilder
         return dtos;
     }
 
-    // Wrong city and outside trip are a view of the row's dates against the current plan; a host or driver never sees them.
-    public static void ApplyLegFlags(TripEnquiryDto dto, TripEnquiry e, TripPlan plan, DateOnly? start, bool travellerViewer)
+    // Outside trip is a view of a stay row's dates against the current plan dates (one city: never a wrong city); a host or
+    // driver never sees it.
+    public static void ApplyLegFlags(TripEnquiryDto dto, TripEnquiry e, DateOnly? start, DateOnly? end, bool travellerViewer)
     {
         dto.WrongCity = false;
         dto.WrongNights = 0;
         dto.WrongTotal = 0;
         dto.WrongFirstDay = null;
         dto.WrongDayCity = null;
-        dto.OutsideTrip = false;
-        if (!travellerViewer) return;
-
-        var wrong = TripLegRules.WrongCity(e, plan, start);
-        if (wrong.Any)
-        {
-            dto.WrongCity = true;
-            dto.WrongNights = wrong.Wrong;
-            dto.WrongTotal = wrong.Total;
-            dto.WrongFirstDay = wrong.FirstWrongDay;
-            dto.WrongDayCity = wrong.DayCity;
-        }
-        dto.OutsideTrip = TripLegRules.OutsideTrip(e, plan, start);
+        dto.OutsideTrip = travellerViewer && e.Kind == TripEnquiryKinds.Stay && TripEnquiryStatuses.IsOpen(e.Status)
+            && TripDateRules.OutsideWindow(start, end, e.CheckIn, e.CheckOut);
     }
 
     public static async Task<TripEnquiryDto> BuildOneAsync(
