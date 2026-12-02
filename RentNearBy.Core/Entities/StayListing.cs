@@ -9,8 +9,6 @@ public class StayListing
 
     public string? Name { get; set; }
     public Guid? StayTypeId { get; set; }
-    public string? VehicleAccess { get; set; }
-    public bool? HostLivesHere { get; set; }
     public string[] Facilities { get; set; } = [];
     public string? Description { get; set; }
 

@@ -19,6 +19,7 @@ public class SeekerPlanKeysSeedTests
     [InlineData("SeekerTravelMode", 0, 1)]
     [InlineData("SeekerProfileViews", 0, 1)]
     [InlineData("SeekerGroupChat", 0, 1)]
+    [InlineData("SeekerPeopleSearch", 0, 1)]
     public void Seeds_AreFreeAndPlus(string key, int free, int plus)
     {
         Assert.Contains(key, SeekerPlanKeys.All);
@@ -27,10 +28,12 @@ public class SeekerPlanKeysSeedTests
     }
 
     [Fact]
-    public void All_HoldsExactlyTheTenKeys()
+    public void All_HoldsExactlyTheElevenKeys()
     {
-        Assert.Equal(10, SeekerPlanKeys.All.Count);
-        Assert.Equal(10, SeekerPlanKeys.All.Distinct().Count());
+        Assert.Equal(11, SeekerPlanKeys.All.Count);
+        Assert.Equal(11, SeekerPlanKeys.All.Distinct().Count());
+        Assert.Equal("SeekerPeopleSearch", SeekerPlanKeys.PeopleSearch);
+        Assert.Equal("SeekerPeopleSearch", SeekerPlanKeys.All[^1]);
         Assert.Equal("SeekerPlans", SeekerPlanKeys.Plans);
         Assert.Equal("SeekerEvents", SeekerPlanKeys.Events);
         Assert.Equal("SeekerGroupChat", SeekerPlanKeys.GroupChat);
@@ -65,8 +68,11 @@ public class SeekerPlanKeysSeedTests
             Assert.NotEqual(key, SeekerPlanValueRules.Label(key));
             Assert.Null(SeekerPlanValueRules.KeyError(key, SeekerPlanKeys.PlusDefault(key)));
         }
-        Assert.Equal(new[] { "SeekerGenderOnlyTrips", "SeekerNearMe", "SeekerTravelMode", "SeekerProfileViews", "SeekerGroupChat" },
+        Assert.Equal(
+            new[] { "SeekerGenderOnlyTrips", "SeekerNearMe", "SeekerTravelMode", "SeekerProfileViews", "SeekerGroupChat", "SeekerPeopleSearch" },
             SeekerPlanValueRules.Switches.ToArray());
+        Assert.Equal("People search and filters", SeekerPlanValueRules.Label(SeekerPlanKeys.PeopleSearch));
+        Assert.Equal("People Near You", SeekerPlanValueRules.Label(SeekerPlanKeys.NearMe));
         foreach (var key in SeekerPlanValueRules.Switches)
         {
             Assert.Equal((0, 1), SeekerPlanValueRules.Range(key));
@@ -114,7 +120,8 @@ public class SeekerPlanKeysSeedTests
         foreach (var name in new[]
                  {
                      "IsPlus", "CanUpgrade", "Plans", "Events", "FriendRequestsPerDay", "OpenJoinRequests", "NewChatsPerDay", "GenderOnlyTrips",
-                     "NearMe", "TravelMode", "ProfileViews", "GroupChat", "PlanState", "EndsAt", "FreePlans", "PaidPlans", "FreeEvents", "PaidEvents",
+                     "NearMe", "TravelMode", "ProfileViews", "GroupChat", "PeopleSearch", "PlanState", "EndsAt", "FreePlans", "PaidPlans",
+                     "FreeEvents", "PaidEvents",
                  })
             Assert.Contains(name, names);
         Assert.DoesNotContain("ActiveTrips", names);

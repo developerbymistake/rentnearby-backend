@@ -71,6 +71,44 @@ public static class NotificationInboxHandlers
         return OkResponse(new { message = "Marked read" });
     }
 
+    // Clear all of the old inbox: the caller's own targeted rows in one DELETE. The stored notices have DELETE /notices.
+    public static async Task<IResult> ClearNotifications(
+        ClaimsPrincipal principal, IUnitOfWork unitOfWork, IRateLimitService limiter, HttpContext http)
+    {
+        if (!UsersHandlers.TryGetUserId(principal, out var userId))
+            return UnauthorizedResponse();
+
+        if (await Buddy.BuddyHttp.ReadLimitAsync(limiter, http, Core.Models.Buddy.BuddyRateLimitKeys.NoticeClear(userId)) is { } limited) return limited;
+        var cleared = await unitOfWork.Notifications.ClearForUserAsync(userId, SeekerGate.IsSeeker(principal));
+        return OkResponse(new { cleared });
+    }
+
+    // Clear All of the whole list (the traveller "All" tab): the old inbox and the stored notices in ONE transaction, one bulk
+    // DELETE per store. Both are gone or neither is, so the app never has to restore rows after a half failure.
+    public static async Task<IResult> ClearEverything(
+        ClaimsPrincipal principal, IUnitOfWork unitOfWork, NoticeReader notices, IRateLimitService limiter, HttpContext http, CancellationToken ct)
+    {
+        if (!UsersHandlers.TryGetUserId(principal, out var userId))
+            return UnauthorizedResponse();
+
+        var seeker = SeekerGate.IsSeeker(principal);
+        var kinds = NoticeReader.ClearKinds(seeker, seeker ? Core.Models.Outings.NoticeTabs.All : null)!;
+        if (await Buddy.BuddyHttp.ReadLimitAsync(limiter, http, Core.Models.Buddy.BuddyRateLimitKeys.NoticeClear(userId)) is { } limited) return limited;
+        await unitOfWork.BeginTransactionAsync();
+        try
+        {
+            var inbox = await unitOfWork.Notifications.ClearForUserAsync(userId, seeker);
+            var stored = await notices.ClearAsync(userId, kinds, unreadOnly: false, ct);
+            await unitOfWork.CommitTransactionAsync();
+            return OkResponse(new { cleared = inbox + stored, inbox, notices = stored });
+        }
+        catch
+        {
+            await unitOfWork.RollbackTransactionAsync();
+            throw;
+        }
+    }
+
     public static async Task<IResult> MarkAllNotificationsRead(ClaimsPrincipal principal, IUnitOfWork unitOfWork, NoticeReader notices)
     {
         if (!UsersHandlers.TryGetUserId(principal, out var userId))

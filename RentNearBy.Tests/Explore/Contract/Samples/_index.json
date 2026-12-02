@@ -1,0 +1,90 @@
+{
+  "typed": {
+    "person_card.json": {
+      "type": "PersonCardDto",
+      "role": "response"
+    },
+    "person_card_no_photo.json": {
+      "type": "PersonCardDto",
+      "role": "response"
+    },
+    "explore_home.json": {
+      "type": "ExploreHomeDto",
+      "role": "response"
+    },
+    "explore_home_empty.json": {
+      "type": "ExploreHomeDto",
+      "role": "response"
+    },
+    "destinations.json": {
+      "type": "DestinationsDto",
+      "role": "response"
+    },
+    "feed_all_page.json": {
+      "type": "PageDto<OutingCardDto>",
+      "role": "response"
+    },
+    "people_going_free.json": {
+      "type": "PeopleGoingDto",
+      "role": "response"
+    },
+    "people_going_open.json": {
+      "type": "PeopleGoingDto",
+      "role": "response"
+    },
+    "happening_open.json": {
+      "type": "HappeningDto",
+      "role": "response"
+    },
+    "happening_locked.json": {
+      "type": "HappeningDto",
+      "role": "response"
+    },
+    "happening_teleport.json": {
+      "type": "HappeningDto",
+      "role": "response"
+    },
+    "happening_no_district.json": {
+      "type": "HappeningDto",
+      "role": "response"
+    },
+    "people_near_page.json": {
+      "type": "PageDto<PersonCardDto>",
+      "role": "response"
+    }
+  },
+  "errors": [
+    "error_InvalidArea.json",
+    "error_InvalidPlan_field.json",
+    "error_LocationRequired.json",
+    "error_PlusRequired_nearMe.json",
+    "error_PlusRequired_peopleSearch.json",
+    "error_PlusRequired_travelMode.json",
+    "error_TooManyRequests.json"
+  ],
+  "routes": {
+    "GET /api/v1/trips/explore": [
+      "explore_home.json",
+      "explore_home_empty.json"
+    ],
+    "GET /api/v1/trips/destinations": [
+      "destinations.json"
+    ],
+    "GET /api/v1/trips/feed?kind=all": [
+      "feed_all_page.json"
+    ],
+    "GET /api/v1/trips/people": [
+      "people_going_free.json",
+      "people_going_open.json"
+    ],
+    "GET /api/v1/trips/happening": [
+      "happening_open.json",
+      "happening_locked.json",
+      "happening_teleport.json",
+      "happening_no_district.json"
+    ],
+    "GET /api/v1/trips/people/near": [
+      "people_near_page.json"
+    ]
+  }
+}

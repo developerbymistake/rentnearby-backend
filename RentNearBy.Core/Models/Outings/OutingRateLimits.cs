@@ -16,6 +16,8 @@ public static class OutingRateLimits
     public const int AttemptsPerMinute = 30;
     public const int ReadsPerMinute = 120;
     public const int FeedReadsPerMinute = 60;
+    public const int PeopleReadsPerMinute = 30;
+    public static readonly TimeSpan ProfileDayTtl = TimeSpan.FromHours(26);
     public const int HotGateMax = 30;
     public static readonly TimeSpan HotGateWindow = TimeSpan.FromSeconds(10);
     public const int LockTimeoutRetryAfterSeconds = 2;
@@ -27,6 +29,12 @@ public static class OutingRateLimits
     public static string ReadWindowKey(Guid userId, DateTime nowUtc) => $"outing:rd:{userId}:{MinuteBucket(nowUtc)}";
 
     public static string FeedWindowKey(Guid userId, DateTime nowUtc) => $"outing:feed:{userId}:{MinuteBucket(nowUtc)}";
+
+    // ONE counter for GET /trips/people and GET /trips/people/near.
+    public static string PeopleWindowKey(Guid userId, DateTime nowUtc) => $"outing:ppl:{userId}:{MinuteBucket(nowUtc)}";
+
+    // Traveller profile opens of one user on one IST day (OutingLimits.ProfileOpensPerDay); the key lives ProfileDayTtl.
+    public static string ProfileDayKey(Guid userId, DateOnly istDay) => $"profile:day:{userId}:{istDay:yyyyMMdd}";
 
     public static long MinuteBucket(DateTime nowUtc) => OutingPushKeys.Bucket(nowUtc, 60);
 

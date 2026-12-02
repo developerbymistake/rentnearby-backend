@@ -61,8 +61,6 @@ public static class Requests
     {
         Name = "Hill View Homestay",
         StayTypeId = Guid.Parse("e1000000-0000-0000-0000-000000000001"),
-        VehicleAccess = StayVehicleAccess.CarToGate,
-        HostLivesHere = true,
         Facilities = [StayFacilities.HotWater],
         Latitude = 30.3165m,
         Longitude = 78.0322m,

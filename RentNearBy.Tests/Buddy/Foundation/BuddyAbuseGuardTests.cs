@@ -37,4 +37,25 @@ public class BuddyAbuseGuardTests
         Assert.Equal(429, Assert.IsAssignableFrom<IStatusCodeHttpResult>(third).StatusCode);
     }
 
+    // Rewritten on the kept error table: the type form of the rule follows each type's status.
+    [Fact]
+    public void Error_types_follow_their_status()
+    {
+        Assert.False(BuddyHttp.GivesPermitBack(BuddyErrorTypes.TripNotFound));
+        Assert.False(BuddyHttp.GivesPermitBack(BuddyErrorTypes.NotTripOwner));
+        Assert.False(BuddyHttp.GivesPermitBack(RentNearBy.Core.Models.Friends.FriendErrorTypes.PersonNotFound));
+        Assert.True(BuddyHttp.GivesPermitBack(BuddyErrorTypes.AlreadySharing));
+    }
+
+    [Fact]
+    public async Task A_business_refusal_gives_the_permit_back()
+    {
+        var limiter = new InMemoryRateLimitService(() => 0);
+        var http = new DefaultHttpContext();
+        for (var i = 0; i < 5; i++)
+            await BuddyHttp.ActionLimitAsync(limiter, http, Limit,
+                () => Task.FromResult(ErrorResponse(BuddyErrorTypes.StatusOf(BuddyErrorTypes.AlreadySharing), "x", BuddyErrorTypes.AlreadySharing)));
+        var next = await BuddyHttp.ActionLimitAsync(limiter, http, Limit, () => Task.FromResult(OkResponse(new { })));
+        Assert.Equal(200, Assert.IsAssignableFrom<IStatusCodeHttpResult>(next).StatusCode);
+    }
 }

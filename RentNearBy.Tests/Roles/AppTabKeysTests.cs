@@ -32,9 +32,9 @@ public class AppTabKeysTests
     }
 
     [Fact]
-    public void All_FiveTabsAndContainsEveryGatedTab()
+    public void All_SixTabsAndContainsEveryGatedTab()
     {
-        Assert.Equal(5, AppTabKeys.All.Length);
+        Assert.Equal(6, AppTabKeys.All.Length);
         Assert.All(AppTabKeys.ApiGated, t => Assert.Contains(t, AppTabKeys.All));
     }
 }

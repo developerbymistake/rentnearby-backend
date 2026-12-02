@@ -49,7 +49,14 @@ public static class SocialFeatureModel
             e.HasIndex(x => new { x.LastDistrictId, x.LastDistrictAt }, "ix_userprofiles_district")
              .IsDescending(false, true)
              .HasFilter("\"LastDistrictId\" IS NOT NULL");
-            e.HasIndex(x => x.HomeStateName, "ix_userprofiles_state");
+            // Recommended Travellers pools: most recently active discoverable people of a state, and of everywhere.
+            const string discoverable = "NOT \"IsPrivate\" AND \"GenderReviewAt\" IS NULL";
+            e.HasIndex(x => new { x.HomeStateName, x.LastActiveDate, x.UserId }, "ix_userprofiles_state_active")
+             .IsDescending(false, true, false)
+             .HasFilter(discoverable);
+            e.HasIndex(x => new { x.LastActiveDate, x.UserId }, "ix_userprofiles_active")
+             .IsDescending(true, false)
+             .HasFilter(discoverable);
             e.HasIndex(x => x.Interests, "ix_userprofiles_interests").HasMethod("gin");
             e.Property(x => x.CompletedAt).HasDefaultValueSql("now()");
             e.Property(x => x.UpdatedAt).HasDefaultValueSql("now()");

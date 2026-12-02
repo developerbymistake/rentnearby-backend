@@ -18,6 +18,7 @@ public sealed record SeekerLimits(
     bool TravelMode,
     bool ProfileViews,
     bool GroupChat,
+    bool PeopleSearch,
     string PlanState,
     DateTime? EndsAt,
     int FreePlans,

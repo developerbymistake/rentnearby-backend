@@ -4197,6 +4197,12 @@ namespace RentNearBy.Infrastructure.Migrations
                         .HasColumnType("boolean")
                         .HasDefaultValue(true);
 
+                    b.Property<Guid?>("OwnDistrictId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("OwnDistrictSetAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.PrimitiveCollection<string[]>("Places")
                         .IsRequired()
                         .HasColumnType("text[]");
@@ -4217,6 +4223,10 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     b.HasKey("UserId");
 
+                    b.HasIndex(new[] { "LastActiveDate", "UserId" }, "ix_userprofiles_active")
+                        .IsDescending(true, false)
+                        .HasFilter("NOT \"IsPrivate\" AND \"GenderReviewAt\" IS NULL");
+
                     b.HasIndex(new[] { "LastDistrictId", "LastDistrictAt" }, "ix_userprofiles_district")
                         .IsDescending(false, true)
                         .HasFilter("\"LastDistrictId\" IS NOT NULL");
@@ -4228,7 +4238,9 @@ namespace RentNearBy.Infrastructure.Migrations
                     b.HasIndex(new[] { "LastDistrictId", "LastDistrictAt" }, "ix_userprofiles_nearby")
                         .HasFilter("\"NotifyNearbyTrips\" AND \"LastDistrictId\" IS NOT NULL");
 
-                    b.HasIndex(new[] { "HomeStateName" }, "ix_userprofiles_state");
+                    b.HasIndex(new[] { "HomeStateName", "LastActiveDate", "UserId" }, "ix_userprofiles_state_active")
+                        .IsDescending(false, true, false)
+                        .HasFilter("NOT \"IsPrivate\" AND \"GenderReviewAt\" IS NULL");
 
                     b.ToTable("UserProfiles", null, t =>
                         {
@@ -4427,9 +4439,6 @@ namespace RentNearBy.Infrastructure.Migrations
                         .HasMaxLength(15)
                         .HasColumnType("character varying(15)");
 
-                    b.Property<bool?>("HostLivesHere")
-                        .HasColumnType("boolean");
-
                     b.Property<bool>("IdProofRequired")
                         .HasColumnType("boolean");
 
@@ -4578,10 +4587,6 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
-
-                    b.Property<string>("VehicleAccess")
-                        .HasMaxLength(16)
-                        .HasColumnType("character varying(16)");
 
                     b.Property<string>("WhatsAppNumber")
                         .HasMaxLength(10)
@@ -6172,6 +6177,11 @@ namespace RentNearBy.Infrastructure.Migrations
                     b.Property<DateTime?>("EventAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime>("FeedAt")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("timestamp with time zone")
+                        .HasComputedColumnSql("COALESCE(\"EventAt\", timezone('Asia/Kolkata', \"StartDate\"::timestamp), timezone('Asia/Kolkata', \"WindowUntil\"::timestamp))", true);
+
                     b.Property<DateTime?>("HiddenByAdminAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -6279,7 +6289,7 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("DistrictId");
+                    b.HasIndex(new[] { "DistrictId" }, "IX_Trips_DistrictId");
 
                     b.HasIndex(new[] { "EndsAt" }, "ix_trips_active_ends")
                         .HasFilter("\"State\" = 'A'");
@@ -6289,6 +6299,16 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     b.HasIndex(new[] { "DeletedAt" }, "ix_trips_deleted")
                         .HasFilter("\"State\" = 'D'");
+
+                    b.HasIndex(new[] { "FeedAt", "Id" }, "ix_trips_feed_at")
+                        .HasFilter("\"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "FeedAt", "Id" }, "ix_trips_feed_at"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil" });
+
+                    b.HasIndex(new[] { "CityKey", "FeedAt", "Id" }, "ix_trips_feed_city_at")
+                        .HasFilter("\"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "CityKey", "FeedAt", "Id" }, "ix_trips_feed_city_at"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats", "Kind", "DateMode", "StartDate", "EndDate", "WindowUntil" });
 
                     b.HasIndex(new[] { "CityKey", "EventAt", "Id" }, "ix_trips_feed_city_events")
                         .HasFilter("\"Kind\" = 'E' AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL");
@@ -6301,11 +6321,22 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "CityKey", "CreatedAt", "Id" }, "ix_trips_feed_city_plans"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats" });
 
+                    b.HasIndex(new[] { "DistrictId", "EventAt", "Id" }, "ix_trips_feed_district_events")
+                        .HasFilter("\"Kind\" = 'E' AND \"DistrictId\" IS NOT NULL AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "DistrictId", "EventAt", "Id" }, "ix_trips_feed_district_events"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats" });
+
                     b.HasIndex(new[] { "CreatedAt", "Id" }, "ix_trips_feed_plans")
                         .IsDescending()
                         .HasFilter("\"Kind\" = 'P' AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL");
 
                     NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "CreatedAt", "Id" }, "ix_trips_feed_plans"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats" });
+
+                    b.HasIndex(new[] { "MemberCount", "FeedAt", "Id" }, "ix_trips_feed_popular")
+                        .IsDescending(true, false, false)
+                        .HasFilter("\"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL AND \"MemberCount\" > 0");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "MemberCount", "FeedAt", "Id" }, "ix_trips_feed_popular"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil" });
 
                     b.HasIndex(new[] { "CreatedAt", "Id" }, "ix_trips_feed_women")
                         .IsDescending()

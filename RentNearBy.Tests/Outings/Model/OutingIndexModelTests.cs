@@ -16,6 +16,8 @@ public class OutingIndexModelTests
 {
     private const string Feed = "\"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL";
     private static readonly string[] FeedInclude = ["EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats"];
+    private static readonly string[] MixedInclude =
+        ["EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil"];
 
     // ------------------------------------------------------------------------------------------------------------ Trips
 
@@ -24,13 +26,22 @@ public class OutingIndexModelTests
     {
         string[] expected =
         [
-            "ix_trips_active_ends", "ix_trips_compaction", "ix_trips_deleted", "ix_trips_feed_city_events", "ix_trips_feed_city_plans",
-            "ix_trips_feed_plans", "ix_trips_feed_women", "ix_trips_locked_owner", "ix_trips_nearby_pending", "ix_trips_owner_active",
+            "ix_trips_active_ends", "ix_trips_compaction", "ix_trips_deleted", "ix_trips_feed_at", "ix_trips_feed_city_at",
+            "ix_trips_feed_city_events", "ix_trips_feed_city_plans", "ix_trips_feed_district_events", "ix_trips_feed_plans",
+            "ix_trips_feed_popular", "ix_trips_feed_women", "ix_trips_locked_owner", "ix_trips_nearby_pending", "ix_trips_owner_active",
             "ix_trips_owner_client", "ix_trips_owner_created", "ix_trips_owner_list", "ix_trips_owner_past", "ix_trips_startdate",
             "ux_trips_invite_code",
         ];
         var named = IndexNames<Trip>().Where(n => n.StartsWith("ix_", StringComparison.Ordinal) || n.StartsWith("ux_", StringComparison.Ordinal)).ToArray();
         Assert.Equal(expected, named);
+    }
+
+    [Fact]
+    public void DistrictForeignKey_KeepsItsPlainIndex()
+    {
+        var ix = Index<Trip>("IX_Trips_DistrictId");
+        Assert.Equal(new[] { "DistrictId" }, Columns(ix));
+        Assert.Null(ix.GetFilter());
     }
 
     [Fact]
@@ -73,10 +84,78 @@ public class OutingIndexModelTests
         Assert.Equal(FeedInclude, Include(ix));
     }
 
+    // Mixed lists (plans and events by FeedAt): every residual predicate of the page statement is answered from the index.
+    // A column that is a key of an index is never repeated in its INCLUDE.
+    [Fact]
+    public void FeedAt_IsAStoredGeneratedColumn_NeverNull()
+    {
+        var feedAt = Entity<Trip>().FindProperty("FeedAt")!;
+        Assert.Equal(
+            "COALESCE(\"EventAt\", timezone('Asia/Kolkata', \"StartDate\"::timestamp), timezone('Asia/Kolkata', \"WindowUntil\"::timestamp))",
+            feedAt.GetComputedColumnSql());
+        Assert.Equal(OutingFeatureModel.FeedAtSql, feedAt.GetComputedColumnSql());
+        Assert.True(feedAt.GetIsStored());
+        Assert.False(feedAt.IsNullable);
+        Assert.Equal(ValueGenerated.OnAddOrUpdate, feedAt.ValueGenerated);
+        Assert.Equal(typeof(DateTime), feedAt.ClrType);
+        Assert.False(typeof(Trip).GetProperty("FeedAt")!.SetMethod!.IsPublic);
+    }
+
+    [Fact]
+    public void FeedAtIndex_IsSoonestFirst_IndexOnly()
+    {
+        var ix = Index<Trip>("ix_trips_feed_at");
+        Assert.Equal(new[] { "FeedAt", "Id" }, Columns(ix));
+        Assert.Equal(new[] { false, false }, Descending(ix));
+        Assert.Equal(Feed, ix.GetFilter());
+        Assert.Equal(MixedInclude, Include(ix));
+    }
+
+    [Fact]
+    public void FeedCityAt_IsCityThenSoonest_IndexOnly()
+    {
+        var ix = Index<Trip>("ix_trips_feed_city_at");
+        Assert.Equal(new[] { "CityKey", "FeedAt", "Id" }, Columns(ix));
+        Assert.Equal(new[] { false, false, false }, Descending(ix));
+        Assert.Equal(Feed, ix.GetFilter());
+        Assert.Equal(MixedInclude.Where(c => c != "CityKey").ToArray(), Include(ix));
+    }
+
+    [Fact]
+    public void FeedPopular_IsMostMembersFirst_OnlyOutingsWithAMember()
+    {
+        var ix = Index<Trip>("ix_trips_feed_popular");
+        Assert.Equal(new[] { "MemberCount", "FeedAt", "Id" }, Columns(ix));
+        Assert.Equal(new[] { true, false, false }, Descending(ix));
+        Assert.Equal($"{Feed} AND \"MemberCount\" > 0", ix.GetFilter());
+        Assert.Equal(MixedInclude.Where(c => c != "MemberCount").ToArray(), Include(ix));
+    }
+
+    [Fact]
+    public void FeedDistrictEvents_IsDistrictThenSoonest_EventsOnly()
+    {
+        var ix = Index<Trip>("ix_trips_feed_district_events");
+        Assert.Equal(new[] { "DistrictId", "EventAt", "Id" }, Columns(ix));
+        Assert.Equal(new[] { false, false, false }, Descending(ix));
+        Assert.Equal($"\"Kind\" = 'E' AND \"DistrictId\" IS NOT NULL AND {Feed}", ix.GetFilter());
+        Assert.Equal(FeedInclude, Include(ix));
+    }
+
+    [Fact]
+    public void NoFeedIndex_RepeatsAKeyColumnInItsInclude()
+    {
+        foreach (var ix in Entity<Trip>().GetIndexes().Where(i => i.GetDatabaseName()!.StartsWith("ix_trips_feed_", StringComparison.Ordinal)))
+            Assert.Empty(Columns(ix).Intersect(Include(ix)));
+    }
+
     [Fact]
     public void EveryFeedIndex_SaysVisibilityPublic_NeverIsPublic()
     {
-        foreach (var name in new[] { "ix_trips_feed_city_plans", "ix_trips_feed_plans", "ix_trips_feed_city_events", "ix_trips_feed_women", "ix_trips_nearby_pending" })
+        foreach (var name in new[]
+                 {
+                     "ix_trips_feed_city_plans", "ix_trips_feed_plans", "ix_trips_feed_city_events", "ix_trips_feed_women", "ix_trips_nearby_pending",
+                     "ix_trips_feed_at", "ix_trips_feed_city_at", "ix_trips_feed_popular", "ix_trips_feed_district_events",
+                 })
         {
             var filter = Index<Trip>(name).GetFilter()!;
             Assert.Contains("\"Visibility\" = 'P'", filter);
@@ -215,7 +294,8 @@ public class OutingIndexModelTests
         [
             "Id", "OwnerUserId", "Kind", "State", "Visibility", "JoinGender", "Title", "About", "CityKey", "CityName", "StateName",
             "CityLatitude", "CityLongitude", "DistrictId", "DateMode", "StartDate", "EndDate", "WindowMonths", "WindowUntil", "EventAt",
-            "PlaceName", "PlaceDetail", "PlaceRef", "PlaceLatitude", "PlaceLongitude", "EndsAt", "Seats", "MemberCount", "Adults", "Children",
+            "PlaceName", "PlaceDetail", "PlaceRef", "PlaceLatitude", "PlaceLongitude", "EndsAt", "FeedAt", "Seats", "MemberCount", "Adults",
+            "Children",
             "InviteCode", "InviteCodeExpiresAt", "InviteLinkUses", "ClientTripId", "EditVersion", "PlacesVersion", "LockedAt",
             "HiddenByAdminAt", "NearbyNotifiedAt", "CompletedAt", "DeletedAt", "CompletionCountedAt", "MutedAt", "ArchivedAt", "SummaryJson",
             "CreatedAt", "UpdatedAt",
@@ -402,7 +482,8 @@ public class OutingIndexModelTests
         foreach (var added in new[]
                  {
                      "NotifyFriends", "NotifyPlanUpdates", "NotifyProfileViews", "LastActiveDate", "FriendCount", "GenderReviewAt",
-                     "ShowPlusBadge", "EventCityKey", "EventCitySetAt", "NotifyNearbyTrips", "IsPrivate", "NotifyMessages",
+                     "ShowPlusBadge", "EventCityKey", "EventCitySetAt", "OwnDistrictId", "OwnDistrictSetAt", "NotifyNearbyTrips", "IsPrivate",
+                     "NotifyMessages",
                  })
             Assert.Contains(added, columns);
         Assert.Equal("\"FriendCount\" BETWEEN 0 AND 500", Check<UserProfile>("ck_userprofiles_friendcount"));
@@ -415,6 +496,30 @@ public class OutingIndexModelTests
         Assert.Equal(true, e.FindProperty("NotifyPlanUpdates")!.GetDefaultValue());
         Assert.Equal(true, e.FindProperty("NotifyProfileViews")!.GetDefaultValue());
         Assert.Equal(0, e.FindProperty("FriendCount")!.GetDefaultValue());
+    }
+
+    // Recommended Travellers pools read the most recently active discoverable people of a state / of everywhere.
+    [Fact]
+    public void UserProfiles_PeoplePoolIndexes()
+    {
+        const string discoverable = "NOT \"IsPrivate\" AND \"GenderReviewAt\" IS NULL";
+        var state = Index<UserProfile>("ix_userprofiles_state_active");
+        Assert.Equal(new[] { "HomeStateName", "LastActiveDate", "UserId" }, Columns(state));
+        Assert.Equal(new[] { false, true, false }, Descending(state));
+        Assert.Equal(discoverable, state.GetFilter());
+
+        var active = Index<UserProfile>("ix_userprofiles_active");
+        Assert.Equal(new[] { "LastActiveDate", "UserId" }, Columns(active));
+        Assert.Equal(new[] { true, false }, Descending(active));
+        Assert.Equal(discoverable, active.GetFilter());
+
+        Assert.DoesNotContain("ix_userprofiles_state", IndexNames<UserProfile>());
+
+        // People Near You keeps the existing district index.
+        var district = Index<UserProfile>("ix_userprofiles_district");
+        Assert.Equal(new[] { "LastDistrictId", "LastDistrictAt" }, Columns(district));
+        Assert.Equal(new[] { false, true }, Descending(district));
+        Assert.Equal("\"LastDistrictId\" IS NOT NULL", district.GetFilter());
     }
 
     [Fact]
@@ -590,11 +695,12 @@ public class OutingIndexModelTests
         Assert.DoesNotContain(OutingModel.Model.GetEntityTypes(), e => e.ClrType.Name is "Follow" or "FollowCountDirty" or "FollowPushGroup" or "BuddyLink" or "BuddyRequest");
     }
 
-    // The model holds no hand SQL beyond CHECK and filter text: no computed column on the feature tables.
+    // The model holds no hand SQL beyond CHECK and filter text; the ONE computed column of the feature tables is Trips.FeedAt.
     [Fact]
-    public void NoComputedColumns_OnTheFeatureTables()
+    public void NoComputedColumns_OnTheFeatureTables_ExceptFeedAt()
     {
-        foreach (var e in new[] { Entity<Trip>(), Entity<TripPlace>(), Entity<Friendship>(), Entity<FriendRequest>(), Entity<ProfileView>() })
+        foreach (var e in new[] { Entity<TripPlace>(), Entity<Friendship>(), Entity<FriendRequest>(), Entity<ProfileView>(), Entity<UserProfile>() })
             Assert.DoesNotContain(e.GetProperties(), p => p.GetComputedColumnSql() != null);
+        Assert.Equal(new[] { "FeedAt" }, Entity<Trip>().GetProperties().Where(p => p.GetComputedColumnSql() != null).Select(p => p.Name).ToArray());
     }
 }

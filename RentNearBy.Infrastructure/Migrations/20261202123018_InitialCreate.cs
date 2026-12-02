@@ -1479,8 +1479,6 @@ namespace RentNearBy.Infrastructure.Migrations
                     UserId = table.Column<Guid>(type: "uuid", nullable: false),
                     Name = table.Column<string>(type: "character varying(80)", maxLength: 80, nullable: true),
                     StayTypeId = table.Column<Guid>(type: "uuid", nullable: true),
-                    VehicleAccess = table.Column<string>(type: "character varying(16)", maxLength: 16, nullable: true),
-                    HostLivesHere = table.Column<bool>(type: "boolean", nullable: true),
                     Facilities = table.Column<string[]>(type: "text[]", nullable: false, defaultValueSql: "'{}'::text[]"),
                     Description = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: true),
                     RegistrationTypeId = table.Column<Guid>(type: "uuid", nullable: false),
@@ -1822,6 +1820,7 @@ namespace RentNearBy.Infrastructure.Migrations
                     PlaceLatitude = table.Column<double>(type: "double precision", nullable: true),
                     PlaceLongitude = table.Column<double>(type: "double precision", nullable: true),
                     EndsAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    FeedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false, computedColumnSql: "COALESCE(\"EventAt\", timezone('Asia/Kolkata', \"StartDate\"::timestamp), timezone('Asia/Kolkata', \"WindowUntil\"::timestamp))", stored: true),
                     Seats = table.Column<short>(type: "smallint", nullable: false),
                     MemberCount = table.Column<short>(type: "smallint", nullable: false, defaultValue: (short)0),
                     Adults = table.Column<short>(type: "smallint", nullable: true),
@@ -1963,7 +1962,9 @@ namespace RentNearBy.Infrastructure.Migrations
                     GenderReviewAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
                     ShowPlusBadge = table.Column<bool>(type: "boolean", nullable: false, defaultValue: true),
                     EventCityKey = table.Column<long>(type: "bigint", nullable: true),
-                    EventCitySetAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true)
+                    EventCitySetAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    OwnDistrictId = table.Column<Guid>(type: "uuid", nullable: true),
+                    OwnDistrictSetAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true)
                 },
                 constraints: table =>
                 {
@@ -5032,6 +5033,20 @@ namespace RentNearBy.Infrastructure.Migrations
                 column: "DistrictId");
 
             migrationBuilder.CreateIndex(
+                name: "ix_trips_feed_at",
+                table: "Trips",
+                columns: new[] { "FeedAt", "Id" },
+                filter: "\"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL")
+                .Annotation("Npgsql:IndexInclude", new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil" });
+
+            migrationBuilder.CreateIndex(
+                name: "ix_trips_feed_city_at",
+                table: "Trips",
+                columns: new[] { "CityKey", "FeedAt", "Id" },
+                filter: "\"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL")
+                .Annotation("Npgsql:IndexInclude", new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats", "Kind", "DateMode", "StartDate", "EndDate", "WindowUntil" });
+
+            migrationBuilder.CreateIndex(
                 name: "ix_trips_feed_city_events",
                 table: "Trips",
                 columns: new[] { "CityKey", "EventAt", "Id" },
@@ -5047,12 +5062,27 @@ namespace RentNearBy.Infrastructure.Migrations
                 .Annotation("Npgsql:IndexInclude", new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats" });
 
             migrationBuilder.CreateIndex(
+                name: "ix_trips_feed_district_events",
+                table: "Trips",
+                columns: new[] { "DistrictId", "EventAt", "Id" },
+                filter: "\"Kind\" = 'E' AND \"DistrictId\" IS NOT NULL AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL")
+                .Annotation("Npgsql:IndexInclude", new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats" });
+
+            migrationBuilder.CreateIndex(
                 name: "ix_trips_feed_plans",
                 table: "Trips",
                 columns: new[] { "CreatedAt", "Id" },
                 descending: new bool[0],
                 filter: "\"Kind\" = 'P' AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL")
                 .Annotation("Npgsql:IndexInclude", new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats" });
+
+            migrationBuilder.CreateIndex(
+                name: "ix_trips_feed_popular",
+                table: "Trips",
+                columns: new[] { "MemberCount", "FeedAt", "Id" },
+                descending: new[] { true, false, false },
+                filter: "\"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL AND \"MemberCount\" > 0")
+                .Annotation("Npgsql:IndexInclude", new[] { "EndsAt", "JoinGender", "OwnerUserId", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil" });
 
             migrationBuilder.CreateIndex(
                 name: "ix_trips_feed_women",
@@ -5269,6 +5299,13 @@ namespace RentNearBy.Infrastructure.Migrations
                 descending: new[] { false, false, true });
 
             migrationBuilder.CreateIndex(
+                name: "ix_userprofiles_active",
+                table: "UserProfiles",
+                columns: new[] { "LastActiveDate", "UserId" },
+                descending: new[] { true, false },
+                filter: "NOT \"IsPrivate\" AND \"GenderReviewAt\" IS NULL");
+
+            migrationBuilder.CreateIndex(
                 name: "ix_userprofiles_district",
                 table: "UserProfiles",
                 columns: new[] { "LastDistrictId", "LastDistrictAt" },
@@ -5288,9 +5325,11 @@ namespace RentNearBy.Infrastructure.Migrations
                 filter: "\"NotifyNearbyTrips\" AND \"LastDistrictId\" IS NOT NULL");
 
             migrationBuilder.CreateIndex(
-                name: "ix_userprofiles_state",
+                name: "ix_userprofiles_state_active",
                 table: "UserProfiles",
-                column: "HomeStateName");
+                columns: new[] { "HomeStateName", "LastActiveDate", "UserId" },
+                descending: new[] { false, true, false },
+                filter: "NOT \"IsPrivate\" AND \"GenderReviewAt\" IS NULL");
 
             migrationBuilder.CreateIndex(
                 name: "IX_Users_CreatedAt",

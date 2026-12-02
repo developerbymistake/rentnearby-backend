@@ -159,6 +159,107 @@ public class FeedCacheTests
         Assert.Equal(1, loads);
     }
 
+    // X1-34: dated searches (never cacheable) own their slots; a shared refill never waits behind them.
+    private static async Task<(TaskCompletionSource Gate, List<Task<FeedIdPage>> Held)> HoldUncachedSlots(OutingFeedCache cache)
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = 0;
+        var held = Enumerable.Range(0, OutingFeedCache.UncachedQueries)
+            .Select(i => cache.GetAsync($"pf:a:s:c{i}:e0:x:dated", cacheable: false, async _ =>
+            {
+                Interlocked.Increment(ref started);
+                await gate.Task;
+                return new FeedIdPage([Guid.NewGuid()], null);
+            }, default))
+            .ToList();
+        var until = DateTime.UtcNow.AddSeconds(5);
+        while (Volatile.Read(ref started) < OutingFeedCache.UncachedQueries && DateTime.UtcNow < until) await Task.Delay(10);
+        Assert.Equal(OutingFeedCache.UncachedQueries, Volatile.Read(ref started));
+        return (gate, held);
+    }
+
+    [Fact]
+    public async Task A_shared_refill_is_not_blocked_behind_four_slow_dated_loads()
+    {
+        var store = new MemoryStore();
+        var cache = Cache(store);
+        var (gate, held) = await HoldUncachedSlots(cache);
+
+        var loads = 0;
+        var refill = cache.GetAsync(Key, true, Loader(() => Interlocked.Increment(ref loads), 1), default);
+        var page = await refill.WaitAsync(TimeSpan.FromSeconds(1));
+
+        Assert.Equal(1, loads);
+        Assert.Single(page.Ids);
+        Assert.True(store.Values.ContainsKey(Key));
+        Assert.All(held, t => Assert.False(t.IsCompleted));
+        gate.SetResult();
+        await Task.WhenAll(held);
+    }
+
+    [Fact]
+    public async Task A_dated_load_past_the_wait_limit_answers_busy_without_a_query()
+    {
+        var cache = Cache(new MemoryStore());
+        var (gate, held) = await HoldUncachedSlots(cache);
+
+        var loads = 0;
+        await Assert.ThrowsAsync<FeedBusyException>(() =>
+            cache.GetAsync("pf:a:s:c9:e0:x:dated", cacheable: false, Loader(() => Interlocked.Increment(ref loads), 1), default));
+        Assert.Equal(0, loads);
+        gate.SetResult();
+        await Task.WhenAll(held);
+    }
+
+    [Fact]
+    public async Task A_cancelled_dated_waiter_gives_up_its_turn()
+    {
+        var cache = Cache(new MemoryStore());
+        var (gate, held) = await HoldUncachedSlots(cache);
+
+        var cancelledLoads = 0;
+        using var cts = new CancellationTokenSource(50);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            cache.GetAsync("pf:a:s:c8:e0:x:dated", cacheable: false, Loader(() => Interlocked.Increment(ref cancelledLoads), 1), cts.Token));
+
+        gate.SetResult();
+        await Task.WhenAll(held);
+        var nextLoads = 0;
+        await cache.GetAsync("pf:a:s:c8:e0:x:dated", cacheable: false, Loader(() => Interlocked.Increment(ref nextLoads), 1), default);
+        Assert.Equal(0, cancelledLoads);
+        Assert.Equal(1, nextLoads);
+    }
+
+    [Fact]
+    public async Task One_cancelled_waiter_of_a_shared_dated_flight_keeps_the_query_for_the_others()
+    {
+        var cache = Cache(new MemoryStore());
+        var loads = 0;
+        using var cts = new CancellationTokenSource(20);
+        var first = cache.GetAsync("pf:a:s:c7:e0:x:dated", cacheable: false, Loader(() => Interlocked.Increment(ref loads), 200), cts.Token);
+        var second = cache.GetAsync("pf:a:s:c7:e0:x:dated", cacheable: false, Loader(() => Interlocked.Increment(ref loads), 200), default);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        var page = await second;
+        Assert.Single(page.Ids);
+        Assert.Equal(1, loads);
+    }
+
+    [Fact]
+    public async Task A_busy_feed_answers_429_with_retry_after()
+    {
+        var middleware = new RentNearBy.Api.Middleware.LockTimeoutMiddleware(_ => throw new FeedBusyException(),
+            NullLogger<RentNearBy.Api.Middleware.LockTimeoutMiddleware>.Instance, new RentNearBy.Infrastructure.Services.EdgeMetrics());
+        var http = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        http.Request.Method = "GET";
+        http.Request.Path = "/api/v1/trips/feed";
+        http.Response.Body = new MemoryStream();
+
+        await middleware.InvokeAsync(http);
+
+        Assert.Equal(429, http.Response.StatusCode);
+        Assert.Equal(RentNearBy.Core.Models.Outings.OutingRateLimits.LockTimeoutRetryAfterSeconds.ToString(), http.Response.Headers.RetryAfter.ToString());
+    }
+
     private static void InterlockedMax(ref int target, int value)
     {
         int seen;

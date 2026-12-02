@@ -34,7 +34,19 @@ public class TravelLevelIntegrationTests(TestDatabase db) : IntegrationTestBase(
         return id;
     }
 
-
-
-
+    // Rewritten without the removed post harness: GET /social/me and GET /social/me/profile carry the stored counter and its level.
+    [IntegrationFact]
+    public async Task My_profile_carries_completed_trips_and_level_from_the_stored_counter()
+    {
+        var me = await SeekerAsync(12);
+        var fresh = await SeekerAsync(0);
+        await using var ctx = CreateContext();
+        var profile = (await Profiles(ctx).GetMeAsync(me)).Profile!;
+        Assert.Equal((12, TravelLevels.Level(12)), (profile.CompletedTrips, profile.Level));
+        Assert.Equal(2, profile.Level);
+        var own = (await Profiles(ctx).MyProfileAsync(me))!;
+        Assert.Equal((12, 2), (own.CompletedTrips, own.Level));
+        var none = (await Profiles(ctx).GetMeAsync(fresh)).Profile!;
+        Assert.Equal((0, TravelLevels.Level(0)), (none.CompletedTrips, none.Level));
+    }
 }

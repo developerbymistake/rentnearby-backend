@@ -857,7 +857,6 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.Property(s => s.UpdatedAt).HasDefaultValueSql("now()");
 
             e.Property(s => s.Name).HasMaxLength(80);
-            e.Property(s => s.VehicleAccess).HasMaxLength(16);
             e.Property(s => s.Facilities).HasColumnType("text[]").HasDefaultValueSql("'{}'::text[]");
             e.Property(s => s.Description).HasMaxLength(300);
             e.Property(s => s.RegistrationTypeId).IsRequired();

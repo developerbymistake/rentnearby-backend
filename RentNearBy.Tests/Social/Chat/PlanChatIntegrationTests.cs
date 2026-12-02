@@ -136,10 +136,11 @@ public class PlanChatIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
 
     // RR-5: the new-chat cap counts a rolling 24 h, not the calendar month.
     [IntegrationFact]
-    public async Task Fourth_new_chat_of_a_free_user_inside_24_hours_is_refused()
+    public async Task New_chat_past_the_cap_inside_24_hours_is_refused()
     {
         await using var ctx = CreateContext();
-        var kit = new OutingJoinKit(ctx, SocialTestSeams.Limits(4));
+        // A Plus sender (the day's free Direct text does not apply to him) with a cap of 3 new chats.
+        var kit = new OutingJoinKit(ctx, new FixedSeekerLimits(SocialTestSeams.SeekerLimitsOf(4, plus: true) with { NewChatsPerDay = 3 }));
         var me = await OutingJoinKit.SeekerAsync(ctx);
         for (var i = 0; i < 3; i++)
         {

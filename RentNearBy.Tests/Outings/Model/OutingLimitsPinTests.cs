@@ -62,6 +62,79 @@ public class OutingLimitsPinTests
         Assert.Equal(3, OutingLimits.NewAccountFriendRequests);
     }
 
+    // Explore, What's Happening and the people lists (EXPLORE_ARCH 4.8).
+    [Fact]
+    public void ExploreLimits_AreTheContractValues()
+    {
+        Assert.Equal(4, OutingLimits.PeopleFreeVisible);
+        Assert.Equal(6, OutingLimits.PeopleLockedShowMax);
+        Assert.Equal(60, OutingLimits.PeoplePageMax);
+        Assert.Equal(7, OutingLimits.PeopleNearDays);
+        Assert.Equal(3, OutingLimits.PeopleNearLockedMax);
+        Assert.Equal(10, OutingLimits.RailMax);
+        Assert.Equal(4, OutingLimits.RecommendedMin);
+        Assert.Equal(30, OutingLimits.PopularPageMax);
+        Assert.Equal(300, OutingLimits.ProfileOpensPerDay);
+        Assert.Equal(200, OutingLimits.RecommendedPoolMax);
+        Assert.Equal(500, OutingLimits.RecommendedCandidatesMax);
+        Assert.Equal(50, OutingLimits.RecommendedFriendsMax);
+        Assert.Equal(40, OutingLimits.RecommendedFriendsOfFriendMax);
+        Assert.Equal(50, OutingLimits.RecommendedOutingPeopleMax);
+        Assert.Equal(30, OutingLimits.DestinationsDefault);
+        Assert.Equal(50, OutingLimits.DestinationsMax);
+        Assert.Equal(40, OutingLimits.PeopleGoingSourceOutings);
+        Assert.Equal(18, OutingLimits.PeopleAgeMin);
+        Assert.Equal(99, OutingLimits.PeopleAgeMax);
+        Assert.Equal(300, OutingLimits.PeopleNearPoolMax);
+        Assert.Equal(20, OutingLimits.PeopleNearPageDefault);
+        Assert.Equal(30, OutingLimits.PeopleNearPageMax);
+        Assert.Equal(5, OutingLimits.PeopleNearCachedPages);
+        Assert.Equal(366, OutingLimits.SearchSpanDaysMax);
+        Assert.Equal(1, OutingLimits.SearchPastDays);
+        Assert.True(OutingLimits.PeopleFreeVisible + OutingLimits.PeopleLockedShowMax <= OutingLimits.PeoplePageMax);
+        Assert.True(OutingLimits.RecommendedMin <= OutingLimits.RailMax);
+    }
+
+    [Fact]
+    public void PlusFeatures_AreTheSixWireFeatures()
+    {
+        Assert.Equal(new[] { "womenOnly", "nearMe", "travelMode", "profileViews", "groupChat", "peopleSearch" }, PlusFeatures.All.ToArray());
+        Assert.Equal("peopleSearch", PlusFeatures.PeopleSearch);
+    }
+
+    [Fact]
+    public void ListWords_AreTheWireValues()
+    {
+        Assert.Equal("all", FeedKinds.WireAll);
+        Assert.Equal(new[] { "new", "start", "popular" }, FeedSorts.All.ToArray());
+        Assert.Equal(new[] { "n", "s", "p" }, FeedSorts.All.Select(FeedSorts.Letter).ToArray());
+        Assert.Throws<ArgumentOutOfRangeException>(() => FeedSorts.Letter("title"));
+        Assert.Equal(new[] { "active", "distance" }, PeopleSorts.All.ToArray());
+        Assert.Equal(new[] { "today", "week", "month" }, PeopleActiveFilters.All.ToArray());
+        Assert.Equal(new int?[] { 0, 7, 30 }, PeopleActiveFilters.All.Select(PeopleActiveFilters.Days).ToArray());
+        Assert.Null(PeopleActiveFilters.Days("year"));
+        Assert.Null(PeopleActiveFilters.Days(null));
+        Assert.Equal(new[] { "M", "F" }, PeopleGenders.All.ToArray());
+        Assert.Equal(new[] { "open", "locked" }, NearPeopleStates.All.ToArray());
+    }
+
+    // ONE people counter for /trips/people and /trips/people/near, one key per user per minute; the profile day key per IST day.
+    [Fact]
+    public void PeopleCounter_AndProfileDayKey()
+    {
+        var user = Guid.NewGuid();
+        var t = Dates.Utc(2026, 12, 2, 6, 15, 10);
+        Assert.Equal(30, OutingRateLimits.PeopleReadsPerMinute);
+        Assert.Equal($"outing:ppl:{user}:{OutingRateLimits.MinuteBucket(t)}", OutingRateLimits.PeopleWindowKey(user, t));
+        Assert.Equal(OutingRateLimits.PeopleWindowKey(user, t), OutingRateLimits.PeopleWindowKey(user, t.AddSeconds(49)));
+        Assert.NotEqual(OutingRateLimits.PeopleWindowKey(user, t), OutingRateLimits.PeopleWindowKey(user, t.AddSeconds(50)));
+        Assert.NotEqual(OutingRateLimits.PeopleWindowKey(user, t), OutingRateLimits.FeedWindowKey(user, t));
+        Assert.Equal($"profile:day:{user}:20261202", OutingRateLimits.ProfileDayKey(user, new DateOnly(2026, 12, 2)));
+        Assert.NotEqual(OutingRateLimits.ProfileDayKey(user, new DateOnly(2026, 12, 2)), OutingRateLimits.ProfileDayKey(user, new DateOnly(2026, 12, 3)));
+        Assert.Equal(TimeSpan.FromHours(26), OutingRateLimits.ProfileDayTtl);
+        Assert.Equal(60, OutingRateLimits.FeedReadsPerMinute);
+    }
+
     [Fact]
     public void FriendLimits_AreTheContractValues()
     {

@@ -132,4 +132,12 @@ public class NotificationRepository(ApplicationDbContext context)
         => await _context.NotificationEvents
             .Where(n => n.TargetUserId == userId && n.ActionRoute == actionRoute)
             .ExecuteDeleteAsync();
+
+    // Range of (TargetUserId, CreatedAt, Id); a broadcast row (TargetUserId null) is never deleted for one reader.
+    public async Task<int> ClearForUserAsync(Guid userId, bool seeker)
+    {
+        var rows = _context.NotificationEvents.Where(n => n.TargetUserId == userId);
+        if (!seeker) rows = rows.Where(n => !TravellerTypes.Contains(n.Type));
+        return await rows.ExecuteDeleteAsync();
+    }
 }

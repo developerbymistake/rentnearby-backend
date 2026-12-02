@@ -75,6 +75,33 @@ public class SeekerPushDeliveryTests
         Assert.Equal([Seeker, Owner], Assert.Single(store.SeekerQueries).Order());
     }
 
+    [Fact]
+    public async Task A_shared_type_that_opens_a_traveller_page_is_not_sent_to_an_owner()
+    {
+        var fcm = new FakeFcm();
+        var verdicts = await Run([Push(1, Owner, UserNotificationRoutes.TripPlan), Push(2, Seeker, UserNotificationRoutes.TripPlan)], new FakeStore(), fcm);
+
+        Assert.Equal([PushVerdict.Ack, PushVerdict.Ack], verdicts);
+        Assert.Equal([Seeker], SentTo(fcm));
+    }
+
+    [Fact]
+    public async Task Friend_expense_and_taxi_request_pushes_are_not_sent_to_an_owner()
+    {
+        var taxiEvent = Guid.NewGuid();
+        var store = new FakeStore(new Dictionary<Guid, string> { [taxiEvent] = NotificationTypes.TaxiChooseDriver });
+        var fcm = new FakeFcm();
+
+        var verdicts = await Run(
+        [
+            Push(1, Owner, RentNearBy.Core.Models.Outings.OutingRoutes.FriendRequests, kind: NotificationTypes.FriendRequestReceived),
+            Push(2, Owner, UserNotificationRoutes.TripTaxiStatus, taxiEvent),
+            Push(3, Owner, UserNotificationRoutes.TripExpenses, kind: NotificationTypes.TripSettleReminder),
+        ], store, fcm);
+
+        Assert.All(verdicts, v => Assert.Equal(PushVerdict.Ack, v));
+        Assert.Empty(fcm.Sent);
+    }
 
     [Fact]
     public async Task Host_and_driver_pushes_go_out_without_a_role_query()
@@ -95,6 +122,25 @@ public class SeekerPushDeliveryTests
         Assert.Empty(store.SeekerQueries);
     }
 
+    [Theory]
+    [InlineData(NotificationTypes.TripStartsIn3Days, null, true)]
+    [InlineData(NotificationTypes.TaxiDriverAccepted, null, true)]
+    [InlineData(NotificationTypes.TripInvite, null, true)]
+    [InlineData(NotificationTypes.TripReminder, UserNotificationRoutes.TripPlan, true)]
+    [InlineData(NotificationTypes.TaxiTripEnded, UserNotificationRoutes.TripTaxiStatus, true)]
+    [InlineData(NotificationTypes.TripReminder, JourneyNotifications.Route, true)]
+    [InlineData(NotificationTypes.TripReminder, UserNotificationRoutes.StayEnquiries, false)]
+    [InlineData(NotificationTypes.TaxiTripEnded, UserNotificationRoutes.TaxiBookings, false)]
+    [InlineData(NotificationTypes.TripEnquiryReceived, UserNotificationRoutes.ChatConversation, false)]
+    [InlineData(NotificationTypes.TaxiRequestRing, UserNotificationRoutes.TaxiRequestRing, false)]
+    [InlineData(NotificationTypes.FriendRequestReceived, null, true)]
+    [InlineData(NotificationTypes.SocialJoinRequest, null, true)]
+    [InlineData(null, RentNearBy.Core.Models.Outings.OutingRoutes.Outing, true)]
+    [InlineData(null, RentNearBy.Core.Models.Outings.OutingRoutes.Friends, true)]
+    [InlineData(NotificationTypes.RoleRequestApproved, UserNotificationRoutes.Notifications, false)]
+    [InlineData(null, null, false)]
+    public void Traveller_push_is_a_traveller_type_or_a_traveller_page(string? type, string? route, bool traveller)
+        => Assert.Equal(traveller, TravellerOnly.IsTravellerPush(type, route));
 
     [Fact]
     public void No_owner_or_driver_route_is_a_traveller_route()

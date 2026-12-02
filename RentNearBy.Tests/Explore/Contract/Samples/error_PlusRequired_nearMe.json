@@ -1,0 +1,9 @@
+{
+  "type": "PlusRequired",
+  "status": 403,
+  "data": {
+    "feature": "nearMe",
+    "canUpgrade": true,
+    "planState": "Free"
+  }
+}

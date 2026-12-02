@@ -1,5 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Npgsql;
+using NpgsqlTypes;
+using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Interfaces.Buddy;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Buddy;
@@ -20,7 +23,9 @@ namespace RentNearBy.Infrastructure.Services.Social;
 // row per (traveller, outing) and marks the outings done. Then one push per traveller (key nearby:{user}:{yyyyMMdd}) in the
 // same transaction, paced over 15 minutes with NextAttemptAt: a second run, a crash or a restart never sends twice.
 // Outside 07:00-21:00 IST nothing is sent (catch-up). An outing still pending 7 days after creation is closed without a send.
-public sealed class NearbyDigestJob(ApplicationDbContext db, INoticeWriter notices, TimeProvider clock, ILogger<NearbyDigestJob> logger)
+// Owner decision 3 (2026-12-02): only travellers whose SeekerNearMe switch is on get it (SeekerLimitsService.Compute rule).
+public sealed class NearbyDigestJob(
+    ApplicationDbContext db, INoticeWriter notices, SeekerPlanInputs plans, TimeProvider clock, ILogger<NearbyDigestJob> logger)
     : IBuddyFeatureJob
 {
     public string Name => "social-nearby-digest";
@@ -75,7 +80,8 @@ public sealed class NearbyDigestJob(ApplicationDbContext db, INoticeWriter notic
             AND NOT EXISTS (SELECT 1 FROM "UserNotices" x WHERE x."UserId" = pr."UserId" AND x."TripId" = n.trip_id
                             AND x."Kind" = '{NoticeKinds.NearbyPosted}')
             AND NOT EXISTS (SELECT 1 FROM "TripMembers" m WHERE m."TripId" = n.trip_id AND m."UserId" = pr."UserId")
-            AND NOT EXISTS (SELECT 1 FROM "TripJoinRequests" r WHERE r."TripId" = n.trip_id AND r."RequesterId" = pr."UserId")),
+            AND NOT EXISTS (SELECT 1 FROM "TripJoinRequests" r WHERE r."TripId" = n.trip_id AND r."RequesterId" = pr."UserId")
+            AND {NearMeSql("pr")}),
         ins AS (
           INSERT INTO "UserNotices" ("Id", "UserId", "Kind", "TripId", "ActorUserId", "RefId", "Amount", "Count", "CreatedAt", "UpdatedAt")
           SELECT gen_random_uuid(), c.user_id, '{NoticeKinds.NearbyPosted}', c.trip_id, c.poster, NULL, NULL, 1, now(), now()
@@ -95,10 +101,25 @@ public sealed class NearbyDigestJob(ApplicationDbContext db, INoticeWriter notic
         GROUP BY k."UserId"
         """;
 
+    // @nearAll = everyone has the switch (Free value on, or payment off); else only an entitled Seeker row of a plan in @nearPlans.
+    internal static string NearMeSql(string profile) => $"""
+        (@nearAll OR EXISTS (SELECT 1 FROM "UserPlans" upl WHERE upl."UserId" = {profile}."UserId"
+                             AND upl."FeatureKey" = '{PlanFeatures.Seeker}' AND {PlanRowSql.EntitledSql("upl")}
+                             AND upl."PlanId" = ANY(@nearPlans)))
+        """;
+
+    internal static (bool All, Guid[] Plans) NearMeAudience(IReadOnlyList<CatalogPlan> plans, bool paymentOn)
+    {
+        if (SeekerLimitsService.Compute(plans, null, paymentOn, held: false).NearMe) return (true, []);
+        return (false, plans.Where(p => SeekerLimitsService.Compute(plans, p.Id, paymentOn, held: false).NearMe).Select(p => p.Id).ToArray());
+    }
+
     public async Task<int> RunAsync(CancellationToken ct)
     {
         var now = clock.GetUtcNow().UtcDateTime;
         if (!PostNotifyRules.DigestMaySend(now)) return 0;
+        await plans.LoadAsync();
+        var (nearAll, nearPlans) = NearMeAudience(plans.Plans ?? [], plans.PaymentOn);
         var today = IstTime.TodayIst(now);
         var cutoff = PostNotifyRules.DigestCutoffUtc(today);
         // One set-based statement over every pending outing: give it more than the 30 s default so a big morning never fails and
@@ -110,7 +131,8 @@ public sealed class NearbyDigestJob(ApplicationDbContext db, INoticeWriter notic
             var rows = await db.Database.SqlQueryRaw<ToldRow>(DigestSql,
                 At("cutoff", cutoff), At("fresh", now - PostNotifyRules.AreaStaleAfter),
                 At("stale", cutoff - PostNotifyRules.NearbyPendingMaxAge),
-                Date("soon", today.AddDays(PostNotifyRules.NearbyStartWithinDays))).ToListAsync(c);
+                Date("soon", today.AddDays(PostNotifyRules.NearbyStartWithinDays)),
+                new NpgsqlParameter("nearAll", NpgsqlDbType.Boolean) { Value = nearAll }, Uuids("nearPlans", nearPlans)).ToListAsync(c);
             var index = 0;
             foreach (var chunk in rows.Chunk(PostNotifyRules.PushBatch)) // batch-loop: one outbox statement per 1,000 travellers
                 await notices.PushAsync(chunk.Select(r =>

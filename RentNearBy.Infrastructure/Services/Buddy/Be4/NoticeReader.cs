@@ -3,6 +3,7 @@ using Npgsql;
 using NpgsqlTypes;
 using RentNearBy.Core.DTOs.Buddy;
 using RentNearBy.Core.DTOs.Outings;
+using RentNearBy.Core.Entities.Buddy;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Buddy;
@@ -139,6 +140,20 @@ public sealed class NoticeReader(ApplicationDbContext db, IPaymentFeatureReader?
 
     public Task MarkAllReadAsync(Guid userId, bool seeker, CancellationToken ct = default)
         => db.Database.ExecuteSqlRawAsync(MarkAllReadSql, [User(userId), Kinds(seeker)], ct);
+
+    // DELETE /notices: the kinds the caller's list shows. No tab = his whole list (a non-seeker: the owner kinds only, the
+    // hidden traveller rows stay); a tab is a seeker's tab. null = unknown tab, or a tab asked by a non-seeker.
+    public static IReadOnlyList<string>? ClearKinds(bool seeker, string? tab)
+        => tab is null ? KindsFor(seeker) : seeker ? KindsOfTab(tab) : null;
+
+    // ONE statement (ux_usernotices_user_kind_trip; unread only: ix_usernotices_user_unread), no row is loaded.
+    public Task<int> ClearAsync(Guid userId, IReadOnlyList<string> kinds, bool unreadOnly, CancellationToken ct = default)
+    {
+        var list = kinds.ToArray();
+        var rows = db.Set<UserNotice>().Where(n => n.UserId == userId && list.Contains(n.Kind));
+        if (unreadOnly) rows = rows.Where(n => n.ReadAt == null);
+        return rows.ExecuteDeleteAsync(ct);
+    }
 
     // Payers of the trip whose SettleReminder was written since the given instant (start of the IST day).
     public async Task<IReadOnlySet<Guid>> RemindedSinceAsync(Guid tripId, DateTime sinceUtc, CancellationToken ct = default)

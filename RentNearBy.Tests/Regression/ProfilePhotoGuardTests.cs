@@ -117,6 +117,8 @@ public class ProfilePhotoGuardTests
         "RentNearBy.Infrastructure/Services/Buddy/Be4/NoticeReader.cs",
         "RentNearBy.Infrastructure/Services/Social/SocialChatService.cs",
         "RentNearBy.Infrastructure/Services/Social/SocialProfileService.cs",
+        // Recommended Travellers order only: has a picture or not (IS NULL); the url itself is never selected here.
+        "RentNearBy.Infrastructure/Services/People/PeopleSql.cs",
     ];
 
     [Fact]
@@ -130,6 +132,16 @@ public class ProfilePhotoGuardTests
             .Order()
             .ToArray();
         Assert.Equal(AllowedPhotoFiles.Order().ToArray(), found);
+    }
+
+    [Fact]
+    public void The_people_statements_only_ask_whether_a_picture_exists()
+    {
+        var src = Src("RentNearBy.Infrastructure", "Services", "People", "PeopleSql.cs");
+        var uses = Regex.Matches(src, "\"ProfilePhotoUrl\"(.{0,10})");
+        Assert.Single(uses);
+        Assert.StartsWith(" IS NULL)", uses[0].Groups[1].Value);
+        Assert.Contains("(u.\"ProfilePhotoUrl\" IS NULL)", src);
     }
 
     [Theory]

@@ -244,13 +244,13 @@ public class OutingContractSampleTests
         var me = JsonNode.Parse(text)!.AsObject();
         Assert.Equal(new[] { "counts", "eventCity", "guidelinesAccepted", "limits", "plus", "profile", "serverNow" },
             me.Select(p => p.Key).OrderBy(k => k, StringComparer.Ordinal).ToArray());
-        Assert.Equal(new[] { "canUpgrade", "events", "genderOnlyTrips", "groupChat", "joinRequests", "nearMe", "planState", "plans", "profileViews", "travelMode",
-                "womenOnlyOpen" },
+        Assert.Equal(new[] { "canUpgrade", "events", "genderOnlyTrips", "groupChat", "joinRequests", "nearMe", "peopleSearch", "planState", "plans",
+                "profileViews", "travelMode", "womenOnlyOpen" },
             me["limits"]!.AsObject().Select(p => p.Key).OrderBy(k => k, StringComparer.Ordinal).ToArray());
         Assert.Equal(new[] { "freeLimit", "limit", "locked", "paidLimit", "used" },
             me["limits"]!["plans"]!.AsObject().Select(p => p.Key).OrderBy(k => k, StringComparer.Ordinal).ToArray());
         Assert.Equal(new[] { "limit", "used" }, me["limits"]!["joinRequests"]!.AsObject().Select(p => p.Key).OrderBy(k => k, StringComparer.Ordinal).ToArray());
-        Assert.Equal(new[] { "chatUnread", "friendRequests", "friends", "invites", "joinRequests", "profileViews" },
+        Assert.Equal(new[] { "chatUnread", "friendRequests", "friends", "invites", "joinRequests", "joinedEvents", "joinedPlans", "profileViews" },
             me["counts"]!.AsObject().Select(p => p.Key).OrderBy(k => k, StringComparer.Ordinal).ToArray());
         Assert.Equal(new[] { "isPlus", "showBadge" }, me["plus"]!.AsObject().Select(p => p.Key).OrderBy(k => k, StringComparer.Ordinal).ToArray());
         Assert.False(me.ContainsKey("friendQuota"));
@@ -314,6 +314,7 @@ public class OutingContractSampleTests
         foreach (var hidden in new[] { "about", "interests", "skills", "level", "counters", "mutuals", "publicTrips", "homeCity" })
             Assert.False(profile.ContainsKey(hidden), hidden);
         var open = OutingModel.Sample("traveller_profile.json").AsObject();
+        Assert.Equal("Dehradun", (string)open["homeCity"]!);
         foreach (var never in new[] { "level", "counters", "mutuals", "publicTrips", "relation", "completedTrips" })
             Assert.False(open.ContainsKey(never), never);
     }

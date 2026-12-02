@@ -190,7 +190,7 @@ public class EventCityTests(TestDatabase db) : IntegrationTestBase(db)
         await using var ctx = CreateContext();
         var kit = new ProfileKit(ctx);
         var down = new SocialProfileService(ctx, kit.Limits, kit.Facts, kit.Reconcile, new RentNearBy.Infrastructure.Services.Friends.FriendRelationReader(ctx),
-            kit.Views, new RentNearBy.Infrastructure.Services.Friends.ReturningAccount(ctx), new OneCityResolver(available: false), kit.Plus, TimeProvider.System,
+            kit.Views, new RentNearBy.Infrastructure.Services.Friends.ReturningAccount(ctx), new OneCityResolver(available: false), kit.Districts, kit.Plus, TimeProvider.System,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<SocialProfileService>.Instance);
         Assert.Equal(SocialErrorTypes.CityCatalogUnavailable, (await down.SetEventCityAsync(me, 29.38, 79.45)).ErrorType);
     }

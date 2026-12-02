@@ -5,6 +5,7 @@ using RentNearBy.Core.DTOs.Responses;
 using RentNearBy.Core.Models.Buddy;
 using RentNearBy.Core.Models.Outings;
 using RentNearBy.Infrastructure.Services;
+using RentNearBy.Infrastructure.Services.Outings;
 
 namespace RentNearBy.Api.Middleware;
 
@@ -28,6 +29,11 @@ public class LockTimeoutMiddleware(RequestDelegate next, ILogger<LockTimeoutMidd
             metrics.LockTimedOut();
             logger.LogWarning(EdgeLogEvents.LockTimeout, "outings.lock.timeout {Method} {Route}",
                 context.Request.Method, (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText);
+            await WriteAsync(context);
+        }
+        catch (FeedBusyException) when (!context.Response.HasStarted)
+        {
+            logger.LogWarning("outings.feed.busy {Method} {Route}", context.Request.Method, (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText);
             await WriteAsync(context);
         }
     }

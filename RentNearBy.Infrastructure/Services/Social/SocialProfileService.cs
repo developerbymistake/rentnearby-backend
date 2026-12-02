@@ -29,7 +29,7 @@ public sealed record ProfileBuild(UserProfile? Profile, string? ErrorType, objec
 public sealed class SocialProfileService(
     ApplicationDbContext db, ISeekerLimits seekerLimits, IOutingLimitFacts facts, IOutingLockReconcile locks,
     IFriendRelationReader relations, IProfileViewRecorder views, IReturningAccount returning, ICityResolver cities,
-    PlusPlans plusPlans, TimeProvider clock, ILogger<SocialProfileService> logger)
+    IOwnDistrict ownDistrict, PlusPlans plusPlans, TimeProvider clock, ILogger<SocialProfileService> logger)
 {
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
 
@@ -118,7 +118,13 @@ public sealed class SocialProfileService(
                   FROM "ChatRoomMembers" mm JOIN "ChatRooms" cr ON cr."Id" = mm."RoomId"
                   WHERE mm."UserId" = @me AND cr."Kind" = '{ChatKinds.Trip}' AND mm."LeftAt" IS NULL), 0)::int AS "ChatTrips",
                COALESCE((SELECT sum(d."Count") FROM "ProfileViewDays" d
-                  WHERE d."ViewedUserId" = @me AND d."Day" > @today - {OutingLimits.ProfileViewKeepDays}), 0)::int AS "ProfileViews"
+                  WHERE d."ViewedUserId" = @me AND d."Day" > @today - {OutingLimits.ProfileViewKeepDays}), 0)::int AS "ProfileViews",
+               jc."JoinedPlans", jc."JoinedEvents"
+        FROM (SELECT count(*) FILTER (WHERE x."Kind" = '{OutingKinds.Plan}')::int AS "JoinedPlans",
+                     count(*) FILTER (WHERE x."Kind" = '{OutingKinds.Event}')::int AS "JoinedEvents"
+              FROM (SELECT t."Kind" FROM "TripMembers" m JOIN "Trips" t ON t."Id" = m."TripId"
+                    WHERE m."UserId" = @me AND m."Status" = '{TripMemberStatuses.Joined}' AND t."State" = '{OutingStates.Active}'
+                    LIMIT {MeCountCap}) x) jc
         """;
 
     public const int MeCountCap = 100;
@@ -158,7 +164,7 @@ public sealed class SocialProfileService(
                 {
                     People = c.ChatPeople, Trips = c.ChatTrips, Requests = c.ChatRequests, Total = c.ChatPeople + c.ChatTrips + c.ChatRequests,
                 },
-                ProfileViews = c.ProfileViews,
+                ProfileViews = c.ProfileViews, JoinedPlans = c.JoinedPlans, JoinedEvents = c.JoinedEvents,
             },
             Plus = new PlusStateDto { IsPlus = limits.IsPlus, ShowBadge = profile?.ShowPlusBadge ?? true },
             ServerNow = serverNow,
@@ -190,6 +196,7 @@ public sealed class SocialProfileService(
         TravelMode = limits.TravelMode,
         ProfileViews = limits.ProfileViews,
         GroupChat = limits.GroupChat,
+        PeopleSearch = limits.PeopleSearch,
         CanUpgrade = limits.CanUpgrade,
     };
 
@@ -430,9 +437,24 @@ public sealed class SocialProfileService(
         return BuddyResult<PlusStateDto>.Success(new PlusStateDto { IsPlus = limits.IsPlus, ShowBadge = show });
     }
 
-    // PUT /social/me/event-city: the device point resolves to a city ONCE (never stored, never logged); only the key is kept.
-    // One conditional UPDATE (the SetAreaAsync shape): the same city is a no-op; a different city is stored only when none is
-    // stored or the stored one is 6 hours old (EventCityChangeHours). Answers the city that is stored after the call.
+    // PUT /social/me/event-city: the device point resolves to a district and a city ONCE (never stored, never logged); only
+    // the district id and the city key are kept. One conditional UPDATE each (the SetAreaAsync shape): the same value is a
+    // no-op; a different one is stored only when none is stored or the stored one is 6 hours old (EventCityChangeHours).
+    // A point outside every active district clears the own district under the same rule; a stored district that is no
+    // longer active is replaced at once. Answers what is stored after the call.
+    internal static readonly string OwnDistrictSql = $"""
+        WITH u AS (
+          UPDATE "UserProfiles" p SET "OwnDistrictId" = @district, "OwnDistrictSetAt" = now()
+          WHERE p."UserId" = @me AND p."OwnDistrictId" IS DISTINCT FROM @district
+            AND (p."OwnDistrictId" IS NULL OR p."OwnDistrictSetAt" IS NULL
+                 OR p."OwnDistrictSetAt" <= now() - interval '{OutingLimits.EventCityChangeHours} hours'
+                 OR NOT EXISTS (SELECT 1 FROM "Districts" d WHERE d."Id" = p."OwnDistrictId" AND d."IsActive"))
+          RETURNING p."UserId")
+        SELECT EXISTS (SELECT 1 FROM "UserProfiles" p WHERE p."UserId" = @me) AS "HasProfile",
+               CASE WHEN EXISTS (SELECT 1 FROM u) THEN @district
+                    ELSE (SELECT p."OwnDistrictId" FROM "UserProfiles" p WHERE p."UserId" = @me) END AS "DistrictId"
+        """;
+
     internal static readonly string EventCitySql = $"""
         WITH u AS (
           UPDATE "UserProfiles" p SET "EventCityKey" = @key, "EventCitySetAt" = now()
@@ -446,13 +468,23 @@ public sealed class SocialProfileService(
 
     public async Task<BuddyResult<EventCityDto>> SetEventCityAsync(Guid me, double latitude, double longitude, CancellationToken ct = default)
     {
+        var here = await ownDistrict.OfPointAsync(latitude, longitude, ct);
+        var own = (await db.Database.SqlQueryRaw<OwnDistrictRow>(OwnDistrictSql, Uuid("me", me), NullUuid("district", here?.Id)).ToListAsync(ct)).First();
+        if (!own.HasProfile) return BuddyResult<EventCityDto>.Fail(SocialErrorTypes.ProfileRequired);
+        var district = own.DistrictId is not { } kept ? null : kept == here?.Id ? here : await ownDistrict.FindActiveAsync(kept, ct);
+
         var pin = await cities.ResolveAsync(latitude, longitude);
         if (!pin.Available) return BuddyResult<EventCityDto>.Fail(SocialErrorTypes.CityCatalogUnavailable);
         if (pin.City is not { } resolved)
-            return BuddyResult<EventCityDto>.Success(new EventCityDto { Available = true, WithinGuard = false, EventCity = await StoredCityAsync(me, ct) });
+        {
+            return BuddyResult<EventCityDto>.Success(new EventCityDto
+            {
+                Available = true, WithinGuard = false, EventCity = await StoredCityAsync(me, ct), District = district, InDistrict = here is not null,
+            });
+        }
         var row = (await db.Database.SqlQueryRaw<EventCityRow>(EventCitySql, Uuid("me", me), Long("key", resolved.CityKey)).ToListAsync(ct)).First();
         if (!row.HasProfile) return BuddyResult<EventCityDto>.Fail(SocialErrorTypes.ProfileRequired);
-        var dto = new EventCityDto { Available = true, WithinGuard = true };
+        var dto = new EventCityDto { Available = true, WithinGuard = true, District = district, InDistrict = here is not null };
         if (row.Key is { } key)
         {
             dto.EventCity = key == resolved.CityKey
@@ -472,10 +504,10 @@ public sealed class SocialProfileService(
 
     // ------------------------------------------------------------------ other person
 
-    // Photo, name, age, About, Interests, Skills, friend state, Plus badge. No counts, level, mutuals, plans or similar people.
+    // Photo, name, age, home city, About, Interests, Skills, friend state, Plus badge. No counts, level, mutuals, plans or similar people.
     internal static readonly string TravellerSql = $"""
         SELECT u."Id" AS "UserId", COALESCE(u."Name", '') AS "Name", u."Username", u."ProfilePhotoUrl" AS "PhotoUrl",
-               p."BirthYear", p."BirthMonth", p."About", p."Interests", p."Skills", p."IsPrivate",
+               p."BirthYear", p."BirthMonth", p."HomeCityName" AS "HomeCity", p."About", p."Interests", p."Skills", p."IsPrivate",
                {FriendDb.PlusSql("u", "p")} AS "Plus"
         FROM "Users" u JOIN "UserProfiles" p ON p."UserId" = u."Id"
         WHERE u."Id" = @him AND {ActiveSeeker("u")} AND NOT {BlockedEitherWay("@me", "@him")}
@@ -501,6 +533,7 @@ public sealed class SocialProfileService(
             Age = OutingClock.Age(r.BirthYear, r.BirthMonth, IstTime.TodayIst(Now)),
             Plus = r.Plus, Friend = friend, PrivateProfile = locked,
             Username = areFriends || self ? r.Username : null,
+            HomeCity = locked ? null : r.HomeCity,
             About = locked ? null : r.About,
             Interests = locked ? null : r.Interests.ToList(),
             Skills = locked ? null : r.Skills.ToList(),
@@ -568,6 +601,8 @@ public sealed class SocialProfileService(
         public int ChatRequests { get; set; }
         public int ChatTrips { get; set; }
         public int ProfileViews { get; set; }
+        public int JoinedPlans { get; set; }
+        public int JoinedEvents { get; set; }
     }
 
     private sealed class UserRow
@@ -577,6 +612,12 @@ public sealed class SocialProfileService(
         public string? Username { get; set; }
         public string? PhotoUrl { get; set; }
         public int CompletedTrips { get; set; }
+    }
+
+    private sealed class OwnDistrictRow
+    {
+        public bool HasProfile { get; set; }
+        public Guid? DistrictId { get; set; }
     }
 
     private sealed class EventCityRow
@@ -594,6 +635,7 @@ public sealed class SocialProfileService(
         public string? PhotoUrl { get; set; }
         public short BirthYear { get; set; }
         public short BirthMonth { get; set; }
+        public string? HomeCity { get; set; }
         public string About { get; set; } = string.Empty;
         public string[] Interests { get; set; } = [];
         public string[] Skills { get; set; } = [];

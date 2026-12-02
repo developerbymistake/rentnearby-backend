@@ -9,7 +9,8 @@ public static class SeekerPlanValueRules
     public const int CountMax = 1000;
 
     public static readonly IReadOnlyList<string> Switches =
-        [SeekerPlanKeys.GenderOnlyTrips, SeekerPlanKeys.NearMe, SeekerPlanKeys.TravelMode, SeekerPlanKeys.ProfileViews, SeekerPlanKeys.GroupChat];
+        [SeekerPlanKeys.GenderOnlyTrips, SeekerPlanKeys.NearMe, SeekerPlanKeys.TravelMode, SeekerPlanKeys.ProfileViews, SeekerPlanKeys.GroupChat,
+         SeekerPlanKeys.PeopleSearch];
 
     public static string Label(string key) => key switch
     {
@@ -19,17 +20,18 @@ public static class SeekerPlanValueRules
         SeekerPlanKeys.OpenJoinRequests => "Open join requests",
         SeekerPlanKeys.NewChatsPerDay => "New people messaged a day",
         SeekerPlanKeys.GenderOnlyTrips => "Women-only plans",
-        SeekerPlanKeys.NearMe => "Near me filter",
+        SeekerPlanKeys.NearMe => "People Near You",
         SeekerPlanKeys.TravelMode => "Travel mode",
         SeekerPlanKeys.ProfileViews => "Profile views",
         SeekerPlanKeys.GroupChat => "Trip group chat",
+        SeekerPlanKeys.PeopleSearch => "People search and filters",
         _ => key,
     };
 
     public static (int Min, int Max) Range(string key) => key switch
     {
         SeekerPlanKeys.GenderOnlyTrips or SeekerPlanKeys.NearMe or SeekerPlanKeys.TravelMode or SeekerPlanKeys.ProfileViews
-            or SeekerPlanKeys.GroupChat => (0, 1),
+            or SeekerPlanKeys.GroupChat or SeekerPlanKeys.PeopleSearch => (0, 1),
         SeekerPlanKeys.Plans => (1, CountMax),
         _ => (0, CountMax),
     };

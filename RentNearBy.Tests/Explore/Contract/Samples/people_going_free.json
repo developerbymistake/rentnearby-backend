@@ -1,0 +1,74 @@
+{
+  "items": [
+    {
+      "userId": "11111111-1111-4111-8111-111111111111",
+      "name": "Aman Rawat",
+      "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/aman.jpg",
+      "initial": "A",
+      "age": 27,
+      "homeCity": "Dehradun",
+      "level": 2,
+      "plus": true,
+      "activeLine": "active today",
+      "cardPhotoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_360,h_504,q_auto,f_auto/u/aman.jpg",
+      "when": {
+        "mode": "exact",
+        "startDate": "2026-12-18",
+        "endDate": "2026-12-21"
+      }
+    },
+    {
+      "userId": "22222222-2222-4222-8222-222222222222",
+      "name": "Neha Bisht",
+      "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/neha.jpg",
+      "initial": "N",
+      "age": 25,
+      "homeCity": "Haldwani",
+      "level": 1,
+      "plus": false,
+      "activeLine": "active this week",
+      "cardPhotoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_360,h_504,q_auto,f_auto/u/neha.jpg",
+      "when": {
+        "mode": "exact",
+        "startDate": "2026-12-18",
+        "endDate": "2026-12-21"
+      }
+    },
+    {
+      "userId": "33333333-3333-4333-8333-333333333333",
+      "name": "Kabir Negi",
+      "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/kabir.jpg",
+      "initial": "K",
+      "age": 31,
+      "homeCity": "Nainital",
+      "level": 3,
+      "plus": false,
+      "activeLine": "active today",
+      "cardPhotoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_360,h_504,q_auto,f_auto/u/kabir.jpg",
+      "when": {
+        "mode": "rough",
+        "months": 2,
+        "windowUntil": "2027-01-31"
+      }
+    },
+    {
+      "userId": "44444444-4444-4444-8444-444444444444",
+      "name": "Isha Thakur",
+      "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/isha.jpg",
+      "initial": "I",
+      "age": 29,
+      "homeCity": "Shimla",
+      "level": 1,
+      "plus": true,
+      "activeLine": null,
+      "cardPhotoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_360,h_504,q_auto,f_auto/u/isha.jpg",
+      "when": {
+        "mode": "exact",
+        "startDate": "2026-12-18",
+        "endDate": "2026-12-21"
+      }
+    }
+  ],
+  "lockedCount": 6,
+  "nextCursor": null
+}

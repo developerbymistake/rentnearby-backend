@@ -44,9 +44,9 @@ public class StayLiveEditMatrixTests
     [Fact]
     public void Non_review_fields_never_reach_the_review_values()
     {
-        // Stay type, vehicle access, host lives here, facilities, description, rooms, photos, rules: not part of StayReviewValues.
+        // Stay type, facilities, description, rooms, photos, rules: not part of StayReviewValues.
         var names = typeof(StayReviewValues).GetProperties().Select(p => p.Name).ToHashSet();
-        foreach (var direct in new[] { "StayTypeId", "VehicleAccess", "HostLivesHere", "Facilities", "Description", "CheckInTime", "PricePerNight" })
+        foreach (var direct in new[] { "StayTypeId", "Facilities", "Description", "CheckInTime", "PricePerNight" })
             Assert.DoesNotContain(direct, names);
         var handler = Be3Kit.Source("RentNearBy.Api", "Handlers", "StayHandlers.cs");
         var live = handler[handler.IndexOf("private static async Task<IResult> SaveLiveBasicAsync", StringComparison.Ordinal)..];

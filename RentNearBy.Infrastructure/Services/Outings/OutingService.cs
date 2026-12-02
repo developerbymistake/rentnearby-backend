@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Npgsql;
+using NpgsqlTypes;
 using RentNearBy.Core.DTOs.Outings;
 using RentNearBy.Core.Entities;
 using RentNearBy.Core.Interfaces;
@@ -98,6 +99,7 @@ public sealed class OutingService(
           "PlaceRef" = COALESCE(@placeRef, t."PlaceRef"),
           "PlaceLatitude" = COALESCE(@placeLat, t."PlaceLatitude"),
           "PlaceLongitude" = COALESCE(@placeLng, t."PlaceLongitude"),
+          "DistrictId" = CASE WHEN @venueChanged THEN @district ELSE t."DistrictId" END,
           "EditVersion" = t."EditVersion" + 1,
           "UpdatedAt" = now()
         WHERE t."Id" = @trip AND t."OwnerUserId" = @me AND t."EditVersion" = @version AND {OutingSql.Writable("t")}
@@ -109,7 +111,7 @@ public sealed class OutingService(
     private const string OwnRowSql = """
         SELECT t."State", t."Kind", t."DateMode", t."StartDate", t."EventAt", t."LockedAt", t."HiddenByAdminAt",
                t."EditVersion", t."MemberCount", t."CityKey", t."EndDate", t."Adults", t."Children", t."PlaceName",
-               (t."EndsAt" > now()) AS "NotEnded"
+               t."CityLatitude", t."CityLongitude", (t."EndsAt" > now()) AS "NotEnded"
         FROM "Trips" t
         WHERE t."Id" = @trip AND t."OwnerUserId" = @me
         """;
@@ -193,7 +195,7 @@ public sealed class OutingService(
         };
         var placeError = kind == OutingKinds.Plan ? await FillPlanAsync(trip, r, now, ct) : await FillEventAsync(trip, r, now);
         if (placeError is { } pe) return OutingResult<OutingPageDto>.Fail(pe.Type, pe.Data);
-        trip.DistrictId = await unitOfWork.Districts.FindActiveContainingAsync(trip.CityLatitude, trip.CityLongitude);
+        trip.DistrictId = await DistrictOfAsync(trip.Kind, trip.PlaceLatitude, trip.PlaceLongitude, trip.CityLatitude, trip.CityLongitude);
 
         // Early refusal from the head; the deciding check runs again under the owner lock (InsertAsync).
         if (visibility == OutingVisibilities.Public && PublicBrake(head, now) is { } until)
@@ -419,6 +421,9 @@ public sealed class OutingService(
         }
 
         var tellMembers = eventAt is not null || place is not null;
+        Guid? venueDistrict = place is null
+            ? null
+            : await DistrictOfAsync(own.Kind, place.Latitude, place.Longitude, own.CityLatitude, own.CityLongitude);
         int? newVersion;
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
@@ -431,7 +436,9 @@ public sealed class OutingService(
                 NullText("placeName", place is null ? null : Cut(place.Name, OutingLimits.PlaceNameMax)),
                 NullText("placeDetail", place is null ? null : Cut(place.Detail, OutingLimits.PlaceDetailMax)),
                 NullText("placeRef", place is null ? null : Cut(place.StoredRef, OutingLimits.PlaceRefMax)),
-                NullDouble("placeLat", place?.Latitude), NullDouble("placeLng", place?.Longitude)).ToListAsync(ct);
+                NullDouble("placeLat", place?.Latitude), NullDouble("placeLng", place?.Longitude),
+                new NpgsqlParameter("venueChanged", NpgsqlDbType.Boolean) { Value = place is not null }, NullUuid("district", venueDistrict))
+                .ToListAsync(ct);
             newVersion = rows.Count == 0 ? null : rows[0];
             if (newVersion is null)
             {
@@ -587,6 +594,21 @@ public sealed class OutingService(
         public short? Adults { get; set; }
         public short? Children { get; set; }
         public string? PlaceName { get; set; }
+        public double CityLatitude { get; set; }
+        public double CityLongitude { get; set; }
         public bool NotEnded { get; set; }
+    }
+
+    private Task<Guid?> DistrictOfAsync(string kind, double? placeLat, double? placeLng, double cityLat, double cityLng)
+        => ResolveDistrictAsync(unitOfWork.Districts.FindActiveContainingAsync, kind, placeLat, placeLng, cityLat, cityLng);
+
+    // Z24: an event lies in the district of its venue; the city centre is the fallback (no venue point, or a venue in no
+    // active district) and the only point of a plan.
+    internal static async Task<Guid?> ResolveDistrictAsync(
+        Func<double, double, Task<Guid?>> find, string kind, double? placeLat, double? placeLng, double cityLat, double cityLng)
+    {
+        if (kind == OutingKinds.Event && placeLat is { } lat && placeLng is { } lng && await find(lat, lng) is { } venue)
+            return venue;
+        return await find(cityLat, cityLng);
     }
 }

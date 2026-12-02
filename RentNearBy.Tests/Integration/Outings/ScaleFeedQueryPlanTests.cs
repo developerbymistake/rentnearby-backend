@@ -18,15 +18,16 @@ namespace RentNearBy.Tests.Integration.Outings;
 public class ScaleFeedQueryPlanTests(TestDatabase db, ITestOutputHelper output) : IntegrationTestBase(db)
 {
     public const string RowsVar = "RNB_SCALE_FEED_ROWS";
-    private const long CityBase = 880_000_000;
-    private const int Cities = 500;
+    public const long CityBase = 880_000_000;
+    public const int Cities = 500;
     private const int EndedNewest = 5000;
-    private const int BufferBudget = 200;
+    public const int BufferBudget = 200;
 
     private static string Sql(string field)
         => (string)typeof(OutingFeedReader).GetField(field, BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
 
-    private async Task SeedAsync(ApplicationDbContext ctx, int rows)
+    // Also the seed of ExploreFeedQueryPlanTests (same rows, topped up only).
+    internal static async Task SeedAsync(ApplicationDbContext ctx, int rows)
     {
         var have = await ctx.Trips.CountAsync(t => t.CityKey >= CityBase && t.CityKey < CityBase + Cities);
         if (have >= rows) return;
@@ -38,7 +39,7 @@ public class ScaleFeedQueryPlanTests(TestDatabase db, ITestOutputHelper output) 
 
         var entity = ctx.Model.FindEntityType(typeof(Trip))!;
         var table = Microsoft.EntityFrameworkCore.Metadata.StoreObjectIdentifier.Table("Trips", null);
-        var columns = entity.GetProperties().Select(p => p.GetColumnName(table)!).ToList();
+        var columns = entity.GetProperties().Where(p => p.GetComputedColumnSql() is null).Select(p => p.GetColumnName(table)!).ToList();
         var overrides = new Dictionary<string, string>
         {
             ["Id"] = "gen_random_uuid()",
@@ -69,10 +70,10 @@ public class ScaleFeedQueryPlanTests(TestDatabase db, ITestOutputHelper output) 
         await ctx.Database.ExecuteSqlRawAsync("""VACUUM (ANALYZE) "Trips" """);
     }
 
-    private static string Bind(string sql, IReadOnlyDictionary<string, string> values)
+    internal static string Bind(string sql, IReadOnlyDictionary<string, string> values)
         => Regex.Replace(sql, "@[A-Za-z]+", m => values.TryGetValue(m.Value, out var v) ? v : m.Value);
 
-    private static int TopBuffers(string plan)
+    internal static int TopBuffers(string plan)
     {
         var line = plan.Split('\n').FirstOrDefault(l => l.Contains("Buffers:"));
         if (line is null) return 0;

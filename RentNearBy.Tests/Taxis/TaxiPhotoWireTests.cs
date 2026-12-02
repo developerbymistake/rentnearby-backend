@@ -140,7 +140,7 @@ public class TaxiPhotoWireTests
         }
         Assert.Contains("cnt.c < @max", TaxiHandlers.AddPhotoSql);
         Assert.Contains("\"DisplayPhotoUrl\" = (SELECT \"PhotoUrl\"", TaxiHandlers.SyncCoverSql);
-        Assert.Equal(6, TaxiPhotoRules.MaxPhotos);
+        Assert.Equal(4, TaxiPhotoRules.MaxPhotos);
     }
 
     [Fact]
@@ -161,6 +161,34 @@ public class TaxiPhotoWireTests
             Assert.Equal(Url, first.GetProperty("url").GetString());
         }
         Assert.Empty(new TaxiPublicDto().DisplayPhotos);
+    }
+
+    [Fact]
+    public void Public_photo_list_carries_only_id_and_url_never_the_storage_path_or_plate()
+    {
+        MappingsOnce.Ensure();
+        var taxi = new TaxiListing
+        {
+            Id = Guid.NewGuid(), UserId = Guid.NewGuid(), DrivingLicenceNumberEnc = "x", DateOfBirth = new DateOnly(1985, 1, 1),
+            PlatePhotoUrl = "https://p", DisplayPhotoUrl = "https://a", User = new User { Name = "Driver" },
+            Photos =
+            [
+                new TaxiPhoto { Id = Guid.NewGuid(), PhotoUrl = "https://a", FilePath = "bakhli/a", PhotoOrder = 0 },
+                new TaxiPhoto { Id = Guid.NewGuid(), PhotoUrl = "https://b", FilePath = "bakhli/b", PhotoOrder = 1 },
+                new TaxiPhoto { Id = Guid.NewGuid(), PhotoUrl = "https://c", FilePath = "bakhli/c", PhotoOrder = 2 },
+                new TaxiPhoto { Id = Guid.NewGuid(), PhotoUrl = "https://d", FilePath = "bakhli/d", PhotoOrder = 3 },
+            ],
+        };
+        foreach (var json in new[] { Json(taxi.Adapt<TaxiPublicDto>()), Json(taxi.Adapt<TaxiPublicSlugDto>()) })
+        {
+            var list = json.GetProperty("displayPhotos");
+            Assert.Equal(TaxiPhotoRules.MaxPhotos, list.GetArrayLength());
+            Assert.Equal("https://a", list[0].GetProperty("url").GetString());
+            foreach (var item in list.EnumerateArray())
+                Assert.Equal(["id", "url"], item.EnumerateObject().Select(p => p.Name).ToArray());
+            Assert.DoesNotContain("bakhli/", json.GetRawText());
+            Assert.DoesNotContain("https://p", json.GetRawText());
+        }
     }
 
     [Fact]

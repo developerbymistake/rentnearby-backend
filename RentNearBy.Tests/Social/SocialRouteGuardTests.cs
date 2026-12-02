@@ -34,12 +34,27 @@ public class SocialRouteGuardTests
         Assert.False(onboarding.AllowAnonymous);
     }
 
+    // The five Explore and What's Happening routes (TripExploreEndpoints) took the gate total from 124 to 129.
+    private static readonly string[] ExploreRoutes =
+    [
+        "GET /api/v1/trips/explore",
+        "GET /api/v1/trips/destinations",
+        "GET /api/v1/trips/happening",
+        "GET /api/v1/trips/people",
+        "GET /api/v1/trips/people/near",
+    ];
+
     [Fact]
-    public void Seeker_lists_hold_22_social_routes_and_the_gate_total_is_124()
+    public void Seeker_lists_hold_22_social_routes_and_the_gate_total_is_129()
     {
         Assert.Equal(17, SeekerOnly.SeekerRouteTable.Social.Length);
         Assert.Equal(22, Seeker.Count(IsSocial));
-        Assert.Equal(124, Seeker.Length);
+        Assert.Equal(129, Seeker.Length);
+        foreach (var key in ExploreRoutes)
+        {
+            Assert.Contains(key, Seeker);
+            Assert.True(Route(key).Policies.SequenceEqual([AuthPolicies.SeekerOnly]), key);
+        }
         Assert.DoesNotContain(Onboarding, Seeker);
         Assert.Contains(Onboarding, OpenUser);
     }

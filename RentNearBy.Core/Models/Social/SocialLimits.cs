@@ -23,8 +23,10 @@ public static class SocialLimits
     public const int JoinNoteMax = OutingLimits.NoteMax;
     public const int JoinRequestsPageMax = 100;
     public const int ChatTextMax = 500;
-    // Owner 2026-11-28 (I-9): a Free member may send this many messages in each chat room (Direct or trip group).
+    // A Free member (no SeekerGroupChat switch) may send this many messages in each plan / event group room.
     public const int FreeMessagesPerRoom = 1;
+    // Owner 2026-12-02: a Free traveller sends this many Direct texts per IST calendar day, over all Direct rooms.
+    public const int FreeDirectTextsPerDay = 1;
     public const int ChatPreviewMax = 80;
     public const int MessagesPageDefault = 50;
     public const int MessagesPageMax = 100;

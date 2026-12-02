@@ -101,6 +101,47 @@ public class SeekerOnlyIntegrationTests(TestDatabase db) : IntegrationTestBase(d
             Assert.Single((await new FriendKit(ctx).Lists.ReceivedAsync(p[1], null, 20)).Items);
     }
 
+    // Set 4 (rewritten on OutingSeed / OutingJoinKit): a friend who is no longer a seeker is NotBuddy and gets no member row.
+    [IntegrationFact]
+    public async Task Invite_of_a_non_seeker_friend_is_not_buddy()
+    {
+        await using var ctx = CreateContext();
+        var kit = new RentNearBy.Tests.Outings.Join.OutingJoinKit(ctx);
+        var owner = await RentNearBy.Tests.Outings.Join.OutingJoinKit.SeekerAsync(ctx);
+        var friend = await RentNearBy.Tests.Outings.Join.OutingJoinKit.SeekerAsync(ctx);
+        await FriendSeed.FriendsAsync(ctx, owner, [friend]);
+        var trip = await RentNearBy.Tests.Outings.Join.OutingJoinKit.OutingAsync(ctx, owner, RentNearBy.Core.Models.Outings.OutingVisibilities.InviteOnly);
+        await SetRoleAsync(friend, UserRoles.TaxiDriverId);
+
+        var r = await kit.Invites.InviteAsync(trip, owner, [friend]);
+        Assert.True(r.Ok, r.ErrorType);
+        Assert.Equal(InviteOutcomes.NotBuddy, Assert.Single(r.Value!.Results).Outcome);
+        Assert.Equal(0, await ctx.Set<TripMember>().CountAsync(m => m.TripId == trip && m.UserId == friend));
+    }
+
+    // Set 5 (rewritten on OutingSeed / OutingJoinKit): an invite of an owner who is no longer a seeker reads as gone and cannot be
+    // accepted; nothing is deleted, and once he is a seeker again the same invite is accepted.
+    [IntegrationFact]
+    public async Task Invite_of_a_non_seeker_owner_reads_as_gone_until_he_is_a_seeker_again()
+    {
+        await using var ctx = CreateContext();
+        var kit = new RentNearBy.Tests.Outings.Join.OutingJoinKit(ctx);
+        var owner = await RentNearBy.Tests.Outings.Join.OutingJoinKit.SeekerAsync(ctx);
+        var guest = await RentNearBy.Tests.Outings.Join.OutingJoinKit.SeekerAsync(ctx);
+        var trip = await RentNearBy.Tests.Outings.Join.OutingJoinKit.OutingAsync(ctx, owner, RentNearBy.Core.Models.Outings.OutingVisibilities.InviteOnly);
+        var member = (await BuddySeed.MembersAsync(ctx, trip, owner, [guest], TripMemberStatuses.Invited))[0];
+        await SetRoleAsync(owner, UserRoles.StayOwnerId);
+
+        Assert.Equal(RentNearBy.Core.Models.Social.SocialErrorTypes.TripNotFound, (await kit.Invites.GetAsync(member, guest)).ErrorType);
+        Assert.Equal(RentNearBy.Core.Models.Social.SocialErrorTypes.TripNotFound, (await kit.Invites.AcceptAsync(member, guest)).ErrorType);
+        Assert.Equal(TripMemberStatuses.Invited, (await ctx.Set<TripMember>().AsNoTracking().SingleAsync(m => m.Id == member)).Status);
+
+        await SetRoleAsync(owner, UserRoles.SeekerId);
+        var accepted = await kit.Invites.AcceptAsync(member, guest);
+        Assert.True(accepted.Ok, accepted.ErrorType);
+        Assert.Equal(TripMemberStatuses.Joined, (await ctx.Set<TripMember>().AsNoTracking().SingleAsync(m => m.Id == member)).Status);
+    }
+
     // Set 6 (R4): a role change hides the traveller notices and the buddy, deletes nothing, and a seeker again sees it all.
     [IntegrationFact]
     public async Task Role_change_round_trip_hides_and_brings_back()

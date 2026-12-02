@@ -53,6 +53,7 @@ public class SocialLimitsDto
     public bool TravelMode { get; set; }
     public bool ProfileViews { get; set; }
     public bool GroupChat { get; set; }
+    public bool PeopleSearch { get; set; }
     public bool CanUpgrade { get; set; }
 }
 
@@ -65,7 +66,8 @@ public class ChatUnreadDto
 }
 
 // /social/me.counts. friends = the stored FriendCount; friendRequests = received and pending; joinRequests = waiting on my
-// outings (capped at 100); invites = waiting for me; profileViews = views of the last 30 days.
+// outings (capped at 100); invites = waiting for me; profileViews = views of the last 30 days; joinedPlans / joinedEvents =
+// active outings of others where I am a joined member (the "Joined" tab of /trips/mine per kind, capped at 100 together).
 public class SocialMeCountsDto
 {
     public int Friends { get; set; }
@@ -74,6 +76,8 @@ public class SocialMeCountsDto
     public int Invites { get; set; }
     public ChatUnreadDto ChatUnread { get; set; } = new();
     public int ProfileViews { get; set; }
+    public int JoinedPlans { get; set; }
+    public int JoinedEvents { get; set; }
 }
 
 // /social/me.plus. showBadge = the user's own switch (PUT /social/me/plus-badge).
@@ -129,9 +133,9 @@ public class SocialMeDto
     public DateTime ServerNow { get; set; }
 }
 
-// GET /social/travellers/{userId}: another person. Photo, name, age, About, Interests, Skills, the friend state and the Plus
-// badge. No counts, no level, no mutuals, no plans. A "Friends only" profile seen by a non-friend: photo, name and age only,
-// privateProfile true, and about / interests / skills absent.
+// GET /social/travellers/{userId}: another person. Photo, name, age, home city, About, Interests, Skills, the friend state and
+// the Plus badge. No counts, no level, no mutuals, no plans. A "Friends only" profile seen by a non-friend: photo, name and age
+// only, privateProfile true, and homeCity / about / interests / skills absent.
 public class TravellerProfileDto
 {
     public Guid UserId { get; set; }
@@ -144,6 +148,8 @@ public class TravellerProfileDto
     public bool PrivateProfile { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Username { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? HomeCity { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? About { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -204,7 +210,7 @@ public class AreaDto
     public DateTime UpdatedAt { get; set; }
 }
 
-// PUT /social/me/event-city: the device point, once, in a body. Only the resolved city key is stored.
+// PUT /social/me/event-city: the device point, once, in a body. Only the resolved city key and district id are stored.
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public class EventCityRequest
 {
@@ -213,8 +219,12 @@ public class EventCityRequest
 }
 
 // eventCity = the stored city after the call. changeAvailableAt = when a different city may be stored (6 h rule).
+// district = the own district stored after the call. inDistrict = the device point lies in an active district.
 public class EventCityDto
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DistrictRefDto? District { get; set; }
+    public bool InDistrict { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CityKeyNameDto? EventCity { get; set; }
     public bool Available { get; set; }

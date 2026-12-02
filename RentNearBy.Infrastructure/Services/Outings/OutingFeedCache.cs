@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using RentNearBy.Core.Models.Outings;
+using RentNearBy.Core.Utils;
 using StackExchange.Redis;
 
 namespace RentNearBy.Infrastructure.Services.Outings;
@@ -34,16 +35,39 @@ public sealed record FeedIdPage(IReadOnlyList<Guid> Ids, string? NextCursor)
     }
 }
 
-// Key family pf:{kind}:{scope}:{who}:{cursor} (kind p | e; scope all | c{cityKey} | n{cityKey}; who x | A | M | F; cursor 0 for
-// the first page, else the signed cursor). Bounded: a cursor is signed and only depths 1..5 are stored.
+// Key family pf:{kind}:{scope}:{who}:{cursor} (kind p | e; scope all | c{cityKey} | n{cityKey} | d{districtId}; who x | A | M | F;
+// cursor 0 for the first page, else the signed cursor). Bounded: a cursor is signed and only depths 1..5 are stored.
+// Mixed pages (plans and events): pf:a:{sort}:{scope}:{eventScope}:{who}:{cursor}. People pools pp:*, destination counts pd:top.
 public static class OutingFeedKeys
 {
     public const string Prefix = "pf:";
     public const string ScopeAll = "all";
+    public const string PeoplePrefix = "pp:";
+    public const string PeoplePoolAll = PeoplePrefix + "all";
+    public const string DestinationsTop = "pd:top";
 
     public static string CityScope(long cityKey) => "c" + cityKey.ToString(CultureInfo.InvariantCulture);
 
     public static string NearScope(long cityKey) => "n" + cityKey.ToString(CultureInfo.InvariantCulture);
+
+    public static string DistrictScope(Guid districtId) => "d" + districtId.ToString("N");
+
+    // sort = FeedSorts.Start | Popular; scope = ScopeAll | CityScope; eventScope = EventScope.KeyPart (e0 | ec{city} | ea).
+    public static string Mixed(string sort, string scope, string eventScope, string? who, string? cursor, int limit)
+    {
+        var w = string.IsNullOrEmpty(who) ? "x" : who;
+        var c = string.IsNullOrEmpty(cursor) ? "0" : cursor;
+        var key = $"{Prefix}a:{FeedSorts.Letter(sort)}:{scope}:{eventScope}:{w}:{c}";
+        return limit == OutingLimits.PageDefault ? key : key + ":l" + limit.ToString(CultureInfo.InvariantCulture);
+    }
+
+    // scope = PeopleStateScope | PeopleDistrictScope (pp:s:{state}, pp:d:{district}); the all-India pool is PeoplePoolAll.
+    public static string PeoplePool(string scope) => PeoplePrefix + scope;
+
+    // The state name folded to a-z0-9 words (SearchKeys.Fold): user text never reaches a key as typed.
+    public static string PeopleStateScope(string stateName) => "s:" + SearchKeys.Fold(stateName).Replace(' ', '_');
+
+    public static string PeopleDistrictScope(Guid districtId) => "d:" + districtId.ToString("N");
 
     public static string Page(string kind, string scope, string? who, string? cursor, int limit)
     {
@@ -105,9 +129,14 @@ public sealed class RedisFeedPageStore(RedisGuarded redis) : IFeedPageStore
         }, false);
 }
 
+// A non-cacheable page (dated search, deep page) found every one of its own slots busy for UncachedWait: answered 429.
+public sealed class FeedBusyException() : Exception("Feed page slots busy.");
+
 // Shared id pages (singleton). Hit = 1 store read. Miss: a per-process single-flight per key (Lazy task), at most PageQueries
-// page statements at once in the process, a store lock (SET NX) across instances, losers serve the 60 s stale copy or poll the
-// winner; store down = the same single-flight straight to the database. TTL only: no bump calls, no card cache.
+// shared page statements at once in the process, a store lock (SET NX) across instances, losers serve the 60 s stale copy or poll
+// the winner; store down = the same single-flight straight to the database. Non-cacheable pages (dated searches, deep pages:
+// user-controlled key space) run on their own UncachedQueries slots with a wait limit, so they never queue the shared refills
+// of the rails, district events and people pools; a flight whose every waiter left gives up its turn. TTL only: no bump calls.
 public sealed class OutingFeedCache(IFeedPageStore store, OutingMetrics metrics, ILogger<OutingFeedCache> logger)
 {
     public static readonly TimeSpan Ttl = TimeSpan.FromSeconds(15);
@@ -116,23 +145,137 @@ public sealed class OutingFeedCache(IFeedPageStore store, OutingMetrics metrics,
     public static readonly TimeSpan PollEvery = TimeSpan.FromMilliseconds(50);
     public const int PollTimes = 20;
     public const int PageQueries = 4;
+    public const int UncachedQueries = 4;
+    public static readonly TimeSpan UncachedWait = TimeSpan.FromSeconds(2);
 
-    private readonly ConcurrentDictionary<string, Lazy<Task<FeedIdPage>>> _flights = new();
+    // Slow-moving shared lists: people pools of a state / everywhere, the pool of a district, destination counts.
+    public static readonly TimeSpan PeoplePoolTtl = TimeSpan.FromSeconds(300);
+    public static readonly TimeSpan PeoplePoolStaleTtl = TimeSpan.FromSeconds(900);
+    public static readonly TimeSpan NearPoolTtl = TimeSpan.FromSeconds(60);
+    public static readonly TimeSpan NearPoolStaleTtl = TimeSpan.FromSeconds(180);
+    public static readonly TimeSpan DestinationsTtl = TimeSpan.FromSeconds(300);
+    public static readonly TimeSpan DestinationsStaleTtl = TimeSpan.FromSeconds(900);
+
+    // One flight map for both payloads: a key is an id page or a text for its whole life, never both.
+    private readonly ConcurrentDictionary<string, Lazy<Task<string>>> _flights = new();
     private readonly SemaphoreSlim _queries = new(PageQueries, PageQueries);
+    private readonly ConcurrentDictionary<string, UncachedFlight> _uncached = new();
+    private readonly SemaphoreSlim _uncachedQueries = new(UncachedQueries, UncachedQueries);
 
     public bool Warm { get; private set; }
 
-    public async Task<FeedIdPage> GetAsync(string key, bool cacheable, Func<CancellationToken, Task<FeedIdPage>> load, CancellationToken ct)
+    // ttl / staleTtl omitted = Ttl / StaleTtl.
+    public async Task<FeedIdPage> GetAsync(
+        string key, bool cacheable, Func<CancellationToken, Task<FeedIdPage>> load, CancellationToken ct, TimeSpan? ttl = null, TimeSpan? staleTtl = null)
     {
-        if (cacheable && FeedIdPage.Parse(await store.GetAsync(key)) is { } hit)
+        var text = await GetCoreAsync(key, cacheable, async c => (await load(c)).Serialize(), v => FeedIdPage.Parse(v) is not null,
+            ttl ?? Ttl, staleTtl ?? StaleTtl, ct);
+        return FeedIdPage.Parse(text) ?? FeedIdPage.Empty;
+    }
+
+    // The text twin: any small shared payload (JSON), on the same single flight, store lock and stale copy. An empty text is
+    // never stored and never served from the store (it reads as a miss), so load must answer a non-empty text.
+    public Task<string> GetTextAsync(string key, TimeSpan ttl, TimeSpan staleTtl, Func<CancellationToken, Task<string>> load, CancellationToken ct)
+        => GetCoreAsync(key, cacheable: true, load, v => v.Length > 0, ttl, staleTtl, ct);
+
+    private async Task<string> GetCoreAsync(
+        string key, bool cacheable, Func<CancellationToken, Task<string>> load, Func<string, bool> valid, TimeSpan ttl, TimeSpan staleTtl,
+        CancellationToken ct)
+    {
+        if (cacheable && await store.GetAsync(key) is { } hit && valid(hit))
         {
             metrics.CacheHit();
             return hit;
         }
         metrics.CacheMiss();
-        var flightKey = cacheable ? key : key + ":nc";
-        var flight = _flights.GetOrAdd(flightKey, k => new Lazy<Task<FeedIdPage>>(() => FillAsync(k, key, cacheable, load)));
+        if (!cacheable) return await UncachedAsync(key, load, ct);
+        var flight = _flights.GetOrAdd(key, k => new Lazy<Task<string>>(() => FillAsync(k, load, valid, ttl, staleTtl)));
         return await flight.Value.WaitAsync(ct);
+    }
+
+    // Same key = one statement; the flight is cancelled (slot wait given up) once its last waiter has left.
+    private async Task<string> UncachedAsync(string key, Func<CancellationToken, Task<string>> load, CancellationToken ct)
+    {
+        while (true)
+        {
+            var flight = _uncached.GetOrAdd(key, static (_, l) => new UncachedFlight(l), load);
+            var task = flight.Join(f => RunUncachedAsync(key, f));
+            if (task is null)
+            {
+                _uncached.TryRemove(KeyValuePair.Create(key, flight));
+                continue;
+            }
+            try
+            {
+                return await task.WaitAsync(ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                flight.Leave();
+                throw;
+            }
+        }
+    }
+
+    private async Task<string> RunUncachedAsync(string key, UncachedFlight flight)
+    {
+        await Task.Yield();
+        try
+        {
+            if (!await _uncachedQueries.WaitAsync(UncachedWait, flight.Token))
+            {
+                logger.LogWarning("outings.feed.uncached_busy");
+                throw new FeedBusyException();
+            }
+            try
+            {
+                // A slot can be handed over after the cancel and before the waiter left the queue: never query for nobody.
+                flight.Token.ThrowIfCancellationRequested();
+                return await flight.Load(flight.Token);
+            }
+            finally
+            {
+                _uncachedQueries.Release();
+            }
+        }
+        finally
+        {
+            _uncached.TryRemove(KeyValuePair.Create(key, flight));
+        }
+    }
+
+    private sealed class UncachedFlight(Func<CancellationToken, Task<string>> load)
+    {
+        private readonly CancellationTokenSource _cts = new();
+        private readonly object _gate = new();
+        private int _waiters;
+        private bool _abandoned;
+        private Task<string>? _task;
+
+        public Func<CancellationToken, Task<string>> Load => load;
+
+        public CancellationToken Token => _cts.Token;
+
+        // null = abandoned by its last waiter: the caller starts a fresh flight.
+        public Task<string>? Join(Func<UncachedFlight, Task<string>> start)
+        {
+            lock (_gate)
+            {
+                if (_abandoned) return null;
+                _waiters++;
+                return _task ??= start(this);
+            }
+        }
+
+        public void Leave()
+        {
+            lock (_gate)
+            {
+                if (--_waiters > 0 || _task is null || _task.IsCompleted) return;
+                _abandoned = true;
+            }
+            _cts.Cancel();
+        }
     }
 
     // Startup only: fills one page, never throws.
@@ -151,34 +294,34 @@ public sealed class OutingFeedCache(IFeedPageStore store, OutingMetrics metrics,
 
     public void MarkWarm() => Warm = true;
 
-    private async Task<FeedIdPage> FillAsync(string flightKey, string key, bool cacheable, Func<CancellationToken, Task<FeedIdPage>> load)
+    private async Task<string> FillAsync(
+        string key, Func<CancellationToken, Task<string>> load, Func<string, bool> valid, TimeSpan ttl, TimeSpan staleTtl)
     {
         try
         {
-            if (!cacheable) return await QueryAsync(load);
             var token = Guid.NewGuid().ToString("N");
             var locked = await store.TryLockAsync(OutingFeedKeys.Lock(key), token, LockTtl);
             if (!locked)
             {
-                if (FeedIdPage.Parse(await store.GetAsync(OutingFeedKeys.Stale(key))) is { } stale) return stale;
+                if (await store.GetAsync(OutingFeedKeys.Stale(key)) is { } stale && valid(stale)) return stale;
                 for (var i = 0; i < PollTimes; i++)
                 {
                     await Task.Delay(PollEvery);
-                    if (FeedIdPage.Parse(await store.GetAsync(key)) is { } won) return won;
+                    if (await store.GetAsync(key) is { } won && valid(won)) return won;
                 }
             }
-            var page = await QueryAsync(load);
-            await store.SetAsync(key, page.Serialize(), Ttl, OutingFeedKeys.Stale(key), StaleTtl);
+            var value = await QueryAsync(load);
+            if (valid(value)) await store.SetAsync(key, value, ttl, OutingFeedKeys.Stale(key), staleTtl);
             if (locked) await store.ReleaseAsync(OutingFeedKeys.Lock(key), token);
-            return page;
+            return value;
         }
         finally
         {
-            _flights.TryRemove(flightKey, out _);
+            _flights.TryRemove(key, out _);
         }
     }
 
-    private async Task<FeedIdPage> QueryAsync(Func<CancellationToken, Task<FeedIdPage>> load)
+    private async Task<string> QueryAsync(Func<CancellationToken, Task<string>> load)
     {
         await _queries.WaitAsync();
         try

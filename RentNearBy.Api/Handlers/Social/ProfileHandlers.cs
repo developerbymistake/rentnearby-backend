@@ -1,8 +1,11 @@
+using System.Globalization;
 using System.Security.Claims;
 using FluentValidation;
 using RentNearBy.Api.Handlers.Buddy;
 using RentNearBy.Core.DTOs.Social;
 using RentNearBy.Core.Interfaces;
+using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Services.Social;
@@ -74,7 +77,23 @@ public static class ProfileHandlers
     public static Task<IResult> GetTraveller(
         Guid userId, ClaimsPrincipal principal, SocialProfileService profiles, IRateLimitService limiter, HttpContext http, CancellationToken ct)
         => SocialHttp.ReadAsync(principal, limiter, http, async me =>
-            await profiles.TravellerAsync(me, userId, ct) is { } dto ? OkResponse(dto) : SocialHttp.Error(SocialErrorTypes.PersonNotFound));
+        {
+            if (me != userId && await ProfileDayLimitAsync(http, me, DateTime.UtcNow) is { } denied) return denied;
+            return await profiles.TravellerAsync(me, userId, ct) is { } dto ? OkResponse(dto) : SocialHttp.Error(SocialErrorTypes.PersonNotFound);
+        });
+
+    // Scrape cap: opens of other people's profiles per user per IST day (the own profile is free). The counter lives 26 h;
+    // Retry-After says when the next IST day starts.
+    public static async Task<IResult?> ProfileDayLimitAsync(HttpContext http, Guid me, DateTime nowUtc)
+    {
+        var today = IstTime.TodayIst(nowUtc);
+        var hit = await http.RequestServices.GetRequiredService<IReadLimiter>()
+            .HitAsync(OutingRateLimits.ProfileDayKey(me, today), OutingLimits.ProfileOpensPerDay, OutingRateLimits.ProfileDayTtl);
+        if (hit.IsAllowed) return null;
+        var wait = IstTime.IstMidnightUtc(today.AddDays(1)) - nowUtc;
+        http.Response.Headers["Retry-After"] = Math.Max(1, (int)Math.Ceiling(wait.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+        return SocialHttp.Error(SocialErrorTypes.TooManyRequests);
+    }
 
     // The rate-limit key needs the caller id before the wrapper runs; an unauthenticated call is refused by the wrapper.
     internal static Guid BuddyCaller(ClaimsPrincipal principal) => BuddyHttp.TryCaller(principal, out var me) ? me : Guid.Empty;

@@ -36,4 +36,7 @@ public interface INotificationRepository : IRepository<NotificationEvent>
     Task<int> PurgeOlderThanAsync(DateTime cutoffUtc, int batch);
 
     Task<int> DeleteByActionRouteForUserAsync(Guid userId, string actionRoute);
+
+    // Clear all: ONE DELETE of the rows targeted at this user (read rows cascade). seeker = false keeps the hidden traveller rows.
+    Task<int> ClearForUserAsync(Guid userId, bool seeker);
 }

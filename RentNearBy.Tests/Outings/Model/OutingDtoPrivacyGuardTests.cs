@@ -35,7 +35,7 @@ public class OutingDtoPrivacyGuardTests
         Assert.Equal(typeof(OutingCardDto), typeof(OutingPageDto).BaseType);
         Assert.Equal(Sorted("Role", "CanRequest", "CanJoin", "CanCancelRequest", "NotOpenReason", "AvailableAt", "RequestId", "InviteMemberId"),
             Names(typeof(OutingViewerDto)));
-        Assert.Equal(Sorted("ChatRoomId", "ChatOpenUntil", "WaitingRequests", "PlacesCount", "PlacesVersion", "Adults", "Children", "Hidden"),
+        Assert.Equal(Sorted("ChatRoomId", "ChatOpenUntil", "WaitingRequests", "PlacesCount", "PlacesVersion", "ExpenseCount", "Adults", "Children", "Hidden"),
             Names(typeof(OutingMemberBlockDto)));
     }
 
@@ -96,10 +96,10 @@ public class OutingDtoPrivacyGuardTests
     {
         Assert.Equal(Sorted("GuidelinesAccepted", "Profile", "Limits", "Counts", "Plus", "EventCity", "ServerNow"), Names(typeof(SocialMeDto)));
         Assert.Equal(Sorted("Plans", "Events", "JoinRequests", "PlanState", "GenderOnlyTrips", "WomenOnlyOpen", "NearMe", "TravelMode", "ProfileViews", "GroupChat",
-            "CanUpgrade"),
+            "PeopleSearch", "CanUpgrade"),
             Names(typeof(SocialLimitsDto)));
         Assert.Equal(Sorted("Limit", "Used", "Locked", "FreeLimit", "PaidLimit"), Names(typeof(ItemLimitDto)));
-        Assert.Equal(Sorted("Friends", "FriendRequests", "JoinRequests", "Invites", "ChatUnread", "ProfileViews"), Names(typeof(SocialMeCountsDto)));
+        Assert.Equal(Sorted("Friends", "FriendRequests", "JoinRequests", "Invites", "ChatUnread", "ProfileViews", "JoinedPlans", "JoinedEvents"), Names(typeof(SocialMeCountsDto)));
         Assert.Equal(Sorted("IsPlus", "ShowBadge"), Names(typeof(PlusStateDto)));
         var profile = Names(typeof(MyProfileDto));
         foreach (var gone in new[] { "NotifyFollows", "NotifyFollowedTrips", "Counters", "PublicTrips" })
@@ -108,11 +108,12 @@ public class OutingDtoPrivacyGuardTests
             Assert.Contains(kept, profile);
     }
 
-    // Another person's profile: photo, name, age, About, Interests, Skills, the friend state, the Plus badge. Nothing else.
+    // Another person's profile: photo, name, age, home city, About, Interests, Skills, the friend state, the Plus badge. Nothing else.
     [Fact]
     public void OtherProfile_AllowedProperties()
         => Assert.Equal(
-            Sorted("UserId", "Name", "PhotoUrl", "Initial", "Age", "Plus", "Friend", "PrivateProfile", "Username", "About", "Interests", "Skills"),
+            Sorted("UserId", "Name", "PhotoUrl", "Initial", "Age", "Plus", "Friend", "PrivateProfile", "Username", "HomeCity", "About", "Interests",
+                "Skills"),
             Names(typeof(TravellerProfileDto)));
 
     [Fact]
@@ -127,7 +128,7 @@ public class OutingDtoPrivacyGuardTests
     {
         Assert.Equal(Sorted("IsPrivate", "MessagePolicy", "NotifyMessages", "NotifyFriends", "NotifyPlanUpdates", "NotifyNearbyTrips", "NotifyProfileViews"),
             Names(typeof(UpdatePrivacyRequest)));
-        Assert.Equal(Sorted("EventCity", "Available", "WithinGuard", "ChangeAvailableAt"), Names(typeof(EventCityDto)));
+        Assert.Equal(Sorted("EventCity", "Available", "WithinGuard", "ChangeAvailableAt", "District", "InDistrict"), Names(typeof(EventCityDto)));
         Assert.Equal(Sorted("Latitude", "Longitude"), Names(typeof(EventCityRequest)));
         Assert.Equal(Sorted("Text", "ClientRequestId"), Names(typeof(FeedbackRequest)));
         Assert.Equal(Sorted("Id", "UserId", "Name", "Text", "AppVersion", "CreatedAt"), Names(typeof(AdminFeedbackRowDto)));

@@ -1,0 +1,7 @@
+{
+  "type": "InvalidPlan",
+  "status": 400,
+  "data": {
+    "field": "cityKey"
+  }
+}

@@ -9,7 +9,8 @@ public static class SocialSeed
 {
     public static async Task ProfileAsync(ApplicationDbContext db, Guid userId, string gender = SocialGenders.Male, bool isPrivate = false,
         bool guidelines = true, string messagePolicy = MessagePolicies.Everyone, bool notifyMessages = true, bool notifyFriends = true,
-        bool notifyPlanUpdates = true, bool notifyProfileViews = true, bool showPlusBadge = true, long? eventCityKey = null)
+        bool notifyPlanUpdates = true, bool notifyProfileViews = true, bool showPlusBadge = true, long? eventCityKey = null,
+        Guid? ownDistrictId = null)
     {
         var now = DateTime.UtcNow;
         db.Set<UserProfile>().Add(new UserProfile
@@ -19,6 +20,7 @@ public static class SocialSeed
             MessagePolicy = messagePolicy, NotifyMessages = notifyMessages, NotifyFriends = notifyFriends,
             NotifyPlanUpdates = notifyPlanUpdates, NotifyProfileViews = notifyProfileViews, ShowPlusBadge = showPlusBadge,
             EventCityKey = eventCityKey, EventCitySetAt = eventCityKey is null ? null : now.AddDays(-1),
+            OwnDistrictId = ownDistrictId, OwnDistrictSetAt = ownDistrictId is null ? null : now.AddDays(-1),
             GuidelinesAcceptedAt = guidelines ? now : null, GuidelinesVersion = guidelines ? SocialLimits.GuidelinesVersion : 0,
             CompletedAt = now, UpdatedAt = now,
         });

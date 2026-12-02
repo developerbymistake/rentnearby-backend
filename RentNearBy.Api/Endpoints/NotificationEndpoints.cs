@@ -14,6 +14,8 @@ public static class NotificationEndpoints
         group.MapGet("/unread-count", NotificationInboxHandlers.GetUnreadCount).RequireAuthorization();
         group.MapPut("/{id:guid}/read", NotificationInboxHandlers.MarkNotificationRead).RequireAuthorization();
         group.MapPut("/read-all", NotificationInboxHandlers.MarkAllNotificationsRead).RequireAuthorization();
+        group.MapDelete("", NotificationInboxHandlers.ClearNotifications).RequireAuthorization();
+        group.MapDelete("/all", NotificationInboxHandlers.ClearEverything).RequireAuthorization();
 
         return group;
     }

@@ -1,0 +1,217 @@
+{
+  "travellers": [
+    {
+      "userId": "11111111-1111-4111-8111-111111111111",
+      "name": "Aman Rawat",
+      "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/aman.jpg",
+      "initial": "A",
+      "age": 27,
+      "homeCity": "Dehradun",
+      "level": 2,
+      "plus": true,
+      "activeLine": "active today",
+      "cardPhotoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_360,h_504,q_auto,f_auto/u/aman.jpg"
+    },
+    {
+      "userId": "22222222-2222-4222-8222-222222222222",
+      "name": "Neha Bisht",
+      "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/neha.jpg",
+      "initial": "N",
+      "age": 25,
+      "homeCity": "Haldwani",
+      "level": 1,
+      "plus": false,
+      "activeLine": "active this week",
+      "cardPhotoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_360,h_504,q_auto,f_auto/u/neha.jpg"
+    },
+    {
+      "userId": "33333333-3333-4333-8333-333333333333",
+      "name": "Kabir Negi",
+      "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/kabir.jpg",
+      "initial": "K",
+      "age": 31,
+      "homeCity": "Nainital",
+      "level": 3,
+      "plus": false,
+      "activeLine": "active today",
+      "cardPhotoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_360,h_504,q_auto,f_auto/u/kabir.jpg"
+    },
+    {
+      "userId": "44444444-4444-4444-8444-444444444444",
+      "name": "Isha Thakur",
+      "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/isha.jpg",
+      "initial": "I",
+      "age": 29,
+      "homeCity": "Shimla",
+      "level": 1,
+      "plus": true,
+      "activeLine": null,
+      "cardPhotoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_360,h_504,q_auto,f_auto/u/isha.jpg"
+    }
+  ],
+  "trending": [
+    {
+      "tripId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "kind": "plan",
+      "title": "Long weekend in Nainital",
+      "city": {
+        "key": 210000001,
+        "name": "Nainital",
+        "state": "Uttarakhand"
+      },
+      "when": {
+        "mode": "exact",
+        "startDate": "2026-12-18",
+        "endDate": "2026-12-21"
+      },
+      "placeName": null,
+      "seats": 6,
+      "seatsLeft": 3,
+      "goingCount": 4,
+      "joinGender": "A",
+      "visibility": "public",
+      "owner": {
+        "userId": "11111111-1111-4111-8111-111111111111",
+        "name": "Aman Rawat",
+        "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/aman.jpg",
+        "initial": "A",
+        "age": 27,
+        "homeCity": "Dehradun",
+        "level": 2,
+        "plus": true,
+        "activeLine": "active today"
+      },
+      "myState": "none",
+      "status": "upcoming",
+      "readOnly": false,
+      "createdAt": "2026-12-01T09:00:00Z"
+    }
+  ],
+  "upcoming": [
+    {
+      "tripId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      "kind": "event",
+      "title": "Sunset at the boat club",
+      "city": {
+        "key": 210000001,
+        "name": "Nainital",
+        "state": "Uttarakhand"
+      },
+      "when": {
+        "mode": "at",
+        "eventAt": "2026-12-07T12:30:00Z"
+      },
+      "placeName": "Tallital Boat Club",
+      "seats": 10,
+      "seatsLeft": 7,
+      "goingCount": 4,
+      "joinGender": "A",
+      "visibility": "public",
+      "owner": {
+        "userId": "11111111-1111-4111-8111-111111111111",
+        "name": "Aman Rawat",
+        "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/aman.jpg",
+        "initial": "A",
+        "age": 27,
+        "homeCity": "Dehradun",
+        "level": 2,
+        "plus": true,
+        "activeLine": "active today"
+      },
+      "myState": "none",
+      "status": "upcoming",
+      "readOnly": false,
+      "createdAt": "2026-12-02T06:15:00Z"
+    },
+    {
+      "tripId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "kind": "plan",
+      "title": "Long weekend in Nainital",
+      "city": {
+        "key": 210000001,
+        "name": "Nainital",
+        "state": "Uttarakhand"
+      },
+      "when": {
+        "mode": "exact",
+        "startDate": "2026-12-18",
+        "endDate": "2026-12-21"
+      },
+      "placeName": null,
+      "seats": 6,
+      "seatsLeft": 3,
+      "goingCount": 4,
+      "joinGender": "A",
+      "visibility": "public",
+      "owner": {
+        "userId": "11111111-1111-4111-8111-111111111111",
+        "name": "Aman Rawat",
+        "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/aman.jpg",
+        "initial": "A",
+        "age": 27,
+        "homeCity": "Dehradun",
+        "level": 2,
+        "plus": true,
+        "activeLine": "active today"
+      },
+      "myState": "none",
+      "status": "upcoming",
+      "readOnly": false,
+      "createdAt": "2026-12-01T09:00:00Z"
+    },
+    {
+      "tripId": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      "kind": "plan",
+      "title": "Snow trip to Manali",
+      "city": {
+        "key": 210000042,
+        "name": "Manali",
+        "state": "Himachal Pradesh"
+      },
+      "when": {
+        "mode": "rough",
+        "months": 2,
+        "windowUntil": "2027-01-31"
+      },
+      "placeName": null,
+      "seats": 4,
+      "seatsLeft": 4,
+      "goingCount": 1,
+      "joinGender": "F",
+      "visibility": "public",
+      "owner": {
+        "userId": "22222222-2222-4222-8222-222222222222",
+        "name": "Neha Bisht",
+        "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/neha.jpg",
+        "initial": "N",
+        "age": 25,
+        "homeCity": "Haldwani",
+        "level": 1,
+        "plus": false,
+        "activeLine": "active this week"
+      },
+      "myState": "none",
+      "status": "upcoming",
+      "readOnly": false,
+      "createdAt": "2026-12-01T09:00:00Z"
+    }
+  ],
+  "destinations": [
+    {
+      "cityKey": 210000001,
+      "name": "Nainital",
+      "state": "Uttarakhand",
+      "imageUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,w_480,h_360,q_auto,f_auto/city/nainital.jpg",
+      "coverUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,w_480,h_360,q_auto,f_auto/city/nainital_cover.jpg",
+      "activePlans": 12
+    },
+    {
+      "cityKey": 210000042,
+      "name": "Manali",
+      "state": "Himachal Pradesh",
+      "imageUrl": null,
+      "coverUrl": null,
+      "activePlans": 3
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Claims;
 using System.Text.Json;
 using RentNearBy.Api.Handlers.Buddy;
@@ -10,24 +11,27 @@ using static RentNearBy.Api.Extensions.ApiResults;
 
 namespace RentNearBy.Api.Handlers.Trips;
 
-// GET /trips/feed?kind=plan|event&cityKey&who=A|M|F&near=true&cursor&limit. Seeker only. Events need cityKey (a city other
-// than the caller's event city needs travel mode); near needs cityKey (the centre) and Plus near me. No text search on the
-// server. The first page carries a weak ETag (304 on If-None-Match). One fixed-window read counter per user per minute (IReadLimiter: the
-// per-instance bucket answers while Redis is down).
+// GET /trips/feed?kind=plan|event|all&sort=new|start|popular&cityKey&districtId&from&to&who=A|M|F&near=true&cursor&limit. Seeker
+// only. Events need cityKey (a city other than the caller's event city needs travel mode) or districtId (another district than
+// the caller's own needs travel mode); near needs cityKey (the centre) and Plus near me; all = plans and the events the caller may
+// see, never refused. No text search on the server. The first page carries a weak ETag (304 on If-None-Match). One fixed-window
+// read counter per user per minute (IReadLimiter: the per-instance bucket answers while Redis is down).
 public static class TripFeedHandlers
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public static async Task<IResult> Feed(
         ClaimsPrincipal principal, HttpContext http, OutingFeedReader reader, TimeProvider clock, CancellationToken ct,
-        string? kind = null, long? cityKey = null, string? who = null, bool? near = null, string? cursor = null, int? limit = null)
+        string? kind = null, long? cityKey = null, string? who = null, bool? near = null, string? cursor = null, int? limit = null,
+        string? sort = null, string? districtId = null, string? from = null, string? to = null)
     {
         if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
-        var parsed = Parse(kind, cityKey, who, near, cursor, limit);
+        var now = clock.GetUtcNow().UtcDateTime;
+        var parsed = Parse(kind, cityKey, who, near, cursor, limit, sort, districtId, from, to, IstTime.TodayIst(now));
         if (parsed.BadCursor) return BuddyHttp.BadCursor();
         if (parsed.Field is { } field) return SocialHttp.Error(SocialErrorTypes.InvalidPlan, new { field });
 
-        if (await SocialHttp.ReadLimitAsync(http, OutingRateLimits.FeedWindowKey(me, clock.GetUtcNow().UtcDateTime), OutingRateLimits.FeedReadsPerMinute) is { } denied)
+        if (await SocialHttp.ReadLimitAsync(http, OutingRateLimits.FeedWindowKey(me, now), OutingRateLimits.FeedReadsPerMinute) is { } denied)
             return denied;
 
         var outcome = await reader.FeedAsync(me, parsed.Query!, ct);
@@ -42,27 +46,83 @@ public static class TripFeedHandlers
 
     public sealed record ParsedFeed(FeedQuery? Query, string? Field, bool BadCursor);
 
-    // Pure: the query or the first invalid field. who = a JoinGenders code; near = a Plus filter around cityKey.
-    public static ParsedFeed Parse(string? kind, long? cityKey, string? who, bool? near, string? cursor, int? limit)
+    // Pure: the query or the FIRST invalid field (kind, sort, cityKey, who, near, districtId, from, to, limit, cursor). who = a
+    // JoinGenders code; near = a Plus filter around cityKey; from / to = yyyy-MM-dd IST days of a city list (kind=all + cityKey,
+    // both or none, to >= from, from >= today - SearchPastDays, at most SearchSpanDaysMax days). today = the IST day (tests).
+    // A call without sort / districtId / from / to parses exactly as before.
+    public static ParsedFeed Parse(
+        string? kind, long? cityKey, string? who, bool? near, string? cursor, int? limit,
+        string? sort = null, string? districtId = null, string? from = null, string? to = null, DateOnly? today = null)
     {
-        var k = string.IsNullOrEmpty(kind) ? OutingKinds.Plan : OutingKinds.FromWire(kind);
-        if (k is null) return new ParsedFeed(null, "kind", false);
-        if (cityKey is <= 0) return new ParsedFeed(null, "cityKey", false);
+        var all = kind == FeedKinds.WireAll;
+        var k = all ? FeedKinds.WireAll : string.IsNullOrEmpty(kind) ? OutingKinds.Plan : OutingKinds.FromWire(kind);
+        if (k is null) return Invalid("kind");
+
+        string? s = null;
+        if (!string.IsNullOrEmpty(sort))
+        {
+            if (!FeedSorts.All.Contains(sort)) return Invalid("sort");
+            var allowed = k switch
+            {
+                OutingKinds.Plan => sort == FeedSorts.New,
+                OutingKinds.Event => sort == FeedSorts.Start,
+                _ => sort == FeedSorts.Start || (sort == FeedSorts.Popular && cityKey is null),
+            };
+            if (!allowed) return Invalid("sort");
+            s = sort;
+        }
+        if (all) s ??= FeedSorts.Start;
+        var popular = s == FeedSorts.Popular;
+
+        if (cityKey is <= 0) return Invalid("cityKey");
         string? w = null;
         if (!string.IsNullOrEmpty(who))
         {
-            if (who is not (JoinGenders.Anyone or JoinGenders.Men or JoinGenders.Women)) return new ParsedFeed(null, "who", false);
+            if (who is not (JoinGenders.Anyone or JoinGenders.Men or JoinGenders.Women)) return Invalid("who");
             w = who;
         }
         var n = near == true;
-        if ((k == OutingKinds.Event || n) && cityKey is null) return new ParsedFeed(null, "cityKey", false);
-        if (limit is < 1 or > OutingLimits.PageMax) return new ParsedFeed(null, "limit", false);
+        if (n && all) return Invalid("near");
+
+        Guid? district = null;
+        if (!string.IsNullOrEmpty(districtId))
+        {
+            if (!Guid.TryParseExact(districtId, "D", out var d) || d == Guid.Empty || k != OutingKinds.Event || cityKey is not null)
+                return Invalid("districtId");
+            if (n) return Invalid("near");
+            district = d;
+        }
+        if (n && cityKey is null) return Invalid("cityKey");
+        if (k == OutingKinds.Event && cityKey is null && district is null) return Invalid("cityKey");
+
+        DateOnly? f = null, t = null;
+        if (!string.IsNullOrEmpty(from) || !string.IsNullOrEmpty(to))
+        {
+            if (!all || cityKey is null) return Invalid(!string.IsNullOrEmpty(from) ? "from" : "to");
+            if (!TryDay(from, out var fd)) return Invalid("from");
+            if (!TryDay(to, out var td)) return Invalid("to");
+            var day = today ?? IstTime.TodayIst(DateTime.UtcNow);
+            if (fd < day.AddDays(-OutingLimits.SearchPastDays)) return Invalid("from");
+            if (td < fd || td.DayNumber - fd.DayNumber + 1 > OutingLimits.SearchSpanDaysMax) return Invalid("to");
+            f = fd;
+            t = td;
+        }
+
+        var max = popular ? OutingLimits.PopularPageMax : OutingLimits.PageMax;
+        if (limit is < 1 || limit > max) return Invalid("limit");
         FeedCursor? c = null;
         if (!string.IsNullOrEmpty(cursor))
         {
+            if (popular) return Invalid("cursor");
             if (!KeysetCursor.TryRead(cursor, out var at, out var id, out var depth)) return new ParsedFeed(null, null, true);
             c = new FeedCursor(at, id, depth);
         }
-        return new ParsedFeed(new FeedQuery(k, cityKey, w, n, c, c is null ? null : cursor, limit ?? OutingLimits.PageDefault), null, false);
+        return new ParsedFeed(
+            new FeedQuery(k, cityKey, w, n, c, c is null ? null : cursor, limit ?? OutingLimits.PageDefault, s, f, t, district), null, false);
     }
+
+    private static ParsedFeed Invalid(string field) => new(null, field, false);
+
+    private static bool TryDay(string? text, out DateOnly day)
+        => DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day);
 }

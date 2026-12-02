@@ -1,0 +1,90 @@
+{
+  "district": {
+    "id": "fdd36ed4-90b2-547c-a735-ba175ca0e511",
+    "name": "Nainital"
+  },
+  "own": true,
+  "people": {
+    "state": "open",
+    "items": [
+      {
+        "userId": "33333333-3333-4333-8333-333333333333",
+        "name": "Kabir Negi",
+        "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/kabir.jpg",
+        "initial": "K",
+        "age": 31,
+        "homeCity": "Nainital",
+        "level": 3,
+        "plus": false,
+        "activeLine": "active today",
+        "cardPhotoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_360,h_504,q_auto,f_auto/u/kabir.jpg"
+      },
+      {
+        "userId": "11111111-1111-4111-8111-111111111111",
+        "name": "Aman Rawat",
+        "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/aman.jpg",
+        "initial": "A",
+        "age": 27,
+        "homeCity": "Dehradun",
+        "level": 2,
+        "plus": true,
+        "activeLine": "active today",
+        "cardPhotoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_360,h_504,q_auto,f_auto/u/aman.jpg"
+      },
+      {
+        "userId": "22222222-2222-4222-8222-222222222222",
+        "name": "Neha Bisht",
+        "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/neha.jpg",
+        "initial": "N",
+        "age": 25,
+        "homeCity": "Haldwani",
+        "level": 1,
+        "plus": false,
+        "activeLine": "active this week",
+        "cardPhotoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_360,h_504,q_auto,f_auto/u/neha.jpg"
+      }
+    ],
+    "lockedCount": 0,
+    "more": true
+  },
+  "events": {
+    "items": [
+      {
+        "tripId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "kind": "event",
+        "title": "Sunset at the boat club",
+        "city": {
+          "key": 210000001,
+          "name": "Nainital",
+          "state": "Uttarakhand"
+        },
+        "when": {
+          "mode": "at",
+          "eventAt": "2026-12-07T12:30:00Z"
+        },
+        "placeName": "Tallital Boat Club",
+        "seats": 10,
+        "seatsLeft": 7,
+        "goingCount": 4,
+        "joinGender": "A",
+        "visibility": "public",
+        "owner": {
+          "userId": "11111111-1111-4111-8111-111111111111",
+          "name": "Aman Rawat",
+          "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/aman.jpg",
+          "initial": "A",
+          "age": 27,
+          "homeCity": "Dehradun",
+          "level": 2,
+          "plus": true,
+          "activeLine": "active today"
+        },
+        "myState": "none",
+        "status": "upcoming",
+        "readOnly": false,
+        "createdAt": "2026-12-02T06:15:00Z"
+      }
+    ],
+    "nextCursor": null
+  }
+}

@@ -17,4 +17,5 @@ public static class BuddyRateLimitKeys
     public static BuddyRateLimit ExpenseWrite(Guid userId) => new($"exp:write:{userId}", 30, Minute);
     public static BuddyRateLimit ExpensePay(Guid userId) => new($"exp:pay:{userId}", 10, Minute);
     public static BuddyRateLimit NoticeRead(Guid userId) => new($"notice:read:{userId}", 120, Minute);
+    public static BuddyRateLimit NoticeClear(Guid userId) => new($"notice:clear:{userId}", 10, Minute);
 }

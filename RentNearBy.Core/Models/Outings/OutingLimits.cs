@@ -62,6 +62,33 @@ public static class OutingLimits
     public const int FeedbackKeepDays = 180;
     public const int AppVersionMax = 20;
 
+    // Explore, What's Happening and the people lists.
+    public const int RailMax = 10;
+    public const int RecommendedMin = 4;
+    public const int RecommendedPoolMax = 200;
+    public const int RecommendedCandidatesMax = 500;
+    public const int RecommendedFriendsMax = 50;
+    public const int RecommendedFriendsOfFriendMax = 40;
+    public const int RecommendedOutingPeopleMax = 50;
+    public const int PopularPageMax = 30;
+    public const int DestinationsDefault = 30;
+    public const int DestinationsMax = 50;
+    public const int PeopleFreeVisible = 4;
+    public const int PeopleLockedShowMax = 6;
+    public const int PeoplePageMax = 60;
+    public const int PeopleGoingSourceOutings = 40;
+    public const int PeopleAgeMin = 18;
+    public const int PeopleAgeMax = 99;
+    public const int PeopleNearDays = 7;
+    public const int PeopleNearLockedMax = 3;
+    public const int PeopleNearPoolMax = 300;
+    public const int PeopleNearPageDefault = 20;
+    public const int PeopleNearPageMax = 30;
+    public const int PeopleNearCachedPages = 5;
+    public const int ProfileOpensPerDay = 300;
+    public const int SearchSpanDaysMax = 366;
+    public const int SearchPastDays = 1;
+
     public const int DeletedAccountBlockersMax = 1000;
     public const int AdminMaxFailedLogins = 5;
     public const int AdminLockMinutes = 15;

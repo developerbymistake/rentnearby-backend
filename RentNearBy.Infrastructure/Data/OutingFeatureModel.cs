@@ -19,6 +19,10 @@ public static class OutingFeatureModel
     private const string D = OutingStates.Deleted;
     private const string Pub = OutingVisibilities.Public;
 
+    // Trips.FeedAt: the event instant, else 00:00 IST of the start day, else 00:00 IST of the rough window end.
+    public const string FeedAtSql =
+        "COALESCE(\"EventAt\", timezone('Asia/Kolkata', \"StartDate\"::timestamp), timezone('Asia/Kolkata', \"WindowUntil\"::timestamp))";
+
     public static void Configure(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<Trip>(e =>
@@ -84,6 +88,7 @@ public static class OutingFeatureModel
             e.Property(t => t.EditVersion).HasDefaultValue(1).HasSentinel(1);
             e.Property(t => t.PlacesVersion).HasDefaultValue(0);
             e.Property(t => t.SummaryJson).HasColumnType("jsonb");
+            e.Property(t => t.FeedAt).HasComputedColumnSql(FeedAtSql, stored: true);
             e.Property(t => t.CompletionCountedAt).Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
             e.Property(t => t.CreatedAt).HasDefaultValueSql("now()");
             e.Property(t => t.UpdatedAt).HasDefaultValueSql("now()");
@@ -118,6 +123,32 @@ public static class OutingFeatureModel
              .IsDescending(true, true)
              .IncludeProperties(t => new { t.EndsAt, t.JoinGender, t.OwnerUserId, t.MemberCount, t.Seats })
              .HasFilter($"\"Kind\" = '{P}' AND \"JoinGender\" = '{JoinGenders.Women}' AND {feed}");
+
+            // Mixed lists (plans and events by FeedAt), the same index-only rule: a key column is never repeated in INCLUDE.
+            e.HasIndex(t => new { t.FeedAt, t.Id }, "ix_trips_feed_at")
+             .IncludeProperties(t => new
+             {
+                 t.EndsAt, t.JoinGender, t.OwnerUserId, t.MemberCount, t.Seats, t.Kind, t.CityKey, t.DateMode, t.StartDate, t.EndDate, t.WindowUntil,
+             })
+             .HasFilter(feed);
+            e.HasIndex(t => new { t.CityKey, t.FeedAt, t.Id }, "ix_trips_feed_city_at")
+             .IncludeProperties(t => new
+             {
+                 t.EndsAt, t.JoinGender, t.OwnerUserId, t.MemberCount, t.Seats, t.Kind, t.DateMode, t.StartDate, t.EndDate, t.WindowUntil,
+             })
+             .HasFilter(feed);
+            e.HasIndex(t => new { t.MemberCount, t.FeedAt, t.Id }, "ix_trips_feed_popular")
+             .IsDescending(true, false, false)
+             .IncludeProperties(t => new
+             {
+                 t.EndsAt, t.JoinGender, t.OwnerUserId, t.Seats, t.Kind, t.CityKey, t.DateMode, t.StartDate, t.EndDate, t.WindowUntil,
+             })
+             .HasFilter($"{feed} AND \"MemberCount\" > 0");
+            e.HasIndex(t => new { t.DistrictId, t.EventAt, t.Id }, "ix_trips_feed_district_events")
+             .IncludeProperties(t => new { t.EndsAt, t.JoinGender, t.OwnerUserId, t.MemberCount, t.Seats })
+             .HasFilter($"\"Kind\" = '{E}' AND \"DistrictId\" IS NOT NULL AND {feed}");
+            // The FK index of DistrictId stays plain: the filtered events index above does not serve the Restrict check.
+            e.HasIndex(t => t.DistrictId, "IX_Trips_DistrictId");
 
             // Owner set: limit count, lock reconcile, My Trips, past list, drift sweep.
             e.HasIndex(t => new { t.OwnerUserId, t.Kind, t.CreatedAt, t.Id }, "ix_trips_owner_active")

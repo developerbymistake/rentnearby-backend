@@ -60,6 +60,7 @@
     "travelMode": false,
     "profileViews": false,
     "groupChat": false,
+    "peopleSearch": false,
     "canUpgrade": true
   },
   "counts": {
@@ -73,7 +74,9 @@
       "requests": 0,
       "total": 4
     },
-    "profileViews": 9
+    "profileViews": 9,
+    "joinedPlans": 2,
+    "joinedEvents": 1
   },
   "plus": {
     "isPlus": false,

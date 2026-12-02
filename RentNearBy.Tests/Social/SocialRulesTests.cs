@@ -154,10 +154,11 @@ public class SocialRulesTests
     }
 
     [Fact]
-    public void Free_sends_one_message_per_room_and_a_plus_starter_is_not_locked()
+    public void Free_direct_lock_follows_the_day_text_and_a_plus_starter_is_not_locked()
     {
         Assert.Equal(ChatLocks.Plus, SocialChatServiceProbe.Lock("D", "Request", true, 1, false, false, sentCount: 1));
-        Assert.Equal(ChatLocks.Plus, SocialChatServiceProbe.Lock("D", "Active", true, 2, false, false, sentCount: 1)); // a reply never unlocks
+        Assert.Equal(ChatLocks.Plus, SocialChatServiceProbe.Lock("D", "Active", true, 2, false, false, sentCount: 1, directSpent: true)); // a reply the same day never unlocks
+        Assert.Equal(ChatLocks.None, SocialChatServiceProbe.Lock("D", "Active", true, 2, false, false, sentCount: 1));                    // a new day: one text again
         Assert.Equal(ChatLocks.None, SocialChatServiceProbe.Lock("D", "Request", true, 1, false, true, sentCount: 1));
         Assert.Equal(ChatLocks.None, SocialChatServiceProbe.Lock("D", "Request", false, 1, false, false, sentCount: 0));
         Assert.Equal(ChatLocks.Plus, SocialChatServiceProbe.Lock("D", "Declined", true, 1, false, false, sentCount: 1)); // no leak
@@ -172,7 +173,8 @@ public class SocialRulesTests
         public static bool Allows(string policy, bool areFriends)
             => RentNearBy.Infrastructure.Services.Social.SocialChatService.PolicyAllows(policy, areFriends);
 
-        public static string Lock(string kind, string status, bool iStarted, long lastSeq, bool left, bool isPlus, int sentCount = 0)
-            => RentNearBy.Infrastructure.Services.Social.SocialChatService.LockOf(kind, status, iStarted, lastSeq, left, isPlus, true, sentCount);
+        public static string Lock(string kind, string status, bool iStarted, long lastSeq, bool left, bool isPlus, int sentCount = 0, bool directSpent = false)
+            => RentNearBy.Infrastructure.Services.Social.SocialChatService.LockOf(kind, status, iStarted, lastSeq, left, isPlus, true, sentCount,
+                directSpent: directSpent);
     }
 }

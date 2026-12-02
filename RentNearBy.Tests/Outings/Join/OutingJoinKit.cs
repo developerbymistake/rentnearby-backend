@@ -48,7 +48,7 @@ public sealed class OutingJoinKit
         Inbox = new RequestsInboxReader(ctx, payment, TimeProvider.System);
         NoticeReader = new NoticeReader(ctx, payment, TimeProvider.System);
         ChatService = new SocialChatService(ctx, Limits, Notices, AfterCommit, TimeProvider.System, NullLogger<SocialChatService>.Instance,
-            Chat, Limiter);
+            Chat, Limiter, SocialTestSeams.DirectQuota(ctx));
     }
 
     public ApplicationDbContext Ctx { get; }

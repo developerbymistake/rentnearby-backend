@@ -45,4 +45,7 @@ public class UserProfile
     // The city of the last device point the server resolved (key only, never the point); change allowed after 6 hours.
     public long? EventCityKey { get; set; }
     public DateTime? EventCitySetAt { get; set; }
+    // The active district of the last device point the server resolved (id only, never the point); change allowed after 6 hours.
+    public Guid? OwnDistrictId { get; set; }
+    public DateTime? OwnDistrictSetAt { get; set; }
 }

@@ -432,5 +432,6 @@
     "error_TripTooLong.json",
     "error_TripVersionConflict.json",
     "error_UseJoinRequest.json"
-  ]
+  ],
+  "explore": "explore/_index.json"
 }

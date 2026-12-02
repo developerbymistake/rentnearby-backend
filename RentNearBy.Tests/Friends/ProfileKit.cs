@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Interfaces.Outings;
@@ -5,10 +6,12 @@ using RentNearBy.Core.Interfaces.Social;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Data;
+using RentNearBy.Infrastructure.Repositories;
 using RentNearBy.Infrastructure.Services.Friends;
 using RentNearBy.Infrastructure.Services.Outings;
 using RentNearBy.Infrastructure.Services.Social;
 using RentNearBy.Tests.Owner.Be2;
+using RentNearBy.Tests.Support.Social;
 
 namespace RentNearBy.Tests.Friends;
 
@@ -64,15 +67,17 @@ public sealed class ProfileKit
 {
     public ProfileKit(ApplicationDbContext db, bool paymentOn = true, PlanCatalogSnapshot? catalog = null, TimeProvider? clock = null)
     {
+        Districts = new OwnDistrictResolver(new FakeCityCatalog(), new UnitOfWork(db), db, new MemoryCache(new MemoryCacheOptions()));
         var payment = new FixedPaymentFeature(paymentOn ? PaymentFeatureStates.On() : PaymentFeatureStates.Off());
         var inputs = new SeekerPlanInputs(new FixedPlanCatalog(catalog ?? new PlanCatalogSnapshot([])), payment);
         Facts = new OutingLimitFacts(db, inputs, TimeProvider.System);
         Limits = new SeekerLimitsService(Facts, inputs);
         Plus = new PlusPlans(payment);
         Service = new SocialProfileService(db, Limits, Facts, Reconcile, new FriendRelationReader(db), Views, new ReturningAccount(db),
-            new OneCityResolver(), Plus, clock ?? TimeProvider.System, NullLogger<SocialProfileService>.Instance);
+            new OneCityResolver(), Districts, Plus, clock ?? TimeProvider.System, NullLogger<SocialProfileService>.Instance);
     }
 
+    public OwnDistrictResolver Districts { get; }
     public OutingLimitFacts Facts { get; }
     public SeekerLimitsService Limits { get; }
     public PlusPlans Plus { get; }

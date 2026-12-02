@@ -251,8 +251,8 @@ public class RoomsPlotsRemovalGuardTests
     [Fact]
     public void AppTabKeys_KeptSets()
     {
-        Assert.Equal(new[] { AppTabKeys.Home, AppTabKeys.Stays, AppTabKeys.Jobs, AppTabKeys.Taxi, AppTabKeys.Profile }, AppTabKeys.All);
-        Assert.Equal(new[] { "HOME", "STAYS", "JOBS", "TAXI", "PROFILE" }, AppTabKeys.All);
+        Assert.Equal(new[] { AppTabKeys.Home, AppTabKeys.Stays, AppTabKeys.Jobs, AppTabKeys.Taxi, AppTabKeys.Profile, AppTabKeys.Happening }, AppTabKeys.All);
+        Assert.Equal(new[] { "HOME", "STAYS", "JOBS", "TAXI", "PROFILE", "HAPPENING" }, AppTabKeys.All);
         Assert.True(AppTabKeys.ApiGated.SetEquals([AppTabKeys.Stays, AppTabKeys.Jobs, AppTabKeys.Taxi]));
         Assert.True(AppTabKeys.NonDeactivatable.SetEquals([AppTabKeys.Home, AppTabKeys.Profile]));
     }

@@ -17,13 +17,6 @@ public class UpsertStayBasicRequestValidator : AbstractValidator<UpsertStayBasic
         RuleFor(x => x.StayTypeId)
             .NotEmpty().WithMessage("Stay type is required");
 
-        RuleFor(x => x.VehicleAccess)
-            .Must(v => v != null && StayVehicleAccess.All.Contains(v))
-            .WithMessage("Vehicle access must be Car to gate, Short walk or Long walk");
-
-        RuleFor(x => x.HostLivesHere)
-            .NotNull().WithMessage("Tell guests if the host lives here");
-
         RuleFor(x => x.Facilities)
             .Must(f => f!.Count <= StayFacilities.All.Length).WithMessage("Too many facilities")
             .Must(f => f!.All(v => StayFacilities.All.Contains(v))).WithMessage("Unknown facility")

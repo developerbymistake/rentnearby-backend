@@ -1,0 +1,30 @@
+{
+  "district": {
+    "id": "0b1f7c2e-5a44-5d0e-9f1a-3c2b1a0f9e8d",
+    "name": "Kullu"
+  },
+  "own": false,
+  "people": {
+    "state": "open",
+    "items": [
+      {
+        "userId": "44444444-4444-4444-8444-444444444444",
+        "name": "Isha Thakur",
+        "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/isha.jpg",
+        "initial": "I",
+        "age": 29,
+        "homeCity": "Shimla",
+        "level": 1,
+        "plus": true,
+        "activeLine": null,
+        "cardPhotoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_360,h_504,q_auto,f_auto/u/isha.jpg"
+      }
+    ],
+    "lockedCount": 0,
+    "more": false
+  },
+  "events": {
+    "items": [],
+    "nextCursor": null
+  }
+}

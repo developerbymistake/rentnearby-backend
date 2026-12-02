@@ -8,6 +8,7 @@ public static class NoticeEndpoints
     public static RouteGroupBuilder MapNoticeEndpoints(this RouteGroupBuilder group)
     {
         group.MapGet("/notices", NoticeHandlers.List).RequireAuthorization();
+        group.MapDelete("/notices", NoticeHandlers.Clear).RequireAuthorization();
         group.MapPut("/notices/{id:guid}/read", NoticeHandlers.MarkRead).RequireAuthorization();
         return group;
     }

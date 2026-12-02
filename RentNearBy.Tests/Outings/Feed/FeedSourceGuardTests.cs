@@ -17,6 +17,8 @@ public class FeedSourceGuardTests
     [
         "RentNearBy.Infrastructure/Services/Outings/OutingFeedReader.cs",
         "RentNearBy.Infrastructure/Services/Outings/OutingFeedCache.cs",
+        "RentNearBy.Infrastructure/Services/Outings/DestinationCounts.cs",
+        "RentNearBy.Infrastructure/Services/Outings/OwnDistrictResolver.cs",
         "RentNearBy.Infrastructure/Services/Outings/OutingHideService.cs",
         "RentNearBy.Infrastructure/Services/Outings/OutingMetrics.cs",
         "RentNearBy.Infrastructure/Services/Outings/OutingSeatAuditJob.cs",
@@ -65,6 +67,59 @@ public class FeedSourceGuardTests
         Assert.DoesNotContain("LIKE", src);
         Assert.DoesNotContain("OFFSET", src, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("ST_DWithin", src);
+    }
+
+    [Fact]
+    public void New_feed_files_have_no_text_search_and_no_offset()
+    {
+        foreach (var file in new[] { "RentNearBy.Infrastructure/Services/Outings/DestinationCounts.cs", "RentNearBy.Infrastructure/Services/Outings/OwnDistrictResolver.cs" })
+        {
+            var src = Src(file);
+            Assert.DoesNotContain("LIKE", src);
+            Assert.DoesNotContain("OFFSET", src, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("IConnectionMultiplexer", src);
+        }
+    }
+
+    // Z3: the own district is the server-written OwnDistrictId; the phone-sent LastDistrictId never opens a district.
+    [Fact]
+    public void The_district_gate_never_reads_the_phone_sent_last_district()
+    {
+        Assert.DoesNotContain("LastDistrict", Src("RentNearBy.Infrastructure/Services/Outings/OwnDistrictResolver.cs"));
+        Assert.DoesNotContain("LastDistrict", Src("RentNearBy.Infrastructure/Services/Outings/OutingFeedReader.cs"));
+        Assert.DoesNotContain("LastDistrict", Src("RentNearBy.Api/Handlers/Trips/TripFeedHandlers.cs"));
+        Assert.Contains("OfViewerAsync(head?.Profile?.OwnDistrictId", Src("RentNearBy.Infrastructure/Services/Outings/OutingFeedReader.cs"));
+        var explore = Src("RentNearBy.Infrastructure/Services/Outings/ExploreReader.cs");
+        Assert.DoesNotContain("LastDistrict", explore);
+        Assert.Contains("var ownId = head.Profile?.OwnDistrictId;", explore);
+        Assert.Contains("OfViewerAsync(ownId, ct)", explore);
+        Assert.DoesNotContain("ownId =", explore.Replace("var ownId = head.Profile?.OwnDistrictId;", ""));
+        Assert.Contains("OfViewerAsync(head.Profile?.OwnDistrictId", Src("RentNearBy.Api/Handlers/Trips/TripPeopleHandlers.cs"));
+    }
+
+    // The own district is written in one place only: the event-city statement, from the server-resolved point.
+    [Fact]
+    public void The_own_district_is_written_only_by_the_event_city_statement()
+    {
+        var root = Root();
+        var writers = new[] { "RentNearBy.Api", "RentNearBy.Core", "RentNearBy.Infrastructure" }
+            .SelectMany(dir => Directory.EnumerateFiles(Path.Combine(root, dir), "*.cs", SearchOption.AllDirectories))
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}Migrations{Path.DirectorySeparatorChar}")
+                        && !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")
+                        && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
+            .Where(f => File.ReadAllText(f) is var text && (text.Contains("\"OwnDistrictId\" =") || text.Contains("OwnDistrictId = ")))
+            .Select(f => Path.GetFileName(f))
+            .ToArray();
+        Assert.Equal(["SocialProfileService.cs"], writers);
+    }
+
+    // The destination list is stored through the cache seam (pd:top), never a card cache of its own.
+    [Fact]
+    public void Destination_counts_use_the_shared_text_cache()
+    {
+        var src = Src("RentNearBy.Infrastructure/Services/Outings/DestinationCounts.cs");
+        Assert.Contains("GetTextAsync(OutingFeedKeys.DestinationsTop", src);
+        Assert.Contains("OutingFeedCache.DestinationsTtl", src);
     }
 
     [Fact]

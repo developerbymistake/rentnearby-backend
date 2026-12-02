@@ -102,6 +102,7 @@ public static class ApiRouteMap
             .WithOutingWriteGate()
             .MapTripEndpoints()
             .MapTripFeedEndpoints()
+            .MapTripExploreEndpoints()
             .MapOutingTravelEndpoints();
 
         app.MapTaxiRequests();

@@ -41,6 +41,9 @@ public class ChatRoomDto
     public string? Preview { get; set; }
     public bool CanSend { get; set; }
     public string Lock { get; set; } = "none";
+    // Direct room of a sender on the daily free text (null for Plus, payment off and group rooms): a "plus" lock lifts at
+    // resetsAt only when used >= limit and the caller does not wait on his own request (iStarted and status "Request").
+    public FreeDirectTextDto? FreeText { get; set; }
 }
 
 // Contract 2.1 Message.
@@ -57,11 +60,21 @@ public class ChatMessageDto
     public Guid? ClientMessageId { get; set; }
 }
 
+// The free Direct text of a Free traveller (null for a sender who sends freely): Used = Limit means every Direct room is
+// locked ("plus") until ResetsAt (the next 00:00 IST, UTC).
+public class FreeDirectTextDto
+{
+    public int Limit { get; set; }
+    public int Used { get; set; }
+    public DateTime ResetsAt { get; set; }
+}
+
 public class RoomsPageDto
 {
     public List<ChatRoomDto> Items { get; set; } = [];
     public string? NextCursor { get; set; }
     public ChatUnreadDto Unread { get; set; } = new();
+    public FreeDirectTextDto? FreeText { get; set; }
 }
 
 public class ChatPreflightDto
@@ -72,6 +85,7 @@ public class ChatPreflightDto
     public string Lock { get; set; } = "none";
     public LimitUseDto NewChats { get; set; } = new();
     public bool IsFree { get; set; }
+    public FreeDirectTextDto? FreeText { get; set; }
 }
 
 public class StartChatRequest

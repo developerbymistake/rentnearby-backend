@@ -1,0 +1,119 @@
+using RentNearBy.Core.DTOs.Buddy;
+using RentNearBy.Core.DTOs.Outings;
+using RentNearBy.Core.DTOs.People;
+using RentNearBy.Core.Interfaces.Outings;
+using RentNearBy.Core.Interfaces.People;
+using RentNearBy.Core.Interfaces.Social;
+using RentNearBy.Core.Models.Outings;
+using RentNearBy.Core.Models.Social;
+
+namespace RentNearBy.Infrastructure.Services.Outings;
+
+// The two one-call screens: GET /trips/explore (Explore home) and GET /trips/happening (What's Happening), plus the
+// destinations grid. Composition only: the viewer comes from ONE head statement, every section from its own seam, and no
+// statement count grows with the number of cards. Sections are independent lists; an empty list is sent as [].
+public sealed class ExploreReader(
+    IOutingLimitFacts facts, ISeekerLimits seekerLimits, IExploreFeed feed, IDestinationCounts destinations,
+    IOwnDistrict ownDistrict, IPeopleReader people)
+{
+    // The caller's user row is gone (the handler answers 401).
+    public const string NoUser = "NoUser";
+
+    public async Task<ExploreOutcome<ExploreHomeDto>> HomeAsync(Guid me, CancellationToken ct = default)
+    {
+        var head = await facts.HeadAsync(me, ct);
+        if (head is null) return ExploreOutcome<ExploreHomeDto>.Fail(NoUser);
+        var limits = seekerLimits.ComputeFrom(head);
+        var scope = EventScope.Of(head.Profile?.EventCityKey, limits.TravelMode);
+
+        var trendingIds = await feed.RailIdsAsync(FeedSorts.Popular, scope, OutingLimits.RailMax, ct);
+        var upcomingIds = await feed.RailIdsAsync(FeedSorts.Start, scope, OutingLimits.RailMax, ct);
+        var cards = await feed.CardsAsync(me, trendingIds.Concat(upcomingIds).Distinct().ToList(), ct);
+        var byId = new Dictionary<Guid, OutingCardDto>(cards.Count);
+        foreach (var card in cards) byId.TryAdd(card.TripId, card);
+
+        var travellers = await people.RecommendedAsync(PeopleViewer.Of(head, limits), ct);
+        var top = await ForViewerAsync(me, OutingLimits.RailMax, ct);
+
+        return ExploreOutcome<ExploreHomeDto>.Success(new ExploreHomeDto
+        {
+            Travellers = travellers,
+            Trending = InOrder(trendingIds, byId),
+            Upcoming = InOrder(upcomingIds, byId),
+            Destinations = top,
+        });
+    }
+
+    // GET /trips/destinations: no viewer head needed (no gate); the only per-viewer statement is his own plans per city.
+    public async Task<DestinationsDto> DestinationsAsync(Guid me, int limit, CancellationToken ct = default)
+        => new() { Items = await ForViewerAsync(me, limit, ct) };
+
+    public async Task<ExploreOutcome<HappeningDto>> HappeningAsync(Guid me, long? cityKey, CancellationToken ct = default)
+    {
+        var head = await facts.HeadAsync(me, ct);
+        if (head is null) return ExploreOutcome<HappeningDto>.Fail(NoUser);
+        var limits = seekerLimits.ComputeFrom(head);
+        var ownId = head.Profile?.OwnDistrictId;
+
+        DistrictAnswer target;
+        bool isOwn;
+        if (cityKey is not { } city)
+        {
+            var own = await ownDistrict.OfViewerAsync(ownId, ct);
+            if (!own.Found) return ExploreOutcome<HappeningDto>.Fail(SocialErrorTypes.LocationRequired);
+            target = own;
+            isOwn = true;
+        }
+        else
+        {
+            target = await ownDistrict.OfCityAsync(city, ct);
+            switch (target.State)
+            {
+                case DistrictLookup.UnknownCity:
+                    return ExploreOutcome<HappeningDto>.Field("cityKey");
+                case DistrictLookup.CatalogUnavailable:
+                    return ExploreOutcome<HappeningDto>.Fail(SocialErrorTypes.CityCatalogUnavailable);
+            }
+            // A found target is an active district, so the stored own id alone decides "own": no second district lookup.
+            isOwn = target.Found && target.District!.Id == ownId;
+            if (!isOwn && !limits.TravelMode) return ExploreOutcome<HappeningDto>.Plus(PlusFeatures.TravelMode, limits);
+        }
+
+        if (!target.Found)
+        {
+            return ExploreOutcome<HappeningDto>.Success(new HappeningDto
+            {
+                District = null,
+                Own = false,
+                People = new NearPeopleDto { State = limits.NearMe ? NearPeopleStates.Open : NearPeopleStates.Locked },
+                Events = new PageDto<OutingCardDto>(),
+            });
+        }
+
+        var district = target.District!;
+        var events = await feed.DistrictEventsAsync(me, district.Id, null, OutingLimits.PageDefault, ct);
+        var near = await people.NearBlockAsync(PeopleViewer.Of(head, limits), district.Id, ct);
+        return ExploreOutcome<HappeningDto>.Success(new HappeningDto
+        {
+            District = new DistrictRefDto { Id = district.Id, Name = district.Name },
+            Own = isOwn,
+            People = near,
+            Events = events,
+        });
+    }
+
+    private async Task<IReadOnlyList<DestinationDto>> ForViewerAsync(Guid me, int limit, CancellationToken ct)
+    {
+        var top = await destinations.TopAsync(ct);
+        if (top.Count == 0) return [];
+        return DestinationRules.ForViewer(top, await destinations.OwnAsync(me, ct), limit);
+    }
+
+    internal static IReadOnlyList<OutingCardDto> InOrder(IReadOnlyList<Guid> ids, IReadOnlyDictionary<Guid, OutingCardDto> byId)
+    {
+        var list = new List<OutingCardDto>(ids.Count);
+        foreach (var id in ids)
+            if (byId.TryGetValue(id, out var card)) list.Add(card);
+        return list;
+    }
+}

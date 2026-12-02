@@ -202,8 +202,79 @@ public static class PlusFeatures
     public const string TravelMode = "travelMode";
     public const string ProfileViews = "profileViews";
     public const string GroupChat = "groupChat";
+    public const string PeopleSearch = "peopleSearch";
 
-    public static readonly IReadOnlyList<string> All = [WomenOnly, NearMe, TravelMode, ProfileViews, GroupChat];
+    public static readonly IReadOnlyList<string> All = [WomenOnly, NearMe, TravelMode, ProfileViews, GroupChat, PeopleSearch];
+}
+
+// GET /trips/feed?kind=all: plans and events in one page. Not a stored kind.
+public static class FeedKinds
+{
+    public const string WireAll = "all";
+}
+
+// GET /trips/feed?sort=. Letter = the part of a shared page key.
+public static class FeedSorts
+{
+    public const string New = "new";
+    public const string Start = "start";
+    public const string Popular = "popular";
+
+    public static readonly IReadOnlyList<string> All = [New, Start, Popular];
+
+    public static string Letter(string sort) => sort switch
+    {
+        New => "n",
+        Start => "s",
+        Popular => "p",
+        _ => throw new ArgumentOutOfRangeException(nameof(sort), sort, "Unknown feed sort."),
+    };
+}
+
+// GET /trips/people?sort=.
+public static class PeopleSorts
+{
+    public const string Active = "active";
+    public const string Distance = "distance";
+
+    public static readonly IReadOnlyList<string> All = [Active, Distance];
+}
+
+// GET /trips/people?active=: last active today, inside 7 days or inside 30 days (IST days).
+public static class PeopleActiveFilters
+{
+    public const string Today = "today";
+    public const string Week = "week";
+    public const string Month = "month";
+
+    public static readonly IReadOnlyList<string> All = [Today, Week, Month];
+
+    // Days back from today (0 = today only); null = unknown value.
+    public static int? Days(string? value) => value switch
+    {
+        Today => 0,
+        Week => 7,
+        Month => 30,
+        _ => null,
+    };
+}
+
+// GET /trips/people?gender=.
+public static class PeopleGenders
+{
+    public const string Male = "M";
+    public const string Female = "F";
+
+    public static readonly IReadOnlyList<string> All = [Male, Female];
+}
+
+// NearPeopleDto.state.
+public static class NearPeopleStates
+{
+    public const string Open = "open";
+    public const string Locked = "locked";
+
+    public static readonly IReadOnlyList<string> All = [Open, Locked];
 }
 
 // Hub (ChatHub) server event PlanChanged {tripId, scope}; ids only. Friend changes use tripId null.

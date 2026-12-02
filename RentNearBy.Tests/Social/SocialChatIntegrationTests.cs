@@ -15,11 +15,12 @@ namespace RentNearBy.Tests.Social;
 // Contract 2.6 / 3.4. Needs RENTNEARBY_TEST_DB; skipped without it.
 public class SocialChatIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
 {
-    private static SocialChatService Chat(ApplicationDbContext ctx, bool plus = false)
+    private static SocialChatService Chat(ApplicationDbContext ctx, bool plus = false, RentNearBy.Core.Interfaces.Social.ISeekerLimits? limits = null)
     {
         var afterCommit = SocialTestSeams.AfterCommit(ctx);
-        return new(ctx, SocialTestSeams.Limits(10, plus), new NoticeWriter(ctx), afterCommit, TimeProvider.System,
-            NullLogger<SocialChatService>.Instance, SocialTestSeams.GroupChat(ctx, afterCommit), new RentNearBy.Infrastructure.Services.InMemoryRateLimitService());
+        return new(ctx, limits ?? SocialTestSeams.Limits(10, plus), new NoticeWriter(ctx), afterCommit, TimeProvider.System,
+            NullLogger<SocialChatService>.Instance, SocialTestSeams.GroupChat(ctx, afterCommit), new RentNearBy.Infrastructure.Services.InMemoryRateLimitService(),
+            SocialTestSeams.DirectQuota(ctx));
     }
 
     private async Task<List<Guid>> PeopleAsync(int n)
@@ -31,8 +32,8 @@ public class SocialChatIntegrationTests(TestDatabase db) : IntegrationTestBase(d
     }
 
     [IntegrationFact]
-    // I-9 (owner 2026-11-28): a Free user sends ONE message in each chat, then the Plus lock; a reply never unlocks it.
-    public async Task Free_sends_one_message_per_chat_and_a_reply_never_unlocks()
+    // Owner 2026-12-02: a Free user sends ONE Direct text a day, then the Plus lock; a reply the same day never unlocks it.
+    public async Task Free_sends_one_direct_text_a_day_and_a_reply_the_same_day_never_unlocks()
     {
         var p = await PeopleAsync(2);
         await using var ctx = CreateContext();
@@ -43,7 +44,7 @@ public class SocialChatIntegrationTests(TestDatabase db) : IntegrationTestBase(d
         var room = started.Value!.Room.RoomId;
         Assert.Equal((ChatRoomStatuses.Request, ChatLocks.Plus), (started.Value.Room.Status, started.Value.Room.Lock));
         Assert.Equal(SocialErrorTypes.PlusRequired, (await Chat(ctx).SendAsync(p[0], room, Guid.NewGuid(), "hello?")).ErrorType);
-        Assert.Equal(ChatLocks.None, (await Chat(ctx).RoomAsync(p[1], room))!.Lock);   // the receiver may still send his one
+        Assert.Equal(ChatLocks.None, (await Chat(ctx).RoomAsync(p[1], room))!.Lock);   // the receiver still has his text of the day
 
         var reply = await Chat(ctx).SendAsync(p[1], room, Guid.NewGuid(), "Yes!");
         Assert.True(reply.Ok, reply.ErrorType);
@@ -115,10 +116,12 @@ public class SocialChatIntegrationTests(TestDatabase db) : IntegrationTestBase(d
     {
         var p = await PeopleAsync(5);
         await using var ctx = CreateContext();
-        for (var i = 1; i <= 3; i++) // batch-loop: three new people, the free monthly cap
-            Assert.True((await Chat(ctx).StartAsync(p[0], p[i], Guid.NewGuid(), "hi")).Ok);
-        Assert.Equal(ChatLocks.Limit, (await Chat(ctx).WithUserAsync(p[0], p[4])).Value!.Lock);   // only the used-up cap locks a new chat
-        Assert.Equal(SocialErrorTypes.NewChatLimit, (await Chat(ctx).StartAsync(p[0], p[4], Guid.NewGuid(), "hi")).ErrorType);
+        // A Plus sender: the day's free text does not apply, the new-chat cap (here 3) does.
+        var capped = new FixedSeekerLimits(SocialTestSeams.SeekerLimitsOf(10, plus: true) with { NewChatsPerDay = 3 });
+        for (var i = 1; i <= 3; i++) // batch-loop: three new people, the cap
+            Assert.True((await Chat(ctx, limits: capped).StartAsync(p[0], p[i], Guid.NewGuid(), "hi")).Ok);
+        Assert.Equal(ChatLocks.Limit, (await Chat(ctx, limits: capped).WithUserAsync(p[0], p[4])).Value!.Lock);   // only the used-up cap locks a new chat
+        Assert.Equal(SocialErrorTypes.NewChatLimit, (await Chat(ctx, limits: capped).StartAsync(p[0], p[4], Guid.NewGuid(), "hi")).ErrorType);
 
         var room = (await Chat(ctx).WithUserAsync(p[1], p[0])).Value!.Room!.RoomId;
         Assert.True((await Chat(ctx).ReadAsync(p[1], room, 1)).Ok);

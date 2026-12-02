@@ -68,7 +68,8 @@
     "nearMe",
     "travelMode",
     "profileViews",
-    "groupChat"
+    "groupChat",
+    "peopleSearch"
   ],
   "seekerKeys": {
     "SeekerPlans": {
@@ -108,6 +109,10 @@
       "plus": 1
     },
     "SeekerGroupChat": {
+      "free": 0,
+      "plus": 1
+    },
+    "SeekerPeopleSearch": {
       "free": 0,
       "plus": 1
     }

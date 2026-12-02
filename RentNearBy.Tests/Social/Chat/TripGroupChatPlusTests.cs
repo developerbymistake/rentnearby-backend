@@ -63,7 +63,9 @@ public class TripGroupChatPlusRulesTests
         Assert.Equal(ChatLocks.Left, SocialChatService.LockOf(ChatKinds.Trip, ChatRoomStatuses.Active, false, 5, true, false, groupChat: false, sentCount: 1));
         // Direct rooms go by the plan, not by the switch.
         Assert.Equal(ChatLocks.None, SocialChatService.LockOf(ChatKinds.Direct, ChatRoomStatuses.Active, true, 5, false, true, groupChat: false, sentCount: 9));
-        Assert.Equal(ChatLocks.Plus, SocialChatService.LockOf(ChatKinds.Direct, ChatRoomStatuses.Active, true, 5, false, false, groupChat: true, sentCount: 1));
+        Assert.Equal(ChatLocks.Plus, SocialChatService.LockOf(ChatKinds.Direct, ChatRoomStatuses.Active, true, 5, false, false, groupChat: true, sentCount: 1,
+            directSpent: true));
+        Assert.Equal(ChatLocks.None, SocialChatService.LockOf(ChatKinds.Direct, ChatRoomStatuses.Active, true, 5, false, false, groupChat: true, sentCount: 9));
     }
 }
 
@@ -74,7 +76,8 @@ public class TripGroupChatPlusIntegrationTests(TestDatabase db) : IntegrationTes
     {
         var afterCommit = SocialTestSeams.AfterCommit(ctx);
         return new(ctx, SocialTestSeams.Limits(10, plus), new NoticeWriter(ctx), afterCommit, TimeProvider.System,
-            NullLogger<SocialChatService>.Instance, SocialTestSeams.GroupChat(ctx, afterCommit), new InMemoryRateLimitService());
+            NullLogger<SocialChatService>.Instance, SocialTestSeams.GroupChat(ctx, afterCommit), new InMemoryRateLimitService(),
+            SocialTestSeams.DirectQuota(ctx));
     }
 
     private static TripInviteService Invites(ApplicationDbContext ctx) => new RentNearBy.Tests.Outings.Join.OutingJoinKit(ctx).Invites;

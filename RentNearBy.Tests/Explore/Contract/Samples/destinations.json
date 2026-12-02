@@ -1,0 +1,20 @@
+{
+  "items": [
+    {
+      "cityKey": 210000001,
+      "name": "Nainital",
+      "state": "Uttarakhand",
+      "imageUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,w_480,h_360,q_auto,f_auto/city/nainital.jpg",
+      "coverUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,w_480,h_360,q_auto,f_auto/city/nainital_cover.jpg",
+      "activePlans": 12
+    },
+    {
+      "cityKey": 210000042,
+      "name": "Manali",
+      "state": "Himachal Pradesh",
+      "imageUrl": null,
+      "coverUrl": null,
+      "activePlans": 3
+    }
+  ]
+}

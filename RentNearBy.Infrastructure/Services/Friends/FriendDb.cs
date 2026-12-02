@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using NpgsqlTypes;
 using RentNearBy.Core.DTOs.Outings;
+using RentNearBy.Core.DTOs.People;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Buddy;
@@ -92,6 +93,23 @@ internal static class FriendDb
         ActiveLine = OutingClock.ActiveLine(r.LastActiveDate, todayIst),
         Username = username,
     };
+
+    // A card of a people list: the person + the portrait thumb. Username is never sent in a list.
+    public static T PersonCard<T>(IPersonColumns r, DateOnly todayIst) where T : PersonCardDto, new() => new()
+    {
+        UserId = r.UserId,
+        Name = r.Name,
+        PhotoUrl = CloudinaryThumb.Apply(r.PhotoUrl, CloudinaryThumb.PersonFace),
+        CardPhotoUrl = CloudinaryThumb.Apply(r.PhotoUrl, CloudinaryThumb.PersonCard),
+        Initial = SocialRules.Initial(r.Name),
+        Age = r is { BirthYear: { } y, BirthMonth: { } m } ? OutingClock.Age(y, m, todayIst) : null,
+        HomeCity = r.HomeCity,
+        Level = TravelLevels.Level(r.CompletedTrips),
+        Plus = r.Plus,
+        ActiveLine = OutingClock.ActiveLine(r.LastActiveDate, todayIst),
+    };
+
+    public static PersonCardDto PersonCard(IPersonColumns r, DateOnly todayIst) => PersonCard<PersonCardDto>(r, todayIst);
 }
 
 // The columns of FriendDb.PersonColumns on a row class.

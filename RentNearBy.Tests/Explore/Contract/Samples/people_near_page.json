@@ -1,0 +1,53 @@
+{
+  "items": [
+    {
+      "userId": "33333333-3333-4333-8333-333333333333",
+      "name": "Kabir Negi",
+      "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/kabir.jpg",
+      "initial": "K",
+      "age": 31,
+      "homeCity": "Nainital",
+      "level": 3,
+      "plus": false,
+      "activeLine": "active today",
+      "cardPhotoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_360,h_504,q_auto,f_auto/u/kabir.jpg"
+    },
+    {
+      "userId": "11111111-1111-4111-8111-111111111111",
+      "name": "Aman Rawat",
+      "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/aman.jpg",
+      "initial": "A",
+      "age": 27,
+      "homeCity": "Dehradun",
+      "level": 2,
+      "plus": true,
+      "activeLine": "active today",
+      "cardPhotoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_360,h_504,q_auto,f_auto/u/aman.jpg"
+    },
+    {
+      "userId": "22222222-2222-4222-8222-222222222222",
+      "name": "Neha Bisht",
+      "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/neha.jpg",
+      "initial": "N",
+      "age": 25,
+      "homeCity": "Haldwani",
+      "level": 1,
+      "plus": false,
+      "activeLine": "active this week",
+      "cardPhotoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_360,h_504,q_auto,f_auto/u/neha.jpg"
+    },
+    {
+      "userId": "55555555-5555-4555-8555-555555555555",
+      "name": "Ravi",
+      "photoUrl": null,
+      "initial": "R",
+      "age": 34,
+      "homeCity": null,
+      "level": 0,
+      "plus": false,
+      "activeLine": null,
+      "cardPhotoUrl": null
+    }
+  ],
+  "nextCursor": "AgAI3lLyqQBAAMzMzMzMzEzMjMzMzMzMzMwCq83vASNFZ4mrze8BI0Vo"
+}

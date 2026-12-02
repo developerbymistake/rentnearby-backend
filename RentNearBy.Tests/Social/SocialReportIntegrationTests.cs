@@ -49,7 +49,8 @@ public class SocialReportIntegrationTests(TestDatabase db) : IntegrationTestBase
     {
         var afterCommit = SocialTestSeams.AfterCommit(ctx);
         return new(ctx, SocialTestSeams.Limits(10, plus), new NoticeWriter(ctx), afterCommit, TimeProvider.System,
-            NullLogger<SocialChatService>.Instance, SocialTestSeams.GroupChat(ctx, afterCommit), new RentNearBy.Infrastructure.Services.InMemoryRateLimitService());
+            NullLogger<SocialChatService>.Instance, SocialTestSeams.GroupChat(ctx, afterCommit), new RentNearBy.Infrastructure.Services.InMemoryRateLimitService(),
+            SocialTestSeams.DirectQuota(ctx));
     }
 
 
@@ -75,6 +76,44 @@ public class SocialReportIntegrationTests(TestDatabase db) : IntegrationTestBase
     {
         await using var ctx = CreateContext();
         return await ctx.ListingReports.Where(r => r.ReporterUserId == reporter && r.ListingId == listing).Select(r => r.Id).SingleAsync();
+    }
+
+    [IntegrationFact]
+    public async Task Message_report_keeps_a_snapshot_with_the_reported_line_and_admin_can_read_and_reject_it()
+    {
+        var p = await PeopleAsync(2);
+        Guid room;
+        await using (var ctx = CreateContext())
+        {
+            room = (await Chat(ctx).StartAsync(p[0], p[1], Guid.NewGuid(), "Hi, going to Manali?")).Value!.Room.RoomId;
+            Assert.True((await Chat(ctx).SendAsync(p[1], room, Guid.NewGuid(), "Send me money first")).Ok);
+            Assert.True((await Chat(ctx, plus: true).SendAsync(p[0], room, Guid.NewGuid(), "No thanks")).Ok);
+            Assert.Equal(SocialErrorTypes.MessageGone,
+                (await Reports(ctx).ReportAsync(p[0], new SocialReportRequest { Scope = SocialReportTypes.Message, RoomId = room, Seq = 3, ReasonId = RudeReason })).ErrorType);
+            var blocks = new RecordingBlocks();
+            var reported = await Reports(ctx, blocks).ReportAsync(p[0],
+                new SocialReportRequest { Scope = SocialReportTypes.Message, RoomId = room, Seq = 2, ReasonId = RudeReason, AlsoBlock = true });
+            Assert.True(reported.Ok, reported.ErrorType);
+            Assert.True(reported.Value!.Blocked);
+            Assert.Equal((p[0], p[1]), Assert.Single(blocks.Blocked));
+        }
+
+        var reportId = await ReportIdAsync(p[0], room);
+        await using (var ctx = CreateContext())
+        {
+            var report = await ctx.ListingReports.AsNoTracking().SingleAsync(r => r.Id == reportId);
+            Assert.Equal((SocialReportTypes.Message, p[1], (long?)2), (report.ListingType, report.ReportedUserId, report.MessageSeq));
+            var snapshot = await Reports(ctx).AdminSnapshotAsync(reportId);
+            Assert.NotNull(snapshot);
+            Assert.Equal(new long[] { 1, 2, 3 }, snapshot!.Messages.Select(m => m.Seq));
+            Assert.Equal(2, snapshot.Messages.Single(m => m.IsReported).Seq);
+
+            Assert.Equal(200, StatusOf(await RejectAsync(ctx, reportId)));
+        }
+        await using var check = CreateContext();
+        var closed = await check.ListingReports.AsNoTracking().SingleAsync(r => r.Id == reportId);
+        Assert.Equal(("Resolved", "Rejected"), (closed.Status, closed.ResolutionAction));
+        Assert.True(await check.Set<MessageSnapshot>().AnyAsync(s => s.ReportId == reportId));
     }
 
 

@@ -27,6 +27,7 @@ public static class OutingSocialExtensions
         services.AddScoped<RequestsInboxReader>();
         services.AddScoped<IOutingNotices, OutingNotices>();
         services.AddScoped<ITripGroupChat, TripGroupChat>();
+        services.AddScoped<IDirectTextQuota, DirectTextQuota>();
         services.AddScoped<SocialChatService>();
         services.AddScoped<ISocialChatService>(sp => sp.GetRequiredService<SocialChatService>());
         services.AddScoped<SocialAfterCommit>();

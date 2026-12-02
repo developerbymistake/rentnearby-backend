@@ -136,7 +136,7 @@ public sealed class SeekerLimitsService(IOutingLimitFacts facts, SeekerPlanInput
             value(SeekerPlanKeys.Plans), value(SeekerPlanKeys.Events), value(SeekerPlanKeys.FriendRequestsPerDay),
             value(SeekerPlanKeys.OpenJoinRequests), value(SeekerPlanKeys.NewChatsPerDay),
             value(SeekerPlanKeys.GenderOnlyTrips) > 0, value(SeekerPlanKeys.NearMe) > 0, value(SeekerPlanKeys.TravelMode) > 0,
-            value(SeekerPlanKeys.ProfileViews) > 0, value(SeekerPlanKeys.GroupChat) > 0,
+            value(SeekerPlanKeys.ProfileViews) > 0, value(SeekerPlanKeys.GroupChat) > 0, value(SeekerPlanKeys.PeopleSearch) > 0,
             state, isPlus ? e.EndsAt : null,
             Free(SeekerPlanKeys.Plans), Paid(SeekerPlanKeys.Plans), Free(SeekerPlanKeys.Events), Paid(SeekerPlanKeys.Events));
     }

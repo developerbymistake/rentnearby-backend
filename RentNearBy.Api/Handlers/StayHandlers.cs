@@ -683,8 +683,6 @@ public static class StayHandlers
         stay.Name = request.Name!.Trim();
         stay.StayTypeId = stayType.Id;
         stay.StayType = stayType;
-        stay.VehicleAccess = request.VehicleAccess;
-        stay.HostLivesHere = request.HostLivesHere;
         stay.Facilities = request.Facilities?.Distinct().ToArray() ?? Array.Empty<string>();
         stay.Description = request.Description;
         stay.RegistrationTypeId = regType.Id;
@@ -738,7 +736,7 @@ public static class StayHandlers
         return OkResponse(await ToHubDtoAsync(stay, unitOfWork, hub));
     }
 
-    // Approved stay (contract 3.5, AU-5): stay type, vehicle access, host lives here, facilities and description save at once;
+    // Approved stay (contract 3.5, AU-5): stay type, facilities and description save at once;
     // the review fields go into one pending change (only the changed ones) and stay live until the admin approves.
     private static async Task<IResult> SaveLiveBasicAsync(
         StayListing stay, UpsertStayBasicRequest request, StayType stayType, StayReviewValues asked, DateTime now,
@@ -746,8 +744,6 @@ public static class StayHandlers
     {
         stay.StayTypeId = stayType.Id;
         stay.StayType = stayType;
-        stay.VehicleAccess = request.VehicleAccess;
-        stay.HostLivesHere = request.HostLivesHere;
         stay.Facilities = request.Facilities?.Distinct().ToArray() ?? Array.Empty<string>();
         stay.Description = request.Description;
         stay.UpdatedAt = now;

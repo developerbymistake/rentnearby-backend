@@ -1,7 +1,10 @@
 using System.Security.Cryptography;
 using System.Text;
+using RentNearBy.Core.Interfaces.Outings;
+using RentNearBy.Core.Interfaces.People;
 using RentNearBy.Core.Models;
 using RentNearBy.Infrastructure.Services.Outings;
+using RentNearBy.Infrastructure.Services.People;
 using RentNearBy.Infrastructure.Services.Social;
 
 namespace RentNearBy.Api.Extensions;
@@ -22,6 +25,11 @@ public static class OutingOpsExtensions
         services.AddSingleton<IFeedPageStore, RedisFeedPageStore>();
         services.AddSingleton<OutingFeedCache>();
         services.AddScoped<OutingFeedReader>();
+        services.AddScoped<IExploreFeed>(sp => sp.GetRequiredService<OutingFeedReader>());
+        services.AddScoped<IDestinationCounts, DestinationCounts>();
+        services.AddScoped<IOwnDistrict, OwnDistrictResolver>();
+        services.AddScoped<IPeopleReader, PeopleReader>();
+        services.AddScoped<ExploreReader>();
         services.AddScoped<OutingHideService>();
         services.AddScoped<SocialReportService>();
         services.AddHostedService<OutingFeedWarmup>();

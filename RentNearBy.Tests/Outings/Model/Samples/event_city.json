@@ -1,4 +1,9 @@
 {
+  "district": {
+    "id": "aaaaaaaa-0000-4000-8000-000000000001",
+    "name": "Nainital"
+  },
+  "inDistrict": true,
   "eventCity": {
     "key": 210000001,
     "name": "Nainital"

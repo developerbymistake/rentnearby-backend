@@ -12,8 +12,6 @@ public class StayPublicSlugDto
     public string? Name { get; set; }
     public Guid? StayTypeId { get; set; }
     public string? StayTypeName { get; set; }
-    public string? VehicleAccess { get; set; }
-    public bool? HostLivesHere { get; set; }
     public List<string> Facilities { get; set; } = new();
     public string? Description { get; set; }
     public decimal? Latitude { get; set; }

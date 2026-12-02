@@ -46,6 +46,12 @@ public class TaxiPhotoIntegrationTests(TestDatabase db) : IntegrationTestBase(db
         return (body?.GetType().GetProperty("Error")?.GetValue(body) as ApiError)?.Type;
     }
 
+    private static string? ErrorMessage(IResult r)
+    {
+        var body = (r as IValueHttpResult)?.Value;
+        return (body?.GetType().GetProperty("Error")?.GetValue(body) as ApiError)?.Message;
+    }
+
     private async Task SetAsync(Guid taxiId, Action<TaxiListing> change)
     {
         await using var c = CreateContext();
@@ -231,7 +237,7 @@ public class TaxiPhotoIntegrationTests(TestDatabase db) : IntegrationTestBase(db
     }
 
     [IntegrationFact]
-    public async Task Seventh_photo_is_409_TaxiPhotoLimit_and_uploads_nothing()
+    public async Task Fifth_photo_is_409_TaxiPhotoLimit_and_uploads_nothing()
     {
         await using var c = CreateContext();
         var driver = await OwnerSeed.TaxiDriverAsync(c, TaxiStatuses.Draft);
@@ -242,6 +248,7 @@ public class TaxiPhotoIntegrationTests(TestDatabase db) : IntegrationTestBase(db
 
         Assert.Equal(409, Status(result));
         Assert.Equal(TaxiErrorTypes.TaxiPhotoLimit, ErrorType(result));
+        Assert.Equal("You can add up to 4 taxi photos.", ErrorMessage(result));
         Assert.Empty(photos.Saved);
         Assert.Equal(TaxiPhotoRules.MaxPhotos, (await PhotosAsync(driver.ListingId)).Count);
     }

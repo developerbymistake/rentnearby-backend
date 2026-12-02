@@ -20,9 +20,12 @@ public static class SeekerPlanKeys
     public const string ProfileViews = "SeekerProfileViews";
     // Sending in a trip group chat (Free 0: one message per room, Plus 1); reading, membership and pushes do not need it.
     public const string GroupChat = "SeekerGroupChat";
+    // Everyone going to a city and the extra people filters (Free 0: the first few people and a count).
+    public const string PeopleSearch = "SeekerPeopleSearch";
 
     public static readonly IReadOnlyList<string> All =
-        [Plans, Events, FriendRequestsPerDay, OpenJoinRequests, NewChatsPerDay, GenderOnlyTrips, NearMe, TravelMode, ProfileViews, GroupChat];
+        [Plans, Events, FriendRequestsPerDay, OpenJoinRequests, NewChatsPerDay, GenderOnlyTrips, NearMe, TravelMode, ProfileViews, GroupChat,
+         PeopleSearch];
 
     private static readonly Dictionary<string, (int Free, int Plus)> Seeds = new()
     {
@@ -36,6 +39,7 @@ public static class SeekerPlanKeys
         [TravelMode] = (0, 1),
         [ProfileViews] = (0, 1),
         [GroupChat] = (0, 1),
+        [PeopleSearch] = (0, 1),
     };
 
     // Wire strings that must not come back.

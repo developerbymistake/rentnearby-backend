@@ -14,8 +14,6 @@ public class StayOwnerDto
     public string? Name { get; set; }
     public Guid? StayTypeId { get; set; }
     public string? StayTypeName { get; set; }
-    public string? VehicleAccess { get; set; }
-    public bool? HostLivesHere { get; set; }
     public List<string> Facilities { get; set; } = new();
     public string? Description { get; set; }
     // The number and GSTIN are admin-only (AdminStayDto); the owner sees only whether they are stored.

@@ -1,0 +1,14 @@
+{
+  "district": null,
+  "own": true,
+  "people": {
+    "state": "locked",
+    "items": [],
+    "lockedCount": 0,
+    "more": false
+  },
+  "events": {
+    "items": [],
+    "nextCursor": null
+  }
+}

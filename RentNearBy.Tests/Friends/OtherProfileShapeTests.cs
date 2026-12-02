@@ -15,7 +15,7 @@ namespace RentNearBy.Tests.Friends;
 public class OtherProfileShapeTests
 {
     private static readonly string[] Allowed =
-        ["UserId", "Name", "PhotoUrl", "Initial", "Age", "Plus", "Friend", "PrivateProfile", "Username", "About", "Interests", "Skills"];
+        ["UserId", "Name", "PhotoUrl", "Initial", "Age", "Plus", "Friend", "PrivateProfile", "Username", "About", "Interests", "Skills", "HomeCity"];
 
     [Fact]
     public void Only_the_allowed_members_exist()

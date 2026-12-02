@@ -82,7 +82,7 @@ public static class DataSeeder
         if (db.ChangeTracker.HasChanges()) await db.SaveChangesAsync();
     }
 
-    // Master table for the consumer app's 5 bottom-nav tabs. Inserts only missing keys, so tabs added
+    // Master table for the consumer app's bottom-nav tabs. Inserts only missing keys, so tabs added
     // later reach old databases. Existing rows only get their SortOrder realigned (not admin-editable);
     // admin renames/toggles are never touched. Every seeded tab starts active.
     // Home/Profile stay active forever (AdminHandlers.UpdateAppTab refuses to deactivate them, see
@@ -96,6 +96,7 @@ public static class DataSeeder
             (AppTabKeys.Jobs, "Jobs", 2),
             (AppTabKeys.Taxi, "Taxi", 3),
             (AppTabKeys.Profile, "Profile", 4),
+            (AppTabKeys.Happening, "Explore", 5),
         };
 
         var existingRows = await db.AppTabs.ToListAsync();

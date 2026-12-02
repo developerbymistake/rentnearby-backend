@@ -22,7 +22,8 @@ public class TripSendModeIntegrationTests(TestDatabase db) : IntegrationTestBase
     {
         var afterCommit = SocialTestSeams.AfterCommit(ctx, realtime);
         return new(ctx, SocialTestSeams.Limits(10, plus), new NoticeWriter(ctx), afterCommit, TimeProvider.System,
-            NullLogger<SocialChatService>.Instance, SocialTestSeams.GroupChat(ctx, afterCommit), new InMemoryRateLimitService());
+            NullLogger<SocialChatService>.Instance, SocialTestSeams.GroupChat(ctx, afterCommit), new InMemoryRateLimitService(),
+            SocialTestSeams.DirectQuota(ctx));
     }
 
     private static TripInviteService Invites(ApplicationDbContext ctx) => new RentNearBy.Tests.Outings.Join.OutingJoinKit(ctx).Invites;

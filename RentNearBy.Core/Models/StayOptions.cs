@@ -13,15 +13,6 @@ public static class StayStatuses
     public static readonly string[] All = [Draft, PendingReview, Approved, Rejected];
 }
 
-public static class StayVehicleAccess
-{
-    public const string CarToGate = "CarToGate";
-    public const string ShortWalk = "ShortWalk";
-    public const string LongWalk = "LongWalk";
-
-    public static readonly string[] All = [CarToGate, ShortWalk, LongWalk];
-}
-
 // Fixed server-side list; the app mirrors it. Stored verbatim as the display name.
 public static class StayRoomNames
 {

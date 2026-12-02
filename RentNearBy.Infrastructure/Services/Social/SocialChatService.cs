@@ -25,7 +25,8 @@ namespace RentNearBy.Infrastructure.Services.Social;
 // computed (LastSeq vs LastReadSeq / JoinedSeq / FirstLiveSeq), never written per member.
 public sealed class SocialChatService(
     ApplicationDbContext db, ISeekerLimits seekerLimits, INoticeWriter notices, SocialAfterCommit afterCommit,
-    TimeProvider clock, ILogger<SocialChatService> logger, ITripGroupChat groupChat, IRateLimitService limiter) : ISocialChatService
+    TimeProvider clock, ILogger<SocialChatService> logger, ITripGroupChat groupChat, IRateLimitService limiter,
+    IDirectTextQuota directQuota) : ISocialChatService
 {
     // The caller is a live member of room {room}.
     public static string MemberOf(string room) =>
@@ -155,21 +156,62 @@ public sealed class SocialChatService(
         var rows = await db.Database.SqlQueryRaw<RoomRow>(sql, ps.ToArray()).ToListAsync(ct);
         var page = rows.Take(limit).ToList();
         var limits = await seekerLimits.GetAsync(me, ct);
+        var spent = !trips && await DirectSpentAsync(me, limits, ct);
+        var freeText = trips ? null : FreeTextOf(limits, spent);
         return new RoomsPageDto
         {
-            Items = page.Select(r => ToRoom(r, me, limits.IsPlus, TripFree(limits), DirectFree(limits))).ToList(),
+            Items = page.Select(r => ToRoom(r, me, limits.IsPlus, TripFree(limits), DirectFree(limits), spent, freeText)).ToList(),
             NextCursor = KeysetCursor.EncodeLast(page, rows.Count > limit, r => r.ListAt, r => r.RoomId),
             Unread = await UnreadAsync(db, me, ct),
+            FreeText = freeText,
         };
     }
 
     public async Task<ChatRoomDto?> RoomAsync(Guid me, Guid roomId, CancellationToken ct = default)
     {
+        var limits = await seekerLimits.GetAsync(me, ct);
+        return await RoomAsync(me, roomId, limits, null, ct);
+    }
+
+    private async Task<ChatRoomDto?> RoomAsync(Guid me, Guid roomId, SeekerLimits limits, bool? directSpent, CancellationToken ct)
+    {
         var r = (await db.Database.SqlQueryRaw<RoomRow>(RoomSelect + ByIdFilter, Uuid("me", me), Uuid("room", roomId)).ToListAsync(ct)).FirstOrDefault();
         if (r is null) return null;
-        var limits = await seekerLimits.GetAsync(me, ct);
-        return ToRoom(r, me, limits.IsPlus, TripFree(limits), DirectFree(limits));
+        var direct = r.Kind == ChatKinds.Direct;
+        var spent = direct && (directSpent ?? await DirectSpentAsync(me, limits, ct));
+        return ToRoom(r, me, limits.IsPlus, TripFree(limits), DirectFree(limits), spent, direct ? FreeTextOf(limits, spent) : null);
     }
+
+    // The day's free Direct text is used up (never asked for a sender who sends freely): one counter read.
+    private async Task<bool> DirectSpentAsync(Guid me, SeekerLimits limits, CancellationToken ct)
+        => !DirectFree(limits) && await directQuota.SpentAsync(me, ct);
+
+    private FreeDirectTextDto? FreeTextOf(SeekerLimits limits, bool spent) => DirectFree(limits) ? null : new FreeDirectTextDto
+    {
+        Limit = SocialLimits.FreeDirectTextsPerDay,
+        Used = spent ? SocialLimits.FreeDirectTextsPerDay : 0,
+        ResetsAt = directQuota.ResetsAtUtc(),
+    };
+
+    private BuddyResult<ChatMessageDto> DirectTextSpent(DateTime resetsAtUtc) => BuddyResult<ChatMessageDto>.Fail(SocialErrorTypes.PlusRequired,
+        new { limit = SocialLimits.FreeDirectTextsPerDay, availableAt = resetsAtUtc, serverNow = Utc(Now) });
+
+    private async Task<DirectTextSlot?> TakeDirectAsync(Guid me, Guid clientMessageId, SeekerLimits limits, CancellationToken ct)
+        => DirectFree(limits) ? null : await directQuota.TakeAsync(me, clientMessageId, ct);
+
+    // stored: the message is in the room (by this call or by its twin with the same client id).
+    private async Task SettleDirectAsync(Guid me, Guid clientMessageId, DirectTextSlot? slot, bool stored)
+    {
+        if (slot is not { } s) return;
+        if (!stored && s.State == DirectTextTake.Taken) await directQuota.ReleaseAsync(me, clientMessageId, s.Day);
+        else if (stored && s.State is DirectTextTake.Held or DirectTextTake.Unknown) await directQuota.TakeAsync(me, clientMessageId);
+    }
+
+    // The database refused a slot the counter store had granted: texts stored while the store was down go back into it.
+    private Task RestoreDirectAsync(Guid me, DirectTextSlot? slot, BuddyResult<ChatMessageDto>? result, CancellationToken ct)
+        => slot is { State: DirectTextTake.Taken } && result is { Ok: false, ErrorType: SocialErrorTypes.PlusRequired }
+            ? directQuota.RestoreAsync(me, ct)
+            : Task.CompletedTask;
 
     public async Task<ChatRoomDto?> TripRoomAsync(Guid me, Guid tripId, CancellationToken ct = default)
     {
@@ -179,7 +221,9 @@ public sealed class SocialChatService(
         return ToRoom(r, me, limits.IsPlus, TripFree(limits), DirectFree(limits));
     }
 
-    internal static ChatRoomDto ToRoom(RoomRow r, Guid me, bool isPlus, bool groupChat = true, bool? directFree = null)
+    // freeText: the day fact of the caller's free Direct text, put on Direct rooms only (the page / room read computes it once).
+    internal static ChatRoomDto ToRoom(RoomRow r, Guid me, bool isPlus, bool groupChat = true, bool? directFree = null, bool directSpent = false,
+        FreeDirectTextDto? freeText = null)
     {
         var direct = r.Kind == ChatKinds.Direct;
         var iStarted = direct && r.RequestedByUserId == me;
@@ -188,7 +232,7 @@ public sealed class SocialChatService(
         var trip = r.Kind == ChatKinds.Trip;
         var isOwner = trip && r.TripOwnerId == me;
         var locked = LockOf(r.Kind, r.Status, iStarted, r.LastSeq, r.LeftAt != null, isPlus, groupChat, r.SentCount, directFree,
-            ownerOnly: trip && r.OnlyOwnerSends && !isOwner, readOnly: trip && r.ReadOnly);
+            ownerOnly: trip && r.OnlyOwnerSends && !isOwner, readOnly: trip && r.ReadOnly, directSpent: directSpent);
         return new ChatRoomDto
         {
             RoomId = r.RoomId,
@@ -218,30 +262,38 @@ public sealed class SocialChatService(
             Preview = r.LastSenderBlocked ? null : r.LastPreview,
             CanSend = locked == ChatLocks.None,
             Lock = locked,
+            FreeText = direct ? freeText : null,
         };
     }
 
     // left: trip room left, or a Direct room the caller declined (contract 2.6: the decliner cannot message for 30 days; the starter
-    // never learns of it). plus (owner 2026-11-28, I-9): a Free member sent his one message in this room (Direct: not Plus; Trip: no
-    // SeekerGroupChat switch); a reply never unlocks it. awaitingReply: a starter of a Direct request after his first message
+    // never learns of it). plus, Direct (owner 2026-12-02): a Free sender used the day's free Direct text (directSpent: every Direct
+    // room until 00:00 IST), or waits on his own request (Plus sends on). plus, Trip: a member without the SeekerGroupChat switch
+    // sent his one message in this room. awaitingReply: a starter of a Direct request after his first message
     // (not Plus), or of a declined one (no leak); it holds even when Plus cannot be bought. directFree (default isPlus) decides
     // only the plus lock: DirectFree(limits). ownerOnly (I-39): a trip member while the owner set "Only me"; it beats plus.
     // readOnly: the outing takes no messages (hidden, locked, completed past 48 h); it beats every lock but left.
     public static string LockOf(string kind, string status, bool iStarted, long lastSeq, bool left, bool isPlus, bool groupChat = true, int sentCount = 0,
-        bool? directFree = null, bool ownerOnly = false, bool readOnly = false)
+        bool? directFree = null, bool ownerOnly = false, bool readOnly = false, bool directSpent = false)
     {
         if (left) return ChatLocks.Left;
         if (readOnly) return OutingChatLocks.ReadOnly;
         if (kind == ChatKinds.Direct && status == ChatRoomStatuses.Declined && !iStarted) return ChatLocks.Left;
         if (ownerOnly) return ChatLocks.OwnerOnly;
-        if (!SendsFreely(kind, directFree ?? isPlus, groupChat) && sentCount >= SocialLimits.FreeMessagesPerRoom) return ChatLocks.Plus;
+        if (kind == ChatKinds.Direct)
+        {
+            var waitsOnRequest = iStarted && lastSeq >= 1 && status is ChatRoomStatuses.Request or ChatRoomStatuses.Declined;
+            if (!(directFree ?? isPlus) && (directSpent || waitsOnRequest)) return ChatLocks.Plus;
+        }
+        else if (!SendsFreely(kind, isPlus, groupChat) && sentCount >= SocialLimits.FreeMessagesPerRoom) return ChatLocks.Plus;
         if (kind == ChatKinds.Direct && iStarted && lastSeq >= 1
             && (status == ChatRoomStatuses.Declined || (status == ChatRoomStatuses.Request && !isPlus)))
             return ChatLocks.AwaitingReply;
         return ChatLocks.None;
     }
 
-    // Plus sends freely: a Direct room by the plan, a trip group room by the SeekerGroupChat switch. Everyone else sends one message.
+    // Plus sends freely: a Direct room by the plan, a trip group room by the SeekerGroupChat switch. Everyone else: one Direct
+    // text per IST day (IDirectTextQuota), one message per trip room.
     public static bool SendsFreely(string kind, bool isPlus, bool groupChat) => kind == ChatKinds.Trip ? groupChat : isPlus;
 
     // Direct rooms send freely on Plus, and also when Plus cannot be bought (payment off or no plan), so the lock is never a dead end.
@@ -300,11 +352,12 @@ public sealed class SocialChatService(
         var p = await PairAsync(me, him, ct);
         if (p is null) return BuddyResult<ChatPreflightDto>.Fail(SocialErrorTypes.PersonNotFound);
         var limits = await seekerLimits.GetAsync(me, ct);
+        var spent = await DirectSpentAsync(me, limits, ct);
         var declined = IDeclined(p, me);
-        var room = !declined && p.RoomId is { } roomId ? await RoomAsync(me, roomId, ct) : null;
+        var room = !declined && p.RoomId is { } roomId ? await RoomAsync(me, roomId, limits, spent, ct) : null;
         var free = IsFree(p);
         var canMessage = !declined && (room != null || CanMessage(p));
-        var locked = room?.Lock ?? (!free && p.Charged >= limits.NewChatsPerDay ? ChatLocks.Limit : ChatLocks.None);
+        var locked = room?.Lock ?? (spent ? ChatLocks.Plus : !free && p.Charged >= limits.NewChatsPerDay ? ChatLocks.Limit : ChatLocks.None);
         return BuddyResult<ChatPreflightDto>.Success(new ChatPreflightDto
         {
             Room = room,
@@ -313,6 +366,7 @@ public sealed class SocialChatService(
             Lock = locked,
             NewChats = new LimitUseDto { Limit = limits.NewChatsPerDay, Used = p.Charged },
             IsFree = free,
+            FreeText = FreeTextOf(limits, spent),
         });
     }
 
@@ -345,31 +399,24 @@ public sealed class SocialChatService(
         var free = IsFree(p);
         var limits = await seekerLimits.GetAsync(me, ct);
         var myName = await MyNameAsync(me, ct);
-        var outcome = await LockTimeout.RunAsync(() => PgRetry.OnceAsync(db, async c =>
+        var slot = await TakeDirectAsync(me, clientMessageId, limits, ct);
+        if (slot is { State: DirectTextTake.Spent } gone)
         {
-            afterCommit.Clear();
-            await using var tx = await db.Database.BeginTransactionAsync(c);
-            await LockTimeout.SetAsync(db, c);
-            await BuddyLocks.LockSenderAsync(db, me, c);
-            await BuddyLocks.LockPairAsync(db, me, him, c);
-            if (!free)
-            {
-                var used = (await db.Database.SqlQueryRaw<ChargedRow>(ChargedSql, Uuid("me", me), At("since", Now - NewChatWindow)).ToListAsync(c)).First();
-                if (used.Used >= limits.NewChatsPerDay)
-                    return (Room: (Guid?)null, Error: BuddyResult<ChatMessageDto>.Fail(SocialErrorTypes.NewChatLimit,
-                        NewChatLimitData(limits.NewChatsPerDay, used.Used, limits.CanUpgrade, used.Oldest, Now)));
-            }
-            var status = free ? ChatRoomStatuses.Active : ChatRoomStatuses.Request;
-            var roomId = (await db.Database.SqlQueryRaw<Guid>(InsertRoomSql, Uuid("me", me), Uuid("him", him), Text("status", status),
-                new NpgsqlParameter("charged", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = free ? DBNull.Value : (object)Utc(Now) }).ToListAsync(c)).FirstOrDefault();
-            if (roomId == Guid.Empty) return (Room: (Guid?)null, Error: (BuddyResult<ChatMessageDto>?)null);
-            await db.Database.ExecuteSqlRawAsync(InsertPairMembersSql,
-                [Uuid("room", roomId), Uuid("me", me), Uuid("him", him), Text("hisBucket", free ? ChatBuckets.People : ChatBuckets.Requests)], c);
-            var sent = await SendInTxAsync(me, roomId, clientMessageId, clean, myName, limits.IsPlus, DirectFree(limits), TripFree(limits), c);
-            if (!sent.Ok) return (Room: (Guid?)roomId, Error: sent);
-            await tx.CommitAsync(c);
-            return (Room: (Guid?)roomId, Error: sent);
-        }, ct, logger), (Room: (Guid?)null, Error: (BuddyResult<ChatMessageDto>?)BuddyResult<ChatMessageDto>.Fail(SocialErrorTypes.TooManyRequests)));
+            var spentNow = DirectTextSpent(gone.ResetsAtUtc);
+            return BuddyResult<StartedChatDto>.Fail(spentNow.ErrorType!, spentNow.ErrorData);
+        }
+        (Guid? Room, BuddyResult<ChatMessageDto>? Error) outcome;
+        try
+        {
+            outcome = await StartInTxAsync(me, him, clientMessageId, clean, myName, free, limits, slot, ct);
+        }
+        catch
+        {
+            await SettleDirectAsync(me, clientMessageId, slot, stored: false);
+            throw;
+        }
+        await SettleDirectAsync(me, clientMessageId, slot, stored: outcome.Error is { Ok: true });
+        await RestoreDirectAsync(me, slot, outcome.Error, ct);
 
         // Lost the pair race: the room exists now, so this is a send.
         if (outcome.Room is null && outcome.Error is null)
@@ -384,6 +431,36 @@ public sealed class SocialChatService(
         var room = await RoomAsync(me, outcome.Room!.Value, ct);
         return BuddyResult<StartedChatDto>.Success(new StartedChatDto { Room = room!, Message = outcome.Error!.Value! });
     }
+
+    private Task<(Guid? Room, BuddyResult<ChatMessageDto>? Error)> StartInTxAsync(Guid me, Guid him, Guid clientMessageId, string clean,
+        string myName, bool free, SeekerLimits limits, DirectTextSlot? slot, CancellationToken ct)
+        => LockTimeout.RunAsync(() => PgRetry.OnceAsync(db, async c =>
+        {
+            afterCommit.Clear();
+            await using var tx = await db.Database.BeginTransactionAsync(c);
+            await LockTimeout.SetAsync(db, c);
+            await BuddyLocks.LockSenderAsync(db, me, c);
+            await BuddyLocks.LockPairAsync(db, me, him, c);
+            if (slot is { State: DirectTextTake.Unknown or DirectTextTake.Taken } open && await directQuota.SpentInDbAsync(me, clientMessageId, c))
+                return (Room: (Guid?)null, Error: (BuddyResult<ChatMessageDto>?)DirectTextSpent(open.ResetsAtUtc));
+            if (!free)
+            {
+                var used = (await db.Database.SqlQueryRaw<ChargedRow>(ChargedSql, Uuid("me", me), At("since", Now - NewChatWindow)).ToListAsync(c)).First();
+                if (used.Used >= limits.NewChatsPerDay)
+                    return (Room: (Guid?)null, Error: (BuddyResult<ChatMessageDto>?)BuddyResult<ChatMessageDto>.Fail(SocialErrorTypes.NewChatLimit,
+                        NewChatLimitData(limits.NewChatsPerDay, used.Used, limits.CanUpgrade, used.Oldest, Now)));
+            }
+            var status = free ? ChatRoomStatuses.Active : ChatRoomStatuses.Request;
+            var roomId = (await db.Database.SqlQueryRaw<Guid>(InsertRoomSql, Uuid("me", me), Uuid("him", him), Text("status", status),
+                new NpgsqlParameter("charged", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = free ? DBNull.Value : (object)Utc(Now) }).ToListAsync(c)).FirstOrDefault();
+            if (roomId == Guid.Empty) return (Room: (Guid?)null, Error: (BuddyResult<ChatMessageDto>?)null);
+            await db.Database.ExecuteSqlRawAsync(InsertPairMembersSql,
+                [Uuid("room", roomId), Uuid("me", me), Uuid("him", him), Text("hisBucket", free ? ChatBuckets.People : ChatBuckets.Requests)], c);
+            var sent = await SendInTxAsync(me, roomId, clientMessageId, clean, myName, limits.IsPlus, DirectFree(limits), TripFree(limits), c);
+            if (!sent.Ok) return (Room: (Guid?)roomId, Error: (BuddyResult<ChatMessageDto>?)sent);
+            await tx.CommitAsync(c);
+            return (Room: (Guid?)roomId, Error: (BuddyResult<ChatMessageDto>?)sent);
+        }, ct, logger), (Room: (Guid?)null, Error: (BuddyResult<ChatMessageDto>?)BuddyResult<ChatMessageDto>.Fail(SocialErrorTypes.TooManyRequests)));
 
     // Under the sender lock: the chats charged in the rolling window and the oldest of them.
     private const string ChargedSql = """
@@ -445,8 +522,9 @@ public sealed class SocialChatService(
         WHERE r."Id" = @room AND {MemberOf("r.\"Id\"")}
         """;
 
-    // Under the room row lock taken by BumpSql. No row = a Free member already sent his one message here. The sender's own read
-    // mark moves with his message (his row is the only member row a trip send writes).
+    // Under the room row lock taken by BumpSql. No row = a member without the group switch already sent his one message in this
+    // trip room (a Direct send always counts: its gate is the day's free text). The sender's own read mark moves with his
+    // message (his row is the only member row a trip send writes).
     private static readonly string CountSendSql = $"""
         UPDATE "ChatRoomMembers" m SET "SentCount" = m."SentCount" + 1, "LastReadSeq" = GREATEST(m."LastReadSeq", @seq)
         WHERE m."RoomId" = @room AND m."UserId" = @me AND m."LeftAt" IS NULL AND (@unlimited OR m."SentCount" < {SocialLimits.FreeMessagesPerRoom})
@@ -510,24 +588,42 @@ public sealed class SocialChatService(
         // Trip rooms: the flood gates (per sender, per room) before any transaction; no network call inside it.
         var pre = (await db.Database.SqlQueryRaw<StateRow>(StateSql, Uuid("me", me), Uuid("room", roomId)).ToListAsync(ct)).FirstOrDefault();
         if (pre is null) return BuddyResult<ChatMessageDto>.Fail(SocialErrorTypes.RoomNotFound);
+        if (Refusal(pre) is { } refused) return BuddyResult<ChatMessageDto>.Fail(refused);
         if (pre.Kind == ChatKinds.Trip)
         {
-            if (Refusal(pre) is { } refused) return BuddyResult<ChatMessageDto>.Fail(refused);
             foreach (var gate in new[] { OutingRateLimits.TripRoomSend(me, roomId), OutingRateLimits.TripRoomFlood(roomId) }) // batch-loop: two gates
                 if (!(await limiter.CheckAsync(gate.Key, gate.Max, gate.Window)).IsAllowed)
                     return BuddyResult<ChatMessageDto>.Fail(SocialErrorTypes.TooManyRequests);
         }
         var limits = await seekerLimits.GetAsync(me, ct);
         var myName = await MyNameAsync(me, ct);
-        var result = await PgRetry.OnceAsync(db, async c =>
+        var slot = pre.Kind == ChatKinds.Direct ? await TakeDirectAsync(me, clientMessageId, limits, ct) : null;
+        if (slot is { State: DirectTextTake.Spent } gone) return DirectTextSpent(gone.ResetsAtUtc);
+        BuddyResult<ChatMessageDto> result;
+        try
         {
-            afterCommit.Clear();
-            await using var tx = await db.Database.BeginTransactionAsync(c);
-            await LockTimeout.SetAsync(db, c);
-            var sent = await SendInTxAsync(me, roomId, clientMessageId, clean, myName, limits.IsPlus, DirectFree(limits), TripFree(limits), c);
-            if (sent.Ok) await tx.CommitAsync(c);
-            return sent;
-        }, ct, logger);
+            result = await PgRetry.OnceAsync(db, async c =>
+            {
+                afterCommit.Clear();
+                await using var tx = await db.Database.BeginTransactionAsync(c);
+                await LockTimeout.SetAsync(db, c);
+                if (slot is { State: DirectTextTake.Unknown or DirectTextTake.Taken } open)
+                {
+                    await BuddyLocks.LockSenderAsync(db, me, c);
+                    if (await directQuota.SpentInDbAsync(me, clientMessageId, c)) return DirectTextSpent(open.ResetsAtUtc);
+                }
+                var sent = await SendInTxAsync(me, roomId, clientMessageId, clean, myName, limits.IsPlus, DirectFree(limits), TripFree(limits), c);
+                if (sent.Ok) await tx.CommitAsync(c);
+                return sent;
+            }, ct, logger);
+        }
+        catch
+        {
+            await SettleDirectAsync(me, clientMessageId, slot, stored: false);
+            throw;
+        }
+        await SettleDirectAsync(me, clientMessageId, slot, stored: result.Ok || result.ErrorType == ReplayMarker);
+        await RestoreDirectAsync(me, slot, result, ct);
         if (result.Ok)
         {
             await afterCommit.FlushAsync(ct);
@@ -569,6 +665,7 @@ public sealed class SocialChatService(
         if (body.Length > SocialLimits.ChatTextMax) body = body[..SocialLimits.ChatTextMax];
         var kind = (await db.Database.SqlQueryRaw<StateRow>(StateSql, Uuid("me", me), Uuid("room", roomId)).ToListAsync(c)).FirstOrDefault();
         if (kind is null) return BuddyResult<ChatMessageDto>.Fail(SocialErrorTypes.RoomNotFound);
+        var direct = kind.Kind == ChatKinds.Direct;
         var unlimited = SendsFreely(kind.Kind, directFree, groupChat);
         var preview = SocialRules.Preview(body, kind.Kind == ChatKinds.Trip ? SocialRules.FirstName(myName) : null);
 
@@ -584,8 +681,8 @@ public sealed class SocialChatService(
                 return BuddyResult<ChatMessageDto>.Fail(SocialErrorTypes.RoomNotFound);
             return BuddyResult<ChatMessageDto>.Fail(unlimited ? SocialErrorTypes.AwaitingReply : SocialErrorTypes.PlusRequired);
         }
-        // Owner 2026-11-28 (I-9): a Free member sends one message per room; nothing is stored past it (the transaction rolls back).
-        var sentCount = (await db.Database.SqlQueryRaw<int>(CountSendSql, Uuid("me", me), Uuid("room", roomId), Bool("unlimited", unlimited),
+        // A trip room without the group switch takes one message per member; nothing is stored past it (the transaction rolls back).
+        var sentCount = (await db.Database.SqlQueryRaw<int>(CountSendSql, Uuid("me", me), Uuid("room", roomId), Bool("unlimited", direct || unlimited),
             Long("seq", bumped.Seq)).ToListAsync(c)).FirstOrDefault();
         if (sentCount == 0) return BuddyResult<ChatMessageDto>.Fail(SocialErrorTypes.PlusRequired);
 
@@ -604,7 +701,10 @@ public sealed class SocialChatService(
         };
         // A send into a blocked room is stored and acked only: no member row, no event, no push.
         if (bumped.BlockedAt != null) return BuddyResult<ChatMessageDto>.Success(message);
-        var myLock = !unlimited && sentCount >= SocialLimits.FreeMessagesPerRoom ? ChatLocks.Plus : ChatLocks.None;
+        // Direct: this send was the day's free text (FreeDirectTextsPerDay = 1), so every Direct room of the sender is locked now.
+        var myLock = direct
+            ? directFree ? ChatLocks.None : ChatLocks.Plus
+            : !unlimited && sentCount >= SocialLimits.FreeMessagesPerRoom ? ChatLocks.Plus : ChatLocks.None;
 
         if (bumped.Kind == ChatKinds.Trip)
         {
@@ -645,10 +745,11 @@ public sealed class SocialChatService(
         afterCommit.AddRange(members.Select(u => new SocialHubEvent(u, SocialHubEventNames.DmMessage, directPayload)));
         if (activated)
         {
-            // A reply never unlocks a Free starter (he already sent his one message).
+            // A reply unlocks a Free starter only while his day's free text is unused.
             foreach (var u in members)
             {
-                var uLock = u == me ? myLock : DirectFree(await seekerLimits.GetAsync(u, c)) ? ChatLocks.None : ChatLocks.Plus; // batch-loop: a Direct room has 2 members
+                var uLock = u == me ? myLock
+                    : DirectFree(await seekerLimits.GetAsync(u, c)) || !await directQuota.SpentInDbAsync(u, null, c) ? ChatLocks.None : ChatLocks.Plus; // batch-loop: a Direct room has 2 members
                 afterCommit.Add(new SocialHubEvent(u, SocialHubEventNames.DmRoomChanged, new { roomId, status = roomStatus, @lock = uLock }));
             }
         }
