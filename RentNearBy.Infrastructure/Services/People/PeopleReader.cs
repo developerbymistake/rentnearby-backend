@@ -35,6 +35,26 @@ public sealed class PeopleReader(
         return rows.Select(r => FriendDb.PersonCard(r, today)).ToList();
     }
 
+    public async Task<FriendExploreDto> ExploreAsync(PeopleViewer viewer, CancellationToken ct = default)
+    {
+        var pool = await RecommendedPoolAsync(viewer.HomeStateName, ct);
+        if (pool.Ids.Count == 0) return new FriendExploreDto();
+        var today = Today();
+        var rows = await db.Database.SqlQueryRaw<PersonRow>(PeopleSql.ExploreSql,
+            FriendDb.Uuid("me", viewer.UserId), FriendDb.Uuids("pool", pool.Ids), Ym(today), await plusPlans.ParameterAsync()).ToListAsync(ct);
+        return ExploreAnswer(rows, viewer.Limits.PeopleSearch, today);
+    }
+
+    internal static FriendExploreDto ExploreAnswer(IReadOnlyList<IPersonColumns> rows, bool open, DateOnly today)
+    {
+        var visible = open ? rows.Count : Math.Min(rows.Count, OutingLimits.ExploreFreeVisible);
+        return new FriendExploreDto
+        {
+            Items = rows.Take(visible).Select(r => FriendDb.PersonCard(r, today)).ToList(),
+            LockedCount = rows.Count - visible,
+        };
+    }
+
     public async Task<NearPeopleDto> NearBlockAsync(PeopleViewer viewer, Guid districtId, CancellationToken ct = default)
     {
         var pool = await DistrictPoolAsync(districtId, ct);
@@ -182,18 +202,18 @@ public sealed class PeopleReader(
             new NpgsqlParameter("afterAt", NpgsqlDbType.TimestampTz) { Value = (object?)after?.At ?? DBNull.Value },
             Ym(today), FriendDb.Int("take", take), await plusPlans.ParameterAsync()).ToListAsync(ct);
 
-    // The pool of the viewer's home state; a state with too few people (or no state) reads the pool of everywhere.
+    // The viewer's home state first, then everywhere: a state with one person (maybe the viewer) never empties the rail.
+    // The statement itself ranks the home city and state first.
     private async Task<FeedIdPage> RecommendedPoolAsync(string? state, CancellationToken ct)
     {
-        if (await KnownStateAsync(state, ct) is { } name && OutingFeedKeys.PeopleStateScope(name) is { Length: > 2 } scope)
-        {
-            var own = await cache.GetAsync(OutingFeedKeys.PeoplePool(scope), true,
-                _ => LoadPoolAsync(PeopleSql.StatePoolSql, FriendDb.Text("state", name)), ct,
-                OutingFeedCache.PeoplePoolTtl, OutingFeedCache.PeoplePoolStaleTtl);
-            if (own.Ids.Count >= OutingLimits.RecommendedMin) return own;
-        }
-        return await cache.GetAsync(OutingFeedKeys.PeoplePoolAll, true, _ => LoadPoolAsync(PeopleSql.AllPoolSql), ct,
+        var all = await cache.GetAsync(OutingFeedKeys.PeoplePoolAll, true, _ => LoadPoolAsync(PeopleSql.AllPoolSql), ct,
             OutingFeedCache.PeoplePoolTtl, OutingFeedCache.PeoplePoolStaleTtl);
+        if (await KnownStateAsync(state, ct) is not { } name || OutingFeedKeys.PeopleStateScope(name) is not { Length: > 2 } scope)
+            return all;
+        var own = await cache.GetAsync(OutingFeedKeys.PeoplePool(scope), true,
+            _ => LoadPoolAsync(PeopleSql.StatePoolSql, FriendDb.Text("state", name)), ct,
+            OutingFeedCache.PeoplePoolTtl, OutingFeedCache.PeoplePoolStaleTtl);
+        return new FeedIdPage(own.Ids.Concat(all.Ids).Distinct().ToList(), null);
     }
 
     // Free profile text never names a shared pool: only a state of the live city catalog, as the catalog spells it.

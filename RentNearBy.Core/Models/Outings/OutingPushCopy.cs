@@ -39,6 +39,8 @@ public static class OutingPushCopy
 
     private static string Page(Guid tripId) => Args(("tripId", tripId.ToString()));
 
+    private static string Mine(string kind) => Args(("kind", KindWord(kind)));
+
     public static PushSpec JoinRequest(Guid ownerId, Guid tripId, string kind, string? requesterName, DateTime nowUtc) => new(
         ownerId, NotificationTypes.SocialJoinRequest, OutingPushKeys.Join(tripId, ownerId, nowUtc),
         "Join request", $"{First(requesterName)} asked to join your {KindWord(kind)}.",
@@ -80,7 +82,7 @@ public static class OutingPushCopy
     public static PushSpec Removed(Guid userId, Guid tripId, string kind, DateTime nowUtc) => new(
         userId, NotificationTypes.TripMemberRemoved, OutingPushKeys.Removed(tripId, userId, nowUtc),
         $"Removed from a {KindWord(kind)}", $"You are no longer in this {KindWord(kind)}.",
-        OutingRoutes.MyOutings, Args(), $"triprem:{N(tripId)}");
+        OutingRoutes.MyOutings, Mine(kind), $"triprem:{N(tripId)}");
 
     public static PushSpec Updated(Guid memberId, Guid tripId, string kind, string? ownerName, DateTime nowUtc) => new(
         memberId, NotificationTypes.TripPlanUpdated, OutingPushKeys.Updated(tripId, memberId, nowUtc),
@@ -90,7 +92,7 @@ public static class OutingPushCopy
     public static PushSpec Deleted(Guid memberId, Guid tripId, string kind, string? ownerName) => new(
         memberId, NotificationTypes.TripDeletedForViewer, OutingPushKeys.Deleted(tripId, memberId),
         $"{char.ToUpperInvariant(KindWord(kind)[0])}{KindWord(kind)[1..]} cancelled", $"{First(ownerName)} cancelled a {KindWord(kind)} you joined.",
-        OutingRoutes.MyOutings, Args(), $"plandel:{N(tripId)}");
+        OutingRoutes.MyOutings, Mine(kind), $"plandel:{N(tripId)}");
 
     public static PushSpec Hidden(Guid memberId, Guid tripId) => new(
         memberId, NotificationTypes.PlanHidden, OutingPushKeys.Hidden(tripId, memberId),

@@ -630,6 +630,7 @@ public static class SeekerRouteTable
         "DELETE /api/v1/trips/{id:guid}/banned/{userId:guid}",
         "DELETE /api/v1/trips/{id:guid}/join-requests/mine",
         "GET /api/v1/friends",
+        "GET /api/v1/friends/explore",
         "GET /api/v1/friends/quota",
         "GET /api/v1/friends/requests",
         "GET /api/v1/requests/inbox",

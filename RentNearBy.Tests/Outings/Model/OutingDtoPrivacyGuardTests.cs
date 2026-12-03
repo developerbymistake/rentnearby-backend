@@ -86,7 +86,7 @@ public class OutingDtoPrivacyGuardTests
     public void InboxAndNotices_AllowedProperties()
     {
         Assert.Equal(Sorted("Kind", "Id", "Person", "TripId", "TripTitle", "TripKind", "Note", "CreatedAt"), Names(typeof(RequestInboxRowDto)));
-        Assert.Equal(Sorted("Id", "Kind", "Actor", "TripId", "TripTitle", "CreatedAt", "Read"), Names(typeof(NoticeRowDto)));
+        Assert.Equal(Sorted("Id", "Kind", "Actor", "TripId", "TripTitle", "TripKind", "CreatedAt", "Read"), Names(typeof(NoticeRowDto)));
         Assert.Equal(Sorted("TripId", "Scope"), Names(typeof(PlanChangedDto)));
     }
 

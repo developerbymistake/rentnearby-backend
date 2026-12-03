@@ -5,6 +5,7 @@ using RentNearBy.Api.Handlers.Social;
 using RentNearBy.Core.DTOs.Friends;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Interfaces.Outings;
+using RentNearBy.Core.Interfaces.People;
 using RentNearBy.Core.Interfaces.Social;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Buddy;
@@ -118,6 +119,16 @@ public static class FriendHandlers
         if (await BuddyHttp.ReadLimitAsync(limiter, http, FriendRateLimitKeys.Read(me)) is { } denied) return denied;
         var take = BuddyHttp.ClampLimit(limit, FriendsPageDefault, FriendsPageMax);
         return OkResponse(await lists.FriendsAsync(me, q, key, take, ct));
+    }
+
+    public static async Task<IResult> Explore(
+        ClaimsPrincipal principal, IOutingLimitFacts facts, ISeekerLimits seekerLimits, IPeopleReader people,
+        IRateLimitService limiter, HttpContext http, CancellationToken ct)
+    {
+        if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
+        if (await BuddyHttp.ReadLimitAsync(limiter, http, FriendRateLimitKeys.Read(me)) is { } denied) return denied;
+        if (await facts.HeadAsync(me, ct) is not { } head) return UnauthorizedResponse();
+        return OkResponse(await people.ExploreAsync(PeopleViewer.Of(head, seekerLimits.ComputeFrom(head)), ct));
     }
 
     public static Task<IResult> Remove(

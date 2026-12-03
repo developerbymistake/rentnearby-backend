@@ -217,12 +217,17 @@ public sealed class NoticeReader(ApplicationDbContext db, IPaymentFeatureReader?
           LIMIT @take)
         SELECT n."Id", n."Kind", n."UpdatedAt", n."ReadAt", n."TripId" AS "Slot", n."RefId",
                t."Title" AS "TripTitle",
+               CASE WHEN n."Kind" = '{NoticeKinds.PlanLimitsChanged}' THEN
+                      (SELECT CASE WHEN bool_and(l."Kind" = '{OutingKinds.Event}') THEN '{OutingKinds.Event}' ELSE '{OutingKinds.Plan}' END
+                       FROM "Trips" l WHERE l."OwnerUserId" = @user AND l."LockedAt" IS NOT NULL AND l."State" <> '{OutingStates.Deleted}')
+                    ELSE k."Kind" END AS "TripKind",
                (n."ActorUserId" IS NOT NULL AND a."Id" IS NOT NULL AND NOT EXISTS (
                   SELECT 1 FROM "UserBlocks" b WHERE (b."BlockerId" = @user AND b."BlockedId" = n."ActorUserId")
                                                 OR (b."BlockerId" = n."ActorUserId" AND b."BlockedId" = @user))) AS "HasActor",
                {OutingPeople.Columns("a", "ap")}
         FROM p n
         LEFT JOIN "Trips" t ON t."Id" = (CASE WHEN n."Kind" = '{NoticeKinds.JoinRequest}' THEN n."RefId" ELSE n."TripId" END) AND {Sees("t")}
+        LEFT JOIN "Trips" k ON k."Id" = n."TripId" AND n."Kind" IN ('{NoticeKinds.PlanDeleted}', '{NoticeKinds.PlanHidden}')
         LEFT JOIN "Users" a ON a."Id" = n."ActorUserId"
         LEFT JOIN "UserProfiles" ap ON ap."UserId" = a."Id"
         ORDER BY n."UpdatedAt" DESC, n."Id" DESC
@@ -267,6 +272,7 @@ public sealed class NoticeReader(ApplicationDbContext db, IPaymentFeatureReader?
         TripId = r.Kind == NoticeKinds.JoinRequest ? r.RefId
             : NoticeKinds.Outing.Contains(r.Kind) && r.Slot != NoticeKinds.NoTrip ? r.Slot : null,
         TripTitle = r.TripTitle,
+        TripKind = r.TripKind is { } kind ? OutingKinds.ToWire(kind) : null,
         CreatedAt = DateTime.SpecifyKind(r.UpdatedAt, DateTimeKind.Utc),
         Read = r.ReadAt != null,
     };
@@ -280,6 +286,7 @@ public sealed class NoticeReader(ApplicationDbContext db, IPaymentFeatureReader?
         public Guid Slot { get; set; }
         public Guid? RefId { get; set; }
         public string? TripTitle { get; set; }
+        public string? TripKind { get; set; }
         public bool HasActor { get; set; }
     }
 

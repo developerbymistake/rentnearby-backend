@@ -459,6 +459,8 @@ public class NoticeRowDto
     public PersonLiteDto? Actor { get; set; }
     public Guid? TripId { get; set; }
     public string? TripTitle { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TripKind { get; set; }
     public DateTime CreatedAt { get; set; }
     public bool Read { get; set; }
 }

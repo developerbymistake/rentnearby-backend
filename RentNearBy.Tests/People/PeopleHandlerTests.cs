@@ -201,6 +201,9 @@ public class PeopleHandlerTests
         public Task<IReadOnlyList<PersonCardDto>> RecommendedAsync(PeopleViewer viewer, CancellationToken ct = default)
             => Task.FromResult<IReadOnlyList<PersonCardDto>>([]);
 
+        public Task<FriendExploreDto> ExploreAsync(PeopleViewer viewer, CancellationToken ct = default)
+            => Task.FromResult(new FriendExploreDto());
+
         public Task<NearPeopleDto> NearBlockAsync(PeopleViewer viewer, Guid districtId, CancellationToken ct = default)
             => Task.FromResult(new NearPeopleDto());
 

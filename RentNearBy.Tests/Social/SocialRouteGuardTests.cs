@@ -45,11 +45,11 @@ public class SocialRouteGuardTests
     ];
 
     [Fact]
-    public void Seeker_lists_hold_22_social_routes_and_the_gate_total_is_129()
+    public void Seeker_lists_hold_22_social_routes_and_the_gate_total_is_130()
     {
         Assert.Equal(17, SeekerOnly.SeekerRouteTable.Social.Length);
         Assert.Equal(22, Seeker.Count(IsSocial));
-        Assert.Equal(129, Seeker.Length);
+        Assert.Equal(130, Seeker.Length);
         foreach (var key in ExploreRoutes)
         {
             Assert.Contains(key, Seeker);

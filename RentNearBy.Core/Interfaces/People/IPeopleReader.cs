@@ -31,8 +31,10 @@ public sealed record PeopleGoingQuery(
 // A person who is locked for the viewer never leaves this reader: locked answers carry a count only.
 public interface IPeopleReader
 {
-    // Recommended Travellers: 0 or OutingLimits.RecommendedMin..RailMax cards. Fewer than RecommendedMin = an empty list.
+    // Recommended Travellers: 0 or OutingLimits.RecommendedMin..RailMax cards. Nobody to show = an empty list.
     Task<IReadOnlyList<PersonCardDto>> RecommendedAsync(PeopleViewer viewer, CancellationToken ct = default);
+
+    Task<FriendExploreDto> ExploreAsync(PeopleViewer viewer, CancellationToken ct = default);
 
     // The People Near You block of a district the caller has already gated (own district, or another one with Travel mode).
     // viewer.Limits.NearMe on = state "open", up to RailMax cards and more; off = state "locked", NO person statement,

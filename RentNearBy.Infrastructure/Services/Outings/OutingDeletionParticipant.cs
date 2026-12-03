@@ -49,7 +49,7 @@ public sealed class OutingDeletionParticipant(
     internal static readonly string MembersSql = $"""
         UPDATE "TripMembers" m SET "Status" = '{TripMemberStatuses.Removed}', "EndedAt" = now(), "UpdatedAt" = now(), "Version" = m."Version" + 1
         WHERE m."TripId" = ANY(@trips) AND m."Status" = '{TripMemberStatuses.Joined}'
-        RETURNING m."TripId", m."UserId"
+        RETURNING m."TripId", m."UserId", (SELECT t."Kind" FROM "Trips" t WHERE t."Id" = m."TripId") AS "Kind"
         """;
 
     internal static readonly string InvitesSql = $"""
@@ -111,7 +111,7 @@ public sealed class OutingDeletionParticipant(
         await outingNotices.NeutraliseEachAsync(null, owned, ct);
         if (members.Count == 0) return;
         await notices.UpsertAsync(members.Select(m => new NoticeUpsert(m.UserId, NoticeKinds.PlanDeleted, m.TripId, null)).ToList(), ct);
-        await notices.PushAsync(members.Select(m => BuddyPushCopy.PlanDeletedForMember(m.UserId, m.TripId)).ToList(), ct);
+        await notices.PushAsync(members.Select(m => BuddyPushCopy.PlanDeletedForMember(m.UserId, m.TripId, m.Kind)).ToList(), ct);
         _pushed = true;
     }
 
@@ -125,6 +125,7 @@ public sealed class OutingDeletionParticipant(
     {
         public Guid TripId { get; set; }
         public Guid UserId { get; set; }
+        public string Kind { get; set; } = string.Empty;
     }
 
     private sealed class LeftRow

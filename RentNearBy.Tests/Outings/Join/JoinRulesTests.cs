@@ -222,6 +222,25 @@ public class JoinRulesTests
     }
 
     [Fact]
+    public void Pushes_that_open_the_own_list_say_plan_or_event()
+    {
+        var trip = Guid.NewGuid();
+        Assert.Contains("\"kind\":\"event\"", OutingPushCopy.Removed(Me, trip, OutingKinds.Event, DateTime.UtcNow).ArgsJson);
+        Assert.Contains("\"kind\":\"event\"", OutingPushCopy.Deleted(Me, trip, OutingKinds.Event, "Aman").ArgsJson);
+        Assert.Contains("\"kind\":\"plan\"", OutingPushCopy.Deleted(Me, trip, OutingKinds.Plan, "Aman").ArgsJson);
+    }
+
+    [Fact]
+    public void Notice_row_sends_the_kind_as_a_wire_word_or_not_at_all()
+    {
+        var today = new DateOnly(2026, 12, 3);
+        var row = new NoticeReader.TabRow { Kind = NoticeKinds.PlanDeleted, TripKind = OutingKinds.Event };
+        Assert.Equal(OutingKinds.WireEvent, NoticeReader.ToRow(row, today, false).TripKind);
+        row.TripKind = null;
+        Assert.Null(NoticeReader.ToRow(row, today, false).TripKind);
+    }
+
+    [Fact]
     public void Join_and_chat_pushes_coalesce_inside_their_bucket()
     {
         var trip = Guid.NewGuid();

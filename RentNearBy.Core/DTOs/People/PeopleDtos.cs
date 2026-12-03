@@ -27,6 +27,12 @@ public class PeopleGoingDto
     public string? NextCursor { get; set; }
 }
 
+public class FriendExploreDto
+{
+    public IReadOnlyList<PersonCardDto> Items { get; set; } = [];
+    public int LockedCount { get; set; }
+}
+
 // The People Near You block. state "open": items (up to 10) and more; state "locked": items empty, lockedCount only.
 public class NearPeopleDto
 {

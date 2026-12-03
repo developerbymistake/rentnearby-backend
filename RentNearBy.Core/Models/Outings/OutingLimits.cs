@@ -64,7 +64,8 @@ public static class OutingLimits
 
     // Explore, What's Happening and the people lists.
     public const int RailMax = 10;
-    public const int RecommendedMin = 4;
+    public const int RecommendedMin = 1;
+    public const int RecommendedHomeMax = 5;
     public const int RecommendedPoolMax = 200;
     public const int RecommendedCandidatesMax = 500;
     public const int RecommendedFriendsMax = 50;
@@ -74,6 +75,7 @@ public static class OutingLimits
     public const int DestinationsDefault = 30;
     public const int DestinationsMax = 50;
     public const int PeopleFreeVisible = 4;
+    public const int ExploreFreeVisible = 5;
     public const int PeopleLockedShowMax = 6;
     public const int PeoplePageMax = 60;
     public const int PeopleGoingSourceOutings = 40;

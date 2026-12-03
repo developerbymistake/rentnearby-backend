@@ -119,6 +119,16 @@ public static class PeopleSql
                       WHEN @city::text IS NOT NULL AND p."HomeCityName" = @city AND p."HomeStateName" IS NOT DISTINCT FROM @state::text THEN 2
                       WHEN @state::text IS NOT NULL AND p."HomeStateName" = @state THEN 3 ELSE 4 END,
                  p."LastActiveDate" DESC NULLS LAST, (u."ProfilePhotoUrl" IS NULL), md5(@me::text || u."Id"::text)
+        LIMIT {OutingLimits.RecommendedHomeMax}
+        """;
+
+    public static readonly string ExploreSql = $"""
+        SELECT {FriendDb.PersonColumns("u", "p")}
+        FROM unnest(@pool) AS i(id)
+        JOIN "Users" u ON u."Id" = i.id
+        JOIN "UserProfiles" p ON p."UserId" = u."Id"
+        WHERE {Discoverable("u", "p")} AND NOT {Connected("u")}
+        ORDER BY p."LastActiveDate" DESC NULLS LAST, u."Id"
         LIMIT {OutingLimits.RailMax}
         """;
 

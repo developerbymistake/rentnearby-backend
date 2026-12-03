@@ -207,6 +207,7 @@ public class ExploreContractSampleTests
     {
         Assert.Equal(Sorted("Items", "LockedCount", "NextCursor"), Names(typeof(PeopleGoingDto)));
         Assert.Equal(Sorted("State", "Items", "LockedCount", "More"), Names(typeof(NearPeopleDto)));
+        Assert.Equal(Sorted("Items", "LockedCount"), Names(typeof(FriendExploreDto)));
         Assert.Equal(Sorted("District", "Own", "People", "Events"), Names(typeof(HappeningDto)));
         Assert.Equal(Sorted("Travellers", "Trending", "Upcoming", "Destinations"), Names(typeof(ExploreHomeDto)));
         Assert.Equal(Sorted("Items"), Names(typeof(DestinationsDto)));
@@ -227,13 +228,13 @@ public class ExploreContractSampleTests
         Type[] types =
         [
             typeof(PersonCardDto), typeof(PersonGoingDto), typeof(PeopleGoingDto), typeof(NearPeopleDto), typeof(DestinationDto),
-            typeof(DistrictRefDto), typeof(ExploreHomeDto), typeof(DestinationsDto), typeof(HappeningDto),
+            typeof(DistrictRefDto), typeof(ExploreHomeDto), typeof(DestinationsDto), typeof(HappeningDto), typeof(FriendExploreDto),
         ];
         foreach (var type in types)
             foreach (var name in type.GetProperties().Select(p => p.Name))
                 Assert.False(banned.Contains(name), $"{type.Name}.{name}");
         var inNamespace = typeof(PersonCardDto).Assembly.GetTypes().Where(t => t.Namespace == typeof(PersonCardDto).Namespace && t.IsPublic).ToArray();
-        Assert.Equal(Sorted("NearPeopleDto", "PeopleGoingDto", "PersonCardDto", "PersonGoingDto"), inNamespace.Select(t => t.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
+        Assert.Equal(Sorted("FriendExploreDto", "NearPeopleDto", "PeopleGoingDto", "PersonCardDto", "PersonGoingDto"), inNamespace.Select(t => t.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
     }
 
     // No sample of a person carries a contact, a birth field, a coordinate, a distance or a district of that person.
@@ -318,7 +319,7 @@ public class ExploreContractSampleTests
     public void ExploreHome_TravellersAreNoneOrFourToTen_DestinationsHaveAPlan_EmptyIsEmptyLists()
     {
         var home = Sample("explore_home.json");
-        Assert.InRange(home["travellers"]!.AsArray().Count, OutingLimits.RecommendedMin, OutingLimits.RailMax);
+        Assert.InRange(home["travellers"]!.AsArray().Count, OutingLimits.RecommendedMin, OutingLimits.RecommendedHomeMax);
         Assert.InRange(home["trending"]!.AsArray().Count, 0, OutingLimits.RailMax);
         Assert.InRange(home["upcoming"]!.AsArray().Count, 0, OutingLimits.RailMax);
         foreach (var file in new[] { "explore_home.json", "destinations.json" })

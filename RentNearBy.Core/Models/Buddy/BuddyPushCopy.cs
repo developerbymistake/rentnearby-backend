@@ -45,10 +45,10 @@ public static class BuddyPushCopy
     private static string TripBalancesArgs(Guid tripId) => Args(("tripId", tripId.ToString()), ("tab", "balances"));
 
     // Owner account deletion tombstones his outings: one push per joined member, never the title or a name.
-    public static PushSpec PlanDeletedForMember(Guid userId, Guid tripId) => new(
+    public static PushSpec PlanDeletedForMember(Guid userId, Guid tripId, string kind) => new(
         userId, NotificationTypes.TripDeletedForViewer, Outings.OutingPushKeys.Deleted(tripId, userId),
         "Plan cancelled", "A plan you joined was cancelled.",
-        UserNotificationRoutes.MyTrips, Args(("deletedTripId", tripId.ToString())), $"trip:{N(tripId)}");
+        UserNotificationRoutes.MyTrips, Args(("deletedTripId", tripId.ToString()), ("kind", Outings.OutingPushCopy.KindWord(kind))), $"trip:{N(tripId)}");
 
     public static PushSpec TripInvite(Guid toUserId, Guid memberId, int memberVersion, Guid tripId, string ownerName, string title) => new(
         toUserId, NotificationTypes.TripInvite, $"tripinv:{N(memberId)}:{memberVersion}",

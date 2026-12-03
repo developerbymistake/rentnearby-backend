@@ -173,6 +173,9 @@ public sealed class ExploreKit
             return Task.FromResult<IReadOnlyList<PersonCardDto>>(Recommended.Count < OutingLimits.RecommendedMin ? [] : Recommended);
         }
 
+        public Task<FriendExploreDto> ExploreAsync(PeopleViewer viewer, CancellationToken ct = default)
+            => throw new NotSupportedException();
+
         public Task<NearPeopleDto> NearBlockAsync(PeopleViewer viewer, Guid districtId, CancellationToken ct = default)
         {
             NearDistricts.Add(districtId);

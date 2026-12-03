@@ -26,7 +26,7 @@ public class BuddyPushCopyTests
         BuddyPushCopy.PaymentNotReceived(User, Payment, Trip, "Rahul Sharma", 1200),
         BuddyPushCopy.TripDeletedForViewer(User, Trip, "Rahul Sharma"),
         BuddyPushCopy.TripDeletedForViewer(User, Trip, null),
-        BuddyPushCopy.PlanDeletedForMember(User, Trip),
+        BuddyPushCopy.PlanDeletedForMember(User, Trip, "P"),
     ];
 
     [Fact]

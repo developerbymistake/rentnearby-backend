@@ -153,12 +153,14 @@ public class ExploreReaderTests
     }
 
     [Fact]
-    public async Task Fewer_than_four_travellers_is_an_empty_list()
+    public async Task One_traveller_is_shown_and_nobody_is_an_empty_list()
     {
         var kit = Kit();
-        kit.People.Recommended = [Person("Asha"), Person("Ravi"), Person("Neha")];
-        var home = (await kit.Reader().HomeAsync(kit.Me)).Value!;
-        Assert.Empty(home.Travellers);
+        kit.People.Recommended = [Person("Asha")];
+        Assert.Single((await kit.Reader().HomeAsync(kit.Me)).Value!.Travellers);
+        var empty = Kit();
+        empty.People.Recommended = [];
+        Assert.Empty((await empty.Reader().HomeAsync(empty.Me)).Value!.Travellers);
     }
 
     [Fact]

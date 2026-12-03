@@ -17,7 +17,7 @@ namespace RentNearBy.Tests.People;
 // statement, and the shared part in every pool. No trip id is selected by the Going statement.
 public class PeopleSqlTests
 {
-    private static readonly string[] PerViewer = [PeopleSql.RecommendedSql, PeopleSql.NearOverlaySql, PeopleSql.GoingSql];
+    private static readonly string[] PerViewer = [PeopleSql.RecommendedSql, PeopleSql.ExploreSql, PeopleSql.NearOverlaySql, PeopleSql.GoingSql];
     private static readonly string[] Pools = [PeopleSql.StatePoolSql, PeopleSql.AllPoolSql, PeopleSql.DistrictPoolSql];
 
     [Fact]
@@ -139,7 +139,7 @@ public class PeopleSqlTests
         Assert.DoesNotContain("\"UserProfiles\"", cand);
         Assert.DoesNotContain("\"UserBlocks\"", cand);
         Assert.DoesNotContain("\"Users\"", cand);
-        Assert.Contains($"LIMIT {OutingLimits.RailMax}", sql[cand.Length..]);
+        Assert.Contains($"LIMIT {OutingLimits.RecommendedHomeMax}", sql[cand.Length..]);
     }
 
     [Fact]
@@ -152,6 +152,16 @@ public class PeopleSqlTests
         Assert.Contains(FriendDb.WaitingFilter("fr."), connected);
         Assert.Contains("""fr."PairLowId" = LEAST(@me, u."Id") AND fr."PairHighId" = GREATEST(@me, u."Id")""", connected);
         Assert.Contains("""fr."ExpiresAt" > now()""", connected);
+    }
+
+    [Fact]
+    public void Explore_leaves_out_what_recommended_does_and_orders_latest_active_first()
+    {
+        var sql = PeopleSql.ExploreSql;
+        Assert.Contains($"WHERE {PeopleSql.Discoverable("u", "p")} AND NOT {PeopleSql.Connected("u")}", sql);
+        Assert.Contains("FROM unnest(@pool) AS i(id)", sql);
+        Assert.Contains("""ORDER BY p."LastActiveDate" DESC NULLS LAST, u."Id" """.TrimEnd(), sql);
+        Assert.Contains($"LIMIT {OutingLimits.RailMax}", sql);
     }
 
     [Fact]

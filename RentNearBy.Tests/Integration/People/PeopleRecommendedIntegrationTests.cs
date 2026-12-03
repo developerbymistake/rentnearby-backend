@@ -36,11 +36,11 @@ public class PeopleRecommendedIntegrationTests(TestDatabase db) : IntegrationTes
 
     [IntegrationTheory]
     [InlineData(0, 0)]
-    [InlineData(3, 0)]
-    [InlineData(4, 4)]
-    [InlineData(10, 10)]
-    [InlineData(14, 10)]
-    public async Task Fewer_than_four_is_an_empty_list_and_ten_is_the_most(int people, int shown)
+    [InlineData(1, 1)]
+    [InlineData(3, 3)]
+    [InlineData(10, 5)]
+    [InlineData(14, 5)]
+    public async Task One_person_is_already_shown_and_five_is_the_most(int people, int shown)
     {
         var viewer = await ViewerAsync();
         List<Guid> pool;
@@ -50,16 +50,18 @@ public class PeopleRecommendedIntegrationTests(TestDatabase db) : IntegrationTes
     }
 
     [IntegrationFact]
-    public async Task Three_good_people_beside_hidden_ones_are_still_an_empty_list()
+    public async Task Three_good_people_beside_hidden_ones_are_the_only_ones_shown()
     {
         var viewer = await ViewerAsync();
         var pool = new List<Guid> { viewer };
+        List<Guid> good;
         await using (var ctx = CreateContext())
         {
-            pool.AddRange(await PeopleKit.PeopleAsync(ctx, 3));
+            good = await PeopleKit.PeopleAsync(ctx, 3);
+            pool.AddRange(good);
             foreach (var (_, seed) in PeopleKit.Hidden) pool.Add(await seed(ctx, _ => { }));
         }
-        Assert.Empty(await RecommendedAsync(viewer, pool));
+        Assert.Equal(good.Order(), (await RecommendedAsync(viewer, pool)).Order());
     }
 
     [IntegrationFact]
@@ -217,7 +219,7 @@ public class PeopleRecommendedIntegrationTests(TestDatabase db) : IntegrationTes
             await PeopleKit.PersonAsync(ctx, profile: p => { p.HomeStateName = state; p.LastActiveDate = null; });
             await PeopleKit.PersonAsync(ctx, profile: p => { p.HomeStateName = state; p.IsPrivate = true; });
         }
-        var store = new FeedCacheTests.MemoryStore();
+        var store = PeopleKit.StoreWith((OutingFeedKeys.PeoplePoolAll, []));
         var poolCounter = new QueryCounter();
         ApplicationDbContext PoolContext() => new(QueryCounterExtensions.CountingOptions(Db.ConnectionString!, poolCounter));
 
@@ -241,20 +243,21 @@ public class PeopleRecommendedIntegrationTests(TestDatabase db) : IntegrationTes
     }
 
     [IntegrationFact]
-    public async Task A_state_with_fewer_than_four_people_reads_the_pool_of_everywhere()
+    public async Task A_state_with_one_person_still_reads_the_pool_of_everywhere_too()
     {
         var state = PeopleKit.NewState();
         var viewer = await ViewerAsync(state);
-        List<Guid> everywhere;
+        List<Guid> everywhere, local;
         await using (var ctx = CreateContext())
         {
-            await PeopleKit.PeopleAsync(ctx, 1, p => p.HomeStateName = state);
+            local = await PeopleKit.PeopleAsync(ctx, 1, p => p.HomeStateName = state);
             everywhere = await PeopleKit.PeopleAsync(ctx, 6);
         }
         var store = PeopleKit.StoreWith((OutingFeedKeys.PeoplePoolAll, everywhere));
         await using var read = CreateContext();
         var cards = await PeopleKit.Reader(Db, read, store, PeopleKit.CatalogOf(state)).RecommendedAsync(PeopleKit.Viewer(viewer, state: state));
-        Assert.Equal(everywhere.Order(), cards.Select(c => c.UserId).Order());
+        Assert.Equal(everywhere.Concat(local).Order(), cards.Select(c => c.UserId).Order());
+        Assert.Equal(local[0], cards[0].UserId);
     }
 
     [IntegrationFact]
@@ -283,7 +286,7 @@ public class PeopleRecommendedIntegrationTests(TestDatabase db) : IntegrationTes
         List<Guid> inState;
         await using (var ctx = CreateContext())
             inState = await PeopleKit.PeopleAsync(ctx, 5, p => p.HomeStateName = state);
-        var store = new FeedCacheTests.MemoryStore();
+        var store = PeopleKit.StoreWith((OutingFeedKeys.PeoplePoolAll, []));
         await using (var read = CreateContext())
         {
             var cards = await PeopleKit.Reader(Db, read, store, PeopleKit.CatalogOf(state)).RecommendedAsync(PeopleKit.Viewer(viewer, state: "  " + state.ToUpperInvariant()));

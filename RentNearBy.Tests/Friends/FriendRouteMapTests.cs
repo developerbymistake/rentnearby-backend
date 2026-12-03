@@ -33,6 +33,7 @@ public class FriendRouteMapTests
         ("POST", "/api/v1/friends/requests/{id:guid}/decline", false),
         ("DELETE", "/api/v1/friends/requests/{id:guid}", false),
         ("GET", "/api/v1/friends/quota", false),
+        ("GET", "/api/v1/friends/explore", false),
         ("POST", "/api/v1/friends/find", false),
         ("POST", "/api/v1/users/{userId:guid}/block", false),
         ("POST", "/api/v1/users/{userId:guid}/unblock", false),

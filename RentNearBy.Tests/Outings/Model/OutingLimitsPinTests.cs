@@ -67,12 +67,13 @@ public class OutingLimitsPinTests
     public void ExploreLimits_AreTheContractValues()
     {
         Assert.Equal(4, OutingLimits.PeopleFreeVisible);
+        Assert.Equal(5, OutingLimits.ExploreFreeVisible);
         Assert.Equal(6, OutingLimits.PeopleLockedShowMax);
         Assert.Equal(60, OutingLimits.PeoplePageMax);
         Assert.Equal(7, OutingLimits.PeopleNearDays);
         Assert.Equal(3, OutingLimits.PeopleNearLockedMax);
         Assert.Equal(10, OutingLimits.RailMax);
-        Assert.Equal(4, OutingLimits.RecommendedMin);
+        Assert.Equal(1, OutingLimits.RecommendedMin);
         Assert.Equal(30, OutingLimits.PopularPageMax);
         Assert.Equal(300, OutingLimits.ProfileOpensPerDay);
         Assert.Equal(200, OutingLimits.RecommendedPoolMax);
@@ -92,7 +93,9 @@ public class OutingLimitsPinTests
         Assert.Equal(366, OutingLimits.SearchSpanDaysMax);
         Assert.Equal(1, OutingLimits.SearchPastDays);
         Assert.True(OutingLimits.PeopleFreeVisible + OutingLimits.PeopleLockedShowMax <= OutingLimits.PeoplePageMax);
-        Assert.True(OutingLimits.RecommendedMin <= OutingLimits.RailMax);
+        Assert.True(OutingLimits.RecommendedMin <= OutingLimits.RecommendedHomeMax);
+        Assert.Equal(5, OutingLimits.RecommendedHomeMax);
+        Assert.True(OutingLimits.ExploreFreeVisible < OutingLimits.RailMax);
     }
 
     [Fact]

@@ -16,6 +16,7 @@ public static class FriendEndpoints
         group.MapPost("/requests/{id:guid}/decline", FriendHandlers.Decline).SeekerOnly();
         group.MapDelete("/requests/{id:guid}", FriendHandlers.Cancel).SeekerOnly();
         group.MapGet("/quota", FriendHandlers.Quota).SeekerOnly();
+        group.MapGet("/explore", FriendHandlers.Explore).SeekerOnly();
         group.MapPost("/find", FriendHandlers.Find).SeekerOnly();
         return group;
     }
