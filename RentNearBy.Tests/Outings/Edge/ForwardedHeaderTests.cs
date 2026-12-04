@@ -100,7 +100,6 @@ public class ForwardedHeaderTests
         Assert.DoesNotContain("ports:", compose);
         Assert.DoesNotContain("5000:5000", compose);
         Assert.Contains("Proxy__TrustedNetworks:", compose);
-        Assert.Contains("Outings__PlaceRefKey:", compose);
     }
 
     private sealed class Env(string name) : IHostEnvironment

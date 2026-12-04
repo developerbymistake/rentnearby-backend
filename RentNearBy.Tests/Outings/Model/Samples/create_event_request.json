@@ -7,7 +7,7 @@
   "joinGender": "A",
   "visibility": "private",
   "eventAt": "2026-12-07T18:00:00+05:30",
-  "placeRef": "c3BvdHwyMTAwMDAwMDF8VGFsbGl0YWwgQm9hdCBDbHVifE1hbGwgUm9hZCwgTmFpbml0YWx8MjkuMzgwM3w3OS40NjM2fDE3OTY1NjIwMDA.k3J0bWFjLXNoYTI1Ni1zaWduYXR1cmU",
+  "cityKey": 210000001,
   "devicePoint": {
     "latitude": 29.3919,
     "longitude": 79.4542

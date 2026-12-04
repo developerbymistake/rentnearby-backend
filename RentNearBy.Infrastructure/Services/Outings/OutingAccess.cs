@@ -14,8 +14,6 @@ public static class OutingParams
 {
     public static NpgsqlParameter Uuid(string name, Guid value) => new(name, NpgsqlDbType.Uuid) { Value = value };
 
-    public static NpgsqlParameter NullUuid(string name, Guid? value) => new(name, NpgsqlDbType.Uuid) { Value = (object?)value ?? DBNull.Value };
-
     public static NpgsqlParameter Uuids(string name, IReadOnlyCollection<Guid> values)
         => new(name, NpgsqlDbType.Array | NpgsqlDbType.Uuid) { Value = values.ToArray() };
 
@@ -37,8 +35,6 @@ public static class OutingParams
 
     public static NpgsqlParameter NullAt(string name, DateTime? value)
         => new(name, NpgsqlDbType.TimestampTz) { Value = value is { } v ? DateTime.SpecifyKind(v, DateTimeKind.Utc) : DBNull.Value };
-
-    public static NpgsqlParameter NullDouble(string name, double? value) => new(name, NpgsqlDbType.Double) { Value = (object?)value ?? DBNull.Value };
 
     public static DateTime Utc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
 

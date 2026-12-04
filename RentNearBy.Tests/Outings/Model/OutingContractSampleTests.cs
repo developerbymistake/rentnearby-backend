@@ -16,8 +16,7 @@ public class OutingContractSampleTests
     {
         ["CreateTripRequest"] = typeof(CreateTripRequest),
         ["UpdateTripRequest"] = typeof(UpdateTripRequest),
-        ["ResolvePlaceRequest"] = typeof(ResolvePlaceRequest),
-        ["PlaceRefDto"] = typeof(PlaceRefDto),
+        ["DistrictCitiesDto"] = typeof(DistrictCitiesDto),
         ["NearestCityRequest"] = typeof(NearestCityRequest),
         ["NearestCityDto"] = typeof(NearestCityDto),
         ["TravelRequest"] = typeof(TravelRequest),

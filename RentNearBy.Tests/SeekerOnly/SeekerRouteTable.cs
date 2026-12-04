@@ -654,7 +654,7 @@ public static class SeekerRouteTable
         "POST /api/v1/trips/join-requests/{requestId:guid}/accept",
         "POST /api/v1/trips/join-requests/{requestId:guid}/decline",
         "GET /api/v1/trips/places/index",
-        "POST /api/v1/trips/places/resolve",
+        "POST /api/v1/trips/cities/district",
         "POST /api/v1/trips/{id:guid}/invite-link/rotate",
         "POST /api/v1/trips/{id:guid}/join-requests",
         "PUT /api/v1/social/chat/rooms/{roomId:guid}/mute",

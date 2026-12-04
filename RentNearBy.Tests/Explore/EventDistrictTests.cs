@@ -7,8 +7,8 @@ using RentNearBy.Tests.Integration;
 
 namespace RentNearBy.Tests.Explore;
 
-// Z24: an event's DistrictId comes from its venue point, the city centre is the fallback and the only point of a plan;
-// a venue edit re-resolves it (EditSql), a plan edit never touches it.
+// Z24: the district of a plan comes from its city centre. An event carries the district its city was checked in
+// (EventCityRule); an edit never changes it.
 public class EventDistrictTests
 {
     private const double CityLat = 29.38, CityLng = 79.45;
@@ -70,20 +70,12 @@ public class EventDistrictTests
         => File.ReadAllText(Path.Combine(ExploreRouteTests.Root(), "RentNearBy.Infrastructure", "Services", "Outings", "OutingService.cs"));
 
     [Fact]
-    public void Create_resolves_through_the_venue_rule_and_never_from_the_city_centre_alone()
+    public void Create_takes_the_checked_district_for_an_event_and_the_city_centre_for_a_plan()
     {
         var src = ServiceSource();
         Assert.Contains("trip.DistrictId = await DistrictOfAsync(trip.Kind, trip.PlaceLatitude, trip.PlaceLongitude, trip.CityLatitude, trip.CityLongitude);", src);
+        Assert.Contains("trip.DistrictId = answer.DistrictId;", src);
         Assert.DoesNotContain("FindActiveContainingAsync(trip.CityLatitude, trip.CityLongitude)", src);
-    }
-
-    [Fact]
-    public void A_venue_edit_rewrites_the_district_and_any_other_edit_keeps_it()
-    {
-        var src = ServiceSource();
-        Assert.Contains("\"DistrictId\" = CASE WHEN @venueChanged THEN @district ELSE t.\"DistrictId\" END", src);
-        Assert.Contains("new NpgsqlParameter(\"venueChanged\", NpgsqlDbType.Boolean) { Value = place is not null }", src);
-        Assert.Contains("await DistrictOfAsync(own.Kind, place.Latitude, place.Longitude, own.CityLatitude, own.CityLongitude)", src);
     }
 }
 
@@ -95,6 +87,32 @@ public class EventDistrictIntegrationTests(TestDatabase db) : IntegrationTestBas
             new Coordinate(minLng, minLat), new Coordinate(maxLng, minLat), new Coordinate(maxLng, maxLat),
             new Coordinate(minLng, maxLat), new Coordinate(minLng, minLat),
         ])) { SRID = 4326 };
+
+    // The event list uses the strict /context query: no nearby fallback.
+    [IntegrationFact]
+    public async Task The_event_district_of_a_point_is_the_one_that_contains_it()
+    {
+        var d = new District { Id = Guid.NewGuid(), Name = "ZE " + Guid.NewGuid().ToString("N")[..8], StateName = "Test", IsActive = true, CreatedAt = DateTime.UtcNow, Boundary = Square(-151.0, -40.5, -150.5, -40.0) };
+        await using (var seed = CreateContext())
+        {
+            seed.Districts.Add(d);
+            await seed.SaveChangesAsync();
+        }
+        try
+        {
+            await using var ctx = CreateContext();
+            var areas = new DistrictAreas(ctx);
+            Assert.Equal(d.Id, await areas.ContainingAsync(-40.25, -150.75));
+            Assert.Null(await areas.ContainingAsync(-40.25, -150.49));
+            Assert.Equal(d.Name, (await areas.FindAsync(d.Id))!.Name);
+        }
+        finally
+        {
+            await using var clean = CreateContext();
+            clean.Districts.RemoveRange(clean.Districts.Where(x => x.Id == d.Id));
+            await clean.SaveChangesAsync();
+        }
+    }
 
     [IntegrationFact]
     public async Task Venue_in_b_lands_in_b_a_plan_and_a_venue_less_event_land_in_a()

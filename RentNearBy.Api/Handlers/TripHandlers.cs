@@ -13,6 +13,7 @@ using RentNearBy.Core.Models.Paging;
 using RentNearBy.Core.Models.Social;
 using RentNearBy.Core.Models.TaxiRequests;
 using RentNearBy.Infrastructure.Services;
+using RentNearBy.Infrastructure.Services.Outings;
 using StackExchange.Redis;
 using static RentNearBy.Api.Extensions.ApiResults;
 
@@ -297,6 +298,34 @@ public static class TripHandlers
         if (!pin.Available) return SocialHttp.Error(SocialErrorTypes.CityCatalogUnavailable);
         return OkResponse(NearestDto(pin));
     }
+
+    // The event "where" list: the live catalog cities inside the district of the device point. The point is used once and
+    // never logged.
+    public static async Task<IResult> DistrictCities(
+        NearestCityRequest request, IValidator<NearestCityRequest> validator, ClaimsPrincipal principal, EventCityRule rule,
+        IRateLimitService rateLimiter, HttpContext httpContext)
+    {
+        if (!UsersHandlers.TryGetUserId(principal, out var userId)) return UnauthorizedResponse();
+        if (!(await validator.ValidateAsync(request)).IsValid)
+            return SocialHttp.Error(SocialErrorTypes.InvalidPlan, new { field = OutingFields.FieldDevicePoint });
+
+        var rl = await rateLimiter.CheckAsync($"trip:district:{userId}", SupplyMaxPerWindow, SupplyWindow);
+        if (!rl.IsAllowed)
+        {
+            httpContext.Response.Headers["Retry-After"] = ((int)(rl.RetryAfter ?? SupplyWindow).TotalSeconds).ToString();
+            return TooManyRequestsResponse();
+        }
+
+        var answer = await rule.OfPointAsync(request.Latitude, request.Longitude, httpContext.RequestAborted);
+        if (!answer.Available) return SocialHttp.Error(SocialErrorTypes.CityCatalogUnavailable);
+        return OkResponse(DistrictCitiesOf(answer));
+    }
+
+    public static DistrictCitiesDto DistrictCitiesOf(EventDistrictAnswer answer) => new()
+    {
+        District = answer.District?.Name,
+        Items = answer.District?.Cities.Select(ToCityDto).ToList() ?? [],
+    };
 
     public static NearestCityDto NearestDto(CityPin pin) => new()
     {

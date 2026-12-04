@@ -84,6 +84,7 @@ public class TaxiEventRequestTests
         Assert.Equal("Kathgodam to Tallital Boat Club", data["line2"]);
         Assert.False(data.ContainsKey("sightseeingDays"));
         Assert.Equal("Nainital to Tallital Boat Club", TaxiRingPayload.EventRouteLine("Nainital", "Tallital Boat Club"));
+        Assert.Equal("Nainital", TaxiRingPayload.EventRouteLine("Nainital", "nainital"));
     }
 
     [Fact]

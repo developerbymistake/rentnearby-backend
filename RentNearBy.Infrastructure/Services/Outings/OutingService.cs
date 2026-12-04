@@ -1,7 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Npgsql;
-using NpgsqlTypes;
 using RentNearBy.Core.DTOs.Outings;
 using RentNearBy.Core.Entities;
 using RentNearBy.Core.Interfaces;
@@ -94,12 +93,6 @@ public sealed class OutingService(
           "StartDate" = COALESCE(@eventDate, t."StartDate"),
           "EndDate" = COALESCE(@eventDate, t."EndDate"),
           "EndsAt" = COALESCE(@endsAt, t."EndsAt"),
-          "PlaceName" = COALESCE(@placeName, t."PlaceName"),
-          "PlaceDetail" = COALESCE(@placeDetail, t."PlaceDetail"),
-          "PlaceRef" = COALESCE(@placeRef, t."PlaceRef"),
-          "PlaceLatitude" = COALESCE(@placeLat, t."PlaceLatitude"),
-          "PlaceLongitude" = COALESCE(@placeLng, t."PlaceLongitude"),
-          "DistrictId" = CASE WHEN @venueChanged THEN @district ELSE t."DistrictId" END,
           "EditVersion" = t."EditVersion" + 1,
           "UpdatedAt" = now()
         WHERE t."Id" = @trip AND t."OwnerUserId" = @me AND t."EditVersion" = @version AND {OutingSql.Writable("t")}
@@ -111,7 +104,7 @@ public sealed class OutingService(
     private const string OwnRowSql = """
         SELECT t."State", t."Kind", t."DateMode", t."StartDate", t."EventAt", t."LockedAt", t."HiddenByAdminAt",
                t."EditVersion", t."MemberCount", t."CityKey", t."EndDate", t."Adults", t."Children", t."PlaceName",
-               t."CityLatitude", t."CityLongitude", (t."EndsAt" > now()) AS "NotEnded"
+               (t."EndsAt" > now()) AS "NotEnded"
         FROM "Trips" t
         WHERE t."Id" = @trip AND t."OwnerUserId" = @me
         """;
@@ -186,9 +179,11 @@ public sealed class OutingService(
             CreatedAt = now,
             UpdatedAt = now,
         };
-        var placeError = kind == OutingKinds.Plan ? await FillPlanAsync(trip, r, now, ct) : await FillEventAsync(trip, r, now);
+        var placeError = kind == OutingKinds.Plan ? await FillPlanAsync(trip, r, now, ct) : await FillEventAsync(trip, r, now, ct);
         if (placeError is { } pe) return OutingResult<OutingPageDto>.Fail(pe.Type, pe.Data);
-        trip.DistrictId = await DistrictOfAsync(trip.Kind, trip.PlaceLatitude, trip.PlaceLongitude, trip.CityLatitude, trip.CityLongitude);
+        // An event already carries the district its city was checked in.
+        if (trip.Kind == OutingKinds.Plan)
+            trip.DistrictId = await DistrictOfAsync(trip.Kind, trip.PlaceLatitude, trip.PlaceLongitude, trip.CityLatitude, trip.CityLongitude);
 
         // Early refusal from the head; the deciding check runs again under the owner lock (InsertAsync).
         if (visibility == OutingVisibilities.Public && PublicBrake(head, now) is { } until)
@@ -266,7 +261,7 @@ public sealed class OutingService(
 
     private async Task<(string Type, object? Data)?> FillPlanAsync(Trip trip, CreateTripRequest r, DateTime now, CancellationToken ct)
     {
-        if (r.EventAt is not null || r.PlaceRef is not null || r.DevicePoint is not null) return (SocialErrorTypes.InvalidPlan, new { field = OutingFields.FieldPlaceRef });
+        if (r.EventAt is not null || r.DevicePoint is not null) return (SocialErrorTypes.InvalidPlan, new { field = OutingFields.FieldDevicePoint });
         var cityKey = r.CityKey ?? 0;
         if (cityKey <= 0) return (SocialErrorTypes.InvalidPlan, new { field = OutingFields.FieldCityKey });
         var answer = DatesOf(r.When, now);
@@ -286,19 +281,22 @@ public sealed class OutingService(
         return null;
     }
 
-    private async Task<(string Type, object? Data)?> FillEventAsync(Trip trip, CreateTripRequest r, DateTime now)
+    private async Task<(string Type, object? Data)?> FillEventAsync(Trip trip, CreateTripRequest r, DateTime now, CancellationToken ct)
     {
-        if (r.CityKey is not null || r.When is not null) return (SocialErrorTypes.InvalidPlan, new { field = OutingFields.FieldWhen });
+        if (r.When is not null) return (SocialErrorTypes.InvalidPlan, new { field = OutingFields.FieldWhen });
         if (r.EventAt is not { } eventAt || !OutingClock.IsValidEventTime(eventAt.UtcDateTime, now))
             return (SocialErrorTypes.InvalidPlan, new { field = OutingFields.FieldEventAt });
         var lat = r.DevicePoint?.Latitude;
         var lng = r.DevicePoint?.Longitude;
         if (lat is null || lng is null || !OutingFields.IsValidCoordinates(lat.Value, lng.Value))
             return (SocialErrorTypes.InvalidPlan, new { field = OutingFields.FieldDevicePoint });
-        var answer = await eventCity.CheckAsync(lat.Value, lng.Value, r.PlaceRef, now);
+        var cityKey = r.CityKey ?? 0;
+        if (cityKey <= 0) return (SocialErrorTypes.InvalidPlan, new { field = OutingFields.FieldCityKey });
+        var answer = await eventCity.CheckAsync(lat.Value, lng.Value, cityKey, ct);
         if (answer.Error is { } error) return (error, null);
         SetCity(trip, answer.City!);
-        SetVenue(trip, answer.Place!);
+        SetVenue(trip, answer.City!);
+        trip.DistrictId = answer.DistrictId;
         var at = eventAt.UtcDateTime;
         trip.EventAt = at;
         trip.StartDate = trip.EndDate = OutingClock.EventDate(at);
@@ -315,13 +313,14 @@ public sealed class OutingService(
         trip.CityLongitude = city.Longitude;
     }
 
-    private static void SetVenue(Trip trip, VerifiedPlace place)
+    // The city is the venue: its catalog name and centre, never a name or a point of the client.
+    private static void SetVenue(Trip trip, TripCityInfo city)
     {
-        trip.PlaceName = Cut(place.Name, OutingLimits.PlaceNameMax);
-        trip.PlaceDetail = string.IsNullOrWhiteSpace(place.Detail) ? null : Cut(place.Detail, OutingLimits.PlaceDetailMax);
-        trip.PlaceRef = Cut(place.StoredRef, OutingLimits.PlaceRefMax);
-        trip.PlaceLatitude = place.Latitude;
-        trip.PlaceLongitude = place.Longitude;
+        trip.PlaceName = Cut(city.Name, OutingLimits.PlaceNameMax);
+        trip.PlaceDetail = null;
+        trip.PlaceRef = Cut($"city:{city.CityKey}", OutingLimits.PlaceRefMax);
+        trip.PlaceLatitude = city.Latitude;
+        trip.PlaceLongitude = city.Longitude;
     }
 
     private static string Cut(string text, int max) => text.Length <= max ? text : text[..max];
@@ -369,8 +368,8 @@ public sealed class OutingService(
 
     // ------------------------------------------------------------------------------------------------------------ edit
 
-    // Title, about, seats; for an event also the time and the venue (a new placeRef of the same city). Never kind,
-    // visibility, join gender or city. Version = EditVersion (lost-update guard).
+    // Title, about, seats; for an event also the time. Never kind, visibility, join gender, city or venue.
+    // Version = EditVersion (lost-update guard).
     public async Task<OutingResult<OutingPageDto>> UpdateAsync(Guid me, Guid tripId, UpdateTripRequest r, CancellationToken ct = default)
     {
         var now = Now;
@@ -394,29 +393,18 @@ public sealed class OutingService(
         if (EditGate(own) is { } gate) return OutingResult<OutingPageDto>.Fail(gate, await GateDataAsync(me, gate, own, ct));
 
         DateTime? eventAt = null;
-        VerifiedPlace? place = null;
-        if (r.EventAt is not null || r.PlaceRef is not null)
+        if (r.EventAt is { } at)
         {
-            if (own.Kind != OutingKinds.Event) return Invalid(r.EventAt is not null ? OutingFields.FieldEventAt : OutingFields.FieldPlaceRef);
-            if (r.EventAt is { } at)
-            {
-                if (!OutingClock.IsValidEventTime(at.UtcDateTime, now)) return Invalid(OutingFields.FieldEventAt);
-                eventAt = at.UtcDateTime;
-            }
-            if (r.PlaceRef is not null && eventCity.VenueChangeError(r.PlaceRef, own.CityKey, now, out place) is { } venueError)
-                return OutingResult<OutingPageDto>.Fail(venueError);
+            if (own.Kind != OutingKinds.Event || !OutingClock.IsValidEventTime(at.UtcDateTime, now)) return Invalid(OutingFields.FieldEventAt);
+            eventAt = at.UtcDateTime;
 
             var planLock = await TripPlanLockReader.ReadAsync(db, tripId, ct);
             var stored = new PlanLockFacts(own.CityKey, own.StartDate, own.EndDate, own.DateMode, own.Adults, own.Children, Utc(own.EventAt), own.PlaceName);
-            var incoming = stored with { EventAt = eventAt ?? stored.EventAt, EventPlace = place?.Name ?? stored.EventPlace };
-            if (TripPlanLock.UpdateRefusal(planLock.Reason, planLock.RequestId, stored, incoming, planLock.EnquiryId) is { } locked)
+            if (TripPlanLock.UpdateRefusal(planLock.Reason, planLock.RequestId, stored, stored with { EventAt = eventAt }, planLock.EnquiryId) is { } locked)
                 return OutingResult<OutingPageDto>.Fail(locked.ErrorType, locked.Data);
         }
 
-        var tellMembers = eventAt is not null || place is not null;
-        Guid? venueDistrict = place is null
-            ? null
-            : await DistrictOfAsync(own.Kind, place.Latitude, place.Longitude, own.CityLatitude, own.CityLongitude);
+        var tellMembers = eventAt is not null;
         int? newVersion;
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
@@ -425,12 +413,7 @@ public sealed class OutingService(
                 Uuid("trip", tripId), Uuid("me", me), Int("version", r.Version),
                 NullText("title", title), NullText("about", about), NullShort("seats", r.Seats),
                 NullAt("eventAt", eventAt), NullDate("eventDate", eventAt is { } e1 ? OutingClock.EventDate(e1) : null),
-                NullAt("endsAt", eventAt is { } e2 ? OutingClock.EndsAtEvent(e2) : null),
-                NullText("placeName", place is null ? null : Cut(place.Name, OutingLimits.PlaceNameMax)),
-                NullText("placeDetail", place is null ? null : Cut(place.Detail, OutingLimits.PlaceDetailMax)),
-                NullText("placeRef", place is null ? null : Cut(place.StoredRef, OutingLimits.PlaceRefMax)),
-                NullDouble("placeLat", place?.Latitude), NullDouble("placeLng", place?.Longitude),
-                new NpgsqlParameter("venueChanged", NpgsqlDbType.Boolean) { Value = place is not null }, NullUuid("district", venueDistrict))
+                NullAt("endsAt", eventAt is { } e2 ? OutingClock.EndsAtEvent(e2) : null))
                 .ToListAsync(ct);
             newVersion = rows.Count == 0 ? null : rows[0];
             if (newVersion is null)
@@ -570,8 +553,6 @@ public sealed class OutingService(
         public short? Adults { get; set; }
         public short? Children { get; set; }
         public string? PlaceName { get; set; }
-        public double CityLatitude { get; set; }
-        public double CityLongitude { get; set; }
         public bool NotEnded { get; set; }
     }
 

@@ -11,7 +11,6 @@ public static class SocialErrorTypes
 {
     // 400
     public const string InvalidPlan = "InvalidPlan";
-    public const string PlaceRefInvalid = "PlaceRefInvalid";
     public const string TextNotAllowed = "TextNotAllowed";
     public const string TextTooLong = "TextTooLong";
     public const string TripDatesInvalid = "TripDatesInvalid";
@@ -99,7 +98,6 @@ public static class SocialErrorTypes
 
     // 503
     public const string CityCatalogUnavailable = "CityCatalogUnavailable";
-    public const string PlaceSearchUnavailable = "PlaceSearchUnavailable";
 
     // Same wire strings as the tables that own them.
     public const string PersonNotFound = FriendErrorTypes.PersonNotFound;
@@ -122,7 +120,6 @@ public static class SocialErrorTypes
     private static readonly Dictionary<string, (int Status, string Message)> Table = new()
     {
         [InvalidPlan] = (400, "Check your plan details."),
-        [PlaceRefInvalid] = (400, "Pick the place again."),
         [TextNotAllowed] = (400, "Remove phone numbers, emails, links and emoji."),
         [TextTooLong] = (400, "This text is too long."),
         [TripDatesInvalid] = (400, "Check your dates."),
@@ -183,20 +180,19 @@ public static class SocialErrorTypes
 
         [MessageGone] = (410, "This message is gone."),
 
-        [PlaceOutsideCity] = (422, "Pick a place in your own city."),
+        [PlaceOutsideCity] = (422, "Pick a city in the same district."),
 
         [CreateLimit] = (429, "You have created a lot today. Try again later."),
         [JoinRequestLimit] = (429, "You have reached your open join requests."),
         [NewChatLimit] = (429, "You have used your new chats for today."),
 
         [CityCatalogUnavailable] = (503, "Cities are not available right now. Try again."),
-        [PlaceSearchUnavailable] = (503, "Place search is not available right now. Pick a place from the list."),
     };
 
     // Every wire type of the frozen contract (LANES 2.2) with its HTTP status, whichever table owns the message.
     public static readonly IReadOnlyDictionary<string, int> Contract = new Dictionary<string, int>
     {
-        [InvalidPlan] = 400, [PlaceRefInvalid] = 400, [TextNotAllowed] = 400, [TextTooLong] = 400, [SelfRequest] = 400,
+        [InvalidPlan] = 400, [TextNotAllowed] = 400, [TextTooLong] = 400, [SelfRequest] = 400,
         [TripDatesInvalid] = 400, [TripTooLong] = 400, [PeopleInvalid] = 400, [SightseeingDatesInvalid] = 400,
         [EventTaxiShape] = 400, [StayDatesOutsideTrip] = 400,
         [SeekerOnly] = 403, [ProfileRequired] = 403, [GenderRuleRefused] = 403, [PlusRequired] = 403, [SocialOnHold] = 403,
@@ -214,7 +210,7 @@ public static class SocialErrorTypes
         [PlaceOutsideCity] = 422,
         [CreateLimit] = 429, [JoinRequestLimit] = 429, [FriendErrorTypes.FriendDailyLimit] = 429, [NewChatLimit] = 429,
         [TooManyRequests] = 429,
-        [CityCatalogUnavailable] = 503, [PlaceSearchUnavailable] = 503,
+        [CityCatalogUnavailable] = 503,
     };
 
     // Wire strings that must never come back (contract "Deleted" and "Not created").

@@ -17,24 +17,21 @@ public sealed class CreateTripRequestValidator : AbstractValidator<CreateTripReq
         RuleFor(r => r.Seats).Must(OutingFields.IsValidSeats).WithErrorCode(OutingFields.FieldSeats);
         RuleFor(r => r.Title).NotNull().MaximumLength(OutingLimits.TitleMax * 4).WithErrorCode(OutingFields.FieldTitle);
         RuleFor(r => r.About).MaximumLength(OutingLimits.AboutMax * 4).WithErrorCode(OutingFields.FieldAbout);
-        RuleFor(r => r.PlaceRef).MaximumLength(2048).WithErrorCode(OutingFields.FieldPlaceRef);
 
         When(r => r.Kind == OutingKinds.WirePlan, () =>
         {
             RuleFor(r => r.CityKey).NotNull().GreaterThan(0).WithErrorCode(OutingFields.FieldCityKey);
             RuleFor(r => r.When).NotNull().WithErrorCode(OutingFields.FieldWhen);
             RuleFor(r => r.EventAt).Null().WithErrorCode(OutingFields.FieldEventAt);
-            RuleFor(r => r.PlaceRef).Null().WithErrorCode(OutingFields.FieldPlaceRef);
             RuleFor(r => r.DevicePoint).Null().WithErrorCode(OutingFields.FieldDevicePoint);
         });
         When(r => r.Kind == OutingKinds.WireEvent, () =>
         {
             RuleFor(r => r.EventAt).NotNull().WithErrorCode(OutingFields.FieldEventAt);
-            RuleFor(r => r.PlaceRef).NotEmpty().WithErrorCode(OutingFields.FieldPlaceRef);
+            RuleFor(r => r.CityKey).NotNull().GreaterThan(0).WithErrorCode(OutingFields.FieldCityKey);
             RuleFor(r => r.DevicePoint).NotNull().WithErrorCode(OutingFields.FieldDevicePoint);
             RuleFor(r => r.DevicePoint!).Must(p => p.Latitude is { } lat && p.Longitude is { } lng && OutingFields.IsValidCoordinates(lat, lng))
                 .When(r => r.DevicePoint is not null).WithErrorCode(OutingFields.FieldDevicePoint);
-            RuleFor(r => r.CityKey).Null().WithErrorCode(OutingFields.FieldCityKey);
             RuleFor(r => r.When).Null().WithErrorCode(OutingFields.FieldWhen);
         });
     }
@@ -48,7 +45,6 @@ public sealed class UpdateTripRequestValidator : AbstractValidator<UpdateTripReq
         RuleFor(r => r.Title).MaximumLength(OutingLimits.TitleMax * 4).WithErrorCode(OutingFields.FieldTitle);
         RuleFor(r => r.About).MaximumLength(OutingLimits.AboutMax * 4).WithErrorCode(OutingFields.FieldAbout);
         RuleFor(r => r.Seats!.Value).Must(OutingFields.IsValidSeats).When(r => r.Seats is not null).WithErrorCode(OutingFields.FieldSeats);
-        RuleFor(r => r.PlaceRef).MaximumLength(2048).WithErrorCode(OutingFields.FieldPlaceRef);
     }
 }
 
@@ -61,28 +57,6 @@ public sealed class PutPlacesRequestValidator : AbstractValidator<PutPlacesReque
         RuleForEach(r => r.Places).Must(p => !string.IsNullOrWhiteSpace(p.SpotId) && p.SpotId.Length <= OutingLimits.SpotIdMax)
             .WithErrorCode(OutingFields.FieldPlaces);
         RuleForEach(r => r.Places).Must(p => p.Day is null or (>= 1 and <= OutingLimits.MaxDayNumber)).WithErrorCode(OutingFields.FieldDay);
-    }
-}
-
-public sealed class ResolvePlaceRequestValidator : AbstractValidator<ResolvePlaceRequest>
-{
-    public const int NameMin = 2;
-
-    public ResolvePlaceRequestValidator()
-    {
-        RuleFor(r => r.CityKey).GreaterThan(0).WithErrorCode(OutingFields.FieldCityKey);
-        RuleFor(r => r).Must(r => r.SpotId is not null ^ r.Name is not null).WithErrorCode(OutingFields.FieldPlaceRef);
-        When(r => r.SpotId is not null, () =>
-        {
-            RuleFor(r => r.SpotId).NotEmpty().MaximumLength(OutingLimits.SpotIdMax).WithErrorCode(OutingFields.FieldPlaceRef);
-            RuleFor(r => r).Must(r => r.Latitude is null && r.Longitude is null).WithErrorCode(OutingFields.FieldPlaceRef);
-        });
-        When(r => r.Name is not null, () =>
-        {
-            RuleFor(r => r.Name!.Trim()).MinimumLength(NameMin).MaximumLength(OutingLimits.PlaceNameMax).WithErrorCode(OutingFields.FieldPlaceRef);
-            RuleFor(r => r).Must(r => r.Latitude is { } lat && r.Longitude is { } lng && OutingFields.IsValidCoordinates(lat, lng))
-                .WithErrorCode(OutingFields.FieldPlaceRef);
-        });
     }
 }
 

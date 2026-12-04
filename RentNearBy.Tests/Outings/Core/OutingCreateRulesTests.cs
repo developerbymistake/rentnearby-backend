@@ -6,7 +6,7 @@ using RentNearBy.Infrastructure.Services.Outings;
 
 namespace RentNearBy.Tests.Outings.Core;
 
-// Pure rules of the create path: plan dates, the brakes on a public outing, the Photon match of a typed venue.
+// Pure rules of the create path: plan dates, the brakes on a public outing.
 public class OutingCreateRulesTests
 {
     private static readonly DateTime Now = new(2026, 12, 2, 6, 0, 0, DateTimeKind.Utc);
@@ -98,43 +98,5 @@ public class OutingCreateRulesTests
     {
         Assert.Equal(Now.AddHours(5), OutingService.PublicBrake(Head(TimeSpan.FromDays(40), held: Now.AddHours(5)), Now));
         Assert.Null(OutingService.PublicBrake(Head(TimeSpan.FromDays(40), held: Now.AddHours(-1)), Now));
-    }
-
-    private static PhotonPlaceVerifier.PhotonResponse Photon(string name, double lat, double lng) => new()
-    {
-        Features =
-        [
-            new PhotonPlaceVerifier.PhotonFeature
-            {
-                Geometry = new PhotonPlaceVerifier.PhotonGeometry { Coordinates = [lng, lat] },
-                Properties = new PhotonPlaceVerifier.PhotonProperties
-                {
-                    Name = name, Street = "Mall Road", City = "Nainital", OsmType = "N", OsmId = 42,
-                },
-            },
-        ],
-    };
-
-    [Fact]
-    public void Photon_pick_is_verified_by_the_same_name_within_50_metres()
-    {
-        var ok = PhotonPlaceVerifier.Match(Photon("Tallital Boat Club", 29.3803, 79.4636), "tallital boat club", 29.3804, 79.4636);
-        Assert.Equal(PhotonVerifyStatus.Verified, ok.Status);
-        Assert.Equal("N42", ok.SourceId);
-        Assert.Equal("Mall Road, Nainital", ok.Detail);
-        Assert.Equal(PhotonVerifyStatus.NotFound,
-            PhotonPlaceVerifier.Match(Photon("Tallital Boat Club", 29.3803, 79.4636), "Tallital Boat Club", 29.3853, 79.4636).Status);
-        Assert.Equal(PhotonVerifyStatus.NotFound,
-            PhotonPlaceVerifier.Match(Photon("Naina Devi Temple", 29.3803, 79.4636), "Tallital Boat Club", 29.3803, 79.4636).Status);
-        Assert.Equal(PhotonVerifyStatus.NotFound, PhotonPlaceVerifier.Match(null, "Tallital Boat Club", 29.3803, 79.4636).Status);
-    }
-
-    [Fact]
-    public void Photon_memo_key_never_holds_the_point_or_the_name()
-    {
-        var key = PhotonPlaceVerifier.MemoKey("Tallital Boat Club", 29.3803, 79.4636);
-        Assert.StartsWith("pr:", key);
-        Assert.DoesNotContain("29.38", key);
-        Assert.DoesNotContain("Tallital", key, StringComparison.OrdinalIgnoreCase);
     }
 }

@@ -46,7 +46,6 @@ public static class OutingLimits
     public const int PeoplePage = 30;
     public const int CachedFeedPages = 5;
     public const int RequestBodyMaxBytes = 16 * 1024;
-    public const int PlaceRefMinutes = 30;
     public const int PlaceNameMax = 120;
     public const int PlaceDetailMax = 120;
     public const int PlaceRefMax = 64;
@@ -97,5 +96,4 @@ public static class OutingLimits
     public static readonly TimeSpan EventCityChangeAfter = TimeSpan.FromHours(EventCityChangeHours);
     public static readonly TimeSpan NewAccountFor = TimeSpan.FromHours(NewAccountHours);
     public static readonly TimeSpan ReturningAccountFor = TimeSpan.FromHours(ReturningAccountHours);
-    public static readonly TimeSpan PlaceRefLife = TimeSpan.FromMinutes(PlaceRefMinutes);
 }

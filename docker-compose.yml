@@ -26,8 +26,6 @@ services:
       TRIP_PLANNER_ENABLED: ${TRIP_PLANNER_ENABLED}
       # The proxy network(s) whose X-Forwarded-For is believed (CIDR, comma separated). Production does not start without it.
       Proxy__TrustedNetworks: ${PROXY_TRUSTED_NETWORKS}
-      # HMAC key of event place refs (at least 32 characters). Different on staging and production.
-      Outings__PlaceRefKey: ${OUTINGS_PLACE_REF_KEY}
       # Two listen ports = two Traefik server URLs (one socket per user, 20,000 sockets).
       Edge__Ports: "5000,5001"
     # No host port is published: only the proxy reaches the container, on the Docker network.

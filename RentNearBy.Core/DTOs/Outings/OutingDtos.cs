@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using RentNearBy.Core.DTOs.Friends;
+using RentNearBy.Core.DTOs.Responses;
 
 namespace RentNearBy.Core.DTOs.Outings;
 
@@ -67,8 +68,8 @@ public class DevicePointRequest
     public double? Longitude { get; set; }
 }
 
-// POST /trips. Plan: cityKey + when. Event: eventAt (ISO-8601 with offset) + placeRef (signed) + devicePoint (used once for
-// the city proof, never stored, never logged). No raw place name or pin.
+// POST /trips. Plan: cityKey + when. Event: eventAt (ISO-8601 with offset) + cityKey (the venue is that city) + devicePoint
+// (used once for the district proof, never stored, never logged). No raw place name or pin.
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public class CreateTripRequest
 {
@@ -82,12 +83,11 @@ public class CreateTripRequest
     public long? CityKey { get; set; }
     public WhenRequest? When { get; set; }
     public DateTimeOffset? EventAt { get; set; }
-    public string? PlaceRef { get; set; }
     public DevicePointRequest? DevicePoint { get; set; }
 }
 
 // PUT /trips/{id}. Nothing else: plan dates are written only by PUT /trips/{id}/travel; kind, visibility, joinGender and
-// city never change.
+// the city and venue never change.
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public class UpdateTripRequest
 {
@@ -96,28 +96,15 @@ public class UpdateTripRequest
     public string? About { get; set; }
     public int? Seats { get; set; }
     public DateTimeOffset? EventAt { get; set; }
-    public string? PlaceRef { get; set; }
 }
 
-// POST /trips/places/resolve: {cityKey, spotId} | {cityKey, name, latitude, longitude}.
-[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public class ResolvePlaceRequest
+// POST /trips/cities/district (body = NearestCityRequest): the live catalog cities inside the district of the point.
+// district is absent (and items empty) when the point is in no active district.
+public class DistrictCitiesDto
 {
-    public long CityKey { get; set; }
-    public string? SpotId { get; set; }
-    public string? Name { get; set; }
-    public double? Latitude { get; set; }
-    public double? Longitude { get; set; }
-}
-
-public class PlaceRefDto
-{
-    public string PlaceRef { get; set; } = string.Empty;
-    public string Name { get; set; } = string.Empty;
-    public string Detail { get; set; } = string.Empty;
-    public double Latitude { get; set; }
-    public double Longitude { get; set; }
-    public DateTime ExpiresAt { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? District { get; set; }
+    public List<TripCityDto> Items { get; set; } = [];
 }
 
 // POST /trips/cities/nearest (a device point never travels in a query string).

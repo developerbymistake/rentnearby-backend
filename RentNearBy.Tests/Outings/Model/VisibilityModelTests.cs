@@ -69,7 +69,7 @@ public class VisibilityModelTests
 
     [Fact]
     public void UpdateTripRequest_HasExactlyTheEditableMembers()
-        => Assert.Equal(new[] { "About", "EventAt", "PlaceRef", "Seats", "Title", "Version" },
+        => Assert.Equal(new[] { "About", "EventAt", "Seats", "Title", "Version" },
             typeof(UpdateTripRequest).GetProperties().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
 
     // ------------------------------------------------------------------------------------------------ SQL fragments

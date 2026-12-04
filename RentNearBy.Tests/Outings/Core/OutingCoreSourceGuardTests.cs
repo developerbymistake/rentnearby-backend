@@ -50,7 +50,8 @@ public class OutingCoreSourceGuardTests
         Assert.DoesNotContain("/invite\"", routes);
         Assert.DoesNotContain("MapGet(\"/cities/nearest\"", routes);
         Assert.Contains("MapPost(\"/cities/nearest\"", routes);
-        Assert.Contains("MapPost(\"/places/resolve\"", routes);
+        Assert.DoesNotContain("/places/resolve", routes);
+        Assert.Contains("MapPost(\"/cities/district\"", routes);
         Assert.Contains("MapGet(\"/locked\"", routes);
         Assert.Contains("MapGet(\"/mine\"", routes);
     }
@@ -65,8 +66,8 @@ public class OutingCoreSourceGuardTests
         string[] lane =
         [
             "OutingService.cs", "OutingReader.cs", "OutingAccess.cs", "OutingSeats.cs", "OutingPlacesService.cs", "OutingPlacesReader.cs",
-            "EventCityRule.cs", "OutingPlaceRef.cs", "PhotonPlaceVerifier.cs", "TripItemHandlers.cs", "TripPlacesHandlers.cs",
-            "TripPlaceRefHandlers.cs", "SeekerFeedReader.cs", "NearbyDigestJob.cs", "TripTimerService.cs", "TripCompactionRule.cs",
+            "EventCityRule.cs", "DistrictAreas.cs", "TripItemHandlers.cs", "TripPlacesHandlers.cs",
+            "SeekerFeedReader.cs", "NearbyDigestJob.cs", "TripTimerService.cs", "TripCompactionRule.cs",
         ];
         foreach (var (path, text) in Services().Where(f => lane.Contains(Path.GetFileName(f.Path))))
             Assert.False(text.Contains(removed, StringComparison.Ordinal), $"{path}: {removed}");
@@ -78,7 +79,7 @@ public class OutingCoreSourceGuardTests
     {
         var log = new Regex(@"Log(Information|Warning|Error|Debug)\([^;]*\b(Latitude|Longitude|lat|lng|Title|About|Name|PlaceRef)\b[^;]*\);");
         foreach (var (path, text) in OutingModel.Sources("RentNearBy.Infrastructure", "Services", "Outings")
-                     .Where(f => Path.GetFileName(f.Path) is "OutingService.cs" or "OutingPlacesService.cs" or "PhotonPlaceVerifier.cs" or "OutingPlaceRef.cs"))
+                     .Where(f => Path.GetFileName(f.Path) is "OutingService.cs" or "OutingPlacesService.cs" or "EventCityRule.cs" or "DistrictAreas.cs"))
             Assert.False(log.IsMatch(text), $"{path}: logs a point or a text");
     }
 

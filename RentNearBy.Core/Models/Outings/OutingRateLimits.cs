@@ -45,7 +45,6 @@ public static class OutingRateLimits
     public static BuddyRateLimit Invite(Guid userId) => new($"outing:invite:{userId}", OutingLimits.InvitesPerDay, Day);
     public static BuddyRateLimit LinkRedeem(Guid userId) => new($"outing:link:{userId}", 20, Hour);
     public static BuddyRateLimit LinkRotate(Guid userId) => new($"outing:rotate:{userId}", 5, Day);
-    public static BuddyRateLimit PlaceResolve(Guid userId) => new($"outing:place:{userId}", 30, Minute);
     public static BuddyRateLimit Travel(Guid userId) => new($"outing:travel:{userId}", 30, Hour);
     public static BuddyRateLimit EventCity(Guid userId) => new($"outing:eventcity:{userId}", 30, Day);
     public static BuddyRateLimit Feedback(Guid userId) => new($"outing:feedback:{userId}", OutingLimits.FeedbackPerDay, Day);

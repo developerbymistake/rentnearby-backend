@@ -1,4 +1,3 @@
-using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -68,24 +67,6 @@ public class OutingCoreIntegrationTests(TestDatabase db) : IntegrationTestBase(d
         private static Task<IReadOnlyList<TripClosurePush>> Empty() => Task.FromResult<IReadOnlyList<TripClosurePush>>([]);
     }
 
-    private sealed class PinResolver(TripCityInfo? city) : ICityResolver
-    {
-        public double BoxKm => 30;
-        public Task<CityPin> ResolveAsync(double lat, double lng) => Task.FromResult(new CityPin(true, city));
-        public Task<CityPin> FindAsync(long cityKey) => Task.FromResult(new CityPin(true, city));
-        public Task<IReadOnlyList<T>> FilterAsync<T>(IEnumerable<T> items, Func<T, (double Lat, double Lng)?> point, long cityKey)
-            => Task.FromResult<IReadOnlyList<T>>(items.ToList());
-        public Task WarmAsync(double lat, double lng) => Task.CompletedTask;
-    }
-
-    private static readonly OutingPlaceRef Refs = new(Encoding.UTF8.GetBytes("integration-test-key-0123456789abcdef"));
-
-    private static readonly TripCityInfo Nainital = new()
-    {
-        CityKey = FakeCityCatalog.Nainital, Name = "Nainital", StateName = "Uttarakhand", Latitude = 29.38, Longitude = 79.45,
-        Status = TripSpotStatuses.Ready,
-    };
-
     private sealed record Harness(OutingService Service, OutingReader Reader, NoLimitGuard Guard, NoNotices Notices, RecordingLiveHints Hints);
 
     private static Harness Build(ApplicationDbContext ctx, NoLimitGuard? guard = null)
@@ -96,7 +77,7 @@ public class OutingCoreIntegrationTests(TestDatabase db) : IntegrationTestBase(d
         var hints = new RecordingLiveHints();
         var notices = new NoNotices();
         guard ??= new NoLimitGuard();
-        var service = new OutingService(ctx, new UnitOfWork(ctx), new FakeCityCatalog(), new EventCityRule(new PinResolver(Nainital), Refs),
+        var service = new OutingService(ctx, new UnitOfWork(ctx), new FakeCityCatalog(), EventDistrictFakes.Rule(),
             guard, SocialTestSeams.GroupChat(ctx, ac), notices, new NoticeWriter(ctx), new NoClosure(), new SavedJourneyRepository(ctx),
             hints, reader, seeker, TimeProvider.System, NullLogger<OutingService>.Instance);
         return new Harness(service, reader, guard, notices, hints);
@@ -193,30 +174,55 @@ public class OutingCoreIntegrationTests(TestDatabase db) : IntegrationTestBase(d
     }
 
     [IntegrationFact]
-    public async Task Event_with_a_device_in_another_city_is_refused_and_never_stores_the_point()
+    public async Task Event_takes_a_city_of_the_device_district_and_never_stores_the_point()
     {
         await using var ctx = CreateContext();
         var (owner, _) = await PeopleAsync(ctx, 0);
+        await EnsureDistrictAsync(ctx);
         var h = Build(ctx);
         var head = (await h.Service.HeadAsync(owner))!;
-        var other = Refs.Issue(new VerifiedPlace(VerifiedPlace.SourceSpot, "x", FakeCityCatalog.Almora, "Mall", "Almora", 29.6, 79.66, default), DateTime.UtcNow);
         var body = new CreateTripRequest
         {
             ClientTripId = Guid.NewGuid(), Kind = OutingKinds.WireEvent, Title = "Sunset at the boat club", Seats = 4,
             JoinGender = JoinGenders.Anyone, Visibility = OutingVisibilities.WirePublic, EventAt = DateTimeOffset.UtcNow.AddDays(2),
-            PlaceRef = other, DevicePoint = new DevicePointRequest { Latitude = 29.38, Longitude = 79.45 },
+            CityKey = FakeCityCatalog.Almora, DevicePoint = new DevicePointRequest { Latitude = 29.3919, Longitude = 79.4542 },
         };
         Assert.Equal(SocialErrorTypes.PlaceOutsideCity, (await h.Service.CreateAsync(owner, head, body)).ErrorType);
 
-        body.PlaceRef = Refs.Issue(new VerifiedPlace(VerifiedPlace.SourceSpot, "boat-club", FakeCityCatalog.Nainital, "Tallital Boat Club",
-            "Mall Road", 29.3803, 79.4636, default), DateTime.UtcNow);
+        body.CityKey = EventDistrictFakes.Haldwani;
         var ok = await h.Service.CreateAsync(owner, head, body);
         Assert.True(ok.Ok, ok.ErrorType);
         var row = await ctx.Trips.AsNoTracking().SingleAsync(t => t.Id == ok.Value!.TripId);
-        Assert.Equal("spot:boat-club", row.PlaceRef);
-        Assert.Equal(29.3803, row.PlaceLatitude);
+        Assert.Equal(EventDistrictFakes.Haldwani, row.CityKey);
+        Assert.Equal("Haldwani", row.CityName);
+        Assert.Equal("Haldwani", row.PlaceName);
+        Assert.Null(row.PlaceDetail);
+        Assert.Equal(29.22, row.PlaceLatitude);
+        Assert.Equal(79.51, row.PlaceLongitude);
+        Assert.Equal(EventDistrictFakes.NainitalDistrict, row.DistrictId);
         Assert.Equal(row.StartDate, row.EndDate);
         Assert.Null(row.DateMode);
+
+        var at = DateTimeOffset.UtcNow.AddDays(3);
+        var moved = await h.Service.UpdateAsync(owner, row.Id, new UpdateTripRequest { Version = 1, EventAt = at });
+        Assert.True(moved.Ok, moved.ErrorType);
+        var after = await ctx.Trips.AsNoTracking().SingleAsync(t => t.Id == row.Id);
+        Assert.Equal(at.UtcDateTime, after.EventAt!.Value, TimeSpan.FromMilliseconds(1));
+        Assert.Equal(row.CityKey, after.CityKey);
+        Assert.Equal(row.PlaceName, after.PlaceName);
+        Assert.Equal(row.DistrictId, after.DistrictId);
+    }
+
+    // Trips.DistrictId may point at a district row: the fake district gets one.
+    private static async Task EnsureDistrictAsync(ApplicationDbContext ctx)
+    {
+        if (await ctx.Districts.AnyAsync(d => d.Id == EventDistrictFakes.NainitalDistrict)) return;
+        ctx.Districts.Add(new District
+        {
+            Id = EventDistrictFakes.NainitalDistrict, Name = "Nainital fake", StateName = "Test", IsActive = false,
+            CreatedAt = DateTime.UtcNow,
+        });
+        await ctx.SaveChangesAsync();
     }
 
     [IntegrationFact]

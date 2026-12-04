@@ -110,7 +110,8 @@ public static class TaxiRingPayload
         var a = string.IsNullOrWhiteSpace(from) ? null : from.Trim();
         var b = string.IsNullOrWhiteSpace(place) ? null : place.Trim();
         if (a is null) return b ?? string.Empty;
-        return b is null ? a : $"{a} to {b}";
+        // An event venue is a city: a pickup of the same name is written once.
+        return b is null || string.Equals(a, b, StringComparison.OrdinalIgnoreCase) ? a : $"{a} to {b}";
     }
 
     // "Kathgodam to Nainital, Ranikhet"; after three cities "+N" for the rest.

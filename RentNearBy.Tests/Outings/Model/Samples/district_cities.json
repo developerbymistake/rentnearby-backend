@@ -1,0 +1,31 @@
+{
+  "district": "Nainital",
+  "items": [
+    {
+      "cityKey": 210000001,
+      "name": "Nainital",
+      "districtName": "Nainital",
+      "stateName": "Uttarakhand",
+      "latitude": 29.38,
+      "longitude": 79.45,
+      "imageUrl": null,
+      "coverUrl": null,
+      "isPopularDestination": true,
+      "status": "Ready",
+      "spotCount": 22
+    },
+    {
+      "cityKey": 210000009,
+      "name": "Haldwani",
+      "districtName": "Nainital",
+      "stateName": "Uttarakhand",
+      "latitude": 29.22,
+      "longitude": 79.51,
+      "imageUrl": null,
+      "coverUrl": null,
+      "isPopularDestination": false,
+      "status": "NotReady",
+      "spotCount": 0
+    }
+  ]
+}

@@ -24,6 +24,10 @@
       "type": "CreateTripRequest",
       "role": "request"
     },
+    "district_cities.json": {
+      "type": "DistrictCitiesDto",
+      "role": "response"
+    },
     "event_city.json": {
       "type": "EventCityDto",
       "role": "response"
@@ -236,10 +240,6 @@
       "type": "PersonLiteDto",
       "role": "response"
     },
-    "place_ref.json": {
-      "type": "PlaceRefDto",
-      "role": "response"
-    },
     "plan_changed.json": {
       "type": "PlanChangedDto",
       "role": "response"
@@ -295,14 +295,6 @@
     "request_inbox_row_join.json": {
       "type": "RequestInboxRowDto",
       "role": "response"
-    },
-    "resolve_place_search_request.json": {
-      "type": "ResolvePlaceRequest",
-      "role": "request"
-    },
-    "resolve_place_spot_request.json": {
-      "type": "ResolvePlaceRequest",
-      "role": "request"
     },
     "send_friend_request_body.json": {
       "type": "SendFriendRequestBody",
@@ -401,8 +393,6 @@
     "error_PeopleInvalid.json",
     "error_PersonNotFound.json",
     "error_PlaceOutsideCity.json",
-    "error_PlaceRefInvalid.json",
-    "error_PlaceSearchUnavailable.json",
     "error_PlanLimitReached.json",
     "error_PlanLocked.json",
     "error_PlusRequired.json",

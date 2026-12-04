@@ -46,7 +46,6 @@ public class OutingLimitsPinTests
         Assert.Equal(30, OutingLimits.ProfileViewKeepDays);
         Assert.Equal(5, OutingLimits.ConnectionsPerUser);
         Assert.Equal(16 * 1024, OutingLimits.RequestBodyMaxBytes);
-        Assert.Equal(30, OutingLimits.PlaceRefMinutes);
         Assert.Equal(5, OutingLimits.GoingPreviewMax);
         Assert.Equal(50, OutingLimits.LockedListMax);
         Assert.Equal(50, OutingLimits.PageMax);

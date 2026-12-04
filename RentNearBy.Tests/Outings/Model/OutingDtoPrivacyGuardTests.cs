@@ -135,13 +135,12 @@ public class OutingDtoPrivacyGuardTests
     }
 
     [Fact]
-    public void CreateAndResolve_AllowedProperties()
+    public void CreateAndEventCity_AllowedProperties()
     {
         Assert.Equal(
-            Sorted("ClientTripId", "Kind", "Title", "About", "Seats", "JoinGender", "Visibility", "CityKey", "When", "EventAt", "PlaceRef", "DevicePoint"),
+            Sorted("ClientTripId", "Kind", "Title", "About", "Seats", "JoinGender", "Visibility", "CityKey", "When", "EventAt", "DevicePoint"),
             Names(typeof(CreateTripRequest)));
-        Assert.Equal(Sorted("CityKey", "SpotId", "Name", "Latitude", "Longitude"), Names(typeof(ResolvePlaceRequest)));
-        Assert.Equal(Sorted("PlaceRef", "Name", "Detail", "Latitude", "Longitude", "ExpiresAt"), Names(typeof(PlaceRefDto)));
+        Assert.Equal(Sorted("District", "Items"), Names(typeof(DistrictCitiesDto)));
         Assert.Equal(Sorted("When", "Adults", "Children", "Version"), Names(typeof(TravelRequest)));
         Assert.Equal(Sorted("Available", "WithinGuard", "City"), Names(typeof(NearestCityDto)));
     }
@@ -180,7 +179,6 @@ public class OutingDtoPrivacyGuardTests
     [InlineData(typeof(TravelRequest))]
     [InlineData(typeof(WhenRequest))]
     [InlineData(typeof(DevicePointRequest))]
-    [InlineData(typeof(ResolvePlaceRequest))]
     [InlineData(typeof(NearestCityRequest))]
     [InlineData(typeof(PutPlacesRequest))]
     [InlineData(typeof(PlaceRefItemRequest))]

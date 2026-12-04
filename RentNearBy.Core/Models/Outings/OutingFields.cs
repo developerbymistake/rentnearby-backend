@@ -31,7 +31,6 @@ public static class OutingFields
     public const string FieldCityKey = "cityKey";
     public const string FieldWhen = "when";
     public const string FieldEventAt = "eventAt";
-    public const string FieldPlaceRef = "placeRef";
     public const string FieldDevicePoint = "devicePoint";
     public const string FieldClientTripId = "clientTripId";
     public const string FieldClientRequestId = "clientRequestId";

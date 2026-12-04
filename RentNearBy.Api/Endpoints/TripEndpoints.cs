@@ -11,6 +11,7 @@ public static class TripEndpoints
         // Atlas catalog (kept): any signed-in role, except the spot list and supply (traveller pages).
         group.MapGet("/cities", TripHandlers.GetCities).RequireAuthorization();
         group.MapPost("/cities/nearest", TripHandlers.NearestCity).RequireAuthorization();
+        group.MapPost("/cities/district", TripHandlers.DistrictCities).SeekerOnly();
         group.MapGet("/cities/version", TripHandlers.GetCitiesVersion).RequireAuthorization();
         group.MapGet("/cities/{cityKey:long}/spots", TripHandlers.GetCitySpots).SeekerOnly();
         group.MapGet("/cities/{cityKey:long}/spots/{spotId}", TripHandlers.GetCitySpot).RequireAuthorization();
@@ -18,7 +19,6 @@ public static class TripEndpoints
         group.MapGet("/map-packs/{stateId:guid}/{version}", TripMapPackHandlers.GetMapPack).RequireAuthorization();
 
         // Plans and events.
-        group.MapPost("/places/resolve", TripPlaceRefHandlers.Resolve).SeekerOnly();
         group.MapGet("/places/index", TripPlaceIndexHandlers.Index).SeekerOnly();
         group.MapGet("/mine", TripItemHandlers.Mine).SeekerOnly();
         group.MapGet("/locked", TripItemHandlers.Locked).SeekerOnly();

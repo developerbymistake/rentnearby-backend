@@ -32,7 +32,7 @@ public class OutingErrorTypesTests
     {
         string[] expected =
         [
-            "InvalidPlan", "PlaceRefInvalid", "TextNotAllowed", "TextTooLong", "SelfRequest", "TripDatesInvalid", "TripTooLong",
+            "InvalidPlan", "TextNotAllowed", "TextTooLong", "SelfRequest", "TripDatesInvalid", "TripTooLong",
             "PeopleInvalid", "SightseeingDatesInvalid", "EventTaxiShape", "StayDatesOutsideTrip",
             "SeekerOnly", "ProfileRequired", "GenderRuleRefused", "PlusRequired", "SocialOnHold", "FriendRequestsOnHold", "NotTripOwner",
             "IdentityLocked",
@@ -45,7 +45,7 @@ public class OutingErrorTypesTests
             "RequestEnded",
             "PlaceOutsideCity",
             "CreateLimit", "JoinRequestLimit", "FriendDailyLimit", "NewChatLimit", "TooManyRequests",
-            "CityCatalogUnavailable", "PlaceSearchUnavailable",
+            "CityCatalogUnavailable",
         ];
         Assert.Equal(expected.OrderBy(t => t, StringComparer.Ordinal).ToArray(),
             SocialErrorTypes.Contract.Keys.OrderBy(t => t, StringComparer.Ordinal).ToArray());

@@ -1,5 +1,4 @@
 using System.Data.Common;
-using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
@@ -25,13 +24,11 @@ namespace RentNearBy.Tests.Support.Outings;
 // A real OutingService on one context with the real limit guard (owner advisory lock), for parallel create tests.
 public static class OutingServiceKit
 {
-    private static readonly OutingPlaceRef Refs = new(Encoding.UTF8.GetBytes("integration-test-key-0123456789abcdef"));
-
     public static OutingService Service(ApplicationDbContext ctx, ISeekerLimits limits)
     {
         var reader = new OutingReader(ctx, limits, new ConfigurationBuilder().Build(), TimeProvider.System);
         var ac = SocialTestSeams.AfterCommit(ctx);
-        return new OutingService(ctx, new UnitOfWork(ctx), new FakeCityCatalog(), new EventCityRule(new NoCity(), Refs),
+        return new OutingService(ctx, new UnitOfWork(ctx), new FakeCityCatalog(), EventDistrictFakes.Rule(),
             new OutingLimitGuard(ctx, limits), SocialTestSeams.GroupChat(ctx, ac), new NoNotices(), new NoticeWriter(ctx), new NoClosure(),
             new SavedJourneyRepository(ctx), new RecordingLiveHints(), reader, limits, TimeProvider.System, NullLogger<OutingService>.Instance);
     }
@@ -71,16 +68,6 @@ public static class OutingServiceKit
         public Task<IReadOnlyList<TripClosurePush>> OnTaxiRateClearedAsync(Guid taxiId) => Empty();
         public Task AfterCommitAsync(IReadOnlyList<TripClosurePush> pushes) => Task.CompletedTask;
         private static Task<IReadOnlyList<TripClosurePush>> Empty() => Task.FromResult<IReadOnlyList<TripClosurePush>>([]);
-    }
-
-    private sealed class NoCity : ICityResolver
-    {
-        public double BoxKm => 30;
-        public Task<CityPin> ResolveAsync(double lat, double lng) => Task.FromResult(new CityPin(true, null));
-        public Task<CityPin> FindAsync(long cityKey) => Task.FromResult(new CityPin(true, null));
-        public Task<IReadOnlyList<T>> FilterAsync<T>(IEnumerable<T> items, Func<T, (double Lat, double Lng)?> point, long cityKey)
-            => Task.FromResult<IReadOnlyList<T>>([]);
-        public Task WarmAsync(double lat, double lng) => Task.CompletedTask;
     }
 }
 
