@@ -21,6 +21,21 @@ public class ConversationRepository : Repository<Conversation>, IConversationRep
                 && db.TripEnquiries.Any(e => e.ConversationId == c.Id && (callerIsSeeker || e.TravellerUserId != userId))
                 && !db.Messages.Any(m => m.ConversationId == c.Id && realTypes.Contains(m.Type))));
 
+    // The Chats list's Unread chip and name search, over the caller's own rows: other person, stay name, city (else district).
+    public static IQueryable<Conversation> Filtered(
+        IQueryable<Conversation> rows, ApplicationDbContext db, Guid userId, bool unread, string? q)
+    {
+        if (unread) rows = rows.Where(c => (c.RenterId == userId && c.UnreadCountForRenter > 0) || (c.OwnerId == userId && c.UnreadCountForOwner > 0));
+        if (ListSearch.Pattern(q) is { } like)
+            rows = rows.Where(c =>
+                db.Users.Any(u => u.Id == (c.RenterId == userId ? c.OwnerId : c.RenterId) && EF.Functions.ILike(u.Name!, like, "\\"))
+                || (c.ListingType == ListingKinds.Stay && db.StayListings.Any(s => s.Id == c.ListingId
+                    && (EF.Functions.ILike(s.Name!, like, "\\")
+                        || (s.City != null && EF.Functions.ILike(s.City.Name, like, "\\"))
+                        || (s.City == null && s.District != null && EF.Functions.ILike(s.District.Name, like, "\\"))))));
+        return rows;
+    }
+
     public Task<IReadOnlyList<Conversation>> GetForUserPagedAsync(Guid userId, int offset, int limit)
         => OffsetPageAsync(_context.Conversations.Where(c => c.RenterId == userId || c.OwnerId == userId), offset, limit);
 

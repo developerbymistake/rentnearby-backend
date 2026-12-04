@@ -9,12 +9,6 @@ namespace RentNearBy.Infrastructure.Repositories;
 
 public class DistrictRepository(ApplicationDbContext context) : Repository<District>(context), IDistrictRepository
 {
-    public async Task<IEnumerable<District>> GetAllWithCitiesAsync()
-        => await _dbSet.AsNoTracking()
-            .Include(d => d.Cities.OrderBy(c => c.Name))
-            .OrderBy(d => d.Name)
-            .ToListAsync();
-
     public Task<List<DistrictDto>> GetAllDtosAsync()
         => _dbSet.AsNoTracking()
             .Select(d => new DistrictDto

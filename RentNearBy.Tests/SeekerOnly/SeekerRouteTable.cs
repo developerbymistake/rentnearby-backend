@@ -205,17 +205,10 @@ public static class SeekerRouteTable
         "GET /api/v1/users/{userId:guid}/block-context",
     ];
 
-    // 8 routes
+    // 1 route
     public static readonly string[] Journeys =
     [
         "POST /api/v1/taxis/ways/ask",
-        "POST /api/v1/taxis/journeys",
-        "GET /api/v1/taxis/journeys",
-        "GET /api/v1/taxis/journeys/{id:guid}",
-        "DELETE /api/v1/taxis/journeys/{id:guid}",
-        "POST /api/v1/taxis/journeys/{id:guid}/refresh",
-        "PUT /api/v1/taxis/journeys/{id:guid}/legs/{legIndex:int}/driver",
-        "PUT /api/v1/taxis/journeys/{id:guid}/status",
     ];
 
     // 17 routes: Bakhli social (CONTRACT_SOCIAL section 2, Discover 3), every one SeekerOnly

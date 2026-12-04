@@ -29,7 +29,6 @@ public class ServiceCollectionExtensionsTests
     [InlineData(typeof(RetentionRunner))]
     [InlineData(typeof(DeletedAccountRecordPurgeService))]
     [InlineData(typeof(TripTimerService))]
-    [InlineData(typeof(JourneyWatchService))]
     [InlineData(typeof(PlanLifecycleService))]
     [InlineData(typeof(OutboxRelayService))]
     [InlineData(typeof(PushDeliveryWorkerService))]

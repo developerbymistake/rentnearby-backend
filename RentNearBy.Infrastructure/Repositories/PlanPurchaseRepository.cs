@@ -23,18 +23,6 @@ public class PlanPurchaseRepository(ApplicationDbContext context) : IPlanPurchas
     public async Task<PlanPurchase?> GetByIdempotencyKeyAsync(string key)
         => await context.PlanPurchases.AsNoTracking().FirstOrDefaultAsync(p => p.ClientIdempotencyKey == key);
 
-    public async Task<PlanPurchase?> GetByPlayOrderIdAsync(string playOrderId)
-        => await context.PlanPurchases.AsNoTracking().FirstOrDefaultAsync(p => p.PlayOrderId == playOrderId);
-
-    public async Task<List<PlanPurchase>> GetByPlayOrderIdsAsync(IReadOnlyCollection<string> playOrderIds)
-    {
-        if (playOrderIds.Count == 0) return [];
-        var ids = playOrderIds.Distinct().ToList();
-        return await context.PlanPurchases.AsNoTracking()
-            .Where(p => p.PlayOrderId != null && ids.Contains(p.PlayOrderId))
-            .ToListAsync();
-    }
-
     public async Task<PlanPurchase?> GetLatestGrantedBySubscriptionAsync(Guid playSubscriptionId)
         => await context.PlanPurchases.AsNoTracking()
             .Where(p => p.PlaySubscriptionId == playSubscriptionId

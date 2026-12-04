@@ -23,7 +23,4 @@ public class UserPlanRepository(ApplicationDbContext context) : Repository<UserP
             .OrderByDescending(u => u.CreatedAt)
             .Take(limit)
             .ToListAsync();
-
-    public async Task<bool> HasAnyAsync(Guid userId, string featureKey)
-        => await _dbSet.AnyAsync(u => u.UserId == userId && u.FeatureKey == featureKey);
 }

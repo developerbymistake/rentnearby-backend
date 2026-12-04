@@ -109,17 +109,6 @@ public class NotificationRepository(ApplicationDbContext context)
             ON CONFLICT ("UserId", "NotificationId") DO NOTHING
             """);
 
-    // A repeating alert keeps one inbox row: older rows of this type for this enquiry go (their reads cascade).
-    public async Task<int> DeleteSupersededAsync(Guid userId, string type, Guid enquiryId, Guid keepId)
-    {
-        var probe = JsonSerializer.Serialize(new { enquiryId });
-        return await _context.Database.ExecuteSqlInterpolatedAsync($"""
-            DELETE FROM "NotificationEvents"
-            WHERE "TargetUserId" = {userId} AND "Type" = {type} AND "Id" <> {keepId}
-              AND "ActionArgumentsJson" @> {probe}::jsonb
-            """);
-    }
-
     // NotificationRead rows go with their event via the cascade FK.
     public async Task<int> DeleteByActionRouteForUserAsync(Guid userId, string actionRoute)
         => await _context.NotificationEvents

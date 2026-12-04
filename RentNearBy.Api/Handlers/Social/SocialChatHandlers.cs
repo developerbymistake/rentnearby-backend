@@ -16,11 +16,12 @@ public static class SocialChatHandlers
 {
     public static Task<IResult> Rooms(
         ClaimsPrincipal principal, SocialChatService chat, IRateLimitService limiter, HttpContext http, CancellationToken ct,
-        string? bucket = null, string? cursor = null, int? limit = null)
+        string? bucket = null, string? cursor = null, int? limit = null, bool? unread = null, bool? friends = null, string? q = null)
     {
         if (ChatBuckets.FromQuery(bucket) is not { } b) return Task.FromResult(BadRequestResponse("Bucket must be people, trips or requests."));
         if (!BuddyHttp.TryKeyset(cursor, out var key)) return Task.FromResult(BuddyHttp.BadCursor());
-        return SocialHttp.ReadAsync(principal, limiter, http, async me => OkResponse(await chat.RoomsAsync(me, b, key, SocialSql.Clamp(limit), ct)));
+        return SocialHttp.ReadAsync(principal, limiter, http, async me => OkResponse(await chat.RoomsAsync(me, b, key, SocialSql.Clamp(limit), ct,
+            unread == true, friends == true, q)));
     }
 
     public static Task<IResult> WithUser(

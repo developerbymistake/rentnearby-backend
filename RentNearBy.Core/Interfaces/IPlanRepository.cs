@@ -10,5 +10,4 @@ public interface IPlanRepository : IRepository<Plan>
     Task<bool> CodeExistsAsync(string featureKey, string code, Guid? exceptId);
     // Replaces the plan's features and prices as a set (tracked; caller saves).
     void ReplaceDetails(Plan plan, IEnumerable<PlanFeature> features, IEnumerable<PlanPrice> prices);
-    Task<int> CountActiveHoldersAsync(Guid planId);
 }

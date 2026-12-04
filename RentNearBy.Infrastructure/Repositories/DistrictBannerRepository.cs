@@ -22,12 +22,6 @@ public class DistrictBannerRepository(ApplicationDbContext context)
     public async Task<bool> ExistsByDistrictIdAsync(Guid districtId)
         => await _dbSet.AnyAsync(b => b.DistrictId == districtId);
 
-    public async Task<IEnumerable<DistrictBanner>> GetAllWithDistrictAsync()
-        => await _dbSet.AsNoTracking()
-            .Include(b => b.District)
-            .OrderByDescending(b => b.CreatedAt)
-            .ToListAsync();
-
     public async Task<(IReadOnlyList<DistrictBanner> Items, bool HasMore)> GetAllWithDistrictPagedAsync(int page, int pageSize)
     {
         var take = pageSize + 1;

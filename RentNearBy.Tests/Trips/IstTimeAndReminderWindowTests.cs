@@ -25,27 +25,6 @@ public class IstTimeAndReminderWindowTests
     }
 
     [Fact]
-    public void Journey_eve_no_longer_fires_just_after_midnight()
-    {
-        var travel = new DateOnly(2026, 11, 12);
-        // 00:05 IST on 11 Nov (the old date-only rule sent here) and 23:50 IST on 10 Nov are outside; 18:00 IST on 11 Nov is in.
-        Assert.False(JourneyEveRules.InWindow(travel, Utc(2026, 11, 10, 18, 35)));
-        Assert.False(JourneyEveRules.InWindow(travel, Utc(2026, 11, 10, 18, 20)));
-        Assert.True(JourneyEveRules.InWindow(travel, Utc(2026, 11, 11, 12, 30)));
-        Assert.False(JourneyEveRules.InWindow(travel, Utc(2026, 11, 12, 3, 0)));
-    }
-
-    [Fact]
-    public void Journey_eve_key_carries_the_date()
-    {
-        var id = Guid.Parse("11111111-2222-3333-4444-555555555555");
-        var key = JourneyEveRules.Key(id, new DateOnly(2026, 11, 12));
-        Assert.Equal("jrn:e:11111111222233334444555555555555:20261112", key);
-        Assert.True(key.Length <= 80);
-        Assert.NotEqual(key, JourneyEveRules.Key(id, new DateOnly(2026, 11, 13)));
-    }
-
-    [Fact]
     public void Quiet_hours_wrap_midnight_and_wake_at_seven_ist()
     {
         Assert.False(IstTime.IsQuiet(Utc(2026, 11, 11, 16, 29), 22, 7));
@@ -123,6 +102,5 @@ public class IstTimeAndReminderWindowTests
         Assert.Equal("d3:" + t + ":20261112", TripReminderRules.StartsInKey(trip, date));
         Assert.Equal("d0:" + t + ":20261112", TripReminderRules.TodayKey(trip, date));
         Assert.Equal("done:" + t + ":20261112", TripReminderRules.MarkCompleteKey(trip, date));
-        Assert.Equal(JourneyEveRules.KeyPrefix + t.Replace("-", "") + ":20261112", JourneyEveRules.Key(trip, date));
     }
 }

@@ -29,9 +29,6 @@ public interface INotificationRepository : IRepository<NotificationEvent>
     // rows after the watermark get a read row and the watermark stays, so the hidden traveller rows keep their read state.
     Task<int> MarkAllReadAsync(Guid userId, bool seeker);
 
-    // Deletes the user's other rows of this type whose ActionArgumentsJson carries enquiryId (one inbox row per alert).
-    Task<int> DeleteSupersededAsync(Guid userId, string type, Guid enquiryId, Guid keepId);
-
     Task<int> DeleteByActionRouteForUserAsync(Guid userId, string actionRoute);
 
     // Clear all: ONE DELETE of the rows targeted at this user (read rows cascade). seeker = false keeps the hidden traveller rows.

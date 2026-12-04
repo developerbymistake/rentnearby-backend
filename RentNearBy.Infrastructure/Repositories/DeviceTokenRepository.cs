@@ -39,12 +39,6 @@ public class DeviceTokenRepository(ApplicationDbContext context) : IDeviceTokenR
         });
     }
 
-    public async Task<IEnumerable<DeviceToken>> GetValidByUserIdAsync(Guid userId)
-        => await context.DeviceTokens
-            .Where(d => d.UserId == userId && d.IsValid)
-            .AsNoTracking()
-            .ToListAsync();
-
     public async Task MarkInvalidAsync(string token)
     {
         // One row per (token, user): a shared device holds several, and a dead token is dead for every one of them.

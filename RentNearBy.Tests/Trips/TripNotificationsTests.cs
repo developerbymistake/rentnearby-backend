@@ -480,6 +480,16 @@ public class TripNotificationsTests
     }
 
     [Fact]
+    public void Traveller_cancel_push_never_carries_the_reason()
+    {
+        var e = StayRow();
+        e.CancelReason = "Family emergency";
+        var n = TripNotifications.TripTravellerCancelled(e, Ctx(Owner));
+        Assert.DoesNotContain("Family emergency", n.Title);
+        Assert.DoesNotContain("Family emergency", n.Body);
+    }
+
+    [Fact]
     public void Admin_close_includes_the_note()
     {
         var e = StayRow();

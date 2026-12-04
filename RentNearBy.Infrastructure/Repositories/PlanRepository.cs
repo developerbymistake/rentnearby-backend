@@ -86,7 +86,4 @@ public class PlanRepository(ApplicationDbContext context) : Repository<Plan>(con
             plan.Prices.Remove(stale);
         }
     }
-
-    public async Task<int> CountActiveHoldersAsync(Guid planId)
-        => await _context.UserPlans.CountAsync(u => u.PlanId == planId && u.Status == UserPlanStatuses.Active);
 }

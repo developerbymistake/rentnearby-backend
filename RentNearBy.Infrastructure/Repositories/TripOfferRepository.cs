@@ -25,12 +25,6 @@ public class TripOfferRepository(ApplicationDbContext context) : Repository<Trip
         return rows.GroupBy(o => o.TripEnquiryId).ToDictionary(g => g.Key, g => g.ToList());
     }
 
-    public async Task<TripOffer?> GetPendingAsync(Guid enquiryId)
-        => await _dbSet
-            .Where(o => o.TripEnquiryId == enquiryId && o.Status == TripOfferStatuses.Pending)
-            .OrderByDescending(o => o.CreatedAt)
-            .FirstOrDefaultAsync();
-
     public async Task<IReadOnlyList<TripOffer>> GetExpiredPendingAsync(DateTime nowUtc, int take)
         => await _dbSet.AsNoTracking()
             .Where(o => o.Status == TripOfferStatuses.Pending && o.ValidUntil != null && o.ValidUntil <= nowUtc)

@@ -182,7 +182,6 @@ public class TaxiLifecycleRoutesTests
         Assert.Contains("NOT rt.\"HiddenByPlan\"", RentNearBy.Infrastructure.Services.TaxiRequests.TaxiPickupPlaces.FromCitiesSql);
         Assert.Contains("NOT rt.\"HiddenByPlan\"", RentNearBy.Infrastructure.Services.TaxiRequests.TaxiPickupPlaces.DriversToCitySql);
         var saved = Src("RentNearBy.Infrastructure", "Repositories", "SavedJourneyRepository.cs");
-        Assert.Contains("WHERE NOT r.\"HiddenByPlan\"", saved);
         Assert.Contains("AND NOT r.\"HiddenByPlan\"", saved);
     }
 }

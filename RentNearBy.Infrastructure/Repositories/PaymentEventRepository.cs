@@ -38,13 +38,6 @@ public class PaymentEventRepository(ApplicationDbContext context) : IPaymentEven
             .Take(limit)
             .ToListAsync();
 
-    public async Task<List<PaymentEvent>> GetByPlayTokenAsync(string purchaseToken, int limit)
-        => await context.PaymentEvents.AsNoTracking()
-            .Where(p => p.PlayPurchaseToken == purchaseToken)
-            .OrderByDescending(p => p.ReceivedAt)
-            .Take(limit)
-            .ToListAsync();
-
     public async Task<List<PaymentEvent>> GetByPlayTokenOrOrderAsync(string? purchaseToken, string? playOrderId, int limit)
     {
         if (purchaseToken == null && playOrderId == null) return [];

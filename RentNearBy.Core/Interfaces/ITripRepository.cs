@@ -11,6 +11,4 @@ public interface ITripRepository : IRepository<Trip>
     // AsNoTracking; an active exact plan, not muted, with StartDate in startsIn (d3 key not logged) or in startsToday
     // (d0 key not logged). Keyset by Id; Next = null when exhausted.
     Task<(IReadOnlyList<Trip> Items, Guid? Next)> GetDateReminderCandidatesAsync(DateOnly[] startsIn, DateOnly[] startsToday, Guid? after, int take);
-    // AsNoTracking; the caller's trips among ids (one query), tombstones left out.
-    Task<List<Trip>> GetByIdsForOwnerAsync(IReadOnlyCollection<Guid> ids, Guid ownerUserId);
 }

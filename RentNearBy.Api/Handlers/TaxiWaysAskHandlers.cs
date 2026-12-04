@@ -40,7 +40,7 @@ public static class TaxiWaysAskHandlers
                 : BadRequestResponse(validation.Errors[0].ErrorMessage);
 
         var journey = await journeys.GetOwnedAsync(request.JourneyId, callerId, tracked: true);
-        if (journey == null) return JourneyHandlers.NotFound();
+        if (journey == null) return ErrorResponse(404, "Journey not found", JourneyErrorTypes.JourneyNotFound);
         if (journey.Status == JourneyStatuses.Completed) return BadRequestResponse("This journey is completed");
         if (request.Legs.Any(l => journey.Legs.All(x => x.LegIndex != l.LegIndex))) return BadRequestResponse("Unknown leg");
 
@@ -322,7 +322,7 @@ public static class TaxiWaysAskHandlers
             http.Response.Headers[TripBulk.ReplayHeader] = "true";
             return OkResponse(result);
         }
-        return CreatedResponse(result, $"/api/v1/taxis/journeys/{journey.Id}");
+        return CreatedResponse(result, "/api/v1/taxis/ways/ask");
     }
 
     private static TripPushContext LeadPushContext(TaxiRow taxi, TripEnquiry row, string travellerName)

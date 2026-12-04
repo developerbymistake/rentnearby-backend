@@ -41,7 +41,7 @@ public static class ChatHandlers
 
     public static async Task<IResult> GetConversations(
         ClaimsPrincipal principal, int? offset, int? limit, string? cursor,
-        IUnitOfWork unitOfWork, ApplicationDbContext db, bool? chatsOnly = null)
+        IUnitOfWork unitOfWork, ApplicationDbContext db, bool? chatsOnly = null, bool? unread = null, string? q = null)
     {
         if (!UsersHandlers.TryGetUserId(principal, out var callerId)) return UnauthorizedResponse();
 
@@ -60,6 +60,9 @@ public static class ChatHandlers
         var chats = chatsOnly == true
             ? ConversationRepository.ChatRows(db, callerId, SeekerGate.IsSeeker(principal), RealChatTypes)
             : null;
+        if (unread == true || !string.IsNullOrWhiteSpace(q))
+            chats = ConversationRepository.Filtered(
+                chats ?? db.Conversations.Where(c => c.RenterId == callerId || c.OwnerId == callerId), db, callerId, unread == true, q);
         var fetched = useOffset
             ? chats == null
                 ? await unitOfWork.Conversations.GetForUserPagedAsync(callerId, offset!.Value, pageSize + 1)

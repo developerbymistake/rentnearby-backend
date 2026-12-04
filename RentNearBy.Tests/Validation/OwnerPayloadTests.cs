@@ -11,7 +11,6 @@ namespace RentNearBy.Tests.Validation;
 // The exact payload shapes of the owner's phone test (2026-11-07), run through the real validators and pure rules.
 public class OwnerPayloadTests
 {
-    private static readonly SaveJourneyRequestValidator SaveJourney = new();
     private static readonly AskDriversRequestValidator AskDrivers = new();
 
     private static DateOnly Soon => JourneyRules.TodayIst(DateTime.UtcNow).AddDays(10);
@@ -21,55 +20,16 @@ public class OwnerPayloadTests
     private static readonly string Nainital = TaxiWaysKeys.PlaceKeyAtlas(210000456);
     private static readonly string Almora = TaxiWaysKeys.PlaceKeyAtlas(210000789);
 
-    private static SaveJourneyLegRequest Leg(int index, string from, string to, string fromName = "", string toName = "") => new()
-    {
-        LegIndex = index, LegKey = TaxiWaysKeys.LegKey(from, to), FromName = fromName, ToName = toName,
-        FromLat = 29.2, FromLng = 79.5, ToLat = 29.4, ToLng = 79.4,
-        DriverTaxiId = Guid.NewGuid(), ListedFare = 0, CoverTaxiIds = new(),
-    };
-
-    private static SaveJourneyRequest Kamal(Guid? tripId = null, int? legIndex = null) => new()
-    {
-        FromName = "", FromLat = 29.2189, FromLng = 79.5130, ToName = "Nainital", ToLat = 29.38, ToLng = 79.46,
-        Date = Soon, People = 4,
-        PlanKey = TaxiWaysKeys.PlanKey([Kamalwaganja, Kathgodam, Nainital]),
-        Legs = [Leg(1, Kamalwaganja, Kathgodam, "", "Kathgodam Railway Station"), Leg(2, Kathgodam, Nainital, "Kathgodam Railway Station", "Nainital")],
-        TripId = tripId, LegIndex = legIndex,
-    };
-
-    private static SaveJourneyRequest Single(Guid? b1, Guid? b2) => new()
-    {
-        FromName = "Nainital", FromLat = 29.38, FromLng = 79.46, ToName = "Almora", ToLat = 29.59, ToLng = 79.65,
-        Date = Soon, People = 3,
-        PlanKey = TaxiWaysKeys.PlanKey([Nainital, Almora]),
-        Legs = [new SaveJourneyLegRequest
-        {
-            LegIndex = 1, LegKey = TaxiWaysKeys.LegKey(Nainital, Almora), FromName = "Nainital", ToName = "Almora",
-            FromLat = 29.38, FromLng = 79.46, ToLat = 29.59, ToLng = 79.65,
-            DriverTaxiId = Guid.NewGuid(), ListedFare = 3200, Backup1TaxiId = b1, Backup2TaxiId = b2,
-        }],
-    };
-
-
-
-
     [Fact]
     public void Kamalwaganja_VirtualKey_IsAValidPlanAndLegKey()
     {
         Assert.StartsWith("v:", Kamalwaganja);
-        Assert.True(TaxiWaysKeys.IsValidKey(Kamal().PlanKey));
-        Assert.True(TaxiWaysKeys.TryParsePlanKey(Kamal().PlanKey, out var keys));
+        var planKey = TaxiWaysKeys.PlanKey([Kamalwaganja, Kathgodam, Nainital]);
+        Assert.True(TaxiWaysKeys.IsValidKey(planKey));
+        Assert.True(TaxiWaysKeys.TryParsePlanKey(planKey, out var keys));
         Assert.Equal(new[] { Kamalwaganja, Kathgodam, Nainital }, keys);
-        Assert.True(TaxiWaysKeys.IsValidKey(Kamal().Legs[0].LegKey));
+        Assert.True(TaxiWaysKeys.IsValidKey(TaxiWaysKeys.LegKey(Kamalwaganja, Kathgodam)));
     }
-
-
-
-
-
-
-
-
 
     // ---- AskDriversRequest ----
 
@@ -83,23 +43,11 @@ public class OwnerPayloadTests
         }).ToList(),
     };
 
-
-
-
-
-
-
     // ---- SaveTripRequest: own everything, blank ----
 
     private const string Spot = "{\"id\":\"osm:N1\",\"name\":\"Mall Road\",\"latitude\":29.39,\"longitude\":79.45,\"category\":\"attraction\",\"visitMinutes\":60}";
 
     private const string OneCity = "[{\"index\":1,\"cityKey\":502141,\"cityName\":\"Nainital\",\"latitude\":29.38,\"longitude\":79.46}]";
-
-
-
-
-
-
 
     // ---- TaxiWaysSearchEngine anchors and name overlay (pure) ----
 

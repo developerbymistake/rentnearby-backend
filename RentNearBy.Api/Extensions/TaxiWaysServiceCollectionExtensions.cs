@@ -7,7 +7,7 @@ namespace RentNearBy.Api.Extensions;
 
 public static class TaxiWaysServiceCollectionExtensions
 {
-    // Ways to go (network, search), saved journeys and the journey watch.
+    // Ways to go (network, search) and the saved journey rows the ask and leg reads use.
     public static IServiceCollection AddTaxiWays(this IServiceCollection services, IConfiguration configuration)
     {
         services.Configure<TaxiWaysOptions>(configuration.GetSection("TaxiWays"));
@@ -15,7 +15,6 @@ public static class TaxiWaysServiceCollectionExtensions
         services.AddScoped<ITaxiWaysNetworkSource, TaxiWaysNetworkRepository>();
         services.AddScoped<ITaxiWaysSearch, TaxiWaysSearch>();
         services.AddScoped<ISavedJourneyRepository, SavedJourneyRepository>();
-        services.AddHostedService<JourneyWatchService>();
         return services;
     }
 }

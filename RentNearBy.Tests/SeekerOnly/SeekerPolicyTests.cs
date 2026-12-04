@@ -59,7 +59,7 @@ public class SeekerPolicyTests
     [Fact] public Task Taxi_request_t4_to_t10_are_gated() => AssertGatedAsync(TaxiRequest);
     [Fact] public Task Outings_and_friends_are_gated() => AssertGatedAsync(SeekerRouteTable.Outings);
     [Fact] public Task Person_safety_and_report_reasons_are_gated() => AssertGatedAsync(PersonSafety);
-    [Fact] public Task Saved_journeys_and_ways_ask_are_gated() => AssertGatedAsync(SeekerRouteTable.Journeys);
+    [Fact] public Task Ways_ask_is_gated() => AssertGatedAsync(SeekerRouteTable.Journeys);
     [Fact] public Task Seeker_feed_is_gated() => AssertGatedAsync(SeekerFeed);
 
     [Fact]

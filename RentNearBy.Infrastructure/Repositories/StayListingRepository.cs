@@ -44,12 +44,6 @@ public class StayListingRepository(ApplicationDbContext context) : Repository<St
             .Select(s => s.Status)
             .FirstOrDefaultAsync();
 
-    public async Task<bool> HasEverApprovedAsync(Guid userId)
-        => await _dbSet.AnyAsync(s => s.UserId == userId && s.EverApproved);
-
-    public async Task<bool> HasDeletedAsync(Guid userId)
-        => await _dbSet.AnyAsync(x => x.UserId == userId && x.IsDeleted);
-
     // FB-33: one projected statement on IX_StayListings_UserId_IsDeleted instead of four.
     public async Task<OwnerListingFacts> GetOwnerFactsAsync(Guid userId)
         => OwnerListingFacts.Of(await _dbSet.AsNoTracking().Where(s => s.UserId == userId)

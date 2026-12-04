@@ -59,11 +59,6 @@ public class TripRepository(ApplicationDbContext context) : Repository<Trip>(con
         var order = ids.Select((id, i) => (id, i)).ToDictionary(x => x.id, x => x.i);
         return (trips.OrderBy(t => order[t.Id]).ToList(), ids.Count == size ? (Guid?)ids[^1] : null);
     }
-
-    public Task<List<Trip>> GetByIdsForOwnerAsync(IReadOnlyCollection<Guid> ids, Guid ownerUserId)
-        => ids.Count == 0
-            ? Task.FromResult(new List<Trip>())
-            : _dbSet.AsNoTracking().Where(t => ids.Contains(t.Id) && t.OwnerUserId == ownerUserId && t.State != OutingStates.Deleted).ToListAsync();
 }
 
 // The trip's taxi request and bookings of the new tables (contract section 4). The traveller of a request is the trip

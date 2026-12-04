@@ -39,13 +39,6 @@ public class SessionRepository(ApplicationDbContext context) : Repository<Sessio
                 .SetProperty(x => x.LoggedOutAt, DateTime.UtcNow));
     }
 
-    public async Task<Session?> GetActiveSessionAsync(Guid sessionId)
-    {
-        return await _context.Sessions
-            .AsNoTracking()
-            .FirstOrDefaultAsync(s => s.Id == sessionId && s.IsActive && s.ExpiresAt > DateTime.UtcNow);
-    }
-
     public async Task<Guid?> GetActiveSessionRoleAsync(Guid sessionId)
         => await _context.Sessions
             .AsNoTracking()

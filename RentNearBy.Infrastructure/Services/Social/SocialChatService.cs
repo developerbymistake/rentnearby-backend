@@ -143,7 +143,20 @@ public sealed class SocialChatService(
     private const string ByIdFilter = """ AND r."Id" = @room""";
     private const string ByTripFilter = """ AND r."TripId" = @trip AND r."Kind" = 'T'""";
 
-    public async Task<RoomsPageDto> RoomsAsync(Guid me, string bucket, (DateTime At, Guid Id)? cursor, int limit, CancellationToken ct = default)
+    // The Unread chip, the Friends chip and the name search, inside the caller's own bucket rows. Unread is the DTO's
+    // Unread > 0 (a left room has none); the search matches the peer's name, for trips the title of a room not left.
+    internal static string RoomsSql(string bucket, bool after, bool unread = false, bool friends = false, bool search = false)
+    {
+        var trips = bucket == ChatBuckets.Trips;
+        var filter = ListFilter;
+        if (unread) filter += $""" AND mm."LeftAt" IS NULL AND {UnreadOf.Replace("mu.", "mm.")} > 0""";
+        if (friends && !trips) filter += $""" AND peer."Id" IS NOT NULL AND {FriendSql.AreFriends("@me", "peer.\"Id\"")}""";
+        if (search) filter += trips ? """ AND mm."LeftAt" IS NULL AND t."Title" ILIKE @q""" : """ AND peer."Name" ILIKE @q""";
+        return RoomSelect + filter + (!after ? string.Empty : trips ? TripKeyset : ListKeyset) + (trips ? TripOrder : ListOrder);
+    }
+
+    public async Task<RoomsPageDto> RoomsAsync(Guid me, string bucket, (DateTime At, Guid Id)? cursor, int limit, CancellationToken ct = default,
+        bool unread = false, bool friends = false, string? q = null)
     {
         var ps = new List<object> { Uuid("me", me), Text("bucket", bucket), Int("take", limit + 1) };
         if (cursor is { } c)
@@ -152,7 +165,9 @@ public sealed class SocialChatService(
             ps.Add(Uuid("id", c.Id));
         }
         var trips = bucket == ChatBuckets.Trips;
-        var sql = RoomSelect + ListFilter + (cursor is null ? string.Empty : trips ? TripKeyset : ListKeyset) + (trips ? TripOrder : ListOrder);
+        var like = ListSearch.Pattern(q);
+        if (like is not null) ps.Add(Text("q", like));
+        var sql = RoomsSql(bucket, cursor is not null, unread, friends, like is not null);
         var rows = await db.Database.SqlQueryRaw<RoomRow>(sql, ps.ToArray()).ToListAsync(ct);
         var page = rows.Take(limit).ToList();
         var limits = await seekerLimits.GetAsync(me, ct);

@@ -8,8 +8,6 @@ public interface ITripOfferRepository : IRepository<TripOffer>
     Task<IReadOnlyList<TripOffer>> GetByEnquiryAsync(Guid enquiryId);
     // AsNoTracking, newest first per enquiry.
     Task<Dictionary<Guid, List<TripOffer>>> GetByEnquiriesAsync(IReadOnlyCollection<Guid> enquiryIds);
-    // Tracked.
-    Task<TripOffer?> GetPendingAsync(Guid enquiryId);
     // AsNoTracking.
     Task<IReadOnlyList<TripOffer>> GetExpiredPendingAsync(DateTime nowUtc, int take);
 }

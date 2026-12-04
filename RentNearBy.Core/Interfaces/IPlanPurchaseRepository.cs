@@ -9,8 +9,6 @@ public interface IPlanPurchaseRepository
     Task<PlanPurchase?> GetByOrderIdAsync(string razorpayOrderId);
     Task<PlanPurchase?> GetByPaymentIdAsync(string razorpayPaymentId);
     Task<PlanPurchase?> GetByIdempotencyKeyAsync(string key);
-    Task<PlanPurchase?> GetByPlayOrderIdAsync(string playOrderId);
-    Task<List<PlanPurchase>> GetByPlayOrderIdsAsync(IReadOnlyCollection<string> playOrderIds);
     // Latest Granted charge row of a Play subscription (admin refund target).
     Task<PlanPurchase?> GetLatestGrantedBySubscriptionAsync(Guid playSubscriptionId);
 

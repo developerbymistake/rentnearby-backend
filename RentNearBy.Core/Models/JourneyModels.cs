@@ -29,19 +29,13 @@ public static class JourneyLegStatuses
 public static class JourneyErrorTypes
 {
     public const string JourneyNotFound = "JourneyNotFound";
-    public const string JourneyLimitReached = "JourneyLimitReached";
-    public const string DriverNotOnLeg = "DriverNotOnLeg";
     public const string ConcurrentUpdate = "CONCURRENT_UPDATE";
-    public const string JourneyInTrip = "JourneyInTrip";
-    public const string JourneyNotInPlan = "JourneyNotInPlan";
-    public const string RouteMismatch = "RouteMismatch";
 }
 
 public static class JourneyRules
 {
-    public const int MaxLive = 20, MaxLegs = 3, Backups = 2, MaxAskTaxis = 3, MaxAskPerLeg = 3;
-    public const int RefreshPerWindow = 30, MaxDaysAhead = 365, MaxPeople = 12, NameMax = 80;
-    public static readonly TimeSpan RefreshWindow = TimeSpan.FromMinutes(10);
+    public const int MaxLegs = 3, MaxAskTaxis = 3, MaxAskPerLeg = 3;
+    public const int MaxDaysAhead = 365, MaxPeople = 12, NameMax = 80;
 
     public static readonly TimeSpan IstOffset = TimeSpan.FromMinutes(330);
 
@@ -71,12 +65,6 @@ public static class JourneyRules
         if (list.All(l => l.LastEnquiryId == null)) return JourneyStatuses.NotAsked;
         return JourneyStatuses.Ready;
     }
-
-    // Dedupe keys stay under the 80 characters of TripPushLog.DedupeKey (Guid "N" form).
-    public static string PausedKey(Guid journeyId, Guid taxiId) => $"jrn:p:{journeyId:N}:{taxiId:N}";
-    public static string BackKey(Guid journeyId, Guid taxiId, DateOnly day)
-        => $"jrn:b:{journeyId:N}:{taxiId:N}:{day.ToString("yyyyMMdd", CultureInfo.InvariantCulture)}";
-    public static string EveKey(Guid journeyId) => $"jrn:e:{journeyId:N}";
 }
 
 public static partial class JourneyLeadText

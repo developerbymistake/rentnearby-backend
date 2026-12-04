@@ -31,12 +31,4 @@ internal static class JourneyLegFares
         IEnumerable<Guid> taxiIds, IReadOnlyDictionary<Guid, JourneyTaxiInfo> taxis, Guid? excludeRoute = null)
         => LoadAsync(ways, journeys, leg.LegKey, (double)leg.FromLatitude, (double)leg.FromLongitude,
             (double)leg.ToLatitude, (double)leg.ToLongitude, taxiIds, taxis, excludeRoute);
-
-    // The leg's cover over its driver and the cover cars still on the stretch; null when the driver has no server fare.
-    public static JourneyLegQuote? Quote(Guid driverId, IEnumerable<Guid> coverOthers, Dictionary<Guid, LegTaxiFare> fares, int people)
-    {
-        if (!fares.TryGetValue(driverId, out var driver)) return null;
-        var cover = coverOthers.Where(fares.ContainsKey).Select(id => fares[id]).ToList();
-        return JourneyLegPricing.Quote(driver, cover, people);
-    }
 }

@@ -346,19 +346,6 @@ public class PerfLaneCTests
         Assert.Null(StayNearCursor.Last([]));
     }
 
-    // ---------- F-10: journey segment rows ----------
-
-    [Fact]
-    public void Segment_sql_repeats_the_partial_index_predicate_as_literals()
-    {
-        var sql = SavedJourneyRepository.SegmentRowsSql;
-        Assert.Contains("\"Kind\" = 'Taxi'", sql);
-        Assert.Contains("\"TripId\" IS NOT NULL", sql);
-        Assert.Contains("\"Day\" IS NOT NULL", sql);
-        Assert.Contains("\"ContextJson\" @> @probe::jsonb", sql);
-        Assert.Contains("SELECT *, xmin", sql);
-    }
-
     // ---------- F-16: batched reverse-geocode warm ----------
 
     [Fact]
@@ -459,30 +446,5 @@ public class PerfLaneCIntegrationTests(TestDatabase db) : IntegrationTestBase(db
             WHERE ST_DWithin(t."Location", ST_SetSRID(ST_MakePoint(79.513, 29.2183), 4326)::geography, 2828)
             """).ToListAsync());
         Assert.Contains("ix_taxilistings_location_gist", plan);
-    }
-
-    [IntegrationFact]
-    public async Task Journey_segment_rows_are_the_two_day_rows_of_the_journey_only()
-    {
-        await using var h = new JourneyHarness(Db);
-        var seeker = await h.AddSeekerAsync();
-        var trip = await h.AddPlanAsync(seeker);
-        var journey = Guid.NewGuid();
-        var ctxJson = $"{{\"journeyId\":\"{journey}\"}}";
-        await using (var c = CreateContext())
-        {
-            TripEnquiry Row(short? day) => new()
-            {
-                Id = Guid.NewGuid(), TripId = trip, TravellerUserId = seeker, OwnerUserId = Guid.NewGuid(), Kind = TripEnquiryKinds.Taxi,
-                ListingId = Guid.NewGuid(), ListingName = "Hill Taxi", Day = day, ContextJson = ctxJson,
-                Status = TripEnquiryStatuses.Asked, ExpiresAt = DateTime.UtcNow.AddDays(1),
-            };
-            c.TripEnquiries.AddRange(Row(1), Row(2), Row(null));
-            await c.SaveChangesAsync();
-        }
-        await using var read = CreateContext();
-        var rows = await new SavedJourneyRepository(read).GetSegmentRowsAsync(journey);
-        Assert.Equal(2, rows.Count);
-        Assert.All(rows, r => Assert.NotNull(r.Day));
     }
 }

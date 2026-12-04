@@ -12,13 +12,6 @@ public class TripEnquiryRepository(ApplicationDbContext context) : Repository<Tr
     public async Task<TripEnquiry?> GetByIdTrackedAsync(Guid id)
         => await _dbSet.FirstOrDefaultAsync(e => e.Id == id);
 
-    public async Task<IReadOnlyList<TripEnquiry>> GetByTripAsync(Guid tripId)
-        => await _dbSet.AsNoTracking()
-            .Where(e => e.TripId == tripId)
-            .OrderByDescending(e => e.CreatedAt)
-            .ThenByDescending(e => e.Id)
-            .ToListAsync();
-
     public async Task<IReadOnlyList<TripEnquiry>> GetByTripsAsync(IReadOnlyCollection<Guid> tripIds)
     {
         if (tripIds.Count == 0) return [];
@@ -30,53 +23,10 @@ public class TripEnquiryRepository(ApplicationDbContext context) : Repository<Tr
             .ToListAsync();
     }
 
-    // Due work queues: only rows whose reminder key is not logged yet (the set shrinks as pushes go out), keyset by Id
-    // so a caller paging to the end reaches every due row. Key expressions mirror TripReminderRules.NoReplyKey /
-    // NoReplySegmentKey / HostNotConfirmedKey (Guid "D" = uuid::text, Guid "N" = hyphens removed).
-    public async Task<(IReadOnlyList<TripEnquiry> Items, Guid? Next)> GetNoReplyDueAsync(DateTime nowUtc, Guid? after, int take)
-    {
-        var size = Math.Max(1, take);
-        var due = nowUtc.AddHours(-TripReminderRules.NoReplyHours);
-        var oldest = nowUtc.AddHours(-(TripReminderRules.NoReplyHours + TripReminderRules.WindowHours));
-        var asked = TripEnquiryStatuses.Asked;
-        var active = RentNearBy.Core.Models.Outings.OutingStates.Active;
-        var taxi = TripEnquiryKinds.Taxi;
-        var ids = await _context.Database
-            .SqlQuery<Guid>($"""
-                SELECT e."Id" AS "Value" FROM "TripEnquiries" e
-                JOIN "Trips" t ON t."Id" = e."TripId"
-                WHERE e."Status" = {asked} AND e."CreatedAt" <= {due} AND e."CreatedAt" > {oldest} AND e."ExpiresAt" > {nowUtc}
-                  AND t."MutedAt" IS NULL AND t."State" = {active}
-                  AND ({after}::uuid IS NULL OR e."Id" > {after}::uuid)
-                  AND NOT EXISTS (SELECT 1 FROM "TripPushLogs" p WHERE p."DedupeKey" =
-                      CASE WHEN e."Kind" = {taxi} AND e."Day" IS NOT NULL AND e."CheckIn" IS NOT NULL
-                                AND (e."ContextJson" ->> 'journeyId') IS NOT NULL
-                           THEN 'noreply:seg:' || replace(e."TripId"::text, '-', '') || ':' || to_char(e."CheckIn", 'YYYYMMDD')
-                           ELSE 'noreply:' || e."Id"::text END)
-                ORDER BY e."Id"
-                LIMIT {size}
-                """)
-            .ToListAsync();
-        return await LoadPageAsync(ids, size);
-    }
-
-    private async Task<(IReadOnlyList<TripEnquiry> Items, Guid? Next)> LoadPageAsync(List<Guid> ids, int size)
-    {
-        if (ids.Count == 0) return (Array.Empty<TripEnquiry>(), null);
-        var rows = await _dbSet.AsNoTracking().Where(e => ids.Contains(e.Id)).ToListAsync();
-        var order = ids.Select((id, i) => (id, i)).ToDictionary(x => x.id, x => x.i);
-        return (rows.OrderBy(e => order[e.Id]).ToList(), ids.Count == size ? ids[^1] : (Guid?)null);
-    }
-
     public async Task<IReadOnlyList<TripEnquiry>> GetOpenByTripAsync(Guid tripId, string kind)
         => await _dbSet
             .Where(e => e.TripId == tripId && e.Kind == kind && TripEnquiryStatuses.Open.Contains(e.Status))
             .ToListAsync();
-
-    public async Task<TripEnquiry?> FindOpenAsync(Guid tripId, string kind, Guid listingId, short? day)
-        => await _dbSet.FirstOrDefaultAsync(e =>
-            e.TripId == tripId && e.Kind == kind && e.ListingId == listingId && e.Day == day
-            && TripEnquiryStatuses.Open.Contains(e.Status));
 
     // Start and end date of each plan, one statement (Trips primary key).
     public async Task<Dictionary<Guid, (DateOnly? Start, DateOnly? End)>> LoadTripDatesAsync(IReadOnlyCollection<Guid> tripIds)
@@ -89,17 +39,6 @@ public class TripEnquiryRepository(ApplicationDbContext context) : Repository<Tr
         => await _dbSet.FirstOrDefaultAsync(e =>
             e.TripId == tripId && e.Kind == TripEnquiryKinds.Stay && e.ListingId == listingId
             && TripEnquiryStatuses.Open.Contains(e.Status));
-
-    public async Task<TripEnquiry?> FindOpenTaxiAsync(Guid tripId, Guid listingId, short cityLeg)
-        => await _dbSet.FirstOrDefaultAsync(e =>
-            e.TripId == tripId && e.Kind == TripEnquiryKinds.Taxi && e.ListingId == listingId && e.Day == null
-            && e.CityLeg == cityLeg && TripEnquiryStatuses.Open.Contains(e.Status));
-
-    public async Task<IReadOnlyList<TripEnquiry>> GetOpenByTravellerListingAsync(Guid travellerId, string kind, Guid listingId)
-        => await _dbSet.AsNoTracking()
-            .Where(e => e.TravellerUserId == travellerId && e.Kind == kind && e.ListingId == listingId
-                && TripEnquiryStatuses.Open.Contains(e.Status))
-            .ToListAsync();
 
     public async Task<IReadOnlyList<TripEnquiry>> GetOpenByTravellerListingsAsync(Guid travellerId, string kind, IReadOnlyCollection<Guid> listingIds)
         => await _dbSet.AsNoTracking()
@@ -131,44 +70,6 @@ public class TripEnquiryRepository(ApplicationDbContext context) : Repository<Tr
             .ToDictionary(
                 g => g.Key,
                 g => g.OrderBy(e => TripEnquiryStatuses.IsOpen(e.Status) ? 0 : 1).ThenByDescending(e => e.CreatedAt).First());
-    }
-
-    public async Task<(IReadOnlyList<TripEnquiry> Items, bool HasMore)> GetOwnerPagedAsync(Guid ownerId, string bucket, int page, int pageSize)
-    {
-        var size = Math.Max(1, pageSize);
-        var skip = (Math.Max(1, page) - 1) * size;
-        var query = _dbSet.AsNoTracking().Where(e => e.OwnerUserId == ownerId && e.Kind == TripEnquiryKinds.Stay);
-        query = bucket switch
-        {
-            TripOwnerBuckets.New => query.Where(e => TripOwnerBuckets.NewStatuses.Contains(e.Status)),
-            TripOwnerBuckets.Offered => query.Where(e => TripOwnerBuckets.OfferedStatuses.Contains(e.Status)),
-            TripOwnerBuckets.Confirmed => query.Where(e => TripOwnerBuckets.ConfirmedStatuses.Contains(e.Status)),
-            _ => query.Where(e => !TripOwnerBuckets.NewStatuses.Contains(e.Status)
-                && !TripOwnerBuckets.OfferedStatuses.Contains(e.Status)
-                && !TripOwnerBuckets.ConfirmedStatuses.Contains(e.Status)),
-        };
-
-        var rows = await query
-            .OrderByDescending(e => e.CreatedAt)
-            .ThenByDescending(e => e.Id)
-            .Skip(skip)
-            .Take(size + 1)
-            .ToListAsync();
-        var hasMore = rows.Count > size;
-        if (hasMore) rows.RemoveAt(size);
-        return (rows, hasMore);
-    }
-
-    public async Task<TripOwnerCounts> GetOwnerCountsAsync(Guid ownerId)
-    {
-        var groups = await _dbSet.AsNoTracking()
-            .Where(e => e.OwnerUserId == ownerId && e.Kind == TripEnquiryKinds.Stay)
-            .GroupBy(e => e.Status)
-            .Select(g => new { Status = g.Key, Count = g.Count() })
-            .ToListAsync();
-        int Sum(string bucket) => groups.Where(g => TripOwnerBuckets.Of(g.Status) == bucket).Sum(g => g.Count);
-        return new TripOwnerCounts(
-            Sum(TripOwnerBuckets.New), Sum(TripOwnerBuckets.Offered), Sum(TripOwnerBuckets.Confirmed), Sum(TripOwnerBuckets.Closed));
     }
 
     public async Task<int> TryTransitionAsync(Guid id, string[] fromStatuses, string toStatus, string? failReason, DateTime nowUtc)
