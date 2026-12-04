@@ -25,7 +25,7 @@ public static class TripPeopleHandlers
         ClaimsPrincipal principal, HttpContext http, IOutingLimitFacts facts, ISeekerLimits seekerLimits, IPeopleReader people,
         TimeProvider clock, CancellationToken ct,
         long? cityKey = null, string? from = null, string? to = null, string? sort = null, string? active = null, string? gender = null,
-        int? ageMin = null, int? ageMax = null)
+        int? ageMin = null, int? ageMax = null, string? cursor = null)
     {
         if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
         var now = clock.GetUtcNow().UtcDateTime;
@@ -35,7 +35,7 @@ public static class TripPeopleHandlers
 
         if (await facts.HeadAsync(me, ct) is not { } head) return UnauthorizedResponse();
         var viewer = PeopleViewer.Of(head, seekerLimits.ComputeFrom(head));
-        var outcome = await people.GoingAsync(viewer, parsed.Query!, ct);
+        var outcome = await people.GoingAsync(viewer, parsed.Query! with { Cursor = cursor }, ct);
         return outcome.Ok ? OkResponse(outcome.Value!) : SocialHttp.Error(outcome.ErrorType!, outcome.ErrorData);
     }
 
@@ -117,7 +117,8 @@ public static class TripPeopleHandlers
         return new ParsedGoing(new PeopleGoingQuery(cityKey.Value, f, t, s, a, g, ageMin, ageMax), null);
     }
 
-    // Pure: the first invalid field or null. The cursor is checked by the reader (its signature and its depth).
+    // Pure: the first invalid field or null. The cursor is checked by the reader (its signature and its list); the reader
+    // clamps an accepted limit to the page size.
     public static string? ParseNear(long? cityKey, int? limit)
     {
         if (cityKey is <= 0) return "cityKey";

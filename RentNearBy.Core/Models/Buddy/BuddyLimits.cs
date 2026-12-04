@@ -46,7 +46,7 @@ public static class BuddyLimits
     public const int ExpensesPageDefault = 100;
     public const int NoticesPageMax = 50;
     public const int NoticesPageDefault = 30;
-    public const int HistoryMax = 50;
+    public const int HistoryMax = 20;
     public const int InviteOptionsMax = 50;
     public const int LedgerPaymentsMax = 300;
     public const int JobBatchSize = 1000;

@@ -35,7 +35,8 @@ public class SocialRouteGuardTests
     }
 
     // The five Explore and What's Happening routes (TripExploreEndpoints) took the gate total from 124 to 129; report reasons then
-    // opened to every signed-in role (stay owners and drivers report travellers), so the later total of 130 is 129.
+    // opened to every signed-in role (stay owners and drivers report travellers), so the later total of 130 is 129. The paged
+    // lists added three more (place name index, expense history page, earlier payments): 132.
     private static readonly string[] ExploreRoutes =
     [
         "GET /api/v1/trips/explore",
@@ -46,11 +47,11 @@ public class SocialRouteGuardTests
     ];
 
     [Fact]
-    public void Seeker_lists_hold_22_social_routes_and_the_gate_total_is_129()
+    public void Seeker_lists_hold_22_social_routes_and_the_gate_total_is_132()
     {
         Assert.Equal(17, SeekerOnly.SeekerRouteTable.Social.Length);
         Assert.Equal(22, Seeker.Count(IsSocial));
-        Assert.Equal(129, Seeker.Length);
+        Assert.Equal(132, Seeker.Length);
         foreach (var key in ExploreRoutes)
         {
             Assert.Contains(key, Seeker);

@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using RentNearBy.Core.Models.Buddy;
 using RentNearBy.Core.Models.Friends;
 using RentNearBy.Core.Models.Outings;
+using RentNearBy.Core.Models.Paging;
 using RentNearBy.Core.Models.Social;
 using RentNearBy.Tests.Support.Outings;
 
@@ -66,10 +67,9 @@ public class OutingLimitsPinTests
     [Fact]
     public void ExploreLimits_AreTheContractValues()
     {
-        Assert.Equal(4, OutingLimits.PeopleFreeVisible);
+        Assert.Equal(2, OutingLimits.PeopleFreeVisible);
         Assert.Equal(5, OutingLimits.ExploreFreeVisible);
         Assert.Equal(6, OutingLimits.PeopleLockedShowMax);
-        Assert.Equal(60, OutingLimits.PeoplePageMax);
         Assert.Equal(7, OutingLimits.PeopleNearDays);
         Assert.Equal(3, OutingLimits.PeopleNearLockedMax);
         Assert.Equal(10, OutingLimits.RailMax);
@@ -86,13 +86,11 @@ public class OutingLimitsPinTests
         Assert.Equal(40, OutingLimits.PeopleGoingSourceOutings);
         Assert.Equal(18, OutingLimits.PeopleAgeMin);
         Assert.Equal(99, OutingLimits.PeopleAgeMax);
-        Assert.Equal(300, OutingLimits.PeopleNearPoolMax);
         Assert.Equal(20, OutingLimits.PeopleNearPageDefault);
         Assert.Equal(30, OutingLimits.PeopleNearPageMax);
-        Assert.Equal(5, OutingLimits.PeopleNearCachedPages);
         Assert.Equal(366, OutingLimits.SearchSpanDaysMax);
         Assert.Equal(1, OutingLimits.SearchPastDays);
-        Assert.True(OutingLimits.PeopleFreeVisible + OutingLimits.PeopleLockedShowMax <= OutingLimits.PeoplePageMax);
+        Assert.True(OutingLimits.PeopleFreeVisible + OutingLimits.PeopleLockedShowMax <= ListPaging.PageSize);
         Assert.True(OutingLimits.RecommendedMin <= OutingLimits.RecommendedHomeMax);
         Assert.Equal(5, OutingLimits.RecommendedHomeMax);
         Assert.True(OutingLimits.ExploreFreeVisible < OutingLimits.RailMax);

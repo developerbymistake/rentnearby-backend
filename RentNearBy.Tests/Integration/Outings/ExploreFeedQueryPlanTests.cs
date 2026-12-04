@@ -94,6 +94,29 @@ public class ExploreFeedQueryPlanTests(TestDatabase db, ITestOutputHelper output
         }
     }
 
+    // Later popular pages and "Near <City>" with 40 cities.
+    [IntegrationFact]
+    public async Task The_popular_after_and_around_statements_use_their_indexes_without_a_seq_scan()
+    {
+        await using var ctx = await SeededAsync();
+        var keys = "ARRAY[" + string.Join(',', Enumerable.Range(0, 40).Select(i => CityBase + i)) + "]::bigint[]";
+        var oldest = "'0001-01-01T00:00:00Z'::timestamptz";
+        var cases = new (string Field, string Index, Dictionary<string, string> Args)[]
+        {
+            ("AllPopularAfterSql", "ix_trips_feed_popular", new(Args(true)) { ["@m"] = "2::smallint" }),
+            ("AllPopularAfterSql", "ix_trips_feed_popular", new(Args(false)) { ["@m"] = "1::smallint" }),
+            ("AllKeysSql", "ix_trips_feed_city_at", new(Args(false)) { ["@at"] = oldest, ["@keys"] = keys, ["@eventKeys"] = "'{}'::bigint[]" }),
+            ("AllKeysSql", "ix_trips_feed_city_at", new(Args(true)) { ["@at"] = oldest, ["@keys"] = keys, ["@eventKeys"] = keys }),
+            ("AllKeysDatesSql", "ix_trips_feed_city_at", new(Args(true)) { ["@at"] = oldest, ["@keys"] = keys, ["@eventKeys"] = keys }),
+        };
+        foreach (var (field, index, args) in cases)
+        {
+            var plan = await PlanAsync(ctx, field, args);
+            Assert.Contains(index, plan);
+            Assert.DoesNotContain("Seq Scan on \"Trips\"", plan);
+        }
+    }
+
     // The seed's newest rows ended; the events among them are the soonest by FeedAt, so the first soonest page starts right
     // after them and must skip them inside the index (EndsAt is INCLUDEd).
     [IntegrationFact]
@@ -110,7 +133,7 @@ public class ExploreFeedQueryPlanTests(TestDatabase db, ITestOutputHelper output
     public async Task Destination_counts_are_an_index_only_scan()
     {
         await using var ctx = await SeededAsync();
-        var plan = await ScaleSupport.ExplainAnalyzeAsync(ctx, DestinationCounts.TopSql.Replace("@take", DestinationCounts.CountRows.ToString(CultureInfo.InvariantCulture)));
+        var plan = await ScaleSupport.ExplainAnalyzeAsync(ctx, DestinationCounts.TopSql);
         output.WriteLine(plan);
         Assert.Contains("Index Only Scan", plan);
         Assert.DoesNotContain("Seq Scan on \"Trips\"", plan);

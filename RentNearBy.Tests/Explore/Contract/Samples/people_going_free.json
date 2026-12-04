@@ -33,40 +33,6 @@
         "startDate": "2026-12-18",
         "endDate": "2026-12-21"
       }
-    },
-    {
-      "userId": "33333333-3333-4333-8333-333333333333",
-      "name": "Kabir Negi",
-      "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/kabir.jpg",
-      "initial": "K",
-      "age": 31,
-      "homeCity": "Nainital",
-      "level": 3,
-      "plus": false,
-      "activeLine": "active today",
-      "cardPhotoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_360,h_504,q_auto,f_auto/u/kabir.jpg",
-      "when": {
-        "mode": "rough",
-        "months": 2,
-        "windowUntil": "2027-01-31"
-      }
-    },
-    {
-      "userId": "44444444-4444-4444-8444-444444444444",
-      "name": "Isha Thakur",
-      "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/isha.jpg",
-      "initial": "I",
-      "age": 29,
-      "homeCity": "Shimla",
-      "level": 1,
-      "plus": true,
-      "activeLine": null,
-      "cardPhotoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_360,h_504,q_auto,f_auto/u/isha.jpg",
-      "when": {
-        "mode": "exact",
-        "startDate": "2026-12-18",
-        "endDate": "2026-12-21"
-      }
     }
   ],
   "lockedCount": 6,

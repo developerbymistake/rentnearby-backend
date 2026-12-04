@@ -3,6 +3,7 @@ using RentNearBy.Core.DTOs.Buddy;
 using RentNearBy.Core.Interfaces.Buddy;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Buddy;
+using RentNearBy.Core.Models.Paging;
 using RentNearBy.Infrastructure.Data;
 using static RentNearBy.Infrastructure.Services.Buddy.Be3.Be3Sql;
 
@@ -28,6 +29,66 @@ public sealed class TripBalanceReader(ApplicationDbContext db, ITripAccess acces
         WHERE e."TripId" = @trip AND e."DeletedAt" IS NULL
         GROUP BY GROUPING SETS ((e."Category"), (e."DayNumber"), (e."LinkKind", e."LinkId"))
         """;
+
+    // Received payments older than the ones the balance answer lists (NotReceived rows are not shown anywhere, as in the
+    // balance answer). A former traveller gets only rows with himself, filtered in the query.
+    private static string EarlierSqlOf(string cursorFilter) => $"""
+        SELECT p."Id", p."FromUserId", p."ToUserId", p."Amount", p."SaidPaidAt", p."ReceivedAt", p."ReceivedByUserId"
+        FROM "TripPayments" p
+        WHERE p."TripId" = @trip AND p."State" = 'Received' AND (NOT @former OR p."FromUserId" = @me OR p."ToUserId" = @me)
+          {cursorFilter}
+        ORDER BY p."SaidPaidAt" DESC, p."Id" DESC
+        LIMIT @take
+        """;
+
+    internal static readonly string EarlierFirstSql = EarlierSqlOf(string.Empty);
+
+    internal static readonly string EarlierNextSql = EarlierSqlOf("""AND (p."SaidPaidAt", p."Id") < (@cAt, @cId)""");
+
+    public static string EarlierScope(Guid tripId) => $"trip-payments-earlier:{tripId}";
+
+    // major 0 = from the newest (every listed row of the balance answer was SaidPaid).
+    internal static string? EarlierCursorOf(Guid tripId, LedgerEarlier? earlier)
+        => earlier == null
+            ? null
+            : KeysetCursor.SignList(EarlierScope(tripId), earlier.At?.Ticks ?? 0, 0, earlier.Id, 2);
+
+    public async Task<ExpenseResult<EarlierPaymentsPageDto>> EarlierAsync(
+        Guid tripId, Guid callerId, ListPaging.Position? after, CancellationToken ct = default)
+    {
+        var trip = await access.GetAsync(tripId, callerId, ct);
+        if (trip is null) return ExpenseResult<EarlierPaymentsPageDto>.Fail(BuddyErrorTypes.TripNotFound);
+        var former = trip.Level == TripAccessLevel.Former;
+        var rows = after is { Major: > 0 }
+            ? await db.Database.SqlQueryRaw<EarlierRow>(EarlierNextSql,
+                Uuid("trip", tripId), Uuid("me", callerId), Bool("former", former),
+                Time("cAt", new DateTime(after.Major, DateTimeKind.Utc)), Uuid("cId", after.Id), Int("take", ListPaging.PageSize + 1))
+                .ToListAsync(ct)
+            : await db.Database.SqlQueryRaw<EarlierRow>(EarlierFirstSql,
+                Uuid("trip", tripId), Uuid("me", callerId), Bool("former", former), Int("take", ListPaging.PageSize + 1))
+                .ToListAsync(ct);
+        var page = ListPaging.FromQuery(
+            rows, ListPaging.PageSize, after, EarlierScope(tripId), r => (r.SaidPaidAt.Ticks, 0L, r.Id), r => new PaymentRowDto
+            {
+                PaymentId = r.Id,
+                FromUserId = r.FromUserId,
+                ToUserId = r.ToUserId,
+                Amount = r.Amount,
+                State = PaymentStates.Received,
+                SaidPaidAt = r.SaidPaidAt,
+                ReceivedAt = r.ReceivedAt,
+                ReceivedByUserId = r.ReceivedByUserId,
+            });
+        var named = page.Items.SelectMany(p => new[] { p.FromUserId, p.ToUserId }).ToHashSet();
+        var people = new List<MoneyPersonDto>();
+        if (named.Count > 0)
+        {
+            var travellers = await access.GetTravellersAsync(tripId, includeFormer: true, ct);
+            people = MoneyPeople.Build(travellers.Where(t => named.Contains(t.UserId)).ToList(), named, callerId);
+        }
+        return ExpenseResult<EarlierPaymentsPageDto>.Ok(
+            new EarlierPaymentsPageDto { Items = page.Items.ToList(), People = people, NextCursor = page.NextCursor });
+    }
 
     // E8
     public async Task<ExpenseResult<BalancesDto>> BalancesAsync(Guid tripId, Guid callerId, CancellationToken ct = default)
@@ -99,6 +160,7 @@ public sealed class TripBalanceReader(ApplicationDbContext db, ITripAccess acces
             },
             People = people,
             Payments = rows,
+            EarlierCursor = EarlierCursorOf(trip.TripId, snapshot.Earlier),
         };
     }
 
@@ -189,6 +251,17 @@ public sealed class TripBalanceReader(ApplicationDbContext db, ITripAccess acces
                 .OrderBy(g => g.LinkKind, StringComparer.Ordinal).ThenBy(g => g.LinkId)
                 .Select(g => new SummaryLinkDto { Kind = g.LinkKind!, Id = g.LinkId!.Value, Total = g.Total }).ToList(),
         };
+    }
+
+    private sealed class EarlierRow
+    {
+        public Guid Id { get; set; }
+        public Guid FromUserId { get; set; }
+        public Guid ToUserId { get; set; }
+        public int Amount { get; set; }
+        public DateTime SaidPaidAt { get; set; }
+        public DateTime? ReceivedAt { get; set; }
+        public Guid? ReceivedByUserId { get; set; }
     }
 
     private sealed class ExtrasRow

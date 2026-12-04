@@ -19,6 +19,7 @@ using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Buddy;
 using RentNearBy.Core.Utils;
 using RentNearBy.Infrastructure.Data;
+using RentNearBy.Infrastructure.Repositories;
 using static RentNearBy.Api.Extensions.ApiResults;
 
 namespace RentNearBy.Api.Handlers;
@@ -40,7 +41,7 @@ public static class ChatHandlers
 
     public static async Task<IResult> GetConversations(
         ClaimsPrincipal principal, int? offset, int? limit, string? cursor,
-        IUnitOfWork unitOfWork, ApplicationDbContext db)
+        IUnitOfWork unitOfWork, ApplicationDbContext db, bool? chatsOnly = null)
     {
         if (!UsersHandlers.TryGetUserId(principal, out var callerId)) return UnauthorizedResponse();
 
@@ -55,9 +56,17 @@ public static class ChatHandlers
             afterId = id;
         }
         var useOffset = afterAt == null && (offset ?? 0) > 0;
+        // chatsOnly (new builds): enquiry-only rows are left out in the query, so no page is made of hidden rows.
+        var chats = chatsOnly == true
+            ? ConversationRepository.ChatRows(db, callerId, SeekerGate.IsSeeker(principal), RealChatTypes)
+            : null;
         var fetched = useOffset
-            ? await unitOfWork.Conversations.GetForUserPagedAsync(callerId, offset!.Value, pageSize + 1)
-            : await unitOfWork.Conversations.GetForUserAfterCursorAsync(callerId, afterAt, afterId, pageSize + 1);
+            ? chats == null
+                ? await unitOfWork.Conversations.GetForUserPagedAsync(callerId, offset!.Value, pageSize + 1)
+                : await ConversationRepository.OffsetPageAsync(chats, offset!.Value, pageSize + 1)
+            : chats == null
+                ? await unitOfWork.Conversations.GetForUserAfterCursorAsync(callerId, afterAt, afterId, pageSize + 1)
+                : await ConversationRepository.SeekPageAsync(chats, afterAt, afterId, pageSize + 1);
         var hasMore = fetched.Count > pageSize;
         IReadOnlyList<Conversation> conversations = hasMore ? fetched.Take(pageSize).ToList() : fetched;
         var nextCursor = KeysetCursor.EncodeLast(conversations, hasMore, c => c.LastMessageAt, c => c.Id);
@@ -362,10 +371,8 @@ public static class ChatHandlers
         if (!UsersHandlers.TryGetUserId(principal, out var callerId)) return UnauthorizedResponse();
 
         if (chatOnly != true) return OkResponse(new { count = await unitOfWork.Conversations.GetTotalUnreadForUserAsync(callerId) });
-        var count = await db.Conversations.AsNoTracking()
-            .Where(c => (c.RenterId == callerId || c.OwnerId == callerId)
-                && (!db.TripEnquiries.Any(e => e.ConversationId == c.Id)
-                    || db.Messages.Any(m => m.ConversationId == c.Id && RealChatTypes.Contains(m.Type))))
+        var count = await ConversationRepository.ChatRows(db, callerId, SeekerGate.IsSeeker(principal), RealChatTypes)
+            .AsNoTracking()
             .SumAsync(c => c.RenterId == callerId ? c.UnreadCountForRenter : c.UnreadCountForOwner);
         return OkResponse(new { count });
     }

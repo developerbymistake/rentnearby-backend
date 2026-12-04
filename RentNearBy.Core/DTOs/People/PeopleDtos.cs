@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using RentNearBy.Core.DTOs.Outings;
 
 namespace RentNearBy.Core.DTOs.People;
@@ -19,7 +20,7 @@ public class PersonGoingDto : PersonCardDto
     public OutingWhenDto When { get; set; } = new();
 }
 
-// GET /trips/people. Switch off: the first few people + lockedCount (how many more, capped). nextCursor is null in v1.
+// GET /trips/people. Switch off: the first few people + lockedCount (how many more, capped) and never a cursor.
 public class PeopleGoingDto
 {
     public IReadOnlyList<PersonGoingDto> Items { get; set; } = [];
@@ -31,6 +32,8 @@ public class FriendExploreDto
 {
     public IReadOnlyList<PersonCardDto> Items { get; set; } = [];
     public int LockedCount { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? NextCursor { get; set; }
 }
 
 // The People Near You block. state "open": items (up to 10) and more; state "locked": items empty, lockedCount only.

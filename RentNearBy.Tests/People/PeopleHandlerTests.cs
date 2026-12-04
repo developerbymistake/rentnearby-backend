@@ -319,6 +319,17 @@ public class PeopleHandlerTests
     }
 
     [Fact]
+    public async Task Going_passes_the_cursor_with_the_query()
+    {
+        var reader = new Reader();
+        var limiter = new RecordingLimiter();
+        await TripPeopleHandlers.Going(User(Me), EdgeHttp.Context(limiter), new Facts(Home), new Limits(PeopleLimits.AllOn), reader,
+            TimeProvider.System, default, Home, cursor: "next");
+        Assert.Equal("next", reader.Goings[0].Cursor);
+        Assert.False(reader.Goings[0].NeedsPeopleSearch);
+    }
+
+    [Fact]
     public async Task An_advanced_filter_with_the_switch_off_is_403_people_search_with_the_plan_state()
     {
         var result = await Going(new Reader(), PeopleLimits.Of(canUpgrade: false, planState: OwnerPlanCardStates.Free), gender: "F");

@@ -25,6 +25,8 @@ using RentNearBy.Infrastructure.Services.TaxiRequests;
 using StackExchange.Redis;
 using RentNearBy.Api.Handlers.Owner;
 using RentNearBy.Api.Handlers.Photos;
+using RentNearBy.Api.Handlers.Paged;
+using RentNearBy.Core.Models.Paging;
 using static RentNearBy.Api.Extensions.ApiResults;
 
 namespace RentNearBy.Api.Handlers;
@@ -1284,7 +1286,8 @@ public static class TaxiHandlers
     }
 
     public static async Task<IResult> GetTaxiReports(
-        Guid id, ClaimsPrincipal principal, IUnitOfWork unitOfWork, int page = 1, int pageSize = 20)
+        Guid id, ClaimsPrincipal principal, IUnitOfWork unitOfWork, IRateLimitService limiter, HttpContext http,
+        string? cursor = null, int page = 1, int pageSize = ListPaging.PageSize)
     {
         if (!UsersHandlers.TryGetUserId(principal, out var userId))
             return UnauthorizedResponse();
@@ -1293,21 +1296,9 @@ public static class TaxiHandlers
         if (taxi == null) return NotFoundResponse(TaxiNotFound);
         if (taxi.UserId != userId) return ForbiddenResponse("You do not own this taxi");
 
-        pageSize = Math.Clamp(pageSize, 1, 50);
-        page = Math.Max(1, page);
-        var paged = await unitOfWork.ListingReports.GetPagedForListingAsync(id, ListingKinds.Taxi, page, pageSize);
-        var items = paged.Items.Select(r => new ListingReportDto
-        {
-            Id = r.Id,
-            ListingId = r.ListingId,
-            ListingType = r.ListingType,
-            ReasonName = r.Reason?.Name ?? "",
-            Details = r.Details,
-            Status = r.Status,
-            ResolutionAction = r.ResolutionAction,
-            CreatedAt = r.CreatedAt,
-            ResolvedAt = r.ResolvedAt,
-        }).ToList();
-        return OkResponse(new { items, hasMore = paged.HasMore });
+        return await ListPageHandlers.ReportsAsync(
+            $"reports:{ListingKinds.Taxi}:{id}", userId, limiter, http, cursor, page, pageSize,
+            (no, size) => unitOfWork.ListingReports.GetPagedForListingAsync(id, ListingKinds.Taxi, no, size),
+            (at, last, take) => unitOfWork.ListingReports.GetForListingAfterAsync(id, ListingKinds.Taxi, at, last, take));
     }
 }

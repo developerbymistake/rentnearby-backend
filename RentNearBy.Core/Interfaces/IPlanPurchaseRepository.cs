@@ -21,6 +21,8 @@ public interface IPlanPurchaseRepository
     Task<PlanPurchase?> GetOpenPlayByUserFeatureAsync(Guid userId, string featureKey, Guid planId, short cycleMonths);
 
     Task<List<PlanPurchase>> GetHistoryAsync(Guid userId, int limit);
+    // Keyset page of one user's purchases (CreatedAt DESC, Id DESC), strictly after (afterAt, afterId); null = from the newest.
+    Task<List<PlanPurchase>> GetHistoryAfterAsync(Guid userId, DateTime? afterAt, Guid? afterId, int take);
 
     // Admin keyset list, newest first ((CreatedAt DESC, Id) index).
     Task<List<PlanPurchase>> GetAdminPageAsync(string? status, Guid? userId, DateTime? afterCreatedAt, Guid? afterId, int limit);

@@ -1,3 +1,5 @@
+using RentNearBy.Core.DTOs.Buddy;
+using RentNearBy.Core.Models.Paging;
 using RentNearBy.Core.DTOs.Requests;
 using RentNearBy.Core.DTOs.Responses;
 using RentNearBy.Core.Entities;
@@ -63,6 +65,8 @@ public interface IPlanPurchaseService
     Task<PurchaseStatusDto> GetStatusAsync(Guid userId, Guid purchaseId);
     Task<PurchaseStatusDto?> GetOpenAsync(Guid userId);
     Task<List<PurchaseHistoryItemDto>> GetHistoryAsync(Guid userId, int limit);
+    // 20 per page, newest first. list = the cursor scope, after = the parsed cursor (null = the first page).
+    Task<PageDto<PurchaseHistoryItemDto>> GetHistoryPageAsync(Guid userId, string list, ListPaging.Position? after);
 
     // Shared settle path for verify, webhook, reconciler and admin recheck.
     Task<CaptureResult> ApplyCapturedAsync(Guid purchaseId, string paymentId, long amountPaise, string currency, string source);

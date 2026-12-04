@@ -8,8 +8,9 @@ public interface IStayJobRepository : IRepository<StayJob>
     Task<int> CountActiveByUserAsync(Guid userId);
     // Tracked, for the owner's own writes.
     Task<StayJob?> GetOwnedTrackedAsync(Guid id, Guid userId);
-    // Active first, then newest.
-    Task<List<StayJobOwnerDto>> GetOwnerListAsync(Guid userId);
+    // The owner's jobs: Active, then Inactive, then Closed; newest first (Id descending) inside each. afterRank = 0, 1 or 2
+    // of the last row of the previous page with its CreatedAt and Id; null = from the top. At most take rows.
+    Task<List<StayJobOwnerDto>> GetOwnerPageAsync(Guid userId, int? afterRank, DateTime? afterAt, Guid? afterId, int take);
     // Public: Active job on an Approved, not deleted stay whose owner is active (a paused stay keeps its jobs).
     // Filtered by district; jobs of stays in cityId come first.
     Task<(IReadOnlyList<StayJobSummaryDto> Items, bool HasMore)> BrowseAsync(

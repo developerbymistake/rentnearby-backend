@@ -8,9 +8,12 @@ using RentNearBy.Core.Entities;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Interfaces.Owner;
 using RentNearBy.Api.Handlers.Owner;
+using RentNearBy.Api.Handlers.Paged;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Owner;
+using RentNearBy.Core.Models.Paging;
 using RentNearBy.Infrastructure.Data;
+using RentNearBy.Infrastructure.Repositories;
 using RentNearBy.Infrastructure.Services;
 using RentNearBy.Infrastructure.Services.Owner.Be3;
 using static RentNearBy.Api.Extensions.ApiResults;
@@ -166,13 +169,24 @@ public static class StayJobHandlers
 
     // ---- Owner (CanListStays) ----
 
-    public static async Task<IResult> GetMine(ClaimsPrincipal principal, IUnitOfWork unitOfWork, IPlanEntitlementService entitlements)
+    // 20 per page. The counts come from their own statement, never from the loaded page, and ride on every page.
+    public static async Task<IResult> GetMine(
+        ClaimsPrincipal principal, IUnitOfWork unitOfWork, IPlanEntitlementService entitlements,
+        IRateLimitService limiter, HttpContext http, string? cursor = null)
     {
         if (!UsersHandlers.TryGetUserId(principal, out var userId))
             return UnauthorizedResponse();
 
-        var items = await unitOfWork.StayJobs.GetOwnerListAsync(userId);
-        var activeCount = items.Count(j => j.Status == StayJobStatuses.Active);
+        var list = $"jobs:{userId}";
+        if (!ListPaging.TryParse(cursor, list, out var after)) return ListPageHandlers.BadCursor();
+        if (after != null && await ListPageHandlers.ReadLimitedAsync(limiter, http, "jobs", userId) is { } limited) return limited;
+
+        var rows = await unitOfWork.StayJobs.GetOwnerPageAsync(
+            userId, (int?)after?.Major, ListPageHandlers.TimeOf(after?.Minor), after?.Id, ListPaging.PageSize + 1);
+        var page = ListPaging.FromQuery(
+            rows, ListPaging.PageSize, after, list,
+            j => (Array.IndexOf(StayJobRepository.OwnerListOrder, j.Status), j.CreatedAt.Ticks, j.Id), j => j);
+        var activeCount = await unitOfWork.StayJobs.CountActiveByUserAsync(userId);
         var stayStatus = await unitOfWork.Stays.GetStatusByUserAsync(userId);
         var limits = await entitlements.GetLimitsAsync(userId, ListingKinds.Stay);
         var maxActive = limits.JobsPosts;
@@ -181,7 +195,8 @@ public static class StayJobHandlers
         // are kept, off browse, and only closed. OverCap stays on the wire for old builds.
         return OkResponse(new MyStayJobsDto
         {
-            Items = items,
+            Items = page.Items.ToList(),
+            NextCursor = page.NextCursor,
             ActiveCount = activeCount,
             MaxActive = maxActive,
             StayStatus = stayStatus,

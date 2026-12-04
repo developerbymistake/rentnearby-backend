@@ -32,5 +32,6 @@
   "myState": "none",
   "status": "upcoming",
   "readOnly": false,
-  "createdAt": "2026-12-02T06:15:00Z"
+  "createdAt": "2026-12-02T06:15:00Z",
+  "coverUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,w_480,h_360/city/nainital.jpg"
 }

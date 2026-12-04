@@ -185,7 +185,7 @@ public class PeopleQueryPlanTests(TestDatabase db, ITestOutputHelper output) : I
         {
             ("state", PeopleSql.StatePoolSql, "ix_userprofiles_state_active", new() { ["@state"] = "'PplScaleState3'", ["@ym"] = Ym() }),
             ("all", PeopleSql.AllPoolSql, "ix_userprofiles_active", new() { ["@ym"] = Ym() }),
-            ("district", PeopleSql.DistrictPoolSql, "ix_userprofiles_district", new() { ["@district"] = $"'{district}'::uuid", ["@ym"] = Ym() }),
+            ("district", PeopleSql.DistrictRankSql, "ix_userprofiles_district", new() { ["@district"] = $"'{district}'::uuid", ["@ym"] = Ym() }),
         };
         foreach (var (name, sql, index, args) in cases)
         {
@@ -219,32 +219,58 @@ public class PeopleQueryPlanTests(TestDatabase db, ITestOutputHelper output) : I
     }
 
     [IntegrationFact]
-    public async Task The_near_overlay_and_the_going_list_probe_by_key()
+    public async Task The_near_cards_and_the_going_statements_probe_by_key()
     {
         await using var ctx = CreateContext();
         var viewer = await SeedAsync(ctx, Rows);
         var district = await GuidAsync(ctx, D("7"));
-        var ids = await ctx.Database.SqlQueryRaw<Guid>(PeopleSql.DistrictPoolSql, new Npgsql.NpgsqlParameter("district", district),
-            new Npgsql.NpgsqlParameter("ym", int.Parse(Ym(), CultureInfo.InvariantCulture))).ToListAsync();
-        Assert.Equal(OutingLimits.PeopleNearPoolMax, ids.Count);
+        var ids = await ctx.Database.SqlQueryRaw<Guid>(
+            """SELECT "UserId" AS "Value" FROM "UserProfiles" WHERE "LastDistrictId" = {0} LIMIT 20""", district).ToListAsync();
+        Assert.Equal(20, ids.Count);
 
         var near = await ScaleSupport.ExplainAnalyzeAsync(ctx, Bind(PeopleSql.NearOverlaySql, new Dictionary<string, string>
         {
-            ["@me"] = $"'{viewer}'::uuid", ["@ids"] = UuidArray(ids), ["@district"] = $"'{district}'::uuid", ["@after"] = $"'{ids[20]}'::uuid", ["@afterDay"] = "(CURRENT_DATE - 1)",
-            ["@afterAt"] = "(now() - interval '1 day')",
-            ["@ym"] = Ym(), ["@take"] = "21", ["@plusOn"] = "TRUE",
+            ["@me"] = $"'{viewer}'::uuid", ["@ids"] = UuidArray(ids), ["@district"] = $"'{district}'::uuid", ["@ym"] = Ym(), ["@plusOn"] = "TRUE",
         }));
-        output.WriteLine($"near:\n{near}");
+        output.WriteLine($"near cards:\n{near}");
         NoSeqScan(near, "Users", "UserProfiles", "UserBlocks");
 
-        var going = await ScaleSupport.ExplainAnalyzeAsync(ctx, Bind(PeopleSql.GoingSql, new Dictionary<string, string>
+        var args = new Dictionary<string, string>
         {
             ["@me"] = $"'{viewer}'::uuid", ["@city"] = (CityBase + 7).ToString(CultureInfo.InvariantCulture), ["@from"] = "NULL", ["@to"] = "NULL",
             ["@ym"] = Ym(), ["@women"] = "FALSE", ["@men"] = "TRUE", ["@since"] = "NULL", ["@gender"] = "NULL", ["@ageMin"] = "NULL",
-            ["@ageMax"] = "NULL", ["@take"] = "61", ["@plusOn"] = "TRUE",
-        }));
-        output.WriteLine($"going:\n{going}");
-        Assert.Contains("ix_trips_feed_city_at", going);
-        NoSeqScan(going, "Trips", "TripMembers", "Users", "UserProfiles", "UserBlocks");
+            ["@ageMax"] = "NULL", ["@take"] = "8", ["@plusOn"] = "TRUE",
+        };
+        foreach (var (name, sql) in new[] { ("going free", PeopleSql.GoingSql), ("going rank", PeopleSql.GoingRankSql) })
+        {
+            var plan = await ScaleSupport.ExplainAnalyzeAsync(ctx, Bind(sql, args));
+            output.WriteLine($"{name}:\n{plan}");
+            Assert.Contains("ix_trips_feed_city_at", plan);
+            NoSeqScan(plan, "Trips", "TripMembers", "Users", "UserProfiles", "UserBlocks");
+        }
+
+        var cards = await ScaleSupport.ExplainAnalyzeAsync(ctx, Bind(PeopleSql.GoingCardSql,
+            new Dictionary<string, string>(args) { ["@ids"] = UuidArray(ids) }));
+        output.WriteLine($"going cards:\n{cards}");
+        NoSeqScan(cards, "Trips", "TripMembers", "Users", "UserProfiles", "UserBlocks");
+    }
+
+    [IntegrationFact]
+    public async Task Both_explore_statements_walk_the_active_index()
+    {
+        await using var ctx = CreateContext();
+        var viewer = await SeedAsync(ctx, Rows);
+        var args = new Dictionary<string, string>
+        {
+            ["@me"] = $"'{viewer}'::uuid", ["@ym"] = Ym(), ["@take"] = "21", ["@plusOn"] = "TRUE", ["@day"] = "(CURRENT_DATE - 30)",
+            ["@id"] = $"'{Guid.Empty}'::uuid",
+        };
+        foreach (var (name, sql) in new[] { ("first", PeopleSql.ExploreFirstSql), ("after", PeopleSql.ExploreAfterSql) })
+        {
+            var plan = await ScaleSupport.ExplainAnalyzeAsync(ctx, Bind(sql, args));
+            output.WriteLine($"explore {name}:\n{plan}");
+            Assert.Contains("ix_userprofiles_active", plan);
+            NoSeqScan(plan, "UserProfiles", "Users", "Friendships", "FriendRequests", "UserBlocks");
+        }
     }
 }

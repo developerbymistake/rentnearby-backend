@@ -36,6 +36,8 @@ public class ExploreHomeDto
 public class DestinationsDto
 {
     public IReadOnlyList<DestinationDto> Items { get; set; } = [];
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? NextCursor { get; set; }
 }
 
 // GET /trips/happening. district null = the city lies in no active district (people and events are then empty).

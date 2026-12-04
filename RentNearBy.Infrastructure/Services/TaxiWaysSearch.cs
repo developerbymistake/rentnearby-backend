@@ -74,6 +74,41 @@ public class TaxiWaysSearch(
         return result;
     }
 
+    // The whole list over the network snapshot: no destination block, no DB. Same anchors and ranking as the search, so the
+    // first drivers are the search's own. It holds no date and no category, so it is kept like the plan list (network
+    // version + from/to cell + people), in process only: pages and the other tiers reuse it.
+    public async Task<IReadOnlyList<WayDriverDto>?> AllTheWayAsync(TaxiWaysQuery q, CancellationToken ct = default)
+    {
+        var o = options.Value;
+        var snapshot = await network.GetAsync(ct);
+        if (snapshot == null) return null;
+        var (from, to) = await AnchorsAsync(snapshot, q, o);
+        if (from.Key == to.Key) return [];
+        var people = Math.Clamp(q.People, 1, o.MaxPeople);
+        var memoryTtl = TimeSpan.FromSeconds(Math.Max(1, o.MemoryCacheSeconds));
+        var (all, _) = await TaxiWaysPlanCache.GetAsync<List<WayDriverDto>>(
+            memory, null, TaxiWaysKeys.Plan(PlanVersion(snapshot), from.Key, to.Key, people) + ":all", memoryTtl, memoryTtl,
+            () =>
+            {
+                var pickup = TaxiWaysSearchEngine.StopOf(from);
+                var drop = TaxiWaysSearchEngine.StopOf(to);
+                return Task.FromResult<List<WayDriverDto>?>(
+                    TaxiWaysSearchEngine.Candidates(snapshot, from, to, people, o, basedHereFirst: true)
+                        .Select(c => TaxiWaysMapper.Driver(snapshot, c, pickup, drop))
+                        .ToList());
+            },
+            logger, ct);
+        return all;
+    }
+
+    private async Task<(TaxiWaysAnchor From, TaxiWaysAnchor To)> AnchorsAsync(
+        TaxiWaysNetworkSnapshot snapshot, TaxiWaysQuery q, TaxiWaysOptions o)
+    {
+        var from = TaxiWaysSearchEngine.Resolve(snapshot, q.FromLat, q.FromLng, q.FromMyLocation, o, null, await PinAsync(q.FromLat, q.FromLng));
+        var to = TaxiWaysSearchEngine.Resolve(snapshot, q.ToLat, q.ToLng, false, o, TaxiWaysLabels.Drop, await PinAsync(q.ToLat, q.ToLng));
+        return (from, to);
+    }
+
     // Answers from the ways feed's own plan list (same key, so a check warms the feed and the feed warms the check), then
     // keeps the bool per from/to cell for AvailableCacheSeconds under the network version: a rebuild is a new key.
     public async Task<TaxiWaysAvailabilityDto?> AvailableAsync(TaxiWaysQuery q, CancellationToken ct = default)
@@ -105,8 +140,7 @@ public class TaxiWaysSearch(
     private async Task<(TaxiWaysAnchor From, TaxiWaysAnchor To, TaxiWaysResultDto? Core, string Source)> CoreAsync(
         TaxiWaysNetworkSnapshot snapshot, TaxiWaysQuery q, TaxiWaysOptions o, IConnectionMultiplexer? redis, CancellationToken ct)
     {
-        var from = TaxiWaysSearchEngine.Resolve(snapshot, q.FromLat, q.FromLng, q.FromMyLocation, o, null, await PinAsync(q.FromLat, q.FromLng));
-        var to = TaxiWaysSearchEngine.Resolve(snapshot, q.ToLat, q.ToLng, false, o, TaxiWaysLabels.Drop, await PinAsync(q.ToLat, q.ToLng));
+        var (from, to) = await AnchorsAsync(snapshot, q, o);
         var people = Math.Clamp(q.People, 1, o.MaxPeople);
 
         var (core, source) = await TaxiWaysPlanCache.GetAsync(

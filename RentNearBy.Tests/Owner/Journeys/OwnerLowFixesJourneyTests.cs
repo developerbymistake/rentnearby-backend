@@ -181,7 +181,9 @@ public class OwnerLowFixesJourneyTests
         Assert.NotNull(state.PaymentEnabledAt);
         Assert.Contains("flag?.PaymentEnabledAt", Src("RentNearBy.Infrastructure", "Services", "PaymentFeatureReader.cs"));
         var jobs = Src("RentNearBy.Infrastructure", "Repositories", "StayJobRepository.cs");
-        Assert.Contains(".Take(OwnerListMax)", jobs);
+        // Bounded by the page the caller asks for (the handler asks 21): no unbounded owner read.
+        Assert.Contains(".Take(take - rows.Count)", jobs);
+        Assert.Contains("ListPaging.PageSize + 1", Src("RentNearBy.Api", "Handlers", "StayJobHandlers.cs"));
         Assert.DoesNotContain("context.StayListings.Where(s => s.Id == j.StayListingId)", jobs);
     }
 

@@ -4,13 +4,14 @@ using RentNearBy.Api.Handlers.Buddy;
 using RentNearBy.Api.Handlers.Social;
 using RentNearBy.Core.Interfaces.Outings;
 using RentNearBy.Core.Models.Outings;
+using RentNearBy.Core.Models.Paging;
 using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Services.Outings;
 using static RentNearBy.Api.Extensions.ApiResults;
 
 namespace RentNearBy.Api.Handlers.Trips;
 
-// GET /trips/explore, /trips/destinations?limit, /trips/happening?cityKey. Seeker only. The feed read counter (60 per user
+// GET /trips/explore, /trips/destinations?limit&cursor, /trips/happening?cityKey. Seeker only. The feed read counter (60 per user
 // per minute), a weak ETag over the answer (304 on If-None-Match), errors through SocialHttp.Error.
 public static class TripExploreHandlers
 {
@@ -25,12 +26,14 @@ public static class TripExploreHandlers
     }
 
     public static async Task<IResult> Destinations(
-        ClaimsPrincipal principal, HttpContext http, ExploreReader reader, TimeProvider clock, CancellationToken ct, int? limit = null)
+        ClaimsPrincipal principal, HttpContext http, ExploreReader reader, TimeProvider clock, CancellationToken ct, int? limit = null,
+        string? cursor = null)
     {
         if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
         if (limit is < 1 or > OutingLimits.DestinationsMax) return SocialHttp.Error(SocialErrorTypes.InvalidPlan, new { field = "limit" });
+        if (!ListPaging.TryParse(cursor, DestinationRules.CursorList, out var after)) return BuddyHttp.BadCursor();
         if (await LimitAsync(http, me, clock) is { } denied) return denied;
-        return Body(http, await reader.DestinationsAsync(me, limit ?? OutingLimits.DestinationsDefault, ct));
+        return Body(http, await reader.DestinationsAsync(me, limit ?? OutingLimits.DestinationsDefault, after, ct));
     }
 
     public static async Task<IResult> Happening(

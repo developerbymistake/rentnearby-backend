@@ -240,8 +240,28 @@ public class TripSpotCache(
 
             spots.Add(spot);
         }
-        return (spots, galleries);
+        return (PhotoFirst(spots), galleries);
     }
+
+    // Inside one run of the same rank the spots with a photo come first (stable). It is done here, once, so appended pages
+    // never reshuffle on the phone; the rank order of the list itself does not change.
+    private static List<TripSpotDto> PhotoFirst(List<TripSpotDto> spots)
+    {
+        var result = new List<TripSpotDto>(spots.Count);
+        for (var start = 0; start < spots.Count;)
+        {
+            var end = start + 1;
+            while (end < spots.Count && spots[end].Rank == spots[start].Rank) end++;
+            var run = spots.GetRange(start, end - start);
+            result.AddRange(run.Where(HasPhoto));
+            result.AddRange(run.Where(s => !HasPhoto(s)));
+            start = end;
+        }
+        return result;
+    }
+
+    // The app's rule: any image, else the cover url.
+    private static bool HasPhoto(TripSpotDto s) => s.Images.Count > 0 || !string.IsNullOrWhiteSpace(s.ImageUrl);
 
     private static List<string> CleanUrls(List<string>? urls, int max)
     {

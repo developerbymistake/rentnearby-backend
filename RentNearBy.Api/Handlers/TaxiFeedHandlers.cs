@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 using RentNearBy.Core.DTOs.Responses;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Paging;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Repositories;
 using RentNearBy.Infrastructure.Services;
@@ -36,6 +37,13 @@ public static class TaxiFeedComposer
 
     public const string RouteLabelKey = "onRoute";
     private const int ExcludeFetch = 40;
+    // Above this many passing drivers on one stretch the id lists of the queries are worth a look.
+    private const int PassingWarnAt = 2000;
+
+    // The scope of the passing tier's cursor: everything that changes its order or its membership.
+    public static string PassingScope(TaxiRouteFeedArgs a)
+        => string.Create(CultureInfo.InvariantCulture,
+            $"taxi:passing:{a.FromLat:R},{a.FromLng:R}:{a.ToLat:R},{a.ToLng:R}:{a.Category}:{a.Day:yyyyMMdd}:{a.Cheapest}");
 
     private static string Token(NearbyRow row) => new NearbyToken(row.DistanceMeters, row.Id).Encode();
 
@@ -152,7 +160,8 @@ public static class TaxiFeedComposer
     public static async Task<TaxiRouteFeedDto> RouteAsync(
         TaxiRouteFeedArgs a, Func<int, int, Task<(IReadOnlyList<TaxiBrowseDto> Items, bool HasMore)>> onRoute,
         Func<Task<TaxiWaysResultDto?>> ways, INearbyFeedQuery query, INearbyContext context, TaxiFeedHydrate hydrate,
-        CancellationToken ct = default, TaxiBusyIds? busy = null, TaxiFreeCount? freeCount = null)
+        CancellationToken ct = default, TaxiBusyIds? busy = null, TaxiFreeCount? freeCount = null,
+        Func<Task<IReadOnlyList<WayDriverDto>?>>? allTheWay = null, ILogger? logger = null)
     {
         var size = a.PageSize;
         var tier = a.Tier;
@@ -189,13 +198,30 @@ public static class TaxiFeedComposer
         }
         var onRouteItems = first.Items.Select(x => ForRoute(TaxiFeedItemDto.From(x))).ToList();
 
-        var passing = await PassingAsync(ways, a.Category, skip, 20, busy, a.Cheapest);
-        foreach (var i in passing) skip.Add(i.Id);
+        // The whole passing list (category and busy checks done), then one page of it. Every passing id, not just the page,
+        // stays out of the distance tiers and counts as free.
+        Func<Task<TaxiWaysResultDto?>> source = allTheWay == null
+            ? ways
+            : async () => await allTheWay() is { } drivers ? new TaxiWaysResultDto { AllTheWay = drivers.ToList() } : null;
+        var everyPassing = await PassingAsync(source, a.Category, skip, int.MaxValue, busy, a.Cheapest);
+        if (everyPassing.Count > PassingWarnAt) logger?.LogWarning("taxi.feed.passing.large {Count}", everyPassing.Count);
+        foreach (var i in everyPassing) skip.Add(i.Id);
+
+        var scope = PassingScope(a);
+        ListPaging.Position? passedTo = null;
+        if (tier == TaxiTierKeys.Passing) ListPaging.TryParse(a.PageToken, scope, out passedTo);
+        var passingPage = ListPaging.ByAnchor(everyPassing, ListPaging.PageSize, passedTo, scope, i => i.Id);
+        TaxiTierDto PassingTier() => new()
+        {
+            Key = TaxiTierKeys.Passing, HeaderKey = "driversPassing", Items = passingPage.Items.ToList(),
+            HasMore = passingPage.NextCursor != null, NextToken = passingPage.NextCursor,
+        };
+        var passing = passingPage.Items;
         if (tier == TaxiTierKeys.Passing)
             return new TaxiRouteFeedDto
             {
                 Header = await context.HeaderAsync(a.FromLat, a.FromLng, null, ct),
-                Tiers = [new TaxiTierDto { Key = TaxiTierKeys.Passing, HeaderKey = "driversPassing", Items = passing }],
+                Tiers = [PassingTier()],
                 Date = date,
             };
 
@@ -217,8 +243,8 @@ public static class TaxiFeedComposer
         from.Collapsed = collapse;
         to.Collapsed = collapse;
         int? free = freeCount == null ? null
-            : whole.HasMore ? await freeCount(passing.Select(p => p.Id).ToList())
-            : FreeCountOf(whole.Items, passing);
+            : whole.HasMore ? await freeCount(everyPassing.Select(p => p.Id).ToList())
+            : FreeCountOf(whole.Items, everyPassing);
         return new TaxiRouteFeedDto
         {
             Header = from.Header!,
@@ -231,7 +257,7 @@ public static class TaxiFeedComposer
                     Key = TaxiTierKeys.OnRoute, HeaderKey = "driversOnRoute", Items = onRouteItems, HasMore = first.HasMore,
                     NextToken = first.HasMore ? "p2" : null,
                 },
-                new TaxiTierDto { Key = TaxiTierKeys.Passing, HeaderKey = "driversPassing", Items = passing },
+                PassingTier(),
                 from,
                 to,
             ],
@@ -319,6 +345,8 @@ public static class TaxiFeedHandlers
         var size = Math.Clamp(pageSize ?? NearbyRules.TaxiTierPageSize, 1, 20);
         var cat = NormalizeCategory(category);
         var args = new TaxiRouteFeedArgs(fromLat!.Value, fromLng!.Value, toLat!.Value, toLng!.Value, cat, size, tier, pageToken, day.Day, cheapest);
+        if (tier == TaxiTierKeys.Passing && !ListPaging.TryParse(pageToken, TaxiFeedComposer.PassingScope(args), out _))
+            return BadRequestResponse("Invalid page token");
 
         // First page only (every tier from its start), after the rate limits; the distances come from the exact pins, so they are keyed exactly.
         var redis = http.RequestServices?.GetService(typeof(StackExchange.Redis.IConnectionMultiplexer)) as StackExchange.Redis.IConnectionMultiplexer;
@@ -334,13 +362,16 @@ public static class TaxiFeedHandlers
         TaxiFreeCount? freeCount = tier == null
             ? passingIds => uow.Taxis.CountRouteFreeAsync(args.FromLat, args.FromLng, args.ToLat, args.ToLng, cat, day.Day, passingIds, cities)
             : null;
+        var waysQuery = new TaxiWaysQuery(
+            args.FromLat, args.FromLng, args.ToLat, args.ToLng, options.Value.DefaultPeople, false, null, null);
         var dto = await TaxiFeedComposer.RouteAsync(
             args,
             (pageNo, take) => uow.Taxis.SearchByRoutePagedAsync(args.FromLat, args.FromLng, args.ToLat, args.ToLng, cat, pageNo, take, day.Day, cheapest, cities),
-            () => waysSearch.SearchAsync(
-                new TaxiWaysQuery(args.FromLat, args.FromLng, args.ToLat, args.ToLng, options.Value.DefaultPeople, false, null, null), ct),
+            () => waysSearch.SearchAsync(waysQuery, ct),
             query, context, rows => TaxiFeedHydrator.LoadAsync(db, rows), ct,
-            ids => BusyAsync(db, ids, day.Day, ct), freeCount);
+            ids => BusyAsync(db, ids, day.Day, ct), freeCount,
+            () => waysSearch.AllTheWayAsync(waysQuery, ct),
+            http.RequestServices?.GetService<ILoggerFactory>()?.CreateLogger("TaxiFeed"));
         if (cacheKey != null && RouteFeedCache.Storable(dto)) await RouteFeedCache.WriteAsync(redis, cacheKey, generation, dto);
         return OkResponse(dto);
     }

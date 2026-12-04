@@ -149,7 +149,7 @@ public static class SeekerRouteTable
         "POST /api/v1/trips/{id:guid}/leave",
     ];
 
-    // 9 routes
+    // 10 routes
     public static readonly string[] Expenses =
     [
         "GET /api/v1/trips/{tripId:guid}/expenses",
@@ -158,14 +158,16 @@ public static class SeekerRouteTable
         "POST /api/v1/trips/{tripId:guid}/expenses/late-join/{userId:guid}/keep",
         "POST /api/v1/trips/{tripId:guid}/expenses/share-with",
         "GET /api/v1/trips/{tripId:guid}/expenses/{expenseId:guid}",
+        "GET /api/v1/trips/{tripId:guid}/expenses/{expenseId:guid}/history",
         "PUT /api/v1/trips/{tripId:guid}/expenses/{expenseId:guid}",
         "DELETE /api/v1/trips/{tripId:guid}/expenses/{expenseId:guid}",
         "GET /api/v1/trips/{tripId:guid}/balances",
     ];
 
-    // 5 routes
+    // 6 routes
     public static readonly string[] Payments =
     [
+        "GET /api/v1/trips/{tripId:guid}/payments/earlier",
         "POST /api/v1/trips/{tripId:guid}/payments/said-paid",
         "POST /api/v1/trips/{tripId:guid}/payments/remind",
         "POST /api/v1/trips/{tripId:guid}/payments/{paymentId:guid}/received",
@@ -297,6 +299,7 @@ public static class SeekerRouteTable
         "POST /api/v1/plans/purchases",
         "GET /api/v1/plans/purchases",
         "GET /api/v1/plans/purchases/open",
+        "GET /api/v1/plans/purchases/history",
         "GET /api/v1/plans/purchases/{id:guid}",
         "POST /api/v1/plans/purchases/{id:guid}/verify",
         "POST /api/v1/plans/purchases/{id:guid}/verify-play",
@@ -594,6 +597,7 @@ public static class SeekerRouteTable
         "GET /api/v1/stays/registration-types",
         "GET /api/v1/stays/browse",
         "GET /api/v1/stays/nearby",
+        "GET /api/v1/stays/nearby/list",
         "GET /api/v1/stays/nearest",
         "GET /api/v1/stays/feed",
         "GET /api/v1/stays/by-slug/{slug}",
@@ -656,6 +660,7 @@ public static class SeekerRouteTable
         "POST /api/v1/trips/invite-links/redeem",
         "POST /api/v1/trips/join-requests/{requestId:guid}/accept",
         "POST /api/v1/trips/join-requests/{requestId:guid}/decline",
+        "GET /api/v1/trips/places/index",
         "POST /api/v1/trips/places/resolve",
         "POST /api/v1/trips/{id:guid}/invite-link/rotate",
         "POST /api/v1/trips/{id:guid}/join-requests",

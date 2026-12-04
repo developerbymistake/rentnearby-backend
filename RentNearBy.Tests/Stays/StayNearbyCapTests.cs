@@ -80,7 +80,10 @@ public class StayNearbyCapTests
         var handlers = Src("RentNearBy.Api", "Handlers", "StayHandlers.cs");
         Assert.DoesNotContain("Stays.GetNearbyAsync(", handlers);
         Assert.Equal(4, handlers.Split("GetNearbyCandidatesAsync(").Length - 1);
-        Assert.Equal(4, handlers.Split("StayLimits.NearbyCandidateMax").Length - 1);
+        // Every candidate read passes the cap; the one other use only says whether a read was full (capped: true).
+        Assert.Equal(4, handlers.Split("StayLimits.NearbyCandidateMax))").Length - 1);
+        Assert.Contains("candidates.Count >= StayLimits.NearbyCandidateMax", handlers);
+        Assert.Equal(5, handlers.Split("StayLimits.NearbyCandidateMax").Length - 1);
         Assert.Equal(2, handlers.Split("GeoCacheKey.NearbyDecimalsFor(radius)").Length - 1);
 
         var repo = Src("RentNearBy.Infrastructure", "Repositories", "StayListingRepository.cs");

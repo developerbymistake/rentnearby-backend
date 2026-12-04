@@ -1,10 +1,13 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using RentNearBy.Core.Entities.Social;
+using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Services.Outings;
+using RentNearBy.Infrastructure.Services.Paging;
+using RentNearBy.Infrastructure.Services.People;
 using RentNearBy.Tests.Data;
 using RentNearBy.Tests.Outings.Feed;
 using RentNearBy.Tests.Support.Buddy;
@@ -13,7 +16,7 @@ using RentNearBy.Tests.Support.Outings;
 namespace RentNearBy.Tests.Integration.People;
 
 // People Near You on a real database: same district inside 7 days under the discoverable rule; switch off = a capped count
-// and no person statement; the grid pages by keyset with a depth cap. Needs RENTNEARBY_TEST_DB.
+// and no person statement; the grid pages by keyset to the last person. Needs RENTNEARBY_TEST_DB.
 public class PeopleNearIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
 {
     private async Task<(Guid Viewer, Guid District)> SceneAsync()
@@ -121,27 +124,28 @@ public class PeopleNearIntegrationTests(TestDatabase db) : IntegrationTestBase(d
     }
 
     [IntegrationFact]
-    public async Task Switch_off_is_a_count_capped_at_three_with_no_person_and_no_statement_on_the_request()
+    public async Task Switch_off_is_one_capped_count_with_no_person_and_never_builds_the_list()
     {
         var (viewer, district) = await SceneAsync();
         await using (var ctx = CreateContext())
             await PeopleKit.PeopleAsync(ctx, 5, PeopleKit.InDistrict(district));
 
-        var store = new FeedCacheTests.MemoryStore();
         var poolCounter = new QueryCounter();
         ApplicationDbContext PoolContext() => new(QueryCounterExtensions.CountingOptions(Db.ConnectionString!, poolCounter));
+        var ranked = PeopleKit.Ranked(Db, PoolContext);
 
         await using (var cold = Db.CreateCountingContext(out var coldCounter))
         {
-            var block = await PeopleKit.Reader(Db, cold, store, poolContext: PoolContext).NearBlockAsync(PeopleKit.Viewer(viewer, nearMe: false), district);
+            var block = await PeopleKit.Reader(Db, cold, ranked: ranked).NearBlockAsync(PeopleKit.Viewer(viewer, nearMe: false), district);
             Assert.Equal(NearPeopleStates.Locked, block.State);
             Assert.Empty(block.Items);
             Assert.False(block.More);
             Assert.Equal(OutingLimits.PeopleNearLockedMax, block.LockedCount);
-            Assert.Equal(0, coldCounter.Count);
-            Assert.Equal(1, poolCounter.Count);
-            Assert.DoesNotContain("\"Name\"", poolCounter.Commands[0].Replace("u.\"Name\", '')) <> ''", string.Empty));
-            Assert.DoesNotContain("ProfilePhotoUrl", poolCounter.Commands[0]);
+            Assert.Equal(1, coldCounter.Count);
+            Assert.Equal(0, poolCounter.Count);
+            Assert.Contains("LIMIT", coldCounter.Commands[0]);
+            Assert.DoesNotContain("\"Name\"", coldCounter.Commands[0].Replace("u.\"Name\", '')) <> ''", string.Empty));
+            Assert.DoesNotContain("ProfilePhotoUrl", coldCounter.Commands[0]);
 
             var json = JsonSerializer.Serialize(block, OutingModel.Wire);
             Assert.DoesNotContain("userId", json);
@@ -149,9 +153,12 @@ public class PeopleNearIntegrationTests(TestDatabase db) : IntegrationTestBase(d
             Assert.DoesNotContain("photo", json, StringComparison.OrdinalIgnoreCase);
         }
 
+        // Once an open viewer has built the district list, the locked count comes from it.
+        await using (var open = CreateContext())
+            await PeopleKit.Reader(Db, open, ranked: ranked).NearBlockAsync(PeopleKit.Viewer(viewer), district);
         poolCounter.Reset();
         await using var warm = Db.CreateCountingContext(out var warmCounter);
-        var again = await PeopleKit.Reader(Db, warm, store, poolContext: PoolContext).NearBlockAsync(PeopleKit.Viewer(viewer, nearMe: false), district);
+        var again = await PeopleKit.Reader(Db, warm, ranked: ranked).NearBlockAsync(PeopleKit.Viewer(viewer, nearMe: false), district);
         Assert.Equal(3, again.LockedCount);
         Assert.Equal(0, warmCounter.Count);
         Assert.Equal(0, poolCounter.Count);
@@ -184,84 +191,97 @@ public class PeopleNearIntegrationTests(TestDatabase db) : IntegrationTestBase(d
     public async Task An_open_block_is_one_statement_warm_and_an_empty_district_is_none()
     {
         var (viewer, district) = await SceneAsync();
-        List<Guid> people;
         await using (var ctx = CreateContext())
-            people = await PeopleKit.PeopleAsync(ctx, 6, PeopleKit.InDistrict(district));
-        var store = PeopleKit.StoreWith((PeopleKit.DistrictKey(district), people.Append(viewer)));
+            await PeopleKit.PeopleAsync(ctx, 6, PeopleKit.InDistrict(district));
+        var ranked = PeopleKit.Ranked(Db);
+        await using (var first = CreateContext())
+            await PeopleKit.Reader(Db, first, ranked: ranked).NearBlockAsync(PeopleKit.Viewer(viewer), district);
         await using (var warm = Db.CreateCountingContext(out var counter))
         {
-            var block = await PeopleKit.Reader(Db, warm, store).NearBlockAsync(PeopleKit.Viewer(viewer), district);
+            var block = await PeopleKit.Reader(Db, warm, ranked: ranked).NearBlockAsync(PeopleKit.Viewer(viewer), district);
             Assert.Equal(6, block.Items.Count);
             Assert.Equal(1, counter.Count);
         }
 
         var empty = Guid.NewGuid();
         await using var none = Db.CreateCountingContext(out var noneCounter);
-        var nobody = await PeopleKit.Reader(Db, none, PeopleKit.StoreWith((PeopleKit.DistrictKey(empty), []))).NearBlockAsync(PeopleKit.Viewer(viewer), empty);
+        var nobody = await PeopleKit.Reader(Db, none).NearBlockAsync(PeopleKit.Viewer(viewer), empty);
         Assert.Empty(nobody.Items);
         Assert.Equal(NearPeopleStates.Open, nobody.State);
         Assert.Equal(0, noneCounter.Count);
     }
 
     [IntegrationFact]
-    public async Task A_person_who_went_private_or_blocked_the_viewer_after_the_pool_was_cached_is_dropped()
+    public async Task A_person_who_went_private_or_blocked_the_viewer_after_the_list_was_cached_is_dropped()
     {
         var (viewer, district) = await SceneAsync();
         List<Guid> people;
         await using (var ctx = CreateContext())
-        {
             people = await PeopleKit.PeopleAsync(ctx, 4, PeopleKit.InDistrict(district));
+        var ranked = PeopleKit.Ranked(Db);
+        await using (var first = CreateContext())
+            Assert.Equal(4, (await PeopleKit.Reader(Db, first, ranked: ranked).NearBlockAsync(PeopleKit.Viewer(viewer), district)).Items.Count);
+        await using (var ctx = CreateContext())
+        {
             await FeedKit.BlockAsync(ctx, people[0], viewer);
             await ctx.Set<UserProfile>().Where(p => p.UserId == people[1]).ExecuteUpdateAsync(s => s.SetProperty(p => p.IsPrivate, true));
             await ctx.Set<UserProfile>().Where(p => p.UserId == people[2]).ExecuteUpdateAsync(s => s.SetProperty(p => p.LastDistrictId, Guid.NewGuid()));
         }
-        var store = PeopleKit.StoreWith((PeopleKit.DistrictKey(district), people));
         await using var read = CreateContext();
-        var block = await PeopleKit.Reader(Db, read, store).NearBlockAsync(PeopleKit.Viewer(viewer), district);
+        var block = await PeopleKit.Reader(Db, read, ranked: ranked).NearBlockAsync(PeopleKit.Viewer(viewer), district);
         Assert.Equal([people[3]], block.Items.Select(i => i.UserId).ToArray());
     }
 
-    [IntegrationFact]
-    public async Task The_grid_pages_by_keyset_without_a_repeat_and_stops_after_five_pages()
+    // Walks the whole grid; every page is one statement on the request.
+    private async Task<(List<Guid> Ids, int Pages)> WalkAsync(Guid viewer, Guid district, int limit)
     {
-        var (viewer, district) = await SceneAsync();
-        await using (var ctx = CreateContext())
-            for (var i = 0; i < 13; i++)
-                await PeopleKit.PersonAsync(ctx, profile: p =>
-                {
-                    PeopleKit.InDistrict(district, TimeSpan.FromMinutes(10 + i))(p);
-                    p.LastActiveDate = i % 3 == 0 ? null : PeopleKit.Today.AddDays(-(i % 2));
-                });
-
+        var ranked = PeopleKit.Ranked(Db);
         var seen = new List<Guid>();
         string? cursor = null;
         var pages = 0;
         do
         {
             await using var ctx = Db.CreateCountingContext(out var counter);
-            var outcome = await PeopleKit.Reader(Db, ctx, PeopleKit.StoreWith()).NearPageAsync(PeopleKit.Viewer(viewer), district, cursor, 2);
+            var outcome = await PeopleKit.Reader(Db, ctx, ranked: ranked).NearPageAsync(PeopleKit.Viewer(viewer), district, cursor, limit);
             Assert.True(outcome.Ok, outcome.ErrorType);
-            Assert.InRange(counter.Count, 1, 1);
-            Assert.Equal(2, outcome.Value!.Items.Count);
+            Assert.Equal(1, counter.Count);
+            Assert.InRange(outcome.Value!.Items.Count, 1, 20);
             seen.AddRange(outcome.Value.Items.Select(i => i.UserId));
             cursor = outcome.Value.NextCursor;
             pages++;
-        } while (cursor is not null && pages < 10);
-
-        Assert.Equal(OutingLimits.PeopleNearCachedPages, pages);
-        Assert.Equal(10, seen.Distinct().Count());
-
-        await using var whole = CreateContext();
-        var all = await PeopleKit.Reader(Db, whole).NearPageAsync(PeopleKit.Viewer(viewer), district, null, 30);
-        Assert.Equal(13, all.Value!.Items.Count);
-        Assert.Null(all.Value.NextCursor);
-        Assert.Equal(all.Value.Items.Take(10).Select(i => i.UserId), seen);
+        } while (cursor is not null && pages < 50);
+        return (seen, pages);
     }
 
-    private static string Altered(string cursor) => cursor[..^1] + (cursor[^1] == 'A' ? 'B' : 'A');
+    [IntegrationFact]
+    public async Task The_grid_pages_by_keyset_without_a_repeat_to_the_last_person()
+    {
+        var (viewer, district) = await SceneAsync();
+        await using (var ctx = CreateContext())
+            for (var i = 0; i < 45; i++)
+                await PeopleKit.PersonAsync(ctx, profile: p =>
+                {
+                    PeopleKit.InDistrict(district, TimeSpan.FromMinutes(10 + i))(p);
+                    p.LastActiveDate = i % 3 == 0 ? null : PeopleKit.Today.AddDays(-(i % 2));
+                });
 
-    private static string Pair(DateTime at, Guid atId, DateTime day, Guid dayId, int depth)
-        => KeysetCursor.Sign(at, atId, depth) + "." + KeysetCursor.Sign(day, dayId, depth);
+        var small = await WalkAsync(viewer, district, 2);
+        Assert.Equal(23, small.Pages);
+        Assert.Equal(45, small.Ids.Distinct().Count());
+        var full = await WalkAsync(viewer, district, 20);
+        Assert.Equal(3, full.Pages);
+        Assert.Equal(45, full.Ids.Distinct().Count());
+        Assert.Equal(45, full.Ids.Count);
+        Assert.Equal(full.Ids, small.Ids);
+
+        // A client limit above the page size is clamped.
+        await using var whole = CreateContext();
+        var clamped = await PeopleKit.Reader(Db, whole).NearPageAsync(PeopleKit.Viewer(viewer), district, null, 30);
+        Assert.Equal(full.Ids.Take(20), clamped.Value!.Items.Select(i => i.UserId));
+        Assert.NotNull(clamped.Value.NextCursor);
+    }
+
+    private static string Altered(string cursor) => cursor[..3] + (cursor[3] == 'A' ? 'B' : 'A') + cursor[4..];
 
     // Six people of one activity day, newest area report first; pages of two.
     private async Task<(Guid Viewer, Guid District, List<Guid> People)> SixAsync(DateOnly? day)
@@ -278,10 +298,11 @@ public class PeopleNearIntegrationTests(TestDatabase db) : IntegrationTestBase(d
         return (viewer, district, people);
     }
 
-    private async Task<(List<Guid> Ids, string? Next)> PageAsync(Guid viewer, Guid district, string? cursor, IFeedPageStore? store = null)
+    // Without a shared cache every page rebuilds the ranked list.
+    private async Task<(List<Guid> Ids, string? Next)> PageAsync(Guid viewer, Guid district, string? cursor, RankedListCache? ranked = null)
     {
         await using var ctx = Db.CreateCountingContext(out var counter);
-        var outcome = await PeopleKit.Reader(Db, ctx, store ?? PeopleKit.StoreWith()).NearPageAsync(PeopleKit.Viewer(viewer), district, cursor, 2);
+        var outcome = await PeopleKit.Reader(Db, ctx, ranked: ranked).NearPageAsync(PeopleKit.Viewer(viewer), district, cursor, 2);
         Assert.True(outcome.Ok, outcome.ErrorType);
         Assert.InRange(counter.Count, 0, 1);
         return (outcome.Value!.Items.Select(i => i.UserId).ToList(), outcome.Value.NextCursor);
@@ -309,13 +330,13 @@ public class PeopleNearIntegrationTests(TestDatabase db) : IntegrationTestBase(d
         Assert.Equal(people[1], top.Ids[0]);
     }
 
-    // X1-33 scenario 2: the last person of page 1 leaves (no profile row, inactive) while the shared pool still names him.
+    // X1-33 scenario 2: the last person of page 1 leaves (no profile row, inactive) while the cached list still names him.
     [IntegrationFact]
     public async Task The_last_person_of_a_page_deleting_the_account_does_not_end_the_grid()
     {
         var (viewer, district, people) = await SixAsync(PeopleKit.Today.AddDays(-1));
-        var store = PeopleKit.StoreWith((PeopleKit.DistrictKey(district), people.Append(viewer)));
-        var first = await PageAsync(viewer, district, null, store);
+        var ranked = PeopleKit.Ranked(Db);
+        var first = await PageAsync(viewer, district, null, ranked);
         Assert.Equal(people.Take(2), first.Ids);
 
         await using (var ctx = CreateContext())
@@ -324,12 +345,12 @@ public class PeopleNearIntegrationTests(TestDatabase db) : IntegrationTestBase(d
             await ctx.Users.Where(u => u.Id == people[1]).ExecuteUpdateAsync(s => s.SetProperty(u => u.IsActive, false));
         }
 
-        var second = await PageAsync(viewer, district, first.Next, store);
+        var second = await PageAsync(viewer, district, first.Next, ranked);
         Assert.Equal(people.Skip(2).Take(2), second.Ids);
         Assert.NotNull(second.Next);
         var fresh = await PageAsync(viewer, district, first.Next);
         Assert.Equal(second.Ids, fresh.Ids);
-        var third = await PageAsync(viewer, district, second.Next, store);
+        var third = await PageAsync(viewer, district, second.Next, ranked);
         Assert.Equal(people.Skip(4), third.Ids);
     }
 
@@ -346,20 +367,19 @@ public class PeopleNearIntegrationTests(TestDatabase db) : IntegrationTestBase(d
     }
 
     [IntegrationFact]
-    public async Task A_cursor_that_is_forged_or_opens_page_one_or_page_six_is_refused()
+    public async Task A_cursor_that_is_forged_or_of_another_list_is_refused()
     {
         var (viewer, district) = await SceneAsync();
         await using var ctx = Db.CreateCountingContext(out var counter);
         var reader = PeopleKit.Reader(Db, ctx);
-        var (at, id, day) = (DateTime.UtcNow, Guid.NewGuid(), DateTime.UtcNow.Date);
+        var (at, id) = (DateTime.UtcNow, Guid.NewGuid());
+        var good = KeysetCursor.SignList(PeopleReader.NearScope(district), 700_000, at.Ticks, id, 2);
         foreach (var cursor in new[]
                  {
-                     "not-a-cursor", KeysetCursor.Encode(DateTime.UtcNow, Guid.NewGuid()), KeysetCursor.Sign(DateTime.UtcNow, Guid.NewGuid(), 1),
-                     KeysetCursor.Sign(DateTime.UtcNow, Guid.NewGuid(), OutingLimits.PeopleNearCachedPages + 1),
-                     Pair(at, id, day, id, 1), Pair(at, id, day, id, OutingLimits.PeopleNearCachedPages + 1),
-                     Pair(at, id, day, Guid.NewGuid(), 2), Pair(at, id, day.AddHours(3), id, 2),
-                     KeysetCursor.Sign(at, id, 2) + "." + KeysetCursor.Sign(day, id, 3),
-                     Pair(at, id, day, id, 2) + "." + KeysetCursor.Sign(day, id, 2), Altered(Pair(at, id, day, id, 2)),
+                     "not-a-cursor", KeysetCursor.Encode(at, id), KeysetCursor.Sign(at, id, 2),
+                     KeysetCursor.Sign(at, id, 2) + "." + KeysetCursor.Sign(at.Date, id, 2),
+                     KeysetCursor.SignList(PeopleReader.NearScope(Guid.NewGuid()), 700_000, at.Ticks, id, 2),
+                     KeysetCursor.SignList("explore", 700_000, 0, id, 2), Altered(good), good + "A",
                  })
         {
             var outcome = await reader.NearPageAsync(PeopleKit.Viewer(viewer), district, cursor, 20);

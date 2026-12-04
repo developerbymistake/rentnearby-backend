@@ -66,6 +66,9 @@ public class TripSpotsPageDto
     public long CityKey { get; set; }
     public int Total { get; set; }
     public DateTime? GeneratedAt { get; set; }
+    // Every category of the city's whole list, in list order (a later page may hold the only spot of one).
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? Categories { get; set; }
 }
 
 public class TripJourneyDto

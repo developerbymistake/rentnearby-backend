@@ -81,6 +81,18 @@ public class PlanPurchaseRepository(ApplicationDbContext context) : IPlanPurchas
             .Take(limit)
             .ToListAsync();
 
+    public async Task<List<PlanPurchase>> GetHistoryAfterAsync(Guid userId, DateTime? afterAt, Guid? afterId, int take)
+    {
+        var query = context.PlanPurchases.AsNoTracking().Where(p => p.UserId == userId);
+        if (afterAt is { } at && afterId is { } id)
+            query = query.Where(p => p.CreatedAt <= at && (p.CreatedAt < at || p.Id.CompareTo(id) < 0));
+        return await query
+            .OrderByDescending(p => p.CreatedAt)
+            .ThenByDescending(p => p.Id)
+            .Take(take)
+            .ToListAsync();
+    }
+
     public async Task<List<PlanPurchase>> GetAdminPageAsync(
         string? status, Guid? userId, DateTime? afterCreatedAt, Guid? afterId, int limit)
     {

@@ -2,12 +2,14 @@ using System.Security.Claims;
 using FluentValidation;
 using Mapster;
 using Microsoft.Extensions.Caching.Memory;
+using RentNearBy.Api.Handlers.Paged;
 using RentNearBy.Core.DTOs.Requests;
 using RentNearBy.Core.DTOs.Responses;
 using RentNearBy.Core.Entities;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Interfaces.Social;
 using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Paging;
 using RentNearBy.Core.Models.Social;
 using static RentNearBy.Api.Extensions.ApiResults;
 
@@ -96,27 +98,16 @@ public static class UsersHandlers
     }
 
     public static async Task<IResult> GetMyReports(
-        ClaimsPrincipal principal, IUnitOfWork unitOfWork, int page = 1, int pageSize = 20)
+        ClaimsPrincipal principal, IUnitOfWork unitOfWork, IRateLimitService limiter, HttpContext http,
+        string? cursor = null, int page = 1, int pageSize = ListPaging.PageSize)
     {
         if (!TryGetUserId(principal, out var userId))
             return UnauthorizedResponse();
 
-        pageSize = Math.Clamp(pageSize, 1, 50);
-        page = Math.Max(1, page);
-        var paged = await unitOfWork.ListingReports.GetPagedForReporterAsync(userId, page, pageSize);
-        var items = paged.Items.Select(r => new ListingReportDto
-        {
-            Id = r.Id,
-            ListingId = r.ListingId,
-            ListingType = r.ListingType,
-            ReasonName = r.Reason?.Name ?? "",
-            Details = r.Details,
-            Status = r.Status,
-            ResolutionAction = r.ResolutionAction,
-            CreatedAt = r.CreatedAt,
-            ResolvedAt = r.ResolvedAt,
-        }).ToList();
-        return OkResponse(new { items, hasMore = paged.HasMore });
+        return await ListPageHandlers.ReportsAsync(
+            $"reports:mine:{userId}", userId, limiter, http, cursor, page, pageSize,
+            (no, size) => unitOfWork.ListingReports.GetPagedForReporterAsync(userId, no, size),
+            (at, last, take) => unitOfWork.ListingReports.GetForReporterAfterAsync(userId, at, last, take));
     }
 
     internal static async Task<UserDto> BuildUserDtoAsync(User user, IUnitOfWork unitOfWork, IMemoryCache cache, IUsernameService usernames)

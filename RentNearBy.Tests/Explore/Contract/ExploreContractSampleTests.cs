@@ -164,7 +164,7 @@ public class ExploreContractSampleTests
     }
 
     [Fact]
-    public void PeopleGoing_FreeIsFourPeopleAndACount_OpenHasNoCount()
+    public void PeopleGoing_FreeIsTwoPeopleAndACount_OpenHasNoCount()
     {
         var free = Sample("people_going_free.json");
         Assert.Equal(OutingLimits.PeopleFreeVisible, free["items"]!.AsArray().Count);
@@ -172,7 +172,7 @@ public class ExploreContractSampleTests
         Assert.Null(free["nextCursor"]);
         var open = Sample("people_going_open.json");
         Assert.Equal(0, (int)open["lockedCount"]!);
-        Assert.InRange(open["items"]!.AsArray().Count, 1, OutingLimits.PeoplePageMax);
+        Assert.InRange(open["items"]!.AsArray().Count, 1, RentNearBy.Core.Models.Paging.ListPaging.PageSize);
         Assert.Null(open["nextCursor"]);
     }
 
@@ -207,10 +207,10 @@ public class ExploreContractSampleTests
     {
         Assert.Equal(Sorted("Items", "LockedCount", "NextCursor"), Names(typeof(PeopleGoingDto)));
         Assert.Equal(Sorted("State", "Items", "LockedCount", "More"), Names(typeof(NearPeopleDto)));
-        Assert.Equal(Sorted("Items", "LockedCount"), Names(typeof(FriendExploreDto)));
+        Assert.Equal(Sorted("Items", "LockedCount", "NextCursor"), Names(typeof(FriendExploreDto)));
         Assert.Equal(Sorted("District", "Own", "People", "Events"), Names(typeof(HappeningDto)));
         Assert.Equal(Sorted("Travellers", "Trending", "Upcoming", "Destinations"), Names(typeof(ExploreHomeDto)));
-        Assert.Equal(Sorted("Items"), Names(typeof(DestinationsDto)));
+        Assert.Equal(Sorted("Items", "NextCursor"), Names(typeof(DestinationsDto)));
         Assert.Equal(Sorted("CityKey", "Name", "State", "ImageUrl", "CoverUrl", "ActivePlans"), Names(typeof(DestinationDto)));
         Assert.Equal(Sorted("Id", "Name"), Names(typeof(DistrictRefDto)));
         Assert.Equal(typeof(int), typeof(PeopleGoingDto).GetProperty("LockedCount")!.PropertyType);

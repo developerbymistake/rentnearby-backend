@@ -25,7 +25,7 @@ public class OutingDtoPrivacyGuardTests
     public void Card_AllowedProperties()
         => Assert.Equal(
             Sorted("TripId", "Kind", "Title", "City", "When", "PlaceName", "Seats", "SeatsLeft", "GoingCount", "JoinGender", "Visibility", "Owner",
-                "MyState", "Status", "Locked", "LockReason", "ReadOnly", "CreatedAt"),
+                "MyState", "Status", "Locked", "LockReason", "ReadOnly", "CreatedAt", "CoverUrl"),
             Names(typeof(OutingCardDto)));
 
     [Fact]

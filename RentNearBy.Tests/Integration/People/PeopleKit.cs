@@ -8,6 +8,7 @@ using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Services.Friends;
 using RentNearBy.Infrastructure.Services.Outings;
+using RentNearBy.Infrastructure.Services.Paging;
 using RentNearBy.Infrastructure.Services.People;
 using RentNearBy.Tests.Data;
 using RentNearBy.Tests.Outings.Feed;
@@ -21,12 +22,17 @@ namespace RentNearBy.Tests.Integration.People;
 public static class PeopleKit
 {
     public static PeopleReader Reader(TestDatabase db, ApplicationDbContext ctx, IFeedPageStore? store = null, ITripCityCatalog? catalog = null,
-        Func<ApplicationDbContext>? poolContext = null, bool paymentOn = true)
+        Func<ApplicationDbContext>? poolContext = null, bool paymentOn = true, RankedListCache? ranked = null)
     {
         var cache = new OutingFeedCache(store ?? new FeedCacheTests.MemoryStore { Down = true }, new OutingMetrics(), NullLogger<OutingFeedCache>.Instance);
-        return new PeopleReader(ctx, FeedKit.Scopes(poolContext ?? db.CreateContext), cache, catalog ?? new FeedKit.Catalog(),
-            new PlusPlans(new FeedKit.Payment(paymentOn)), TimeProvider.System);
+        var scopes = FeedKit.Scopes(poolContext ?? db.CreateContext);
+        return new PeopleReader(ctx, scopes, cache, ranked ?? Ranked(db, poolContext), catalog ?? new FeedKit.Catalog(),
+            new PlusPlans(new FeedKit.Payment(paymentOn)), TimeProvider.System, NullLogger<PeopleReader>.Instance);
     }
+
+    // The ranked lists of the reader. Pass one instance to several readers to keep a list between their reads.
+    public static RankedListCache Ranked(TestDatabase db, Func<ApplicationDbContext>? poolContext = null)
+        => new(FeedKit.Scopes(poolContext ?? db.CreateContext), NullLogger<RankedListCache>.Instance);
 
     public static DateOnly Today => IstTime.TodayIst(DateTime.UtcNow);
 
@@ -93,8 +99,6 @@ public static class PeopleKit
         foreach (var (key, ids) in pools) store.Values[key] = new FeedIdPage(ids.ToList(), null).Serialize();
         return store;
     }
-
-    public static string DistrictKey(Guid district) => OutingFeedKeys.PeoplePool(OutingFeedKeys.PeopleDistrictScope(district));
 
     public static string StateKey(string state) => OutingFeedKeys.PeoplePool(OutingFeedKeys.PeopleStateScope(state));
 

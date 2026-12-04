@@ -66,8 +66,8 @@ public class PerfIndexModelTests
     public void ReporterCreatedIndex_IsReporterThenCreatedAtDescending()
     {
         var ix = Index<ListingReport>("ix_listingreports_reporter_created");
-        Assert.Equal(new[] { "ReporterUserId", "CreatedAt" }, Columns(ix));
-        Assert.Equal(new[] { false, true }, ix.IsDescending);
+        Assert.Equal(new[] { "ReporterUserId", "CreatedAt", "Id" }, Columns(ix));
+        Assert.Equal(new[] { false, true, true }, ix.IsDescending);
         Assert.Null(ix.GetFilter());
         Assert.False(ix.IsUnique);
     }

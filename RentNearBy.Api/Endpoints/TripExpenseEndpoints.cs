@@ -1,5 +1,6 @@
 using RentNearBy.Api.Extensions;
 using RentNearBy.Api.Handlers.Buddy.Be3;
+using RentNearBy.Api.Handlers.Paged;
 
 namespace RentNearBy.Api.Endpoints;
 
@@ -14,6 +15,7 @@ public static class TripExpenseEndpoints
         group.MapPost("/{tripId:guid}/expenses/late-join/{userId:guid}/keep", TripExpenseHandlers.KeepLateJoiner).SeekerOnly();
         group.MapPost("/{tripId:guid}/expenses/share-with", TripExpenseHandlers.ShareWith).SeekerOnly();
         group.MapGet("/{tripId:guid}/expenses/{expenseId:guid}", TripExpenseHandlers.Detail).SeekerOnly();
+        group.MapGet("/{tripId:guid}/expenses/{expenseId:guid}/history", ListPageHandlers.ExpenseHistory).SeekerOnly();
         group.MapPut("/{tripId:guid}/expenses/{expenseId:guid}", TripExpenseHandlers.Save).SeekerOnly();
         group.MapDelete("/{tripId:guid}/expenses/{expenseId:guid}", TripExpenseHandlers.Delete).SeekerOnly();
         group.MapGet("/{tripId:guid}/balances", TripExpenseHandlers.Balances).SeekerOnly();

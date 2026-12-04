@@ -12,13 +12,14 @@ using RentNearBy.Infrastructure.Data;
 namespace RentNearBy.Infrastructure.Services.Outings;
 
 // "N active plans" per city. The shared part is ONE index-only GROUP BY over the live public PLANS (ix_trips_feed_city_plans),
-// stored as [{k, n}] under pd:top (300 s, stale 900 s); names, states and covers are joined from the in-process city catalog on
-// every read, so a city that left the catalog is dropped at once. The viewer's own plans: one statement on ix_trips_owner_active.
+// stored as [{k, n}] under pd:top (300 s, stale 900 s); EVERY city with a plan is kept (the see-all pages through all of
+// them). Names, states and covers are joined from the in-process city catalog; the joined list is kept while the counts text
+// and the catalog version are unchanged (a changed catalog drops a city that left it at once), at most MemoAge so a cover
+// filled later shows up. The viewer's own plans: one statement on ix_trips_owner_active.
 public sealed class DestinationCounts(
     ApplicationDbContext db, IServiceScopeFactory scopes, OutingFeedCache cache, ITripCityCatalog catalog, OutingMetrics metrics) : IDestinationCounts
 {
-    // Rows read for the shared list: room for catalog drops before the cut at DestinationsMax.
-    public const int CountRows = OutingLimits.DestinationsMax * 2;
+    public static readonly TimeSpan MemoAge = TimeSpan.FromSeconds(60);
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -26,7 +27,7 @@ public sealed class DestinationCounts(
     public static readonly string TopSql = $"""
         SELECT t."CityKey" AS "K", count(*)::int AS "N" FROM "Trips" t
         WHERE t."Kind" = '{OutingKinds.Plan}' AND {OutingSql.LivePublic("t")}
-        GROUP BY t."CityKey" ORDER BY count(*) DESC, t."CityKey" LIMIT @take
+        GROUP BY t."CityKey"
         """;
 
     public static readonly string OwnSql = $"""
@@ -39,9 +40,14 @@ public sealed class DestinationCounts(
     {
         var json = await cache.GetTextAsync(OutingFeedKeys.DestinationsTop, OutingFeedCache.DestinationsTtl, OutingFeedCache.DestinationsStaleTtl,
             _ => LoadTopJsonAsync(), ct);
+        var snapshot = await catalog.GetAsync(ct);
+        if (snapshot is null) return [];
+        if (cache.DestinationMemo is { } memo && memo.Counts == json && memo.CatalogVersion == snapshot.Version
+            && Environment.TickCount64 - memo.BuiltAtMs < (long)MemoAge.TotalMilliseconds)
+            return memo.Items;
         var counts = JsonSerializer.Deserialize<List<CityCount>>(json, Json) ?? [];
         var items = new List<DestinationDto>(counts.Count);
-        foreach (var count in counts) // batch-loop: at most CountRows in-process catalog lookups (dictionary reads, no I/O)
+        foreach (var count in counts) // batch-loop: one in-process catalog lookup per city with a plan (dictionary reads, no I/O)
         {
             var (available, city) = await catalog.FindAsync(count.K, ct);
             if (!available) return [];
@@ -52,7 +58,9 @@ public sealed class DestinationCounts(
                 ImageUrl = city.ImageUrl, CoverUrl = city.CoverUrl, ActivePlans = count.N,
             });
         }
-        return Order(items, OutingLimits.DestinationsMax);
+        var ordered = Order(items, items.Count);
+        cache.DestinationMemo = new DestinationMemo(json, snapshot.Version, Environment.TickCount64, ordered);
+        return ordered;
     }
 
     public async Task<IReadOnlyDictionary<long, int>> OwnAsync(Guid me, CancellationToken ct = default)
@@ -70,7 +78,7 @@ public sealed class DestinationCounts(
     {
         await using var scope = scopes.CreateAsyncScope();
         var pageDb = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        var rows = await pageDb.Database.SqlQueryRaw<CityCount>(TopSql, new NpgsqlParameter("take", NpgsqlDbType.Integer) { Value = CountRows })
+        var rows = await pageDb.Database.SqlQueryRaw<CityCount>(TopSql)
             .ToListAsync(CancellationToken.None);
         metrics.PageQuery();
         return JsonSerializer.Serialize(rows, Json);

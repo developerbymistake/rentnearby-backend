@@ -123,12 +123,13 @@ public static class FriendHandlers
 
     public static async Task<IResult> Explore(
         ClaimsPrincipal principal, IOutingLimitFacts facts, ISeekerLimits seekerLimits, IPeopleReader people,
-        IRateLimitService limiter, HttpContext http, CancellationToken ct)
+        IRateLimitService limiter, HttpContext http, CancellationToken ct, string? cursor = null)
     {
         if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
         if (await BuddyHttp.ReadLimitAsync(limiter, http, FriendRateLimitKeys.Read(me)) is { } denied) return denied;
         if (await facts.HeadAsync(me, ct) is not { } head) return UnauthorizedResponse();
-        return OkResponse(await people.ExploreAsync(PeopleViewer.Of(head, seekerLimits.ComputeFrom(head)), ct));
+        var outcome = await people.ExplorePageAsync(PeopleViewer.Of(head, seekerLimits.ComputeFrom(head)), cursor, ct);
+        return outcome.Ok ? OkResponse(outcome.Value!) : SocialHttp.Error(outcome.ErrorType!, outcome.ErrorData);
     }
 
     public static Task<IResult> Remove(

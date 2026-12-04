@@ -7,6 +7,7 @@ using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.Social;
 using RentNearBy.Core.Utils;
 using RentNearBy.Infrastructure.Services.Friends;
+using RentNearBy.Infrastructure.Services.Paging;
 using RentNearBy.Infrastructure.Services.People;
 using RentNearBy.Infrastructure.Services.Social;
 using RentNearBy.Tests.Support.Outings;
@@ -17,8 +18,13 @@ namespace RentNearBy.Tests.People;
 // statement, and the shared part in every pool. No trip id is selected by the Going statement.
 public class PeopleSqlTests
 {
-    private static readonly string[] PerViewer = [PeopleSql.RecommendedSql, PeopleSql.ExploreSql, PeopleSql.NearOverlaySql, PeopleSql.GoingSql];
-    private static readonly string[] Pools = [PeopleSql.StatePoolSql, PeopleSql.AllPoolSql, PeopleSql.DistrictPoolSql];
+    private static readonly string[] PerViewer =
+    [
+        PeopleSql.RecommendedSql, PeopleSql.ExploreSql, PeopleSql.ExploreFirstSql, PeopleSql.ExploreAfterSql, PeopleSql.NearOverlaySql,
+        PeopleSql.GoingSql, PeopleSql.GoingRankSql, PeopleSql.GoingCardSql,
+    ];
+
+    private static readonly string[] Pools = [PeopleSql.StatePoolSql, PeopleSql.AllPoolSql, PeopleSql.DistrictRankSql];
 
     [Fact]
     public void The_rule_is_built_from_the_existing_helpers()
@@ -46,6 +52,18 @@ public class PeopleSqlTests
     }
 
     [Fact]
+    public void The_locked_near_count_reads_ids_only_leaves_the_viewer_out_and_stops_at_the_cap()
+    {
+        var sql = PeopleSql.NearLockedSql;
+        Assert.StartsWith("""SELECT p."UserId" AS "Value" """.TrimEnd(), sql);
+        Assert.Contains(PeopleSql.Shared("u", "p"), sql);
+        Assert.Contains("""p."LastDistrictId" = @district""", sql);
+        Assert.Contains("""p."UserId" <> @me""", sql);
+        Assert.EndsWith("LIMIT @take", sql.TrimEnd());
+        Assert.DoesNotContain("ORDER BY", sql);
+    }
+
+    [Fact]
     public void Every_pool_holds_the_viewer_independent_part_and_no_viewer_parameter()
     {
         foreach (var sql in Pools)
@@ -56,7 +74,7 @@ public class PeopleSqlTests
         }
         Assert.Contains($"LIMIT {OutingLimits.RecommendedPoolMax}", PeopleSql.StatePoolSql);
         Assert.Contains($"LIMIT {OutingLimits.RecommendedPoolMax}", PeopleSql.AllPoolSql);
-        Assert.Contains($"LIMIT {OutingLimits.PeopleNearPoolMax}", PeopleSql.DistrictPoolSql);
+        Assert.Contains($"LIMIT {RankedListCache.MaxRows}", PeopleSql.DistrictRankSql);
     }
 
     [Fact]
@@ -75,25 +93,63 @@ public class PeopleSqlTests
     public void Near_means_the_same_district_inside_the_freshness_window()
     {
         var fresh = $"""p."LastDistrictId" = @district AND p."LastDistrictAt" > now() - interval '{OutingLimits.PeopleNearDays} days'""";
-        Assert.Contains(fresh, PeopleSql.DistrictPoolSql);
+        Assert.Contains(fresh, PeopleSql.DistrictRankSql);
         Assert.Contains(fresh, PeopleSql.NearOverlaySql);
-        Assert.Contains("""ORDER BY p."LastActiveDate" DESC NULLS LAST, p."LastDistrictAt" DESC, p."UserId" """.TrimEnd(), PeopleSql.NearOverlaySql);
+        Assert.Contains("""ORDER BY p."LastActiveDate" DESC NULLS LAST, p."LastDistrictAt" DESC, p."UserId" """.TrimEnd(), PeopleSql.DistrictRankSql);
         Assert.Equal(7, OutingLimits.PeopleNearDays);
     }
 
-    // X1-33: the page continues from the position the cursor carries; the last person is never read again.
+    // X1-33: a page continues from the position the cursor carries (applied to the ranked list in memory); neither statement
+    // reads the last person of the page before.
     [Fact]
-    public void The_near_keyset_compares_against_the_cursor_values_and_never_reads_the_anchor_row_again()
+    public void The_near_statements_never_read_the_anchor_row_again()
     {
-        var sql = PeopleSql.NearOverlaySql;
-        Assert.Contains("@after::uuid IS NULL", sql);
-        Assert.Contains("""(COALESCE(p."LastActiveDate", DATE '0001-01-01'), p."LastDistrictAt") < (COALESCE(@afterDay::date, DATE '0001-01-01'), @afterAt::timestamptz)""", sql);
-        Assert.Contains("""(COALESCE(p."LastActiveDate", DATE '0001-01-01'), p."LastDistrictAt") = (COALESCE(@afterDay::date, DATE '0001-01-01'), @afterAt::timestamptz)""", sql);
-        Assert.Contains("""AND p."UserId" > @after::uuid""", sql);
-        Assert.DoesNotContain("EXISTS (", sql[sql.IndexOf("@after::uuid IS NULL", StringComparison.Ordinal)..sql.IndexOf("ORDER BY", StringComparison.Ordinal)]);
-        Assert.DoesNotContain("\"UserProfiles\" a", sql);
+        foreach (var sql in new[] { PeopleSql.DistrictRankSql, PeopleSql.NearOverlaySql })
+        {
+            Assert.DoesNotContain("@after", sql);
+            Assert.DoesNotContain("\"UserProfiles\" a", sql);
+        }
+        Assert.Contains("FROM unnest(@ids) AS i(id)", PeopleSql.NearOverlaySql);
+        Assert.DoesNotContain("@plusOn", PeopleSql.DistrictRankSql);
     }
 
+    [Fact]
+    public void The_explore_keyset_follows_the_index_order_in_two_ranges()
+    {
+        foreach (var sql in new[] { PeopleSql.ExploreFirstSql, PeopleSql.ExploreAfterSql })
+        {
+            Assert.Contains("""p."LastActiveDate" IS NOT NULL""", sql);
+            Assert.Contains("""ORDER BY p."LastActiveDate" DESC, p."UserId" """.TrimEnd(), sql);
+            Assert.DoesNotContain("NULLS LAST", sql);
+            Assert.DoesNotContain("OFFSET", sql);
+            Assert.DoesNotContain("@pool", sql);
+            Assert.Contains(PeopleSql.OpenProfile("p"), sql);
+            Assert.Contains("NOT " + PeopleSql.Connected("u"), sql);
+        }
+        Assert.DoesNotContain("@day", PeopleSql.ExploreFirstSql);
+        Assert.Contains("""p."LastActiveDate" = @day AND p."UserId" > @id""", PeopleSql.ExploreAfterSql);
+        Assert.Contains("""p."LastActiveDate" < @day""", PeopleSql.ExploreAfterSql);
+        Assert.Contains("UNION ALL", PeopleSql.ExploreAfterSql);
+        Assert.Contains("""ORDER BY x."LastActiveDate" DESC, x."UserId" """.TrimEnd(), PeopleSql.ExploreAfterSql);
+    }
+
+    // The open viewer's list reads every plan of the one city under the same viewer rules, bounded only by the ranked ceiling.
+    [Fact]
+    public void The_going_rank_has_no_plan_cap_and_keeps_every_viewer_rule()
+    {
+        var sql = PeopleSql.GoingRankSql;
+        Assert.DoesNotContain($"LIMIT {OutingLimits.PeopleGoingSourceOutings}", sql);
+        Assert.EndsWith($"LIMIT {RankedListCache.MaxRows}", sql.TrimEnd());
+        Assert.Contains($"""t."Kind" = '{OutingKinds.Plan}' AND {OutingSql.LivePublic("t")}""", sql);
+        Assert.Contains(OutingSql.NotBlocked("t", "@me"), sql);
+        Assert.Contains(OutingSql.NoBlockWithMembers("t", "@me"), sql);
+        Assert.Contains(PeopleSql.SourceFor("t"), sql);
+        Assert.Contains("""ORDER BY p."LastActiveDate" DESC NULLS LAST, u."Id" """.TrimEnd(), sql);
+        var final = sql[sql.LastIndexOf("SELECT u.\"Id\"", StringComparison.Ordinal)..];
+        Assert.DoesNotContain("g.\"Id\"", final);
+        Assert.DoesNotContain("s.\"Id\"", final);
+        Assert.DoesNotContain("TripId", final);
+    }
 
     [Fact]
     public void Going_reads_only_live_public_plans_the_viewers_feed_shows()
@@ -107,6 +163,29 @@ public class PeopleSqlTests
         Assert.Contains($"""JOIN "Users" o ON o."Id" = t."OwnerUserId" AND {SocialSql.ActiveSeeker("o")}""", sql);
         Assert.Contains("DISTINCT ON (x.uid)", sql);
         Assert.Contains("""ORDER BY x.uid, s."FeedAt", s."Id" """.TrimEnd(), sql);
+    }
+
+    // The ranked list is cached, so the card statement re-checks the whole source rule per id, live, in both the owner and
+    // the member branch, and dates the person from the plan it found.
+    [Fact]
+    public void The_going_cards_require_a_plan_that_still_qualifies_and_date_from_it()
+    {
+        var sql = PeopleSql.GoingCardSql;
+        foreach (var rule in new[]
+                 {
+                     $"""t."CityKey" = @city AND t."Kind" = '{OutingKinds.Plan}' AND {OutingSql.LivePublic("t")}""",
+                     OutingSql.NotBlocked("t", "@me"), OutingSql.NoBlockWithMembers("t", "@me"), PeopleSql.SourceFor("t"),
+                     SocialSql.ActiveSeeker("o"), """t."EndDate" >= @from::date""", """t."WindowUntil" >= @from::date""",
+                 })
+            Assert.Equal(2, sql.Split(rule).Length - 1);
+        Assert.Contains("""t."OwnerUserId" = u."Id" """.TrimEnd(), sql);
+        Assert.Contains("""gm."UserId" = u."Id" AND gm."Status" = 'Joined'""", sql);
+        Assert.Contains("CROSS JOIN LATERAL", sql);
+        Assert.Contains("""ORDER BY x."FeedAt", x."Id" """.TrimEnd(), sql);
+        Assert.DoesNotContain("StartDate", PeopleSql.GoingRankSql[PeopleSql.GoingRankSql.LastIndexOf("SELECT u.\"Id\"", StringComparison.Ordinal)..]);
+        var final = sql[..sql.IndexOf("FROM unnest", StringComparison.Ordinal)];
+        Assert.DoesNotContain("TripId", final);
+        Assert.DoesNotContain("x.\"Id\"", final);
     }
 
     [Fact]

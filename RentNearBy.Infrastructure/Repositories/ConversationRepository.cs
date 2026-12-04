@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using RentNearBy.Core.Entities;
 using RentNearBy.Core.Interfaces;
+using RentNearBy.Core.Models;
 using RentNearBy.Infrastructure.Data;
 
 namespace RentNearBy.Infrastructure.Repositories;
@@ -9,9 +10,22 @@ public class ConversationRepository : Repository<Conversation>, IConversationRep
 {
     public ConversationRepository(ApplicationDbContext context) : base(context) { }
 
-    public async Task<IReadOnlyList<Conversation>> GetForUserPagedAsync(Guid userId, int offset, int limit)
-        => await _context.Conversations
-            .Where(c => c.RenterId == userId || c.OwnerId == userId)
+    // The chats the new app lists: the caller's conversations minus the enquiry-only ones (a Stay conversation whose trip
+    // enquiry card the caller sees and that holds no message a person wrote). The same rule as the chat list's tripEnquiry +
+    // hasChat flags (TripEnquiryAuth.VisibleTo: a guest who is not a seeker does not see his own card, so his row stays),
+    // and the one predicate of the chat-only unread total.
+    public static IQueryable<Conversation> ChatRows(
+        ApplicationDbContext db, Guid userId, bool callerIsSeeker, string[] realTypes)
+        => db.Conversations.Where(c => (c.RenterId == userId || c.OwnerId == userId)
+            && !(c.ListingType == ListingKinds.Stay
+                && db.TripEnquiries.Any(e => e.ConversationId == c.Id && (callerIsSeeker || e.TravellerUserId != userId))
+                && !db.Messages.Any(m => m.ConversationId == c.Id && realTypes.Contains(m.Type))));
+
+    public Task<IReadOnlyList<Conversation>> GetForUserPagedAsync(Guid userId, int offset, int limit)
+        => OffsetPageAsync(_context.Conversations.Where(c => c.RenterId == userId || c.OwnerId == userId), offset, limit);
+
+    public static async Task<IReadOnlyList<Conversation>> OffsetPageAsync(IQueryable<Conversation> rows, int offset, int limit)
+        => await rows
             .OrderByDescending(c => c.LastMessageAt)
             .ThenByDescending(c => c.Id)
             .Skip(offset)
@@ -21,9 +35,12 @@ public class ConversationRepository : Repository<Conversation>, IConversationRep
 
     // Seek page on (LastMessageAt DESC, Id DESC): rows strictly after the cursor, so a chat that moves to the
     // top between pages is never repeated or skipped on an older page.
-    public async Task<IReadOnlyList<Conversation>> GetForUserAfterCursorAsync(Guid userId, DateTime? afterAt, Guid? afterId, int limit)
+    public Task<IReadOnlyList<Conversation>> GetForUserAfterCursorAsync(Guid userId, DateTime? afterAt, Guid? afterId, int limit)
+        => SeekPageAsync(_context.Conversations.Where(c => c.RenterId == userId || c.OwnerId == userId), afterAt, afterId, limit);
+
+    public static async Task<IReadOnlyList<Conversation>> SeekPageAsync(
+        IQueryable<Conversation> query, DateTime? afterAt, Guid? afterId, int limit)
     {
-        var query = _context.Conversations.Where(c => c.RenterId == userId || c.OwnerId == userId);
         if (afterAt is { } at && afterId is { } id)
             query = query.Where(c => c.LastMessageAt <= at && (c.LastMessageAt < at || c.Id.CompareTo(id) < 0));
         return await query

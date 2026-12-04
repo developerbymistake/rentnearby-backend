@@ -5,6 +5,7 @@ using RentNearBy.Core.Interfaces.Outings;
 using RentNearBy.Core.Interfaces.People;
 using RentNearBy.Core.Interfaces.Social;
 using RentNearBy.Core.Models.Outings;
+using RentNearBy.Core.Models.Paging;
 using RentNearBy.Core.Models.Social;
 
 namespace RentNearBy.Infrastructure.Services.Outings;
@@ -45,8 +46,17 @@ public sealed class ExploreReader(
     }
 
     // GET /trips/destinations: no viewer head needed (no gate); the only per-viewer statement is his own plans per city.
-    public async Task<DestinationsDto> DestinationsAsync(Guid me, int limit, CancellationToken ct = default)
-        => new() { Items = await ForViewerAsync(me, limit, ct) };
+    public Task<DestinationsDto> DestinationsAsync(Guid me, int limit, CancellationToken ct = default)
+        => DestinationsAsync(me, limit, null, ct);
+
+    // 20 at most per page and no total cap: the viewer's whole list is sliced after the anchor city of the cursor.
+    public async Task<DestinationsDto> DestinationsAsync(Guid me, int limit, ListPaging.Position? after, CancellationToken ct = default)
+    {
+        var all = await ForViewerAsync(me, int.MaxValue, ct);
+        var page = ListPaging.ByAnchor(all, ListPaging.Size(limit), after, DestinationRules.CursorList,
+            d => DestinationRules.AnchorId(d.CityKey));
+        return new DestinationsDto { Items = page.Items, NextCursor = page.NextCursor };
+    }
 
     public async Task<ExploreOutcome<HappeningDto>> HappeningAsync(Guid me, long? cityKey, CancellationToken ct = default)
     {

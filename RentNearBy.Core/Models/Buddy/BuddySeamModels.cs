@@ -33,13 +33,19 @@ public sealed record TripLedgerPaymentRow(Guid Id, Guid FromUserId, Guid ToUserI
 
 public sealed record TripLedgerOpenRow(Guid FromUserId, Guid ToUserId, int Amount, DateTime? AfterNotReceivedAt);
 
+// Where the received payments older than the listed rows start: the oldest listed row that is not SaidPaid.
+// At null = the listed rows are all SaidPaid, so the older ones start at the newest.
+public sealed record LedgerEarlier(DateTime? At, Guid Id);
+
 public sealed record TripLedgerSnapshot(
     Guid TripId, long Version, int ExpenseCount, long TotalSpent,
     IReadOnlyList<TripLedgerPerson> People,
     IReadOnlyList<TripLedgerPaymentRow> Payments,
     IReadOnlyList<TripLedgerOpenRow> Open,
     bool Settled, int OpenPayments, int SaidPaidCount, int ReceivedCount,
-    DateTime? ReopenedAt, Guid? ReopenedExpenseId)
+    DateTime? ReopenedAt, Guid? ReopenedExpenseId,
+    // Set only when the trip has more payment rows than the ledger lists.
+    LedgerEarlier? Earlier = null)
 {
     public static TripLedgerSnapshot Empty(Guid tripId) =>
         new(tripId, 0, 0, 0, [], [], [], true, 0, 0, 0, null, null);

@@ -1,3 +1,5 @@
+using RentNearBy.Core.DTOs.Buddy;
+using RentNearBy.Core.Models.Paging;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -346,20 +348,29 @@ public class PlanPurchaseService(
     public async Task<List<PurchaseHistoryItemDto>> GetHistoryAsync(Guid userId, int limit)
     {
         var rows = await unitOfWork.PlanPurchases.GetHistoryAsync(userId, Math.Clamp(limit, 1, 50));
-        return rows.Select(p => new PurchaseHistoryItemDto
-        {
-            Id = p.Id,
-            PlanName = p.PlanNameSnapshot,
-            CycleMonths = p.CycleMonths,
-            PayableInr = p.PayableInr,
-            Status = p.Status,
-            CreatedAt = p.CreatedAt,
-            GrantedAt = p.GrantedAt,
-            RazorpayPaymentId = p.RazorpayPaymentId,
-            Provider = p.Provider,
-            PlayOrderId = p.PlayOrderId,
-        }).ToList();
+        return rows.Select(ToHistoryItem).ToList();
     }
+
+    public async Task<PageDto<PurchaseHistoryItemDto>> GetHistoryPageAsync(Guid userId, string list, ListPaging.Position? after)
+    {
+        var rows = await unitOfWork.PlanPurchases.GetHistoryAfterAsync(
+            userId, after == null ? null : new DateTime(after.Minor, DateTimeKind.Utc), after?.Id, ListPaging.PageSize + 1);
+        return ListPaging.FromQuery(rows, ListPaging.PageSize, after, list, p => (0L, p.CreatedAt.Ticks, p.Id), ToHistoryItem);
+    }
+
+    private static PurchaseHistoryItemDto ToHistoryItem(PlanPurchase p) => new()
+    {
+        Id = p.Id,
+        PlanName = p.PlanNameSnapshot,
+        CycleMonths = p.CycleMonths,
+        PayableInr = p.PayableInr,
+        Status = p.Status,
+        CreatedAt = p.CreatedAt,
+        GrantedAt = p.GrantedAt,
+        RazorpayPaymentId = p.RazorpayPaymentId,
+        Provider = p.Provider,
+        PlayOrderId = p.PlayOrderId,
+    };
 
     private async Task<PurchaseStatusDto> ToStatusAsync(PlanPurchase p)
     {

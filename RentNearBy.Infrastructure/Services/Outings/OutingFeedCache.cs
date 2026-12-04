@@ -3,6 +3,7 @@ using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using RentNearBy.Core.DTOs.Outings;
 using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Utils;
 using StackExchange.Redis;
@@ -35,7 +36,11 @@ public sealed record FeedIdPage(IReadOnlyList<Guid> Ids, string? NextCursor)
     }
 }
 
-// Key family pf:{kind}:{scope}:{who}:{cursor} (kind p | e; scope all | c{cityKey} | n{cityKey} | d{districtId}; who x | A | M | F;
+// The joined destination list kept in process by DestinationCounts: valid while the shared counts text and the catalog
+// version are the same and it is younger than its reader's age limit.
+public sealed record DestinationMemo(string Counts, string CatalogVersion, long BuiltAtMs, IReadOnlyList<DestinationDto> Items);
+
+// Key family pf:{kind}:{scope}:{who}:{cursor} (kind p | e; scope all | c{cityKey} | n{cityKey} | r{cityKey} | d{districtId}; who x | A | M | F;
 // cursor 0 for the first page, else the signed cursor). Bounded: a cursor is signed and only depths 1..5 are stored.
 // Mixed pages (plans and events): pf:a:{sort}:{scope}:{eventScope}:{who}:{cursor}. People pools pp:*, destination counts pd:top.
 public static class OutingFeedKeys
@@ -52,6 +57,12 @@ public static class OutingFeedKeys
 
     public static string DistrictScope(Guid districtId) => "d" + districtId.ToString("N");
 
+    // "Near <City>": the other catalog cities around one city.
+    public static string AroundScope(long cityKey) => "r" + cityKey.ToString(CultureInfo.InvariantCulture);
+
+    // The cursor scope of the most-members list (KeysetCursor.SignList), the same for the parser and the page loader.
+    public static string PopularList(string? who) => "popular:" + (string.IsNullOrEmpty(who) ? "x" : who);
+
     // sort = FeedSorts.Start | Popular; scope = ScopeAll | CityScope; eventScope = EventScope.KeyPart (e0 | ec{city} | ea).
     public static string Mixed(string sort, string scope, string eventScope, string? who, string? cursor, int limit)
     {
@@ -61,13 +72,11 @@ public static class OutingFeedKeys
         return limit == OutingLimits.PageDefault ? key : key + ":l" + limit.ToString(CultureInfo.InvariantCulture);
     }
 
-    // scope = PeopleStateScope | PeopleDistrictScope (pp:s:{state}, pp:d:{district}); the all-India pool is PeoplePoolAll.
+    // scope = PeopleStateScope (pp:s:{state}); the all-India pool is PeoplePoolAll.
     public static string PeoplePool(string scope) => PeoplePrefix + scope;
 
     // The state name folded to a-z0-9 words (SearchKeys.Fold): user text never reaches a key as typed.
     public static string PeopleStateScope(string stateName) => "s:" + SearchKeys.Fold(stateName).Replace(' ', '_');
-
-    public static string PeopleDistrictScope(Guid districtId) => "d:" + districtId.ToString("N");
 
     public static string Page(string kind, string scope, string? who, string? cursor, int limit)
     {
@@ -148,11 +157,10 @@ public sealed class OutingFeedCache(IFeedPageStore store, OutingMetrics metrics,
     public const int UncachedQueries = 4;
     public static readonly TimeSpan UncachedWait = TimeSpan.FromSeconds(2);
 
-    // Slow-moving shared lists: people pools of a state / everywhere, the pool of a district, destination counts.
+    // Slow-moving shared lists: people pools of a state / everywhere, the ranked list of a district (in process), destination counts.
     public static readonly TimeSpan PeoplePoolTtl = TimeSpan.FromSeconds(300);
     public static readonly TimeSpan PeoplePoolStaleTtl = TimeSpan.FromSeconds(900);
     public static readonly TimeSpan NearPoolTtl = TimeSpan.FromSeconds(60);
-    public static readonly TimeSpan NearPoolStaleTtl = TimeSpan.FromSeconds(180);
     public static readonly TimeSpan DestinationsTtl = TimeSpan.FromSeconds(300);
     public static readonly TimeSpan DestinationsStaleTtl = TimeSpan.FromSeconds(900);
 
@@ -163,6 +171,15 @@ public sealed class OutingFeedCache(IFeedPageStore store, OutingMetrics metrics,
     private readonly SemaphoreSlim _uncachedQueries = new(UncachedQueries, UncachedQueries);
 
     public bool Warm { get; private set; }
+
+    private volatile DestinationMemo? _destinationMemo;
+
+    // Held here because this cache is the process-wide singleton; DestinationCounts lives per request.
+    public DestinationMemo? DestinationMemo
+    {
+        get => _destinationMemo;
+        set => _destinationMemo = value;
+    }
 
     // ttl / staleTtl omitted = Ttl / StaleTtl.
     public async Task<FeedIdPage> GetAsync(

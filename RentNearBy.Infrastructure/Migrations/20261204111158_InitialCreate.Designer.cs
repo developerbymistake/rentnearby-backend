@@ -13,7 +13,7 @@ using RentNearBy.Infrastructure.Data;
 namespace RentNearBy.Infrastructure.Migrations
 {
     [DbContext(typeof(ApplicationDbContext))]
-    [Migration("20261204080807_InitialCreate")]
+    [Migration("20261204111158_InitialCreate")]
     partial class InitialCreate
     {
         /// <inheritdoc />
@@ -790,6 +790,10 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     b.HasIndex(new[] { "EndedAt" }, "ix_trippayments_ended")
                         .HasFilter("\"EndedAt\" IS NOT NULL");
+
+                    b.HasIndex(new[] { "TripId", "SaidPaidAt", "Id" }, "ix_trippayments_received_keyset")
+                        .IsDescending(false, true, true)
+                        .HasFilter("\"State\" IN ('Received','NotReceived')");
 
                     b.HasIndex(new[] { "TripId", "State" }, "ix_trippayments_trip_state");
 
@@ -1786,10 +1790,6 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     b.HasIndex("TripEnquiryId");
 
-                    b.HasIndex("ReporterUserId", "CreatedAt")
-                        .IsDescending(false, true)
-                        .HasDatabaseName("ix_listingreports_reporter_created");
-
                     b.HasIndex("ReporterUserId", "ListingId")
                         .IsUnique()
                         .HasDatabaseName("ix_listingreports_reporter_listing_pending")
@@ -1797,8 +1797,15 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     b.HasIndex("ListingId", "ListingType", "Status");
 
+                    b.HasIndex("ReporterUserId", "CreatedAt", "Id")
+                        .IsDescending(false, true, true)
+                        .HasDatabaseName("ix_listingreports_reporter_created");
+
                     b.HasIndex("Status", "CreatedAt", "Id")
                         .IsDescending(false, true, true);
+
+                    b.HasIndex(new[] { "ListingId", "ListingType", "CreatedAt", "Id" }, "ix_listingreports_listing_created")
+                        .IsDescending(false, false, true, true);
 
                     b.HasIndex(new[] { "ReportedUserId", "CreatedAt" }, "ix_listingreports_user_reported")
                         .IsDescending(false, true)
@@ -2908,8 +2915,8 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     b.HasIndex(new[] { "Status", "CreatedAt" }, "ix_planpurchases_status_created");
 
-                    b.HasIndex(new[] { "UserId", "CreatedAt" }, "ix_planpurchases_user_created")
-                        .IsDescending(false, true);
+                    b.HasIndex(new[] { "UserId", "CreatedAt", "Id" }, "ix_planpurchases_user_created")
+                        .IsDescending(false, true, true);
 
                     b.ToTable("PlanPurchases");
                 });
@@ -4368,13 +4375,14 @@ namespace RentNearBy.Infrastructure.Migrations
                         .IsDescending(false, true)
                         .HasDatabaseName("ix_stayjobs_status_created");
 
-                    b.HasIndex("UserId", "Status");
-
                     b.HasIndex(new[] { "StayListingId" }, "ix_stayjobs_active_stay")
                         .HasFilter("\"Status\" = 'Active'");
 
                     b.HasIndex(new[] { "ClosedAt" }, "ix_stayjobs_closed")
                         .HasFilter("\"Status\" = 'Closed'");
+
+                    b.HasIndex(new[] { "UserId", "Status", "CreatedAt", "Id" }, "ix_stayjobs_owner_list")
+                        .IsDescending(false, false, true, true);
 
                     b.ToTable("StayJobs", t =>
                         {

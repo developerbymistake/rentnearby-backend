@@ -323,9 +323,12 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
              .IsUnique()
              .HasDatabaseName("ix_listingreports_reporter_listing_pending")
              .HasFilter("\"Status\" = 'Pending'");
-            e.HasIndex(r => new { r.ReporterUserId, r.CreatedAt })
-             .IsDescending(false, true)
+            e.HasIndex(r => new { r.ReporterUserId, r.CreatedAt, r.Id })
+             .IsDescending(false, true, true)
              .HasDatabaseName("ix_listingreports_reporter_created");
+            // Keyset page of the reports on one stay or taxi.
+            e.HasIndex(r => new { r.ListingId, r.ListingType, r.CreatedAt, r.Id }, "ix_listingreports_listing_created")
+             .IsDescending(false, false, true, true);
             e.Property(r => r.ReportedUsername).HasMaxLength(Usernames.MaxLength);
             e.Property(r => r.Context).HasMaxLength(10);
             // Person reports (buddy feature): reports of one person in 30 days, admin queue.
@@ -689,8 +692,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             // Two indexes lead with UserId (above and here) — both named explicitly, because an unnamed
             // HasIndex() on an identical property list silently resolves to the same index object
             // (last writer wins), the exact collision the old credit-pack purchase config warned about.
-            e.HasIndex(p => new { p.UserId, p.CreatedAt }, "ix_planpurchases_user_created")
-             .IsDescending(false, true);
+            e.HasIndex(p => new { p.UserId, p.CreatedAt, p.Id }, "ix_planpurchases_user_created")
+             .IsDescending(false, true, true);
             e.HasIndex(p => new { p.CreatedAt, p.Id }, "ix_planpurchases_created_keyset")
              .IsDescending(true, true);
             e.HasIndex(p => p.PlanId);
@@ -1056,7 +1059,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
              .OnDelete(DeleteBehavior.Restrict);
 
             e.HasIndex(j => j.StayListingId);
-            e.HasIndex(j => new { j.UserId, j.Status });
+            e.HasIndex(j => new { j.UserId, j.Status, j.CreatedAt, j.Id }, "ix_stayjobs_owner_list")
+             .IsDescending(false, false, true, true);
             e.HasIndex(j => new { j.Status, j.CreatedAt })
              .IsDescending(false, true)
              .HasDatabaseName("ix_stayjobs_status_created");

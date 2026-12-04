@@ -11,4 +11,6 @@ public class MyStayJobsDto
     public bool PaymentEnabled { get; set; }
     public bool CanUpgrade { get; set; }
     public bool OverCap { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? NextCursor { get; set; }
 }

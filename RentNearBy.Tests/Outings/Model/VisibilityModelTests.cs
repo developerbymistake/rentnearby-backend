@@ -218,7 +218,7 @@ public class VisibilityModelTests
     [Fact]
     public void MatrixRoutes_AreUniqueAndUnderTrips()
     {
-        Assert.Equal(54, OutingAccessMatrix.Routes.Count);
+        Assert.Equal(56, OutingAccessMatrix.Routes.Count);
         foreach (var route in OutingAccessMatrix.Routes.Keys)
         {
             var parts = route.Split(' ');

@@ -19,6 +19,7 @@ public static class TripEndpoints
 
         // Plans and events.
         group.MapPost("/places/resolve", TripPlaceRefHandlers.Resolve).SeekerOnly();
+        group.MapGet("/places/index", TripPlaceIndexHandlers.Index).SeekerOnly();
         group.MapGet("/mine", TripItemHandlers.Mine).SeekerOnly();
         group.MapGet("/locked", TripItemHandlers.Locked).SeekerOnly();
         group.MapPost("/", TripItemHandlers.Create).SeekerOnly();

@@ -16,5 +16,8 @@ public interface IListingReportRepository
     Task ResolveAsync(Guid reportId, Guid? adminId, string resolutionAction);
     Task<PagedResult<ListingReport>> GetPagedForListingAsync(Guid listingId, string listingType, int page, int pageSize);
     Task<PagedResult<ListingReport>> GetPagedForReporterAsync(Guid reporterUserId, int page, int pageSize);
+    // Keyset pages (CreatedAt DESC, Id DESC): the rows strictly after (afterAt, afterId); both null = from the newest.
+    Task<List<ListingReport>> GetForListingAfterAsync(Guid listingId, string listingType, DateTime? afterAt, Guid? afterId, int take);
+    Task<List<ListingReport>> GetForReporterAfterAsync(Guid reporterUserId, DateTime? afterAt, Guid? afterId, int take);
     Task<Dictionary<Guid, int>> GetPendingCountsForListingsAsync(IEnumerable<Guid> listingIds, string listingType);
 }

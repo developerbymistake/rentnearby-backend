@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using RentNearBy.Core.Entities.Buddy;
 using RentNearBy.Core.DTOs.People;
 using RentNearBy.Core.Interfaces.People;
 using RentNearBy.Core.Models.Buddy;
@@ -13,7 +14,8 @@ using RentNearBy.Tests.Support.Outings;
 namespace RentNearBy.Tests.Integration.People;
 
 // People going to a city on a real database: owners and Joined members of the public plans the viewer's own feed shows, one
-// card per person, never a trip id; switch off = 4 people + a capped count. Needs RENTNEARBY_TEST_DB.
+// card per person, never a trip id; switch off = 2 people + a capped count; switch on = 20 per page to the last person.
+// Needs RENTNEARBY_TEST_DB.
 public class PeopleGoingIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
 {
     private static PeopleGoingQuery Query(long city, DateOnly? from = null, DateOnly? to = null, string sort = PeopleSorts.Active,
@@ -281,7 +283,7 @@ public class PeopleGoingIntegrationTests(TestDatabase db) : IntegrationTestBase(
     }
 
     [IntegrationFact]
-    public async Task Switch_off_shows_four_people_and_a_capped_count_and_reads_only_four_rows()
+    public async Task Switch_off_shows_two_people_a_capped_count_and_never_a_cursor()
     {
         var city = FeedKit.NewCity();
         var viewer = await ViewerAsync();
@@ -309,10 +311,10 @@ public class PeopleGoingIntegrationTests(TestDatabase db) : IntegrationTestBase(
     }
 
     [IntegrationTheory]
-    [InlineData(3, 3, 0)]
-    [InlineData(4, 4, 0)]
-    [InlineData(5, 4, 1)]
-    [InlineData(10, 4, 6)]
+    [InlineData(1, 1, 0)]
+    [InlineData(2, 2, 0)]
+    [InlineData(3, 2, 1)]
+    [InlineData(10, 2, 6)]
     public async Task The_free_count_is_the_real_rest_up_to_six(int people, int shown, int lockedCount)
     {
         var city = FeedKit.NewCity();
@@ -322,6 +324,167 @@ public class PeopleGoingIntegrationTests(TestDatabase db) : IntegrationTestBase(
                 await PeopleKit.PlanAsync(ctx, await PeopleKit.PersonAsync(ctx), city);
         var free = await GoingAsync(PeopleKit.Viewer(viewer, peopleSearch: false), Query(city));
         Assert.Equal((shown, lockedCount), (free.Items.Count, free.LockedCount));
+    }
+
+    // Walks every page of an open viewer; one RankedListCache for the whole scroll.
+    private async Task<List<Guid>> WalkAsync(PeopleViewer viewer, PeopleGoingQuery query, ITripCityCatalog? catalog = null)
+    {
+        var ranked = PeopleKit.Ranked(Db);
+        var seen = new List<Guid>();
+        string? cursor = null;
+        var pages = 0;
+        do
+        {
+            await using var ctx = CreateContext();
+            var outcome = await PeopleKit.Reader(Db, ctx, catalog: catalog, ranked: ranked).GoingAsync(viewer, query with { Cursor = cursor });
+            Assert.True(outcome.Ok, outcome.ErrorType);
+            Assert.InRange(outcome.Value!.Items.Count, 1, 20);
+            Assert.Equal(0, outcome.Value.LockedCount);
+            seen.AddRange(outcome.Value.Items.Select(i => i.UserId));
+            cursor = outcome.Value.NextCursor;
+            pages++;
+        } while (cursor is not null && pages < 20);
+        return seen;
+    }
+
+    [IntegrationTheory]
+    [InlineData(PeopleSorts.Active)]
+    [InlineData(PeopleSorts.Distance)]
+    public async Task Every_sort_pages_to_the_last_person_without_a_repeat_or_a_gap(string sort)
+    {
+        var city = FeedKit.NewCity();
+        var viewer = await ViewerAsync();
+        var home = new TripCityInfo { CityKey = FeedKit.NewCity(), Name = "Home", Latitude = 29.38, Longitude = 79.45 };
+        var far = new TripCityInfo { CityKey = FeedKit.NewCity(), Name = "Far", Latitude = 32.24, Longitude = 77.19 };
+        var people = new List<(Guid Id, DateOnly? Day, int Rank)>();
+        await using (var ctx = CreateContext())
+            for (var i = 0; i < 45; i++)
+            {
+                // Equal days cross the page edges; some people never were active; a third each at home, far and unknown.
+                DateOnly? day = i % 5 == 0 ? null : PeopleKit.Today.AddDays(-(i % 2));
+                var rank = i % 3;
+                var owner = await PeopleKit.PersonAsync(ctx, profile: p =>
+                {
+                    p.LastActiveDate = day;
+                    p.EventCityKey = rank == 0 ? home.CityKey : rank == 1 ? far.CityKey : null;
+                });
+                people.Add((owner, day, rank));
+                await PeopleKit.PlanAsync(ctx, owner, city);
+            }
+        var activity = people.OrderByDescending(p => p.Day?.DayNumber ?? 0).ThenBy(p => p.Id, Comparer<Guid>.Create(TripExpenseEngine.CompareIds));
+        var expected = (sort == PeopleSorts.Distance ? activity.OrderBy(p => p.Rank) : (IEnumerable<(Guid Id, DateOnly? Day, int Rank)>)activity)
+            .Select(p => p.Id).ToList();
+
+        var seen = await WalkAsync(PeopleKit.Viewer(viewer, eventCity: home.CityKey), Query(city, sort: sort), new FeedKit.Catalog(home, far));
+        Assert.Equal(expected, seen);
+    }
+
+    [IntegrationFact]
+    public async Task A_person_who_blocks_the_viewer_during_the_scroll_is_dropped_and_the_page_is_refilled()
+    {
+        var city = FeedKit.NewCity();
+        var viewer = await ViewerAsync();
+        var all = new List<Guid>();
+        await using (var ctx = CreateContext())
+            for (var i = 0; i < 45; i++)
+            {
+                var owner = await PeopleKit.PersonAsync(ctx, profile: p => p.LastActiveDate = PeopleKit.Today.AddDays(-i));
+                all.Add(owner);
+                await PeopleKit.PlanAsync(ctx, owner, city);
+            }
+        var ranked = PeopleKit.Ranked(Db);
+        await using var first = CreateContext();
+        var page1 = (await PeopleKit.Reader(Db, first, ranked: ranked).GoingAsync(PeopleKit.Viewer(viewer), Query(city))).Value!;
+        Assert.Equal(all.Take(20), page1.Items.Select(i => i.UserId));
+
+        await using (var ctx = CreateContext())
+            await FeedKit.BlockAsync(ctx, all[22], viewer);
+        await using var second = Db.CreateCountingContext(out var counter);
+        var page2 = (await PeopleKit.Reader(Db, second, ranked: ranked)
+            .GoingAsync(PeopleKit.Viewer(viewer), Query(city) with { Cursor = page1.NextCursor })).Value!;
+        Assert.Equal(all.Skip(20).Take(21).Where(id => id != all[22]), page2.Items.Select(i => i.UserId));
+        Assert.Equal(2, counter.Count);
+        Assert.NotNull(page2.NextCursor);
+    }
+
+    // The ranked list is a snapshot, the right to appear is not: what changes after page 1 is applied to page 2.
+    [IntegrationTheory]
+    [InlineData("private")]
+    [InlineData("friends")]
+    [InlineData("cancelled")]
+    [InlineData("locked")]
+    [InlineData("hidden")]
+    [InlineData("left")]
+    [InlineData("member block")]
+    public async Task A_plan_that_stops_qualifying_during_the_scroll_takes_its_people_off_the_later_pages(string change)
+    {
+        var city = FeedKit.NewCity();
+        var viewer = await ViewerAsync();
+        var all = new List<Guid>();
+        Guid trip = default, member = default, bystander = default;
+        await using (var ctx = CreateContext())
+        {
+            for (var i = 0; i < 25; i++)
+            {
+                var owner = await PeopleKit.PersonAsync(ctx, profile: p => p.LastActiveDate = PeopleKit.Today.AddDays(-i));
+                all.Add(owner);
+                await PeopleKit.PlanAsync(ctx, owner, city);
+            }
+            member = await PeopleKit.PersonAsync(ctx, profile: p => p.LastActiveDate = PeopleKit.Today.AddDays(-100));
+            bystander = await PeopleKit.PersonAsync(ctx, profile: p => p.LastActiveDate = PeopleKit.Today.AddDays(-101));
+            var host = await PeopleKit.PersonAsync(ctx, profile: p => p.IsPrivate = true);
+            trip = await PeopleKit.PlanAsync(ctx, host, city, change: t => t.Seats = 10);
+            await BuddySeed.MembersAsync(ctx, trip, host, [member, bystander]);
+        }
+        var ranked = PeopleKit.Ranked(Db);
+        await using var first = CreateContext();
+        var page1 = (await PeopleKit.Reader(Db, first, ranked: ranked).GoingAsync(PeopleKit.Viewer(viewer), Query(city))).Value!;
+        Assert.Equal(all.Take(20), page1.Items.Select(i => i.UserId));
+
+        await using (var ctx = CreateContext())
+        {
+            var t = await ctx.Trips.SingleAsync(x => x.Id == trip);
+            switch (change)
+            {
+                case "private": t.Visibility = OutingVisibilities.InviteOnly; break;
+                case "friends": t.Visibility = OutingVisibilities.Friends; break;
+                case "cancelled": t.EndsAt = DateTime.UtcNow.AddMinutes(-1); break;
+                case "locked": t.LockedAt = DateTime.UtcNow; break;
+                case "hidden": t.HiddenByAdminAt = DateTime.UtcNow; break;
+                case "left":
+                    await ctx.Set<TripMember>().Where(m => m.TripId == trip && m.UserId == member)
+                        .ExecuteUpdateAsync(x => x.SetProperty(m => m.Status, TripMemberStatuses.Left));
+                    break;
+                default: await FeedKit.BlockAsync(ctx, viewer, bystander); break;
+            }
+            await ctx.SaveChangesAsync();
+        }
+        await using var second = CreateContext();
+        var page2 = (await PeopleKit.Reader(Db, second, ranked: ranked)
+            .GoingAsync(PeopleKit.Viewer(viewer), Query(city) with { Cursor = page1.NextCursor })).Value!;
+        var rest = all.Skip(20).ToList();
+        if (change == "left") rest.Add(bystander);
+        Assert.Equal(rest, page2.Items.Select(i => i.UserId));
+        Assert.Null(page2.NextCursor);
+    }
+
+    [IntegrationFact]
+    public async Task A_cursor_is_refused_for_a_locked_viewer_and_for_another_query_before_any_statement()
+    {
+        var viewer = await ViewerAsync();
+        var city = FeedKit.NewCity();
+        var other = KeysetCursor.SignList("going:other", 0, 0, Guid.NewGuid(), 2);
+        await using var ctx = Db.CreateCountingContext(out var counter);
+        var reader = PeopleKit.Reader(Db, ctx);
+
+        var locked = await reader.GoingAsync(PeopleKit.Viewer(viewer, peopleSearch: false), Query(city) with { Cursor = other });
+        Assert.Equal(SocialErrorTypes.PlusRequired, locked.ErrorType);
+        Assert.Contains(PlusFeatures.PeopleSearch, JsonSerializer.Serialize(locked.ErrorData));
+
+        var forged = await reader.GoingAsync(PeopleKit.Viewer(viewer), Query(city) with { Cursor = other });
+        Assert.Equal(SocialErrorTypes.InvalidPlan, forged.ErrorType);
+        Assert.Contains("cursor", JsonSerializer.Serialize(forged.ErrorData));
+        Assert.Equal(0, counter.Count);
     }
 
     [IntegrationTheory]
@@ -486,7 +649,7 @@ public class PeopleGoingIntegrationTests(TestDatabase db) : IntegrationTestBase(
     }
 
     [IntegrationFact]
-    public async Task The_list_is_one_statement_whatever_the_number_of_people()
+    public async Task A_page_is_one_statement_on_the_request_whatever_the_number_of_people()
     {
         var city = FeedKit.NewCity();
         var viewer = await ViewerAsync();
@@ -501,12 +664,13 @@ public class PeopleGoingIntegrationTests(TestDatabase db) : IntegrationTestBase(
         }
         await using var ctx = Db.CreateCountingContext(out var counter);
         var outcome = await PeopleKit.Reader(Db, ctx).GoingAsync(PeopleKit.Viewer(viewer), Query(city));
-        Assert.Equal(30, outcome.Value!.Items.Count);
+        Assert.Equal(20, outcome.Value!.Items.Count);
+        Assert.NotNull(outcome.Value.NextCursor);
         Assert.Equal(1, counter.Count);
     }
 
     [IntegrationFact]
-    public async Task At_most_sixty_people_come_from_at_most_forty_plans()
+    public async Task Everybody_is_reachable_past_forty_plans_while_a_locked_viewer_stays_bounded()
     {
         var city = FeedKit.NewCity();
         var viewer = await ViewerAsync();
@@ -521,10 +685,13 @@ public class PeopleGoingIntegrationTests(TestDatabase db) : IntegrationTestBase(
                 if (i < 15) await BuddySeed.MembersAsync(seed, trip, owner, await PeopleKit.PeopleAsync(seed, 2));
             }
         }
-        var open = await GoingAsync(PeopleKit.Viewer(viewer), Query(city));
-        Assert.Equal(OutingLimits.PeoplePageMax, open.Items.Count);
-        Assert.DoesNotContain(owners[^1], open.Items.Select(i => i.UserId));
-        Assert.DoesNotContain(owners[^2], open.Items.Select(i => i.UserId));
-        Assert.Equal(0, open.LockedCount);
+        var seen = await WalkAsync(PeopleKit.Viewer(viewer), Query(city));
+        Assert.Equal(72, seen.Count);
+        Assert.Equal(72, seen.Distinct().Count());
+        Assert.All(owners, o => Assert.Contains(o, seen));
+
+        var free = await GoingAsync(PeopleKit.Viewer(viewer, peopleSearch: false), Query(city));
+        Assert.Equal(OutingLimits.PeopleFreeVisible, free.Items.Count);
+        Assert.Equal(OutingLimits.PeopleLockedShowMax, free.LockedCount);
     }
 }

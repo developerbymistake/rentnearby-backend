@@ -16,8 +16,8 @@ public class FeedParseTests
 
     private static TripFeedHandlers.ParsedFeed P(
         string? kind = null, long? city = null, string? who = null, bool? near = null, string? cursor = null, int? limit = null,
-        string? sort = null, string? district = null, string? from = null, string? to = null)
-        => TripFeedHandlers.Parse(kind, city, who, near, cursor, limit, sort, district, from, to, Today);
+        string? sort = null, string? district = null, string? from = null, string? to = null, bool? around = null)
+        => TripFeedHandlers.Parse(kind, city, who, near, cursor, limit, sort, district, from, to, Today, around);
 
     private static void Field(string expected, TripFeedHandlers.ParsedFeed parsed)
     {
@@ -80,14 +80,50 @@ public class FeedParseTests
         else Field("sort", parsed);
     }
 
+    // A limit above 30 is still refused (the reader serves 20 at most); only the signed popular cursor opens a later page.
     [Fact]
-    public void Popular_is_one_page_of_at_most_thirty_without_a_cursor()
+    public void Popular_takes_at_most_thirty_and_only_its_own_cursor()
     {
         Assert.Equal(OutingLimits.PopularPageMax, P("all", sort: "popular", limit: OutingLimits.PopularPageMax).Query!.Limit);
         Field("limit", P("all", sort: "popular", limit: OutingLimits.PopularPageMax + 1));
-        var cursor = KeysetCursor.Sign(DateTime.UtcNow, Guid.NewGuid(), 2);
-        Field("cursor", P("all", sort: "popular", cursor: cursor));
-        Assert.NotNull(P("all", cursor: cursor).Query!.Cursor);
+
+        var at = new DateTime(2026, 12, 10, 4, 30, 0, DateTimeKind.Utc);
+        var id = Guid.NewGuid();
+        var own = KeysetCursor.SignList(OutingFeedKeys.PopularList(null), 7, at.Ticks, id, 3);
+        var q = P("all", sort: "popular", cursor: own).Query!;
+        Assert.Equal(new FeedCursor(at, id, 3, 7), q.Cursor);
+        Assert.Equal(own, q.CursorText);
+
+        var time = KeysetCursor.Sign(at, id, 2);
+        Assert.True(P("all", sort: "popular", cursor: time).BadCursor);
+        Assert.True(P("all", sort: "popular", who: JoinGenders.Women, cursor: own).BadCursor);
+        Assert.True(P("all", sort: "popular", cursor: "garbage").BadCursor);
+        Assert.True(P("all", sort: "popular", cursor: own[..^2] + (own[^2] == 'A' ? "BB" : "AA")).BadCursor);
+        Assert.True(P("all", cursor: own).BadCursor);
+        Assert.NotNull(P("all", cursor: time).Query!.Cursor);
+    }
+
+    [Fact]
+    public void Around_needs_all_and_a_city_and_is_never_with_near_or_popular()
+    {
+        var q = P("all", City, around: true).Query!;
+        Assert.True(q.Around);
+        Assert.Equal(City, q.CityKey);
+        Assert.True(P("all", City, from: "2026-12-10", to: "2026-12-12", around: true, who: JoinGenders.Women).Query!.Around);
+        Assert.False(P("all", City).Query!.Around);
+        Assert.False(P("all", City, around: false).Query!.Around);
+        Assert.False(P("plan", around: false).Query!.Around);
+
+        Field("around", P("all", around: true));
+        Field("around", P("plan", City, around: true));
+        Field("around", P("event", City, around: true));
+        Field("around", P(city: City, around: true));
+        Field("around", P("event", around: true, district: District));
+        Field("near", P("all", City, near: true, around: true));
+        Field("sort", P("all", City, sort: "popular", around: true));
+        Field("around", P("all", sort: "popular", around: true));
+        Field("around", P("all", around: true, limit: 0));
+        Assert.NotNull(P("all", City, around: true, cursor: KeysetCursor.Sign(DateTime.UtcNow, Guid.NewGuid(), 2)).Query!.Cursor);
     }
 
     [Fact]

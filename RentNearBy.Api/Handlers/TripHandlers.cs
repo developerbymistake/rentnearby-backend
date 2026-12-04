@@ -9,6 +9,7 @@ using RentNearBy.Core.DTOs.Responses;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Outings;
+using RentNearBy.Core.Models.Paging;
 using RentNearBy.Core.Models.Social;
 using RentNearBy.Core.Models.TaxiRequests;
 using RentNearBy.Infrastructure.Services;
@@ -21,7 +22,7 @@ namespace RentNearBy.Api.Handlers;
 // travels in a query string) and two answers other trip handlers share. Plans and events: Handlers/Trips/*.
 public static class TripHandlers
 {
-    private const int MaxSpotsPageSize = 30;
+    private const int MaxSpotsPageSize = ListPaging.PageSize;
     private const int MaxPage = 1000;
     private const int CitiesMaxPerWindow = 60;
     private static readonly TimeSpan CitiesWindow = TimeSpan.FromMinutes(1);
@@ -172,6 +173,9 @@ public static class TripHandlers
             CityKey = cityKey,
             Total = total,
             GeneratedAt = cached.GeneratedAt,
+            // From the whole cached list: a later page may hold the only spot of a category.
+            Categories = cached.Spots.Select(s => s.Category).Where(c => !string.IsNullOrWhiteSpace(c))
+                .Distinct(StringComparer.Ordinal).ToList(),
         });
     }
 

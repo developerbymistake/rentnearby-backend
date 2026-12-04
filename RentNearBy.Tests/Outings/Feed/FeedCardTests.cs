@@ -29,6 +29,23 @@ public class FeedCardTests
     private static Row Viewer(string? gender = SocialGenders.Male, bool review = false)
         => new() { ViewerId = Guid.NewGuid(), ViewerGender = gender, ViewerReviewAt = review ? Now : null };
 
+    [Theory]
+    [InlineData("https://res.cloudinary.com/x/image/upload/a.jpg", true)]
+    [InlineData("https://cloudinary.com/a.jpg", true)]
+    [InlineData("http://res.cloudinary.com/x/image/upload/a.jpg", false)]
+    [InlineData("https://evilcloudinary.com/a.jpg", false)]
+    [InlineData("https://res.cloudinary.com.example.org/a.jpg", false)]
+    [InlineData("https://upload.wikimedia.org/a.jpg", false)]
+    [InlineData("v1/a.jpg", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void A_cover_is_only_a_photo_of_our_own_image_host(string? url, bool sent)
+        => Assert.Equal(sent ? url : null, OutingFeedReader.OwnPhoto(url));
+
+    [Fact]
+    public void The_overlay_reads_the_first_place_photo_in_the_same_statement()
+        => Assert.Contains("FROM \"TripPlaces\" p WHERE p.\"TripId\" = t.\"Id\" AND p.\"ImageUrl\" IS NOT NULL", OutingFeedReader.OverlaySql);
+
     [Fact]
     public void Card_seat_rule_and_non_owner_fields()
     {

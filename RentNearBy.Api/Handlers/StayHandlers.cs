@@ -14,6 +14,7 @@ using RentNearBy.Core.Interfaces.Owner;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Buddy;
 using RentNearBy.Core.Models.Owner;
+using RentNearBy.Core.Models.Paging;
 using RentNearBy.Core.Utils;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Services;
@@ -21,6 +22,7 @@ using RentNearBy.Infrastructure.Services.Owner;
 using RentNearBy.Infrastructure.Services.Owner.Be3;
 using StackExchange.Redis;
 using RentNearBy.Api.Handlers.Owner;
+using RentNearBy.Api.Handlers.Paged;
 using RentNearBy.Api.Handlers.Photos;
 using static RentNearBy.Api.Extensions.ApiResults;
 
@@ -94,7 +96,7 @@ public static class StayHandlers
     private const int ReportSubmitMax = 5;
     private static readonly TimeSpan NearestRateLimitWindow = TimeSpan.FromMinutes(10);
     private const int NearestRateLimitMax = 20;
-    private const int NearbyRateLimitMax = 120;
+    internal const int NearbyRateLimitMax = 120;
     public const string DetailRateLimitPrefix = "stays:detail:ip";
     public const int DetailRateLimitMax = 120;
     private const int DefaultPageSize = 10;
@@ -179,7 +181,7 @@ public static class StayHandlers
 
     // Anonymous callers get neither OwnerName nor OwnerPhone. The cache holds full rows, so the
     // redaction runs per request after the read.
-    private static void RedactForAnonymous(List<StayNearbyDto> items)
+    internal static void RedactForAnonymous(List<StayNearbyDto> items)
     {
         foreach (var d in items) { d.OwnerName = null; d.OwnerPhone = null; }
     }
@@ -226,10 +228,10 @@ public static class StayHandlers
     }
 
     // FB-27: one bound for every public read that prices by date.
-    private static IResult? CheckInError(DateOnly? checkIn)
+    internal static IResult? CheckInError(DateOnly? checkIn)
         => StayDateRules.CheckInError(checkIn, IstTime.TodayIst(DateTime.UtcNow)) is { } message ? BadRequestResponse(message) : null;
 
-    private static async Task<IResult?> RateLimited(IRateLimitService rateLimiter, HttpContext httpContext, string prefix, int max)
+    internal static async Task<IResult?> RateLimited(IRateLimitService rateLimiter, HttpContext httpContext, string prefix, int max)
     {
         var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
         var rl = await rateLimiter.CheckAsync($"{prefix}:{ip}", max, NearestRateLimitWindow);
@@ -260,7 +262,7 @@ public static class StayHandlers
         items = StayNearbyRooms.Apply(items, guests, groundFloor == true, rooms, nights ?? 1);
         items = Dated(sp.GetService<IStayDatedPricing>(), items, checkIn, nights, guests, rooms, groundFloor);
         if (principal.Identity?.IsAuthenticated != true) RedactForAnonymous(items);
-        return OkResponse(new { items = StayGeoRefine.WithMapThumbs(items) });
+        return NearbyAnswer(items, candidates);
     }
 
     private static bool CoordinateError(double? latitude, double? longitude)
@@ -339,11 +341,18 @@ public static class StayHandlers
         items = StayNearbyRooms.Apply(items, guests, groundFloor == true, rooms, nights ?? 1);
         items = Dated(sp.GetService<IStayDatedPricing>(), items, checkIn, nights, guests, rooms, groundFloor);
         if (!isAuth) RedactForAnonymous(items);
-        return OkResponse(new { items = StayGeoRefine.WithMapThumbs(items) });
+        return NearbyAnswer(items, candidates);
     }
 
+    // capped (only when true): the candidate read was full, so the pins are not every stay; the View list then pages
+    // /stays/nearby/list.
+    private static IResult NearbyAnswer(List<StayNearbyDto> items, List<StayNearbyDto> candidates)
+        => candidates.Count >= StayLimits.NearbyCandidateMax
+            ? OkResponse(new { items = StayGeoRefine.WithMapThumbs(items), capped = true })
+            : OkResponse(new { items = StayGeoRefine.WithMapThumbs(items) });
+
     // Party params of the nearby quote, each optional: guests up to StayPartyFit.MaxGuests, rooms 1..MaxRoomsWanted, nights 1..30.
-    private static IResult? PartyError(int? guests, int? rooms, int? nights)
+    internal static IResult? PartyError(int? guests, int? rooms, int? nights)
     {
         if (guests is > StayPartyFit.MaxGuests) return BadRequestResponse($"Guests must be at most {StayPartyFit.MaxGuests}");
         if (rooms is < 1 or > StayPartyFit.MaxRoomsWanted) return BadRequestResponse($"Rooms must be 1 to {StayPartyFit.MaxRoomsWanted}");
@@ -352,7 +361,7 @@ public static class StayHandlers
     }
 
     // Owner roles T1 (lane BE2): the one dated-price pass of every stay list read, after the party quote. No service = unchanged.
-    private static List<StayNearbyDto> Dated(
+    internal static List<StayNearbyDto> Dated(
         IStayDatedPricing? pricing, List<StayNearbyDto> items, DateOnly? checkIn, int? nights, int? guests, int? rooms, bool? groundFloor)
         => pricing == null ? items : pricing.Apply(items, checkIn, nights ?? 1, guests, rooms, groundFloor == true, IstTime.TodayIst(DateTime.UtcNow));
 
@@ -1472,7 +1481,8 @@ public static class StayHandlers
     }
 
     public static async Task<IResult> GetStayReports(
-        Guid id, ClaimsPrincipal principal, IUnitOfWork unitOfWork, int page = 1, int pageSize = 20)
+        Guid id, ClaimsPrincipal principal, IUnitOfWork unitOfWork, IRateLimitService limiter, HttpContext http,
+        string? cursor = null, int page = 1, int pageSize = ListPaging.PageSize)
     {
         if (!UsersHandlers.TryGetUserId(principal, out var userId))
             return UnauthorizedResponse();
@@ -1481,21 +1491,9 @@ public static class StayHandlers
         if (stay == null) return NotFoundResponse(StayNotFound);
         if (stay.UserId != userId) return ForbiddenResponse("You do not own this stay");
 
-        pageSize = Math.Clamp(pageSize, 1, 50);
-        page = Math.Max(1, page);
-        var paged = await unitOfWork.ListingReports.GetPagedForListingAsync(id, ListingKinds.Stay, page, pageSize);
-        var items = paged.Items.Select(r => new ListingReportDto
-        {
-            Id = r.Id,
-            ListingId = r.ListingId,
-            ListingType = r.ListingType,
-            ReasonName = r.Reason?.Name ?? "",
-            Details = r.Details,
-            Status = r.Status,
-            ResolutionAction = r.ResolutionAction,
-            CreatedAt = r.CreatedAt,
-            ResolvedAt = r.ResolvedAt,
-        }).ToList();
-        return OkResponse(new { items, hasMore = paged.HasMore });
+        return await ListPageHandlers.ReportsAsync(
+            $"reports:{ListingKinds.Stay}:{id}", userId, limiter, http, cursor, page, pageSize,
+            (no, size) => unitOfWork.ListingReports.GetPagedForListingAsync(id, ListingKinds.Stay, no, size),
+            (at, last, take) => unitOfWork.ListingReports.GetForListingAfterAsync(id, ListingKinds.Stay, at, last, take));
     }
 }

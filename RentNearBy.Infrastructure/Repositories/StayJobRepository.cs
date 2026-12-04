@@ -23,35 +23,49 @@ public class StayJobRepository(ApplicationDbContext context) : Repository<StayJo
     public async Task<StayJob?> GetOwnedTrackedAsync(Guid id, Guid userId)
         => await _dbSet.FirstOrDefaultAsync(j => j.Id == id && j.UserId == userId);
 
-    // FB-63: bounded to the newest 100 (actives first); the stay name is one join, not a subquery per row.
-    public const int OwnerListMax = 100;
+    // The order of the owner list: one status after another.
+    public static readonly string[] OwnerListOrder = [StayJobStatuses.Active, StayJobStatuses.Inactive, StayJobStatuses.Closed];
 
-    public async Task<List<StayJobOwnerDto>> GetOwnerListAsync(Guid userId)
-        => await _dbSet
-            .AsNoTracking()
-            .Where(j => j.UserId == userId)
-            .OrderBy(j => j.Status == StayJobStatuses.Active ? 0 : j.Status == StayJobStatuses.Inactive ? 1 : 2)
-            .ThenByDescending(j => j.CreatedAt)
-            .Take(OwnerListMax)
-            .GroupJoin(context.StayListings, j => j.StayListingId, s => s.Id, (j, stays) => new { j, stays })
-            .SelectMany(x => x.stays.DefaultIfEmpty(), (x, s) => new { x.j, StayName = s == null ? null : s.Name })
-            .Select(x => new StayJobOwnerDto
-            {
-                Id = x.j.Id,
-                Title = x.j.Title,
-                StayName = x.StayName,
-                DepartmentName = x.j.Department.Name,
-                RoleName = x.j.Role.Name,
-                MinimumExperienceYears = x.j.MinimumExperienceYears,
-                SalaryTypeName = x.j.SalaryType.Name,
-                MinSalary = x.j.MinSalary,
-                MaxSalary = x.j.MaxSalary,
-                Status = x.j.Status,
-                CreatedAt = x.j.CreatedAt,
-                UpdatedAt = x.j.UpdatedAt,
-                ClosedAt = x.j.ClosedAt,
-            })
-            .ToListAsync();
+    // FB-63: bounded to take rows; each status is one seek on ix_stayjobs_owner_list and the stay name is one join, not a
+    // subquery per row. Starts at the cursor's status and goes on into the next until the page is full (at most 3 reads).
+    public async Task<List<StayJobOwnerDto>> GetOwnerPageAsync(
+        Guid userId, int? afterRank, DateTime? afterAt, Guid? afterId, int take)
+    {
+        var rows = new List<StayJobOwnerDto>();
+        var first = Math.Clamp(afterRank ?? 0, 0, OwnerListOrder.Length - 1);
+        // batch-loop
+        for (var rank = first; rank < OwnerListOrder.Length && rows.Count < take; rank++)
+        {
+            var status = OwnerListOrder[rank];
+            var query = _dbSet.AsNoTracking().Where(j => j.UserId == userId && j.Status == status);
+            if (rank == afterRank && afterAt is { } at && afterId is { } id)
+                query = query.Where(j => j.CreatedAt <= at && (j.CreatedAt < at || j.Id.CompareTo(id) < 0));
+            rows.AddRange(await query
+                .OrderByDescending(j => j.CreatedAt)
+                .ThenByDescending(j => j.Id)
+                .Take(take - rows.Count)
+                .GroupJoin(context.StayListings, j => j.StayListingId, s => s.Id, (j, stays) => new { j, stays })
+                .SelectMany(x => x.stays.DefaultIfEmpty(), (x, s) => new { x.j, StayName = s == null ? null : s.Name })
+                .Select(x => new StayJobOwnerDto
+                {
+                    Id = x.j.Id,
+                    Title = x.j.Title,
+                    StayName = x.StayName,
+                    DepartmentName = x.j.Department.Name,
+                    RoleName = x.j.Role.Name,
+                    MinimumExperienceYears = x.j.MinimumExperienceYears,
+                    SalaryTypeName = x.j.SalaryType.Name,
+                    MinSalary = x.j.MinSalary,
+                    MaxSalary = x.j.MaxSalary,
+                    Status = x.j.Status,
+                    CreatedAt = x.j.CreatedAt,
+                    UpdatedAt = x.j.UpdatedAt,
+                    ClosedAt = x.j.ClosedAt,
+                })
+                .ToListAsync());
+        }
+        return rows;
+    }
 
     public async Task<(IReadOnlyList<StayJobSummaryDto> Items, bool HasMore)> BrowseAsync(
         Guid districtId, Guid? cityId, Guid? departmentId, int? minExperience, int? maxExperience,

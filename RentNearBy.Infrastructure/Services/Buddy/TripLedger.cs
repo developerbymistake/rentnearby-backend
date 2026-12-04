@@ -24,12 +24,13 @@ public sealed class TripLedger(ApplicationDbContext db, ILogger<TripLedger> logg
         """;
 
     internal const string PaymentsSql = """
-        SELECT q."TripId", q."Id", q."FromUserId", q."ToUserId", q."Amount", q."State", q."SaidPaidAt", q."ReceivedAt", q."ReceivedByUserId", q."EndedAt"
+        SELECT q."TripId", q."Id", q."FromUserId", q."ToUserId", q."Amount", q."State", q."SaidPaidAt", q."ReceivedAt", q."ReceivedByUserId", q."EndedAt",
+               q.rn AS "Rn"
         FROM (
           SELECT p."TripId", p."Id", p."FromUserId", p."ToUserId", p."Amount", p."State", p."SaidPaidAt", p."ReceivedAt", p."ReceivedByUserId", p."EndedAt",
-                 row_number() OVER (PARTITION BY p."TripId" ORDER BY p."SaidPaidAt" DESC, p."Id" DESC) AS rn
+                 row_number() OVER (PARTITION BY p."TripId" ORDER BY (p."State" = 'SaidPaid') DESC, p."SaidPaidAt" DESC, p."Id" DESC) AS rn
           FROM "TripPayments" p WHERE p."TripId" = ANY(@trips) AND p."State" IN ('SaidPaid','Received','NotReceived')
-        ) q WHERE q.rn <= @max
+        ) q WHERE q.rn <= @max + 1
         """;
 
     internal const string StateSql = """
@@ -116,12 +117,22 @@ public sealed class TripLedger(ApplicationDbContext db, ILogger<TripLedger> logg
         Guid tripId, IReadOnlyList<Guid> order, IEnumerable<MoneyRow> money, IEnumerable<PaymentRow> payments, LedgerStateFacts? state)
     {
         var people = money.Select(m => new TripLedgerPerson(m.UserId, m.Paid, m.Share, m.Sent, m.Got)).ToList();
-        var rows = payments
+        // SaidPaid rows sit first, so a row waiting for an answer is never cut. The one row past the cap only says
+        // "there are older ones": it takes no part in the maths.
+        var all = payments.ToList();
+        var listed = all.Where(p => p.Rn <= BuddyLimits.LedgerPaymentsMax).ToList();
+        LedgerEarlier? earlier = null;
+        if (all.Count > listed.Count)
+        {
+            var oldest = listed.Where(p => p.State != PaymentStates.SaidPaid).MaxBy(p => p.Rn);
+            earlier = new LedgerEarlier(oldest?.SaidPaidAt, oldest?.Id ?? Guid.Empty);
+        }
+        var rows = listed
             .Select(p => new TripLedgerPaymentRow(p.Id, p.FromUserId, p.ToUserId, p.Amount, p.State, p.SaidPaidAt, p.ReceivedAt, p.ReceivedByUserId, p.EndedAt))
             .ToList();
         var built = TripLedgerMath.Build(tripId, order, people, rows, state);
         if (!built.Exact) logger.LogWarning("buddy.ledger.greedy {TripId} {People}", tripId, people.Count);
-        return built.Snapshot;
+        return built.Snapshot with { Earlier = earlier };
     }
 
     private Task<List<MoneyRow>> ReadMoneyAsync(Guid[] ids, CancellationToken ct)
@@ -155,6 +166,7 @@ public sealed class TripLedger(ApplicationDbContext db, ILogger<TripLedger> logg
         public DateTime? ReceivedAt { get; set; }
         public Guid? ReceivedByUserId { get; set; }
         public DateTime? EndedAt { get; set; }
+        public long Rn { get; set; }
     }
 
     private sealed class StateRow

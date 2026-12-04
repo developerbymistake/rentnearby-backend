@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace RentNearBy.Core.DTOs.Buddy;
 
@@ -233,6 +234,17 @@ public class ExpenseDetailResponseDto
     public List<ExpenseHistoryLineDto> History { get; set; } = [];
     public bool CanEdit { get; set; }
     public bool CanDelete { get; set; }
+    // History holds the latest page; absent = there is nothing older.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? HistoryNextCursor { get; set; }
+}
+
+// GET /trips/{tripId}/expenses/{expenseId}/history?cursor: older versions, newest first, with the people they name.
+public class ExpenseHistoryPageDto
+{
+    public List<ExpenseHistoryLineDto> Items { get; set; } = [];
+    public List<MoneyPersonDto> People { get; set; } = [];
+    public string? NextCursor { get; set; }
 }
 
 // One element of E8 payments; reused by BE4 responses. State: Open | SaidPaid | Received.
@@ -300,6 +312,17 @@ public class BalancesDto
     public BalancesMeDto Me { get; set; } = new();
     public List<BalancePersonDto> People { get; set; } = [];
     public List<PaymentRowDto> Payments { get; set; } = [];
+    // Present only when the trip has older payment rows than Payments lists.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? EarlierCursor { get; set; }
+}
+
+// GET /trips/{tripId}/payments/earlier?cursor: received and not received rows older than the balance answer.
+public class EarlierPaymentsPageDto
+{
+    public List<PaymentRowDto> Items { get; set; } = [];
+    public List<MoneyPersonDto> People { get; set; } = [];
+    public string? NextCursor { get; set; }
 }
 
 // E17

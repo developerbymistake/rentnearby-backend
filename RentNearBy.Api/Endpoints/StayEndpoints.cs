@@ -1,5 +1,6 @@
 using RentNearBy.Api.Filters;
 using RentNearBy.Api.Handlers;
+using RentNearBy.Api.Handlers.Paged;
 
 namespace RentNearBy.Api.Endpoints;
 
@@ -11,6 +12,7 @@ public static class StayEndpoints
         group.MapGet("/registration-types", AdminStayHandlers.GetStayRegistrationTypes);
         group.MapGet("/browse", StayHandlers.GetBrowse);
         group.MapGet("/nearby", StayHandlers.GetNearby);
+        group.MapGet("/nearby/list", ListPageHandlers.StayNearbyList);
         group.MapGet("/nearest", StayHandlers.GetNearest);
         group.MapGet("/feed", StayFeedHandlers.GetFeed);
         group.MapGet("/by-slug/{slug}", StayHandlers.GetBySlug);

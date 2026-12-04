@@ -59,14 +59,52 @@ public class DestinationCountsTests
     public async Task An_empty_shared_list_is_an_empty_answer()
         => Assert.Empty(await Counts("[]", new FeedKit.Catalog(City(1, "Nainital"))).TopAsync());
 
+    // The see-all pages through every city with a plan: no city is cut, past the old cap of DestinationsMax too.
     [Fact]
-    public async Task At_most_destinations_max_are_kept()
+    public async Task Every_city_with_a_plan_is_kept_in_order()
     {
-        var rows = string.Join(",", Enumerable.Range(1, DestinationCounts.CountRows).Select(i => $$"""{"k":{{i}},"n":{{1000 - i}}}"""));
-        var cities = Enumerable.Range(1, DestinationCounts.CountRows).Select(i => City(i, "C" + i)).ToArray();
+        var n = OutingLimits.DestinationsMax * 3;
+        var rows = string.Join(",", Enumerable.Range(1, n).Select(i => $$"""{"k":{{i}},"n":{{1000 - i}}}"""));
+        var cities = Enumerable.Range(1, n).Select(i => City(i, "C" + i)).ToArray();
         var top = await Counts("[" + rows + "]", new FeedKit.Catalog(cities)).TopAsync();
-        Assert.Equal(OutingLimits.DestinationsMax, top.Count);
-        Assert.Equal(1L, top[0].CityKey);
+        Assert.Equal(n, top.Count);
+        Assert.Equal(Enumerable.Range(1, n).Select(i => (long)i), top.Select(d => d.CityKey));
+    }
+
+    private sealed class VersionedCatalog : ITripCityCatalog
+    {
+        public string Version { get; set; } = "1";
+        public List<TripCityInfo> Cities { get; } = [];
+        public int Finds { get; private set; }
+
+        public Task<TripCityCatalogSnapshot?> GetAsync(CancellationToken ct = default)
+            => Task.FromResult<TripCityCatalogSnapshot?>(new TripCityCatalogSnapshot { Version = Version, Cities = Cities.ToList() });
+
+        public Task<(bool Available, TripCityInfo? City)> FindAsync(long cityKey, CancellationToken ct = default)
+        {
+            Finds++;
+            return Task.FromResult((true, Cities.FirstOrDefault(c => c.CityKey == cityKey)));
+        }
+
+        public Task InvalidateAsync() => Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task The_joined_list_is_kept_until_the_counts_or_the_catalog_version_change()
+    {
+        var catalog = new VersionedCatalog();
+        catalog.Cities.Add(City(1, "Nainital"));
+        catalog.Cities.Add(City(2, "Almora"));
+        var counts = Counts("""[{"k":1,"n":2},{"k":2,"n":5}]""", catalog);
+
+        Assert.Equal(2, (await counts.TopAsync()).Count);
+        Assert.Equal(2, (await counts.TopAsync()).Count);
+        Assert.Equal(2, catalog.Finds);
+
+        catalog.Cities.RemoveAt(1);
+        catalog.Version = "2";
+        Assert.Equal(new long[] { 1 }, (await counts.TopAsync()).Select(d => d.CityKey));
+        Assert.Equal(4, catalog.Finds);
     }
 
     [Fact]
@@ -108,7 +146,7 @@ public class DestinationCountsIntegrationTests(TestDatabase db) : IntegrationTes
 
         // The statement of record, narrowed to this test's city.
         var sql = DestinationCounts.TopSql.Replace("GROUP BY", "AND t.\"CityKey\" = @city GROUP BY");
-        var rows = await ctx.Database.SqlQueryRaw<CityRow>(sql, new NpgsqlParameter("take", 10), new NpgsqlParameter("city", city)).ToListAsync();
+        var rows = await ctx.Database.SqlQueryRaw<CityRow>(sql, new NpgsqlParameter("city", city)).ToListAsync();
         Assert.Equal(2, Assert.Single(rows).N);
     }
 

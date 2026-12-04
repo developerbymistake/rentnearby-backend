@@ -136,6 +136,17 @@ public class TripExploreHandlersTests
     }
 
     [Fact]
+    public async Task A_destinations_cursor_that_is_not_its_own_is_400_before_anything_is_read()
+    {
+        var kit = Kit();
+        var limiter = new Limiter(true);
+        var r = await TripExploreHandlers.Destinations(Caller(kit.Me), Http(limiter), kit.Reader(), TimeProvider.System, default, null, "garbage");
+        Assert.Equal(400, Status(r));
+        Assert.Empty(limiter.Keys);
+        Assert.Equal(0, kit.Statements);
+    }
+
+    [Fact]
     public async Task Happening_city_key_below_one_is_invalid_plan()
     {
         var kit = Kit();

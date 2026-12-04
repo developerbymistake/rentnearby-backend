@@ -135,6 +135,10 @@ public static class BuddyFeatureModel
              .IsUnique()
              .HasFilter($"\"State\" = '{PaymentStates.SaidPaid}'");
             e.HasIndex(x => x.EndedAt, "ix_trippayments_ended").HasFilter("\"EndedAt\" IS NOT NULL");
+            // Keyset page of older received / not received payments of a trip.
+            e.HasIndex(x => new { x.TripId, x.SaidPaidAt, x.Id }, "ix_trippayments_received_keyset")
+             .IsDescending(false, true, true)
+             .HasFilter($"\"State\" IN ('{PaymentStates.Received}','{PaymentStates.NotReceived}')");
         });
 
         modelBuilder.Entity<TripExpenseSuggestionSkip>(e =>

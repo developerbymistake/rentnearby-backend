@@ -1,25 +1,28 @@
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
+using RentNearBy.Core.Interfaces.People;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Services.Friends;
 using RentNearBy.Infrastructure.Services.Outings;
+using RentNearBy.Infrastructure.Services.Paging;
 using RentNearBy.Infrastructure.Services.People;
 using RentNearBy.Tests.Outings.Feed;
 using RentNearBy.Tests.Support.Buddy;
 
 namespace RentNearBy.Tests.People;
 
-// The People Near You grid cursor with no database: the real PeopleReader over a context that is never opened and a
-// district pool served from memory. A forged cursor is 400 "cursor" before any statement; a signed pair round-trips.
+// The cursors of the people lists with no database: the real PeopleReader over a context that is never opened. A forged
+// cursor is 400 "cursor" and a locked viewer's cursor is PlusRequired, both before any statement; a signed one is taken at
+// any depth.
 public class PeopleNearCursorTests
 {
     private static readonly Guid District = Guid.NewGuid();
     private static readonly DateTime At = new(2026, 12, 1, 9, 30, 15, DateTimeKind.Utc);
-    private static readonly DateTime Day = new(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
     private static readonly Guid Id = Guid.NewGuid();
+    private static readonly long Day = new DateOnly(2026, 12, 1).DayNumber;
 
     private sealed class Scene : IAsyncDisposable
     {
@@ -27,12 +30,11 @@ public class PeopleNearCursorTests
         public FeedCacheTests.MemoryStore Store { get; } = new();
         public int PoolContexts;
         public ApplicationDbContext Context { get; }
+        public RankedListCache Ranked { get; }
         public PeopleReader Reader { get; }
 
         public Scene()
         {
-            var key = OutingFeedKeys.PeoplePool(OutingFeedKeys.PeopleDistrictScope(District));
-            Store.Values[key] = new FeedIdPage([], null).Serialize();
             Context = NewContext();
             var cache = new OutingFeedCache(Store, new OutingMetrics(), NullLogger<OutingFeedCache>.Instance);
             var scopes = FeedKit.Scopes(() =>
@@ -40,40 +42,49 @@ public class PeopleNearCursorTests
                 Interlocked.Increment(ref PoolContexts);
                 return NewContext();
             });
-            Reader = new PeopleReader(Context, scopes, cache, new FeedKit.Catalog(), new PlusPlans(new FeedKit.Payment(true)), TimeProvider.System);
+            Ranked = new RankedListCache(scopes, NullLogger<RankedListCache>.Instance);
+            Reader = new PeopleReader(Context, scopes, cache, Ranked, new FeedKit.Catalog(), new PlusPlans(new FeedKit.Payment(true)),
+                TimeProvider.System, NullLogger<PeopleReader>.Instance);
         }
 
         private ApplicationDbContext NewContext() => new(QueryCounterExtensions.CountingOptions("Host=localhost;Database=design_only", Counter));
 
-        public ValueTask DisposeAsync() => Context.DisposeAsync();
+        // The district's ranked list already built (empty).
+        public Task EmptyDistrictAsync()
+            => Ranked.GetAsync(PeopleReader.NearScope(District), TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1),
+                (_, _) => Task.FromResult(new List<PeopleReader.NearRank>()));
+
+        public void AssertNothingRead()
+        {
+            Assert.Equal(0, Counter.Count);
+            Assert.Equal(0, PoolContexts);
+            Assert.Equal(0, Store.Reads);
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            Ranked.Dispose();
+            return Context.DisposeAsync();
+        }
     }
 
-    private static string Pair(DateTime at, Guid atId, DateTime day, Guid dayId, int depth)
-        => KeysetCursor.Sign(at, atId, depth) + "." + KeysetCursor.Sign(day, dayId, depth);
+    private static string Good(int depth = 2) => KeysetCursor.SignList(PeopleReader.NearScope(District), Day, At.Ticks, Id, depth);
 
     private static string Altered(string cursor, int index) => cursor[..index] + (cursor[index] == 'A' ? 'B' : 'A') + cursor[(index + 1)..];
 
     public static TheoryData<string, string> Forged => new()
     {
         { "not a cursor", "not-a-cursor" },
-        { "empty parts", "." },
+        { "a dot", "." },
         { "plain k1 cursor", KeysetCursor.Encode(At, Id) },
-        { "one signed part", KeysetCursor.Sign(At, Id, 2) },
-        { "one signed part, page 6", KeysetCursor.Sign(At, Id, OutingLimits.PeopleNearCachedPages + 1) },
-        { "page 1", Pair(At, Id, Day, Id, 1) },
-        { "page 6", Pair(At, Id, Day, Id, OutingLimits.PeopleNearCachedPages + 1) },
-        { "last page of the cursor byte", Pair(At, Id, Day, Id, KeysetCursor.MaxDepth) },
-        { "two ids", Pair(At, Id, Day, Guid.NewGuid(), 2) },
-        { "two depths", KeysetCursor.Sign(At, Id, 2) + "." + KeysetCursor.Sign(Day, Id, 3) },
-        { "two depths, time part deeper", KeysetCursor.Sign(At, Id, 3) + "." + KeysetCursor.Sign(Day, Id, 2) },
-        { "a day with hours", Pair(At, Id, Day.AddHours(3), Id, 2) },
-        { "a day with one tick", Pair(At, Id, Day.AddTicks(1), Id, 2) },
-        { "three parts", Pair(At, Id, Day, Id, 2) + "." + KeysetCursor.Sign(Day, Id, 2) },
-        { "missing day part", KeysetCursor.Sign(At, Id, 2) + "." },
-        { "missing time part", "." + KeysetCursor.Sign(Day, Id, 2) },
-        { "one altered character in the day part", Altered(Pair(At, Id, Day, Id, 2), Pair(At, Id, Day, Id, 2).Length - 1) },
-        { "one altered character in the time part", Altered(Pair(At, Id, Day, Id, 2), 3) },
-        { "parts of two cursors", Pair(At, Id, Day, Id, 2).Split('.')[0] + "." + Pair(At.AddHours(1), Guid.NewGuid(), Day, Guid.NewGuid(), 2).Split('.')[1] },
+        { "the old signed form", KeysetCursor.Sign(At, Id, 2) },
+        { "the old two part form", KeysetCursor.Sign(At, Id, 2) + "." + KeysetCursor.Sign(At.Date, Id, 2) },
+        { "another district", KeysetCursor.SignList(PeopleReader.NearScope(Guid.NewGuid()), Day, At.Ticks, Id, 2) },
+        { "another list", KeysetCursor.SignList("explore", Day, 0, Id, 2) },
+        { "one altered character in the position", Altered(Good(), 3) },
+        { "one altered character in the signature", Altered(Good(), 50) },
+        { "cut short", Good()[..^4] },
+        { "something appended", Good() + "AAAA" },
     };
 
     [Theory]
@@ -87,72 +98,85 @@ public class PeopleNearCursorTests
         Assert.True(outcome.Value is null, label);
         Assert.Equal(SocialErrorTypes.InvalidPlan, outcome.ErrorType);
         Assert.Equal("""{"field":"cursor"}""", JsonSerializer.Serialize(outcome.ErrorData));
-        Assert.Equal(0, scene.Counter.Count);
-        Assert.Equal(0, scene.PoolContexts);
-        Assert.Equal(0, scene.Store.Reads);
+        scene.AssertNothingRead();
     }
 
-    // The same reader accepts the honest forms, so the refusals above come from the cursor and not from the scene.
+    // The same reader accepts the honest forms, so the refusals above come from the cursor and not from the scene. There is
+    // no depth limit.
     [Theory]
     [InlineData(0)]
     [InlineData(2)]
-    [InlineData(OutingLimits.PeopleNearCachedPages)]
-    public async Task No_cursor_and_a_signed_pair_of_page_2_to_the_last_cached_page_are_accepted(int depth)
+    [InlineData(6)]
+    [InlineData(1000)]
+    public async Task No_cursor_and_a_signed_cursor_of_any_depth_are_accepted(int depth)
     {
-        var cursor = depth == 0 ? null : PeopleReader.NearCursor(new PeopleReader.NearAnchor(DateOnly.FromDateTime(Day), At, Id), depth);
         await using var scene = new Scene();
-        var outcome = await scene.Reader.NearPageAsync(PeopleLimits.Viewer(Guid.NewGuid(), PeopleLimits.AllOn), District, cursor, 20,
-            TestContext.Current.CancellationToken);
+        await scene.EmptyDistrictAsync();
+        var outcome = await scene.Reader.NearPageAsync(PeopleLimits.Viewer(Guid.NewGuid(), PeopleLimits.AllOn), District,
+            depth == 0 ? null : Good(depth), 20, TestContext.Current.CancellationToken);
 
         Assert.Null(outcome.ErrorType);
         Assert.NotNull(outcome.Value);
         Assert.Empty(outcome.Value.Items);
         Assert.Null(outcome.Value.NextCursor);
-        Assert.Equal(0, scene.Counter.Count);
-        Assert.Equal(0, scene.PoolContexts);
-    }
-
-    [Theory]
-    [InlineData(2)]
-    [InlineData(3)]
-    [InlineData(OutingLimits.PeopleNearCachedPages)]
-    public void A_signed_pair_round_trips_to_the_same_day_time_id_and_depth(int depth)
-    {
-        var anchor = new PeopleReader.NearAnchor(DateOnly.FromDateTime(Day), At, Id);
-        var cursor = PeopleReader.NearCursor(anchor, depth);
-
-        Assert.Equal(Pair(At, Id, Day, Id, depth), cursor);
-        Assert.True(PeopleReader.TryReadNearCursor(cursor, out var read, out var readDepth));
-        Assert.Equal(anchor, read);
-        Assert.Equal(At.Ticks, read.At.Ticks);
-        Assert.Equal(new DateOnly(2026, 12, 1), read.Day);
-        Assert.Equal(Id, read.UserId);
-        Assert.Equal(depth, readDepth);
-    }
-
-    // A person who was never active has no activity day: the day part carries no date and reads back as none.
-    [Fact]
-    public void A_signed_pair_of_a_never_active_person_round_trips_with_no_day()
-    {
-        var anchor = new PeopleReader.NearAnchor(null, At, Id);
-        var cursor = PeopleReader.NearCursor(anchor, 2);
-
-        Assert.True(PeopleReader.TryReadNearCursor(cursor, out var read, out var depth));
-        Assert.Null(read.Day);
-        Assert.Equal(anchor, read);
-        Assert.Equal(2, depth);
+        scene.AssertNothingRead();
     }
 
     [Fact]
-    public void The_reader_alone_refuses_two_ids_two_depths_a_day_with_hours_three_parts_and_an_altered_character()
+    public async Task A_locked_viewer_with_a_cursor_is_plus_required_on_every_people_list_before_any_statement()
     {
-        var good = Pair(At, Id, Day, Id, 2);
-        foreach (var cursor in new[]
+        await using var scene = new Scene();
+        var viewer = PeopleLimits.Viewer(Guid.NewGuid(), PeopleLimits.Free);
+        var ct = TestContext.Current.CancellationToken;
+
+        var near = await scene.Reader.NearPageAsync(viewer, District, Good(), 20, ct);
+        var going = await scene.Reader.GoingAsync(viewer,
+            new PeopleGoingQuery(210000001, null, null, PeopleSorts.Active, null, null, null, null) { Cursor = Good() }, ct);
+        var explore = await scene.Reader.ExplorePageAsync(viewer, Good(), ct);
+        // A locked viewer never learns whether his cursor was any good.
+        var junk = await scene.Reader.ExplorePageAsync(viewer, "not-a-cursor", ct);
+
+        foreach (var (type, data, feature) in new[]
                  {
-                     Pair(At, Id, Day, Guid.NewGuid(), 2), KeysetCursor.Sign(At, Id, 2) + "." + KeysetCursor.Sign(Day, Id, 3),
-                     Pair(At, Id, Day.AddHours(3), Id, 2), good + "." + KeysetCursor.Sign(Day, Id, 2), Altered(good, good.Length - 1),
-                     Altered(good, 3), KeysetCursor.Sign(At, Id, 2), "." + KeysetCursor.Sign(Day, Id, 2), KeysetCursor.Sign(At, Id, 2) + ".",
+                     (near.ErrorType, near.ErrorData, PlusFeatures.NearMe), (going.ErrorType, going.ErrorData, PlusFeatures.PeopleSearch),
+                     (explore.ErrorType, explore.ErrorData, PlusFeatures.PeopleSearch), (junk.ErrorType, junk.ErrorData, PlusFeatures.PeopleSearch),
                  })
-            Assert.False(PeopleReader.TryReadNearCursor(cursor, out _, out _), cursor);
+        {
+            Assert.Equal(SocialErrorTypes.PlusRequired, type);
+            Assert.Contains(feature, JsonSerializer.Serialize(data));
+        }
+        scene.AssertNothingRead();
+    }
+
+    [Fact]
+    public async Task A_forged_going_or_explore_cursor_of_an_open_viewer_is_400_cursor_before_any_statement()
+    {
+        await using var scene = new Scene();
+        var viewer = PeopleLimits.Viewer(Guid.NewGuid(), PeopleLimits.AllOn, eventCity: 210000001);
+        var ct = TestContext.Current.CancellationToken;
+        var plain = new PeopleGoingQuery(210000001, null, null, PeopleSorts.Active, null, null, null, null);
+        var cursorOfPlain = KeysetCursor.SignList(PeopleReader.GoingScope(plain, null), Day, 0, Id, 2);
+
+        foreach (var query in new[]
+                 {
+                     plain with { Cursor = "not-a-cursor" },
+                     plain with { Cursor = Good() },
+                     plain with { CityKey = 210000002, Cursor = cursorOfPlain },
+                     plain with { Gender = PeopleGenders.Female, Cursor = cursorOfPlain },
+                     plain with { From = new DateOnly(2026, 12, 10), To = new DateOnly(2026, 12, 12), Cursor = cursorOfPlain },
+                     plain with { Sort = PeopleSorts.Distance, Cursor = cursorOfPlain },
+                 })
+        {
+            var outcome = await scene.Reader.GoingAsync(viewer, query, ct);
+            Assert.Equal(SocialErrorTypes.InvalidPlan, outcome.ErrorType);
+            Assert.Equal("""{"field":"cursor"}""", JsonSerializer.Serialize(outcome.ErrorData));
+        }
+        foreach (var cursor in new[] { "not-a-cursor", Good(), cursorOfPlain })
+        {
+            var outcome = await scene.Reader.ExplorePageAsync(viewer, cursor, ct);
+            Assert.Equal(SocialErrorTypes.InvalidPlan, outcome.ErrorType);
+            Assert.Equal("""{"field":"cursor"}""", JsonSerializer.Serialize(outcome.ErrorData));
+        }
+        scene.AssertNothingRead();
     }
 }

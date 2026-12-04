@@ -4,6 +4,11 @@ using RentNearBy.Core.Entities;
 
 namespace RentNearBy.Core.Interfaces;
 
+// One row's place in the View list order: distance band, paid rank, distance in millimetres, id.
+public sealed record StayListPosition(int Band, short Rank, long Millimetres, Guid Id);
+
+public sealed record StayListRow(StayNearbyDto? Item, StayListPosition Position);
+
 public interface IStayListingRepository : IRepository<StayListing>
 {
     // Tracked, for the owner's own writes: Rooms/Photos edits are applied on the loaded collections.
@@ -33,6 +38,10 @@ public interface IStayListingRepository : IRepository<StayListing>
     Task<IEnumerable<StayNearbyDto>> GetNearbyAsync(double latitude, double longitude, double radiusKm, Guid? districtId, Guid? stayTypeId, int take, StayNearCursor? after = null);
     // The cap nearest stays inside the circle (map cell candidates).
     Task<IEnumerable<StayNearbyDto>> GetNearbyCandidatesAsync(double latitude, double longitude, double radiusKm, Guid? districtId, Guid? stayTypeId, int cap);
+    // View list page: every public stay inside the circle, ordered by distance band, paid rank, distance, id (StayBandRank),
+    // strictly after the position (null = from the top), at most take rows. Item is null for a stay that left mid-read.
+    Task<IReadOnlyList<StayListRow>> GetNearbyListPageAsync(
+        double latitude, double longitude, double radiusKm, Guid? districtId, Guid? stayTypeId, int take, StayListPosition? after);
     Task<IEnumerable<StayNearbyDto>> GetNearestAsync(double latitude, double longitude, int count, Guid? districtId, Guid? stayTypeId, double? maxKm = null);
     Task<(IReadOnlyList<StayListing> Items, bool HasMore)> GetAdminPagedAsync(string status, int page, int pageSize);
 }

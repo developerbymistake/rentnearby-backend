@@ -117,6 +117,20 @@ public class TaxiWaysAvailableTests
     }
 
     [Fact]
+    public async Task The_whole_driver_list_is_built_once_per_network_version_and_stretch()
+    {
+        var network = new SwapNetwork(Direct(Ver()));
+        var search = Searcher(network, new MemoryCache(new MemoryCacheOptions()));
+
+        var first = await search.AllTheWayAsync(Query());
+        Assert.NotEmpty(first!);
+        Assert.Same(first, await search.AllTheWayAsync(Query()));
+
+        network.Snapshot = Direct(Ver());
+        Assert.NotSame(first, await search.AllTheWayAsync(Query()));
+    }
+
+    [Fact]
     public async Task No_route_to_the_destination_answers_false()
     {
         var result = await Searcher(new SwapNetwork(Elsewhere(Ver())), new MemoryCache(new MemoryCacheOptions())).AvailableAsync(Query());

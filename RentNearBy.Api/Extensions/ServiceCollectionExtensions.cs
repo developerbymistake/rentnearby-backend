@@ -7,6 +7,7 @@ using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Repositories;
 using RentNearBy.Infrastructure.Services;
 using RentNearBy.Infrastructure.Services.Owner;
+using RentNearBy.Infrastructure.Services.Paging;
 using RentNearBy.Infrastructure.Services.Retention;
 using StackExchange.Redis;
 
@@ -106,6 +107,10 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ITripExecutionFeatureReader, TripExecutionFeatureReader>();
         services.AddSingleton<IMapDiscoveryFeatureReader, MapDiscoveryFeatureReader>();
         services.AddSingleton<ITripMapPackService, TripMapPackService>();
+        // Paged lists: ranked lists kept in process; the place name index of search and its start-up warm.
+        services.AddSingleton<RankedListCache>();
+        services.AddSingleton<ITripPlaceIndexService, TripPlaceIndexService>();
+        services.AddHostedService<TripPlaceIndexWarmup>();
         services.AddScoped<IConversationFactory, ConversationFactory>();
         services.AddScoped<ITripChatService, TripChatService>();
         services.AddScoped<ITripNotifier, TripNotifier>();

@@ -3,6 +3,8 @@ using RentNearBy.Core.Entities;
 using RentNearBy.Core.Entities.Social;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Outings;
+using RentNearBy.Core.Models.Paging;
+using RentNearBy.Core.Utils;
 using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Services.Outings;
@@ -191,6 +193,25 @@ public class MixedFeedIntegrationTests(TestDatabase db) : IntegrationTestBase(db
         Assert.Null(second.Page.NextCursor);
     }
 
+    // Follows the popular cursors (shared test database: other tests' outings are in the same list) until wanted are all seen.
+    private async Task<List<Guid>> WalkPopularAsync(Guid viewer, IReadOnlyCollection<Guid> wanted)
+    {
+        var seen = new List<Guid>();
+        var query = FeedKit.All(sort: FeedSorts.Popular) with { Limit = OutingLimits.PopularPageMax };
+        for (var page = 1; page <= 500; page++)
+        {
+            var outcome = await FeedAsync(viewer, query);
+            Assert.True(outcome.Ok, outcome.ErrorType);
+            Assert.InRange(outcome.Page!.Items.Count, 0, ListPaging.PageSize);
+            seen.AddRange(outcome.Page.Items.Select(i => i.TripId));
+            var next = outcome.Page.NextCursor;
+            if (next is null || wanted.All(seen.Contains)) return seen;
+            Assert.True(KeysetCursor.TryReadList(next, OutingFeedKeys.PopularList(null), out var members, out var ticks, out var id, out var depth));
+            query = query with { Cursor = new FeedCursor(new DateTime(ticks, DateTimeKind.Utc), id, depth, (int)members), CursorText = next };
+        }
+        return seen;
+    }
+
     [IntegrationFact]
     public async Task Popular_is_by_members_and_an_outing_without_members_is_absent()
     {
@@ -201,13 +222,145 @@ public class MixedFeedIntegrationTests(TestDatabase db) : IntegrationTestBase(db
         var four = await FeedKit.PlanAsync(ctx, owner, city, change: t => { t.Seats = (short)OutingLimits.SeatsMax; t.MemberCount = (short)(OutingLimits.SeatsMax - 2); });
         var none = await FeedKit.PlanAsync(ctx, owner, city);
 
-        var ids = await IdsAsync(viewer, FeedKit.All(sort: FeedSorts.Popular) with { Limit = OutingLimits.PopularPageMax });
+        var ids = await WalkPopularAsync(viewer, [five, four]);
         Assert.DoesNotContain(none, ids);
         Assert.Contains(five, ids);
         Assert.Contains(four, ids);
         Assert.True(ids.IndexOf(five) < ids.IndexOf(four));
-        var page = (await FeedAsync(viewer, FeedKit.All(sort: FeedSorts.Popular))).Page!;
-        Assert.Null(page.NextCursor);
+    }
+
+    // 45 outings with equal member counts and equal feed times across the page edges: each once, none lost.
+    [IntegrationFact]
+    public async Task Popular_pages_past_equal_members_and_times_without_a_repeat()
+    {
+        var city = FeedKit.NewCity();
+        var (viewer, owner) = await PeopleAsync();
+        await using var ctx = CreateContext();
+        var mine = new List<Guid>();
+        for (var i = 0; i < 45; i++)
+        {
+            var day = Today.AddDays(3 + i % 2);
+            mine.Add(await FeedKit.PlanAsync(ctx, owner, city, change: t =>
+            {
+                t.Seats = (short)OutingLimits.SeatsMax;
+                t.MemberCount = (short)(OutingLimits.SeatsMax - 3);
+                Exact(t, day, day);
+            }));
+        }
+
+        var ids = await WalkPopularAsync(viewer, mine);
+        Assert.All(mine, id => Assert.Contains(id, ids));
+        Assert.Equal(ids.Count, ids.Distinct().Count());
+    }
+
+    // ---------------------------------------------------------------- near a city
+
+    // Each test gets its own far-away spot, so no other test's city is inside its radius.
+    private static (long Centre, long Near, long Mid, FeedKit.Catalog Catalog) Area()
+    {
+        var (centre, near, mid) = (FeedKit.NewCity(), FeedKit.NewCity(), FeedKit.NewCity());
+        var lat = -60 + Random.Shared.NextDouble() * 20;
+        var lng = -150 + Random.Shared.NextDouble() * 100;
+        return (centre, near, mid, new FeedKit.Catalog(
+            new TripCityInfo { CityKey = centre, Latitude = lat, Longitude = lng },
+            new TripCityInfo { CityKey = near, Latitude = lat + 0.2, Longitude = lng },     // about 22 km
+            new TripCityInfo { CityKey = mid, Latitude = lat + 0.9, Longitude = lng }));    // about 100 km
+    }
+
+    [IntegrationFact]
+    public async Task Near_a_city_is_free_leaves_the_city_out_and_keeps_the_event_rule()
+    {
+        var (centre, near, mid, catalog) = Area();
+        var (viewer, owner) = await PeopleAsync(viewerEventCity: near);
+        var (stranger, _) = await PeopleAsync();
+        await using var ctx = CreateContext();
+        var here = await FeedKit.PlanAsync(ctx, owner, centre, change: t => Exact(t, Today.AddDays(1), Today.AddDays(1)));
+        var a = await FeedKit.PlanAsync(ctx, owner, near, change: t => Exact(t, Today.AddDays(2), Today.AddDays(2)));
+        var b = await FeedKit.PlanAsync(ctx, owner, mid, change: t => Exact(t, Today.AddDays(3), Today.AddDays(3)));
+        var ev = await FeedKit.EventAsync(ctx, owner, near, t => At(t, IstTime.AtUtc(Today.AddDays(4), 12)));
+        var farEvent = await FeedKit.EventAsync(ctx, owner, mid, t => At(t, IstTime.AtUtc(Today.AddDays(4), 13)));
+        var query = FeedKit.All(centre) with { Around = true };
+
+        async Task<List<Guid>> Ids(Guid who, bool plus = false)
+        {
+            await using var read = CreateContext();
+            var outcome = await FeedKit.Reader(Db, read, SocialTestSeams.Limits(4, plus), catalog: catalog).FeedAsync(who, query);
+            Assert.True(outcome.Ok, outcome.ErrorType);
+            return outcome.Page!.Items.Select(i => i.TripId).ToList();
+        }
+
+        Assert.Equal(new[] { a, b }, await Ids(stranger));
+        Assert.Equal(new[] { a, b, ev }, await Ids(viewer));
+        // Travel mode: events inside the events radius only (the one 100 km away is not).
+        Assert.Equal(new[] { a, b, ev }, await Ids(stranger, plus: true));
+        Assert.DoesNotContain(here, await Ids(stranger, plus: true));
+        Assert.DoesNotContain(farEvent, await Ids(stranger, plus: true));
+    }
+
+    [IntegrationFact]
+    public async Task Near_a_city_pages_by_twenty_with_dates_and_an_unknown_city_is_empty()
+    {
+        var (centre, near, mid, catalog) = Area();
+        var (viewer, owner) = await PeopleAsync();
+        await using var ctx = CreateContext();
+        var mine = new List<Guid>();
+        for (var i = 0; i < 45; i++)
+        {
+            var day = Today.AddDays(5 + i % 3);
+            mine.Add(await FeedKit.PlanAsync(ctx, owner, i % 2 == 0 ? near : mid, change: t => Exact(t, day, day)));
+        }
+        var outside = await FeedKit.PlanAsync(ctx, owner, near, change: t => Exact(t, Today.AddDays(40), Today.AddDays(40)));
+
+        await using var read = CreateContext();
+        var reader = FeedKit.Reader(Db, read, catalog: catalog);
+        var query = FeedKit.All(centre, from: Today.AddDays(5), to: Today.AddDays(7)) with { Around = true, Limit = OutingLimits.PageMax };
+        var seen = new List<Guid>();
+        for (var page = 0; page < 5; page++)
+        {
+            var answer = (await reader.FeedAsync(viewer, query)).Page!;
+            Assert.InRange(answer.Items.Count, 0, ListPaging.PageSize);
+            seen.AddRange(answer.Items.Select(i => i.TripId));
+            if (answer.NextCursor is null) break;
+            Assert.True(KeysetCursor.TryRead(answer.NextCursor, out var at, out var id, out var depth));
+            query = query with { Cursor = new FeedCursor(at, id, depth), CursorText = answer.NextCursor };
+        }
+        Assert.Equal(45, seen.Count);
+        Assert.Equal(mine.Order(), seen.Order());
+        Assert.DoesNotContain(outside, seen);
+
+        var unknown = (await reader.FeedAsync(viewer, FeedKit.All(FeedKit.NewCity()) with { Around = true })).Page!;
+        Assert.Empty(unknown.Items);
+        Assert.Null(unknown.NextCursor);
+    }
+
+    // ---------------------------------------------------------------- card cover
+
+    [IntegrationFact]
+    public async Task A_card_shows_its_first_place_photo_else_the_city_cover()
+    {
+        var city = FeedKit.NewCity();
+        var (viewer, owner) = await PeopleAsync();
+        await using var ctx = CreateContext();
+        const string host = "https://res.cloudinary.com/x/image/upload/";
+        var withPhoto = await FeedKit.PlanAsync(ctx, owner, city, change: t => Exact(t, Today.AddDays(1), Today.AddDays(1)));
+        var without = await FeedKit.PlanAsync(ctx, owner, city, change: t => Exact(t, Today.AddDays(2), Today.AddDays(2)));
+        TripPlace Place(short position, string? image) => new()
+        {
+            Id = Guid.NewGuid(), TripId = withPhoto, SpotId = "s" + position, Name = "Spot", Category = "temple",
+            Latitude = 29.38, Longitude = 79.45, ImageUrl = image, Position = position, CreatedAt = DateTime.UtcNow,
+        };
+        ctx.Set<TripPlace>().AddRange(Place(3, host + "third.jpg"), Place(1, null), Place(2, host + "second.jpg"));
+        await ctx.SaveChangesAsync();
+        var catalog = new FeedKit.Catalog(new TripCityInfo { CityKey = city, CoverUrl = host + "city.jpg" });
+
+        await using var read = CreateContext();
+        var page = (await FeedKit.Reader(Db, read, catalog: catalog).FeedAsync(viewer, FeedKit.All(city))).Page!;
+        Assert.Equal(CloudinaryThumb.Apply(host + "second.jpg", CloudinaryThumb.SpotCard), page.Items.Single(c => c.TripId == withPhoto).CoverUrl);
+        Assert.Equal(host + "city.jpg", page.Items.Single(c => c.TripId == without).CoverUrl);
+
+        await using var plain = CreateContext();
+        var bare = (await FeedKit.Reader(Db, plain).FeedAsync(viewer, FeedKit.All(city))).Page!;
+        Assert.Null(bare.Items.Single(c => c.TripId == without).CoverUrl);
     }
 
     // ---------------------------------------------------------------- dates of a city search

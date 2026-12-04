@@ -1,5 +1,6 @@
 using RentNearBy.Api.Filters;
 using RentNearBy.Api.Handlers;
+using RentNearBy.Api.Handlers.Paged;
 
 namespace RentNearBy.Api.Endpoints;
 
@@ -14,6 +15,7 @@ public static class PlanEndpoints
         group.MapPost("/purchases", PlanHandlers.CreatePurchase).RequireAuthorization();
         group.MapGet("/purchases", PlanHandlers.GetPurchases).RequireAuthorization();
         group.MapGet("/purchases/open", PlanHandlers.GetOpenPurchase).RequireAuthorization();
+        group.MapGet("/purchases/history", ListPageHandlers.PlanHistory).RequireAuthorization();
         group.MapGet("/purchases/{id:guid}", PlanHandlers.GetPurchase).RequireAuthorization();
         group.MapPost("/purchases/{id:guid}/verify", PlanHandlers.VerifyPurchase).RequireAuthorization();
         group.MapPost("/purchases/{id:guid}/verify-play", PlayBillingHandlers.VerifyPlayPurchase).RequireAuthorization();

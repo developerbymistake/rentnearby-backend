@@ -1,6 +1,8 @@
 using RentNearBy.Core.DTOs.Buddy;
 using RentNearBy.Core.DTOs.Outings;
 using RentNearBy.Core.Interfaces.Outings;
+using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Paging;
 using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Services.Outings;
@@ -210,9 +212,59 @@ public class ExploreReaderTests
         kit.Counts.Top = Enumerable.Range(1, 40).Select(i => City(210000000 + i, "C" + i.ToString("00"), 50 - i)).ToList();
         var some = await kit.Reader().DestinationsAsync(kit.Me, 7);
         Assert.Equal(7, some.Items.Count);
+        Assert.NotNull(some.NextCursor);
+        // A larger limit is accepted and served as one page of 20.
         var all = await kit.Reader().DestinationsAsync(kit.Me, OutingLimits.DestinationsMax);
-        Assert.Equal(40, all.Items.Count);
+        Assert.Equal(ListPaging.PageSize, all.Items.Count);
         Assert.All(all.Items, d => Assert.True(d.ActivePlans >= 1));
+    }
+
+    private static async Task<List<long>> WalkDestinationsAsync(ExploreKit kit, Action<int>? between = null)
+    {
+        var keys = new List<long>();
+        ListPaging.Position? after = null;
+        for (var page = 1; ; page++)
+        {
+            var answer = await kit.Reader().DestinationsAsync(kit.Me, ListPaging.PageSize, after);
+            Assert.InRange(answer.Items.Count, 0, ListPaging.PageSize);
+            keys.AddRange(answer.Items.Select(d => d.CityKey));
+            if (answer.NextCursor is null) return keys;
+            Assert.True(ListPaging.TryParse(answer.NextCursor, DestinationRules.CursorList, out after));
+            between?.Invoke(page);
+            Assert.True(page < 100, "the walk does not end");
+        }
+    }
+
+    // 45 and more cities with equal counts across the page edges walk to the end once each.
+    [Fact]
+    public async Task Destinations_page_to_the_last_city_without_a_repeat()
+    {
+        var kit = Kit();
+        kit.Counts.Top = Enumerable.Range(1, 130).Select(i => City(210000000 + i, "C" + i.ToString("000"), 3)).ToList();
+        var keys = await WalkDestinationsAsync(kit);
+        Assert.Equal(kit.Counts.Top.Select(d => d.CityKey), keys);
+    }
+
+    [Fact]
+    public async Task Destinations_continue_when_the_anchor_city_leaves_the_list()
+    {
+        var kit = Kit();
+        kit.Counts.Top = Enumerable.Range(1, 45).Select(i => City(210000000 + i, "C" + i.ToString("00"), 100 - i)).ToList();
+        var keys = await WalkDestinationsAsync(kit, page =>
+        {
+            if (page == 1) kit.Counts.Top.RemoveAll(d => d.CityKey == 210000020);
+        });
+        // The city that slid into the anchor's place is shown; nothing below the position is lost.
+        Assert.Equal(45, keys.Distinct().Count());
+    }
+
+    [Fact]
+    public void A_destination_cursor_of_another_list_is_refused()
+    {
+        var foreign = KeysetCursor.SignList("popular:x", 1, 0, DestinationRules.AnchorId(210000001), 2);
+        Assert.False(ListPaging.TryParse(foreign, DestinationRules.CursorList, out _));
+        Assert.False(ListPaging.TryParse("garbage", DestinationRules.CursorList, out _));
+        Assert.NotEqual(DestinationRules.AnchorId(1), DestinationRules.AnchorId(2));
     }
 
     [Fact]

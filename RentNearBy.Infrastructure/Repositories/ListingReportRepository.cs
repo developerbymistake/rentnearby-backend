@@ -102,6 +102,7 @@ public class ListingReportRepository(ApplicationDbContext context) : IListingRep
             .Include(r => r.Reason)
             .Where(r => r.ListingId == listingId && r.ListingType == listingType)
             .OrderByDescending(r => r.CreatedAt)
+            .ThenByDescending(r => r.Id)
             .ToPagedResultAsync(page, pageSize);
 
     public async Task<PagedResult<ListingReport>> GetPagedForReporterAsync(Guid reporterUserId, int page, int pageSize)
@@ -110,7 +111,28 @@ public class ListingReportRepository(ApplicationDbContext context) : IListingRep
             .Include(r => r.Reason)
             .Where(r => r.ReporterUserId == reporterUserId)
             .OrderByDescending(r => r.CreatedAt)
+            .ThenByDescending(r => r.Id)
             .ToPagedResultAsync(page, pageSize);
+
+    public Task<List<ListingReport>> GetForListingAfterAsync(
+        Guid listingId, string listingType, DateTime? afterAt, Guid? afterId, int take)
+        => After(context.ListingReports.Where(r => r.ListingId == listingId && r.ListingType == listingType), afterAt, afterId, take);
+
+    public Task<List<ListingReport>> GetForReporterAfterAsync(Guid reporterUserId, DateTime? afterAt, Guid? afterId, int take)
+        => After(context.ListingReports.Where(r => r.ReporterUserId == reporterUserId), afterAt, afterId, take);
+
+    private static Task<List<ListingReport>> After(IQueryable<ListingReport> query, DateTime? afterAt, Guid? afterId, int take)
+    {
+        if (afterAt is { } at && afterId is { } id)
+            query = query.Where(r => r.CreatedAt <= at && (r.CreatedAt < at || r.Id.CompareTo(id) < 0));
+        return query
+            .AsNoTracking()
+            .Include(r => r.Reason)
+            .OrderByDescending(r => r.CreatedAt)
+            .ThenByDescending(r => r.Id)
+            .Take(take)
+            .ToListAsync();
+    }
 
     public async Task<Dictionary<Guid, int>> GetPendingCountsForListingsAsync(IEnumerable<Guid> listingIds, string listingType)
     {

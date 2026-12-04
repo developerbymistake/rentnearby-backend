@@ -190,6 +190,9 @@ public class OutingCardDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? ReadOnly { get; set; }
     public DateTime CreatedAt { get; set; }
+    // One cover photo of the card (first chosen place, else the city); absent = the app draws its own art.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CoverUrl { get; set; }
 }
 
 public class OutingPlaceLineDto

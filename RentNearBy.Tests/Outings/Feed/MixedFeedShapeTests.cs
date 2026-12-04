@@ -136,7 +136,91 @@ public class MixedFeedShapeTests
         Assert.Contains("ORDER BY t.\"FeedAt\", t.\"Id\" LIMIT @take", Sql("AllCitySql"));
         Assert.Contains("ORDER BY t.\"MemberCount\" DESC, t.\"FeedAt\", t.\"Id\" LIMIT @take", Sql("AllPopularSql"));
         Assert.Contains("t.\"MemberCount\" > 0", Sql("AllPopularSql"));
+        // The first page has no position; every later one is the keyset in two ranges, each ordered as the index.
         Assert.DoesNotContain("(t.\"FeedAt\", t.\"Id\") >", Sql("AllPopularSql"));
+        var after = Sql("AllPopularAfterSql");
+        Assert.Contains("t.\"MemberCount\" = @m AND (t.\"FeedAt\", t.\"Id\") > (@at, @id)", after);
+        Assert.Contains("t.\"MemberCount\" < @m", after);
+        Assert.Contains("UNION ALL", after);
+        Assert.Equal(2, after.Split("t.\"MemberCount\" > 0").Length - 1);
+        Assert.Equal(2, after.Split("ORDER BY t.\"MemberCount\" DESC, t.\"FeedAt\", t.\"Id\" LIMIT @take").Length - 1);
+        Assert.Equal(2, after.Split(OutingSql.LivePublic("t")).Length - 1);
+        Assert.Equal(2, after.Split("(t.\"Kind\" = 'P' OR @allEvents OR t.\"CityKey\" = @eventCity)").Length - 1);
+        Assert.DoesNotContain("OFFSET", after, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void The_around_statements_read_one_index_range_per_city_with_events_of_the_listed_cities_only()
+    {
+        foreach (var name in new[] { "AllKeysSql", "AllKeysDatesSql" })
+        {
+            var sql = Sql(name);
+            Assert.Contains(OutingSql.LivePublic("t"), sql);
+            Assert.Contains("unnest(@keys)", sql);
+            Assert.Contains("t.\"CityKey\" = k.key", sql);
+            Assert.Contains("(t.\"Kind\" = 'P' OR k.key = ANY(@eventKeys))", sql);
+            Assert.Contains("(t.\"FeedAt\", t.\"Id\") > (@at, @id)", sql);
+            Assert.Contains("ORDER BY t.\"FeedAt\", t.\"Id\" LIMIT @take", sql);
+            Assert.DoesNotContain("OFFSET", sql, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("LIKE", sql, StringComparison.OrdinalIgnoreCase);
+        }
+        Assert.Contains("t.\"StartDate\" <= @to AND t.\"EndDate\" >= @from", Sql("AllKeysDatesSql"));
+        Assert.Contains("t.\"WindowUntil\" >= @from", Sql("AllKeysDatesSql"));
+        Assert.Contains("t.\"FeedAt\" >= @fromAt AND t.\"FeedAt\" < @toAt", Sql("AllKeysDatesSql"));
+    }
+
+    [Fact]
+    public void Around_cities_are_the_others_inside_150_and_50_km_at_most_forty()
+    {
+        var centre = new TripCityInfo { CityKey = 1, Latitude = 29.0, Longitude = 79.0 };
+        var near = new TripCityInfo { CityKey = 2, Latitude = 29.4, Longitude = 79.0 };   // about 44 km
+        var edge = new TripCityInfo { CityKey = 3, Latitude = 29.5, Longitude = 79.0 };   // about 56 km
+        var far = new TripCityInfo { CityKey = 4, Latitude = 30.3, Longitude = 79.0 };    // about 145 km
+        var out_ = new TripCityInfo { CityKey = 5, Latitude = 30.4, Longitude = 79.0 };   // about 156 km
+        var (plans, events) = OutingFeedReader.AroundKeys(1, [centre, near, edge, far, out_]);
+        Assert.Equal(new long[] { 2, 3, 4 }, plans);
+        Assert.Equal(new long[] { 2 }, events);
+
+        var many = Enumerable.Range(1, 100).Select(i => new TripCityInfo { CityKey = i, Latitude = 29.0 + i * 0.001, Longitude = 79.0 }).ToList();
+        var (capped, _) = OutingFeedReader.AroundKeys(1, many);
+        Assert.Equal(OutingFeedReader.NearKeysMax, capped.Count);
+        Assert.DoesNotContain(1L, capped);
+        Assert.Contains((long)OutingFeedReader.NearKeysMax + 1, capped);
+
+        Assert.Empty(OutingFeedReader.AroundKeys(999, [centre, near]).Plans);
+        Assert.Empty(OutingFeedReader.AroundKeys(1, [centre]).Plans);
+    }
+
+    [Fact]
+    public void An_around_page_keys_the_effective_event_scope()
+    {
+        var q = All(City) with { Around = true };
+        long[] plans = [Other, 210000003];
+        long[] nearEvents = [Other];
+
+        var free = FeedPageSpec.Around(q, EventScope.None, plans, nearEvents);
+        Assert.Equal(FeedShape.AllAround, free.Shape);
+        Assert.Equal(plans, free.Keys);
+        Assert.Empty(free.EventKeys!);
+        Assert.Equal("pf:a:s:r210000001:e0:x:0", free.Key(FeedKinds.WireAll, null, null, OutingLimits.PageDefault));
+
+        // An event city that is not within the events radius is the same page as no event city.
+        var away = FeedPageSpec.Around(q, EventScope.City(210000003), plans, nearEvents);
+        Assert.Empty(away.EventKeys!);
+        Assert.Equal(free.Key(FeedKinds.WireAll, null, null, 20), away.Key(FeedKinds.WireAll, null, null, 20));
+
+        var mine = FeedPageSpec.Around(q, EventScope.City(Other), plans, nearEvents);
+        Assert.Equal(nearEvents, mine.EventKeys);
+        Assert.Equal("pf:a:s:r210000001:ec210000002:x:0", mine.Key(FeedKinds.WireAll, null, null, 20));
+
+        var travel = FeedPageSpec.Around(q, EventScope.All, plans, nearEvents);
+        Assert.Equal(nearEvents, travel.EventKeys);
+        Assert.Equal("pf:a:s:r210000001:ea:x:0", travel.Key(FeedKinds.WireAll, null, null, 20));
+
+        var dated = FeedPageSpec.Around(q with { From = new DateOnly(2026, 12, 10), To = new DateOnly(2026, 12, 12) }, EventScope.None, plans, nearEvents);
+        Assert.False(OutingFeedReader.Cacheable(dated, 1, OutingLimits.PageDefault));
+        Assert.True(OutingFeedReader.Cacheable(free, OutingLimits.CachedFeedPages, OutingLimits.PageDefault));
+        Assert.False(OutingFeedReader.Cacheable(free, OutingLimits.CachedFeedPages + 1, OutingLimits.PageDefault));
     }
 
     [Fact]
@@ -163,6 +247,6 @@ public class MixedFeedShapeTests
         Assert.Contains("GROUP BY t.\"CityKey\"", DestinationCounts.TopSql);
         Assert.Contains(OutingSql.LivePublic("t"), DestinationCounts.OwnSql);
         Assert.Contains("t.\"OwnerUserId\" = @me AND t.\"Kind\" = 'P'", DestinationCounts.OwnSql);
-        Assert.True(DestinationCounts.CountRows >= OutingLimits.DestinationsMax);
+        Assert.DoesNotContain("LIMIT", DestinationCounts.TopSql);
     }
 }

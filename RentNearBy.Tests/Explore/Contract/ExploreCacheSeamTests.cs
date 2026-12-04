@@ -66,7 +66,6 @@ public class ExploreCacheSeamTests
         Assert.Equal(TimeSpan.FromSeconds(300), OutingFeedCache.PeoplePoolTtl);
         Assert.Equal(TimeSpan.FromSeconds(900), OutingFeedCache.PeoplePoolStaleTtl);
         Assert.Equal(TimeSpan.FromSeconds(60), OutingFeedCache.NearPoolTtl);
-        Assert.Equal(TimeSpan.FromSeconds(180), OutingFeedCache.NearPoolStaleTtl);
         Assert.Equal(TimeSpan.FromSeconds(300), OutingFeedCache.DestinationsTtl);
         Assert.Equal(TimeSpan.FromSeconds(900), OutingFeedCache.DestinationsStaleTtl);
     }
@@ -98,7 +97,7 @@ public class ExploreCacheSeamTests
     public async Task Only_one_given_ttl_keeps_the_default_for_the_other()
     {
         var store = new RecordingStore();
-        await Cache(store).GetAsync(OutingFeedKeys.PeoplePool(OutingFeedKeys.PeopleDistrictScope(Guid.NewGuid())), true, PageLoader(() => { }), default,
+        await Cache(store).GetAsync(OutingFeedKeys.PeoplePool(OutingFeedKeys.PeopleStateScope("Himachal Pradesh")), true, PageLoader(() => { }), default,
             ttl: OutingFeedCache.NearPoolTtl);
         var write = Assert.Single(store.Writes);
         Assert.Equal(TimeSpan.FromSeconds(60), write.Ttl);
@@ -323,12 +322,10 @@ public class ExploreCacheSeamTests
     [Fact]
     public void People_pool_and_destination_keys()
     {
-        var id = new Guid("fdd36ed4-90b2-547c-a735-ba175ca0e511");
         Assert.Equal("pp:all", OutingFeedKeys.PeoplePoolAll);
         Assert.Equal("pp:all", OutingFeedKeys.PeoplePool("all"));
         Assert.Equal("pp:s:uttarakhand", OutingFeedKeys.PeoplePool(OutingFeedKeys.PeopleStateScope("Uttarakhand")));
         Assert.Equal("pp:s:himachal_pradesh", OutingFeedKeys.PeoplePool(OutingFeedKeys.PeopleStateScope(" Himachal  Pradesh ")));
-        Assert.Equal("pp:d:fdd36ed490b2547ca735ba175ca0e511", OutingFeedKeys.PeoplePool(OutingFeedKeys.PeopleDistrictScope(id)));
         Assert.Equal("pd:top", OutingFeedKeys.DestinationsTop);
         Assert.Equal("pp:", OutingFeedKeys.PeoplePrefix);
     }

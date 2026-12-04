@@ -4,6 +4,7 @@ using RentNearBy.Core.DTOs.Buddy;
 using RentNearBy.Core.Interfaces.Buddy;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Buddy;
+using RentNearBy.Core.Models.Paging;
 using RentNearBy.Infrastructure.Data;
 using static RentNearBy.Infrastructure.Services.Buddy.Be3.Be3Sql;
 
@@ -95,10 +96,22 @@ public sealed class TripExpenseReader(ApplicationDbContext db, ITripAccess acces
         SELECT r."Version", r."CreatedAt" AS "At", r."ActorUserId", r."Kind", r."ChangesJson"::text AS "ChangesJson",
                r."SharesAfterJson"::text AS "SharesAfterJson", r."AmountAfter"
         FROM "TripExpenseRevisions" r
-        WHERE r."ExpenseId" = @id
+        WHERE r."ExpenseId" = @id AND r."Version" < @below
         ORDER BY r."Version" DESC
-        LIMIT @max
+        LIMIT @take
         """;
+
+    // The history page is asked by (trip, expense): the expense must be of that trip. Its shares (of the latest revision
+    // when deleted) decide what a former traveller may see, as in the detail.
+    private static readonly string HistoryGateSql = $"""
+        SELECT CASE WHEN e."DeletedAt" IS NULL THEN {SharesJsonOf}
+                    ELSE (SELECT r."SharesAfterJson"::text FROM "TripExpenseRevisions" r
+                          WHERE r."ExpenseId" = e."Id" ORDER BY r."Version" DESC LIMIT 1) END AS "SharesJson"
+        FROM "TripExpenses" e
+        WHERE e."Id" = @id AND e."TripId" = @trip
+        """;
+
+    public static string HistoryScope(Guid tripId, Guid expenseId) => $"expense-history:{tripId}:{expenseId}";
 
     private DateOnly TodayIst => IstTime.TodayIst(time.GetUtcNow().UtcDateTime);
 
@@ -213,7 +226,7 @@ public sealed class TripExpenseReader(ApplicationDbContext db, ITripAccess acces
         var rows = await db.Database.SqlQueryRaw<DetailRow>(DetailSql, Uuid("trip", tripId), Uuid("id", expenseId)).ToListAsync(ct);
         if (rows.Count == 0) return ExpenseResult<ExpenseDetailResponseDto>.Fail(BuddyErrorTypes.ExpenseNotFound);
         var row = rows[0];
-        var history = await db.Database.SqlQueryRaw<HistoryRow>(HistorySql, Uuid("id", expenseId), Int("max", BuddyLimits.HistoryMax)).ToListAsync(ct);
+        var history = await HistoryRowsAsync(expenseId, int.MaxValue, ct);
         var deleted = row.DeletedAt is not null;
         var shares = deleted
             ? TripExpenseRules.ParseShares(history.FirstOrDefault()?.SharesAfterJson)
@@ -222,11 +235,8 @@ public sealed class TripExpenseReader(ApplicationDbContext db, ITripAccess acces
             return ExpenseResult<ExpenseDetailResponseDto>.Fail(BuddyErrorTypes.ExpenseNotFound);
 
         var travellers = await access.GetTravellersAsync(tripId, includeFormer: true, ct);
-        var lines = history.Select(h => new ExpenseHistoryLineDto
-        {
-            Version = h.Version, At = h.At, ActorUserId = h.ActorUserId, Kind = h.Kind, Changes = ParseChanges(h.ChangesJson),
-            AmountAfter = h.AmountAfter, SharedBy = TripExpenseRules.ParseShares(h.SharesAfterJson).Count,
-        }).ToList();
+        var historyPage = HistoryPage(history, tripId, expenseId, null);
+        var lines = historyPage.Items.ToList();
         var named = NamedIds(row.PaidByUserId, shares, lines);
         var canonical = MoneyPeople.CanonicalOrder(travellers, named);
         var facts = new ExpenseFacts(row.Amount, row.Title, row.Category, row.DayNumber, row.LinkKind, row.LinkId, row.PaidByUserId, row.SplitMode,
@@ -238,10 +248,50 @@ public sealed class TripExpenseReader(ApplicationDbContext db, ITripAccess acces
                 Link(row.LinkKind, row.LinkId, row.StoredLabel, row.StoredStatus), trip.StartDate, canonical),
             People = MoneyPeople.Build(travellers.Where(t => named.Contains(t.UserId)).ToList(), named, callerId),
             History = lines,
+            HistoryNextCursor = historyPage.NextCursor,
             CanEdit = canChange,
             CanDelete = canChange,
         });
     }
+
+    // Older versions of one expense, newest first, with the people they name.
+    public async Task<ExpenseResult<ExpenseHistoryPageDto>> HistoryAsync(
+        Guid tripId, Guid expenseId, Guid callerId, ListPaging.Position? after, CancellationToken ct = default)
+    {
+        var trip = await access.GetAsync(tripId, callerId, ct);
+        if (trip is null) return ExpenseResult<ExpenseHistoryPageDto>.Fail(BuddyErrorTypes.TripNotFound);
+        var gate = await db.Database.SqlQueryRaw<GateRow>(HistoryGateSql, Uuid("trip", tripId), Uuid("id", expenseId)).ToListAsync(ct);
+        if (gate.Count == 0
+            || (trip.Level == TripAccessLevel.Former && TripExpenseRules.ParseShares(gate[0].SharesJson).All(s => s.UserId != callerId)))
+            return ExpenseResult<ExpenseHistoryPageDto>.Fail(BuddyErrorTypes.ExpenseNotFound);
+
+        var below = after == null ? int.MaxValue : (int)Math.Clamp(after.Major, 0, int.MaxValue);
+        var page = HistoryPage(await HistoryRowsAsync(expenseId, below, ct), tripId, expenseId, after);
+        var people = new List<MoneyPersonDto>();
+        if (page.Items.Count > 0)
+        {
+            var named = NamedIds(page.Items[0].ActorUserId, [], page.Items);
+            var travellers = await access.GetTravellersAsync(tripId, includeFormer: true, ct);
+            people = MoneyPeople.Build(travellers.Where(t => named.Contains(t.UserId)).ToList(), named, callerId);
+        }
+        return ExpenseResult<ExpenseHistoryPageDto>.Ok(
+            new ExpenseHistoryPageDto { Items = page.Items.ToList(), People = people, NextCursor = page.NextCursor });
+    }
+
+    // One row past the page says whether there is more.
+    private Task<List<HistoryRow>> HistoryRowsAsync(Guid expenseId, int below, CancellationToken ct)
+        => db.Database.SqlQueryRaw<HistoryRow>(
+            HistorySql, Uuid("id", expenseId), Int("below", below), Int("take", BuddyLimits.HistoryMax + 1)).ToListAsync(ct);
+
+    private static PageDto<ExpenseHistoryLineDto> HistoryPage(
+        IReadOnlyList<HistoryRow> rows, Guid tripId, Guid expenseId, ListPaging.Position? after)
+        => ListPaging.FromQuery(
+            rows, BuddyLimits.HistoryMax, after, HistoryScope(tripId, expenseId), h => (h.Version, 0L, expenseId),
+            h => new ExpenseHistoryLineDto
+            {
+                Version = h.Version, At = h.At, ActorUserId = h.ActorUserId, Kind = h.Kind, Changes = ParseChanges(h.ChangesJson),
+                AmountAfter = h.AmountAfter, SharedBy = TripExpenseRules.ParseShares(h.SharesAfterJson).Count,
+            });
 
     internal static List<JsonElement> ParseChanges(string? json)
     {
@@ -339,6 +389,11 @@ public sealed class TripExpenseReader(ApplicationDbContext db, ITripAccess acces
         public int EditedTimes { get; set; }
         public string? StoredLabel { get; set; }
         public string? StoredStatus { get; set; }
+    }
+
+    private sealed class GateRow
+    {
+        public string? SharesJson { get; set; }
     }
 
     private sealed class HistoryRow

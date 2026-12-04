@@ -409,34 +409,112 @@ public class StayListingRepository(ApplicationDbContext context) : Repository<St
             .Select(r => (Row: r, Dist: Haversine(latitude, longitude, r.Lat, r.Lng)))
             .OrderByDescending(x => x.Row.PriorityRank)
             .ThenBy(x => x.Dist)
-            .Select(x => new StayNearbyDto
+            .Select(x => ToNearby(x.Row, x.Dist))
+            .ToList();
+    }
+
+    private static StayNearbyDto ToNearby(BoxQueryResult r, double distanceKm) => new()
+    {
+        Id = r.Id,
+        Name = r.Name,
+        StayTypeId = r.StayTypeId,
+        StayTypeName = r.StayTypeName,
+        MinPricePerNight = r.MinPricePerNight,
+        Latitude = (decimal)r.Lat,
+        Longitude = (decimal)r.Lng,
+        IsActive = true,
+        OwnerName = r.OwnerName,
+        OwnerPhone = r.OwnerPhone,
+        ThumbnailUrl = r.ThumbnailUrl,
+        DistanceKm = distanceKm,
+        PriorityRank = r.PriorityRank,
+        IsFeatured = r.IsFeatured,
+        MaxGuests = r.MaxGuests,
+        Meals = r.Meals,
+        CheckInTime = CheckInText(r.CheckInTime),
+        RoomCount = r.RoomCount,
+        HasGroundFloorRoom = r.HasGroundFloorRoom,
+        CityName = r.CityName,
+        DistrictName = r.DistrictName,
+        Rooms = StayNearbyRooms.Parse(r.RoomsJson),
+        Rules = StayPriceFacts.ParseRules(r.RulesJson),
+        Blocks = StayPriceFacts.ParseBlocks(r.BlocksJson),
+        RepliesFast = StayReplyRules.RepliesFast(r.TripEnquiriesReceived, r.TripEnquiriesAnsweredIn24h) ? true : null,
+    };
+
+    // Keys of one View list page: the nearby circle, the order of StayBandRank computed in SQL, keyset (never OFFSET).
+    public static string NearbyListKeySql(bool after) => """
+                SELECT k."Id", k."PriorityRank", k."Band", k."Mm"
+                FROM (
+                    SELECT d."Id", d."PriorityRank", d."Mm", (d."Mm" / @bandMm::int8)::int4 AS "Band"
+                    FROM (
+                        SELECT s."Id", s."PriorityRank",
+                               round(ST_Distance(s."Location", ST_SetSRID(ST_MakePoint(@lng::float8, @lat::float8), 4326)::geography,
+                                                 false) * 1000)::int8 AS "Mm"
+                        FROM "StayListings" s
+""" + NearbyFilterSql + """
+                    ) d
+                ) k
+""" + (after
+        ? """
+                WHERE (k."Band", -(k."PriorityRank"::int4), k."Mm", k."Id") > (@cBand::int4, -(@cRank::int4), @cMm::int8, @cId::uuid)
+"""
+        : string.Empty) + """
+                ORDER BY k."Band", k."PriorityRank" DESC, k."Mm", k."Id"
+                LIMIT @limit::int4
+""";
+
+    private const string NearbyByIdsSql = """
+                WITH page AS (
+                    SELECT s."Id", s."PriorityRank"
+                    FROM "StayListings" s
+                    WHERE s."Id" = ANY(@ids)
+                )
+""" + NearbyOuterSql;
+
+    private sealed record ListKeyRow(Guid Id, short PriorityRank, int Band, long Mm);
+
+    public async Task<IReadOnlyList<StayListRow>> GetNearbyListPageAsync(
+        double latitude, double longitude, double radiusKm, Guid? districtId, Guid? stayTypeId, int take, StayListPosition? after)
+    {
+        if (take <= 0) throw new ArgumentOutOfRangeException(nameof(take), "take must be positive");
+        var (minLat, maxLat, minLng, maxLng) = GetBoundingBox(latitude, longitude, radiusKm);
+        var ps = new List<object>
+        {
+            new Npgsql.NpgsqlParameter("lat", latitude),
+            new Npgsql.NpgsqlParameter("lng", longitude),
+            new Npgsql.NpgsqlParameter("minLat", minLat),
+            new Npgsql.NpgsqlParameter("maxLat", maxLat),
+            new Npgsql.NpgsqlParameter("minLng", minLng),
+            new Npgsql.NpgsqlParameter("maxLng", maxLng),
+            new Npgsql.NpgsqlParameter("radiusMeters", radiusKm * 1000),
+            new Npgsql.NpgsqlParameter("districtId", NpgsqlTypes.NpgsqlDbType.Uuid) { Value = (object?)districtId ?? DBNull.Value },
+            new Npgsql.NpgsqlParameter("stayTypeId", NpgsqlTypes.NpgsqlDbType.Uuid) { Value = (object?)stayTypeId ?? DBNull.Value },
+            new Npgsql.NpgsqlParameter("bandMm", OwnerLimits.RankBandKm * 1_000_000L),
+            new Npgsql.NpgsqlParameter("limit", take),
+        };
+        if (after != null)
+        {
+            ps.Add(new Npgsql.NpgsqlParameter("cBand", after.Band));
+            ps.Add(new Npgsql.NpgsqlParameter("cRank", (int)after.Rank));
+            ps.Add(new Npgsql.NpgsqlParameter("cMm", after.Millimetres));
+            ps.Add(new Npgsql.NpgsqlParameter("cId", after.Id));
+        }
+        var keys = await context.Database.SqlQueryRaw<ListKeyRow>(NearbyListKeySql(after != null), ps.ToArray()).ToListAsync();
+        if (keys.Count == 0) return [];
+
+        var rows = await context.Database.SqlQueryRaw<BoxQueryResult>(NearbyByIdsSql,
+            new Npgsql.NpgsqlParameter("ids", NpgsqlTypes.NpgsqlDbType.Array | NpgsqlTypes.NpgsqlDbType.Uuid)
             {
-                Id = x.Row.Id,
-                Name = x.Row.Name,
-                StayTypeId = x.Row.StayTypeId,
-                StayTypeName = x.Row.StayTypeName,
-                MinPricePerNight = x.Row.MinPricePerNight,
-                Latitude = (decimal)x.Row.Lat,
-                Longitude = (decimal)x.Row.Lng,
-                IsActive = true,
-                OwnerName = x.Row.OwnerName,
-                OwnerPhone = x.Row.OwnerPhone,
-                ThumbnailUrl = x.Row.ThumbnailUrl,
-                DistanceKm = x.Dist,
-                PriorityRank = x.Row.PriorityRank,
-                IsFeatured = x.Row.IsFeatured,
-                MaxGuests = x.Row.MaxGuests,
-                Meals = x.Row.Meals,
-                CheckInTime = CheckInText(x.Row.CheckInTime),
-                RoomCount = x.Row.RoomCount,
-                HasGroundFloorRoom = x.Row.HasGroundFloorRoom,
-                CityName = x.Row.CityName,
-                DistrictName = x.Row.DistrictName,
-                Rooms = StayNearbyRooms.Parse(x.Row.RoomsJson),
-                Rules = StayPriceFacts.ParseRules(x.Row.RulesJson),
-                Blocks = StayPriceFacts.ParseBlocks(x.Row.BlocksJson),
-                RepliesFast = StayReplyRules.RepliesFast(x.Row.TripEnquiriesReceived, x.Row.TripEnquiriesAnsweredIn24h) ? true : null,
-            })
+                Value = keys.Select(k => k.Id).ToArray(),
+            },
+            new Npgsql.NpgsqlParameter("today", NpgsqlTypes.NpgsqlDbType.Date) { Value = IstTime.TodayIst(DateTime.UtcNow) })
+            .ToListAsync();
+        var byId = rows.ToDictionary(r => r.Id);
+        return keys
+            .Select(k => new StayListRow(
+                byId.TryGetValue(k.Id, out var r) ? ToNearby(r, Haversine(latitude, longitude, r.Lat, r.Lng)) : null,
+                new StayListPosition(k.Band, k.PriorityRank, k.Mm, k.Id)))
             .ToList();
     }
 

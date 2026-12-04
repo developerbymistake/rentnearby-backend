@@ -143,6 +143,18 @@ public class FriendExploreTests
         Assert.Equal(3, (int)body["data"]!["lockedCount"]!);
     }
 
+    // The default ExplorePageAsync of a reader that only knows the first page refuses a cursor as 400 "cursor".
+    [Fact]
+    public async Task The_handler_passes_the_cursor_to_the_reader()
+    {
+        var reader = new Reader();
+        var limiter = new RecordingLimiter();
+        var result = await FriendHandlers.Explore(User(Me), new Facts(), new Limits(PeopleLimits.AllOn), reader, limiter,
+            EdgeHttp.Context(limiter), default, cursor: "next");
+        Assert.Equal(400, EdgeHttp.Status(result));
+        Assert.Empty(reader.Viewers);
+    }
+
     [Fact]
     public async Task Over_the_read_limit_is_429_and_reads_nothing()
     {

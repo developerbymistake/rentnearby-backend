@@ -55,6 +55,54 @@ public class KeysetCursorTests
         Assert.Equal(IdA, id);
     }
 
+    // ------------------------------------------------------------------------------------------- the signed list form
+
+    [Theory]
+    [InlineData(0L, 0L, 1)]
+    [InlineData(739000L, -5L, 2)]
+    [InlineData(long.MaxValue, long.MinValue, 255)]
+    public void SignList_RoundTripsBothNumbersIdAndDepth(long major, long minor, int depth)
+    {
+        var cursor = KeysetCursor.SignList("going:1", major, minor, IdA, depth);
+        Assert.Equal(67, cursor.Length);
+        Assert.True(KeysetCursor.TryReadList(cursor, "going:1", out var a, out var b, out var id, out var d));
+        Assert.Equal((major, minor, IdA, depth), (a, b, id, d));
+    }
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(300, 255)]
+    public void SignList_DepthIsClamped(int asked, int read)
+    {
+        Assert.True(KeysetCursor.TryReadList(KeysetCursor.SignList("l", 1, 2, IdA, asked), "l", out _, out _, out _, out var depth));
+        Assert.Equal(read, depth);
+    }
+
+    [Fact]
+    public void TryReadList_AnotherList_OrTampered_IsFalse()
+    {
+        var cursor = KeysetCursor.SignList("reports:a", 1, 2, IdA, 2);
+        Assert.False(KeysetCursor.TryReadList(cursor, "reports:b", out _, out _, out _, out _));
+        var changed = cursor[..10] + (cursor[10] == 'A' ? 'B' : 'A') + cursor[11..];
+        Assert.False(KeysetCursor.TryReadList(changed, "reports:a", out _, out _, out _, out _));
+        Assert.False(KeysetCursor.TryReadList(cursor[..^4], "reports:a", out _, out _, out _, out _));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("not base64 !!")]
+    [InlineData("djJ8MXwy")]
+    public void TryReadList_Malformed_IsFalse(string? cursor)
+        => Assert.False(KeysetCursor.TryReadList(cursor, "l", out _, out _, out _, out _));
+
+    [Fact]
+    public void ListAndOutingCursors_DoNotReadAsEachOther()
+    {
+        Assert.False(KeysetCursor.TryRead(KeysetCursor.SignList("l", 1, 2, IdA, 2), out _, out _, out _));
+        Assert.False(KeysetCursor.TryReadList(KeysetCursor.Sign(Dates.Now, IdA, 2), "l", out _, out _, out _, out _));
+    }
+
     // The seek rule the repositories run in SQL: (At, Id) strictly after the cursor in (At DESC, Id DESC) order.
     private static List<Row> Page(IEnumerable<Row> all, DateTime? afterAt, Guid? afterId, int size)
         => all.Where(r => afterAt == null || r.At < afterAt || (r.At == afterAt && r.Id.CompareTo(afterId!.Value) < 0))

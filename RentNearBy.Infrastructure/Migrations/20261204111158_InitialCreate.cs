@@ -3707,6 +3707,12 @@ namespace RentNearBy.Infrastructure.Migrations
                 unique: true);
 
             migrationBuilder.CreateIndex(
+                name: "ix_listingreports_listing_created",
+                table: "ListingReports",
+                columns: new[] { "ListingId", "ListingType", "CreatedAt", "Id" },
+                descending: new[] { false, false, true, true });
+
+            migrationBuilder.CreateIndex(
                 name: "IX_ListingReports_ListingId_ListingType_Status",
                 table: "ListingReports",
                 columns: new[] { "ListingId", "ListingType", "Status" });
@@ -3719,8 +3725,8 @@ namespace RentNearBy.Infrastructure.Migrations
             migrationBuilder.CreateIndex(
                 name: "ix_listingreports_reporter_created",
                 table: "ListingReports",
-                columns: new[] { "ReporterUserId", "CreatedAt" },
-                descending: new[] { false, true });
+                columns: new[] { "ReporterUserId", "CreatedAt", "Id" },
+                descending: new[] { false, true, true });
 
             migrationBuilder.CreateIndex(
                 name: "ix_listingreports_reporter_listing_pending",
@@ -3962,8 +3968,8 @@ namespace RentNearBy.Infrastructure.Migrations
             migrationBuilder.CreateIndex(
                 name: "ix_planpurchases_user_created",
                 table: "PlanPurchases",
-                columns: new[] { "UserId", "CreatedAt" },
-                descending: new[] { false, true });
+                columns: new[] { "UserId", "CreatedAt", "Id" },
+                descending: new[] { false, true, true });
 
             migrationBuilder.CreateIndex(
                 name: "ix_plans_default_per_feature",
@@ -4226,6 +4232,12 @@ namespace RentNearBy.Infrastructure.Migrations
                 column: "JobTypeId");
 
             migrationBuilder.CreateIndex(
+                name: "ix_stayjobs_owner_list",
+                table: "StayJobs",
+                columns: new[] { "UserId", "Status", "CreatedAt", "Id" },
+                descending: new[] { false, false, true, true });
+
+            migrationBuilder.CreateIndex(
                 name: "ix_stayjobs_status_created",
                 table: "StayJobs",
                 columns: new[] { "Status", "CreatedAt" },
@@ -4235,11 +4247,6 @@ namespace RentNearBy.Infrastructure.Migrations
                 name: "IX_StayJobs_StayListingId",
                 table: "StayJobs",
                 column: "StayListingId");
-
-            migrationBuilder.CreateIndex(
-                name: "IX_StayJobs_UserId_Status",
-                table: "StayJobs",
-                columns: new[] { "UserId", "Status" });
 
             migrationBuilder.CreateIndex(
                 name: "ix_staylistings_browse_district_city_created",
@@ -4961,6 +4968,13 @@ namespace RentNearBy.Infrastructure.Migrations
                 table: "TripPayments",
                 column: "EndedAt",
                 filter: "\"EndedAt\" IS NOT NULL");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_trippayments_received_keyset",
+                table: "TripPayments",
+                columns: new[] { "TripId", "SaidPaidAt", "Id" },
+                descending: new[] { false, true, true },
+                filter: "\"State\" IN ('Received','NotReceived')");
 
             migrationBuilder.CreateIndex(
                 name: "ix_trippayments_trip_state",
