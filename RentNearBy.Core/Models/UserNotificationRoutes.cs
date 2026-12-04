@@ -60,6 +60,11 @@ public static class UserNotificationRoutes
     // Travel levels page (the level-up congratulation, spec C). No arguments.
     public const string TravelLevels = "/travel-levels";
 
+    // My enquiries { enquiryId, bucket }, the reports of one listing { listingId, listingType, title }, the outing feed (no arguments).
+    public const string MyEnquiries = "/my-enquiries";
+    public const string ListingReports = "/listing-reports";
+    public const string OutingFeed = "/outing-feed";
+
     public static readonly IReadOnlyList<string> TaxiDriverRoutes = [TaxiRequestRing, TaxiRequests, TaxiRequestDetail, TaxiBookings, TaxiRating, TaxiReady];
     public static readonly IReadOnlyList<string> TravellerTaxiRoutes = [TripName, TripCustomize, TripOverview, TripTaxiRequest, TripTaxiStatus];
 

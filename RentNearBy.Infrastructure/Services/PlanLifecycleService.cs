@@ -22,12 +22,12 @@ namespace RentNearBy.Infrastructure.Services;
 //   4. Outing lock sweep, every tick: seekers whose plan row changed since the last tick and a keyset slice of the owners
 //      that hold a lock (2,000 per tick); each is reconciled only on drift. The cursor lives in this process: a restart
 //      begins again from the first owner, which is safe because the reconcile is idempotent.
-// Pushes go to notification.push after commit; caches are busted once per batch and kind.
+// Each notification and its push (outbox) are written in the claim's transaction; caches are busted once per batch and kind.
 // Play-owned rows (PlaySubscriptionId set) are expired by the Play sync, not by this clock. Two safety nets
 // only: 72 h past EndsAt with Google unreachable (one sync first, claim only on ApiError), or a subscription
 // that is no longer Mapped (claimed at once). A Replaced subscription waits for its successor's sync and only
 // falls under the 72 h net. Reminders for Play rows go out only once auto-renew is off.
-public class PlanLifecycleService(IServiceScopeFactory scopeFactory, IRabbitMqPublisher publisher, ILogger<PlanLifecycleService> logger)
+public class PlanLifecycleService(IServiceScopeFactory scopeFactory, ILogger<PlanLifecycleService> logger)
     : BackgroundService
 {
     // D-12 / FB-39: the expiry pass every 5 minutes (one indexed read when nothing is due), the reminder pass hourly, and the
@@ -262,7 +262,7 @@ public class PlanLifecycleService(IServiceScopeFactory scopeFactory, IRabbitMqPu
                     ? PlanNotifications.Expired(plan.UserId, plan.FeatureKey, planName)
                     : PlanNotifications.Ended(plan.UserId, plan.FeatureKey, planName, refunded: false);
                 await PlanNotifications.ForSeekerEndAsync(db, notification, plan.FeatureKey, plan.UserId);
-                db.NotificationEvents.Add(notification);
+                InboxPush.Stage(db, notification, DateTime.UtcNow);
                 await db.SaveChangesAsync();
                 await tx.CommitAsync();
 
@@ -279,7 +279,6 @@ public class PlanLifecycleService(IServiceScopeFactory scopeFactory, IRabbitMqPu
             }
 
             await slots.AfterCommitAsync();
-            await PlanNotifications.PublishAsync(publisher, notification, logger);
             return true;
         }
         catch (Exception ex)
@@ -340,7 +339,6 @@ public class PlanLifecycleService(IServiceScopeFactory scopeFactory, IRabbitMqPu
         var total = 0;
         while (!ct.IsCancellationRequested)
         {
-            var notifications = new List<NotificationEvent>();
             try
             {
                 using var scope = scopeFactory.CreateScope();
@@ -375,15 +373,11 @@ public class PlanLifecycleService(IServiceScopeFactory scopeFactory, IRabbitMqPu
                         : PlanNotifications.ExpiringCancelled(p.UserId, p.FeatureKey, name, p.EndsAt);
                     if (p.FeatureKey == PlanFeatures.Seeker)
                         n.Body += SeekerPlanCopy.WillLock(await SeekerWillLockAsync(db, snapshot, p.UserId, ct));
-                    db.NotificationEvents.Add(n);
-                    notifications.Add(n);
+                    InboxPush.Stage(db, n, DateTime.UtcNow);
                 }
                 await db.SaveChangesAsync(ct);
                 await tx.CommitAsync(ct);
                 total += claimed.Count;
-
-                foreach (var n in notifications)
-                    await PlanNotifications.PublishAsync(publisher, n, logger);
                 if (claimed.Count < Batch) break;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)

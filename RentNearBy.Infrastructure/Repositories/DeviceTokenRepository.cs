@@ -69,36 +69,6 @@ public class DeviceTokenRepository(ApplicationDbContext context) : IDeviceTokenR
             .Where(d => d.UserId == userId && d.Token == token)
             .ExecuteDeleteAsync();
 
-    public async Task<int> GetValidTokenUserCountAsync()
-        => await context.DeviceTokens
-            .Where(d => d.IsValid)
-            .Select(d => d.UserId)
-            .Distinct()
-            .CountAsync();
-
-    public async Task<IReadOnlyList<Guid>> GetValidTokenUserIdsAfterAsync(Guid? afterUserId, int limit)
-        => await context.DeviceTokens
-            .Where(d => d.IsValid && (afterUserId == null || d.UserId > afterUserId.Value))
-            .Select(d => d.UserId)
-            .Distinct()
-            .OrderBy(id => id)
-            .Take(limit)
-            .ToListAsync();
-
-    public async Task<IReadOnlyList<(Guid Id, string Token)>> GetValidTokensByRoleAfterAsync(Guid roleId, Guid? afterId, int limit)
-    {
-        var rows = await context.DeviceTokens
-            .AsNoTracking()
-            .Where(d => d.IsValid && d.User.RoleId == roleId && d.User.IsActive)
-            .Where(d => afterId == null || d.Id > afterId.Value)
-            .OrderBy(d => d.Id)
-            .Take(limit)
-            .Select(d => new { d.Id, d.Token })
-            .ToListAsync();
-
-        return rows.Select(r => (r.Id, r.Token)).ToList();
-    }
-
     // Batch push delivery: every valid token of many users in one query (UserId = ANY).
     public async Task<IReadOnlyList<(Guid UserId, string Token)>> GetValidByUserIdsAsync(IReadOnlyCollection<Guid> userIds, CancellationToken ct = default)
     {

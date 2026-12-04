@@ -119,6 +119,22 @@ public static class NotificationTypes
     public const string StayEnquiryRing = "StayEnquiryRing";
     public const string StayEnquiryRingEnded = "StayEnquiryRingEnded";
     public const string StayEnquiryRingMissed = "StayEnquiryRingMissed";
+    // Notification pass 2026-12-04. Copy, route, args and dedupe key of each: InboxPushCopy / InboxPushKeys.
+    public const string TripMemberLeft = "TripMemberLeft";
+    public const string PlanHiddenOwner = "PlanHiddenOwner";
+    public const string TripHostShared = "TripHostShared";
+    public const string TravellerBookingTomorrow = "TravellerBookingTomorrow";
+    // Inbox row of the traveller's morning reminder only: that push keeps the TripReminder wire value.
+    public const string TripShortlistReminder = "TripShortlistReminder";
+    public const string StayRemovedByAdmin = "StayRemovedByAdmin";
+    public const string TaxiRemovedByAdmin = "TaxiRemovedByAdmin";
+    public const string StayJobClosedByAdmin = "StayJobClosedByAdmin";
+    public const string StayJobRemovedByAdmin = "StayJobRemovedByAdmin";
+    public const string TaxiSelectionMissed = "TaxiSelectionMissed";
+    // Their wire values "report", "chat_message" and "broadcast" are what the app reads.
+    public const string ListingReported = "ListingReported";
+    public const string ChatMessage = "ChatMessage";
+    public const string Broadcast = "Broadcast";
 
     public static readonly IReadOnlyList<string> OwnerPushKinds =
     [
@@ -238,6 +254,19 @@ public static class NotificationTypes
         [StayEnquiryRing] = "stay_enquiry_ring",
         [StayEnquiryRingEnded] = "stay_enquiry_ring_ended",
         [StayEnquiryRingMissed] = "stay_enquiry_ring_missed",
+        [TripMemberLeft] = "trip_member_left",
+        [PlanHiddenOwner] = "plan_hidden_owner",
+        [TripHostShared] = "trip_host_shared",
+        [TravellerBookingTomorrow] = "traveller_booking_tomorrow",
+        [TripShortlistReminder] = "trip_shortlist_reminder",
+        [StayRemovedByAdmin] = "stay_removed_by_admin",
+        [TaxiRemovedByAdmin] = "taxi_removed_by_admin",
+        [StayJobClosedByAdmin] = "stay_job_closed_by_admin",
+        [StayJobRemovedByAdmin] = "stay_job_removed_by_admin",
+        [TaxiSelectionMissed] = "taxi_selection_missed",
+        [ListingReported] = "report",
+        [ChatMessage] = "chat_message",
+        [Broadcast] = "broadcast",
     };
 
     public static string ToWireValue(string type) => WireValues.TryGetValue(type, out var wire) ? wire : type;

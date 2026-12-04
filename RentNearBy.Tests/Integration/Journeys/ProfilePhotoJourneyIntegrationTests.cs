@@ -83,7 +83,7 @@ public class ProfilePhotoJourneyIntegrationTests(TestDatabase db) : IntegrationT
     {
         await using var c = CreateContext();
         var result = await AdminUserPhotoHandlers.RemoveProfilePhoto(userId, new DefaultHttpContext { RequestServices = Services() },
-            new UnitOfWork(c), c, photos, Services(), new NoClientsHub(), new RecordingPublisher());
+            new UnitOfWork(c), c, photos, Services(), new NoClientsHub());
         return StatusOf(result);
     }
 

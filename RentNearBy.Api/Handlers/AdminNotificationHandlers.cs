@@ -24,14 +24,19 @@ public static class AdminNotificationHandlers
         return OkResponse(new { message = "Token registered" });
     }
 
+    // DELETE /admin-auth/register-token?token=...: only this device's token, so the admin's other devices keep theirs.
     public static async Task<IResult> UnregisterToken(
+        string? token,
         ClaimsPrincipal principal,
         IUnitOfWork unitOfWork)
     {
+        if (string.IsNullOrWhiteSpace(token))
+            return BadRequestResponse("Token is required");
+
         if (!AdminAuthHandlers.TryGetAdminId(principal, out var adminId))
             return UnauthorizedResponse();
 
-        await unitOfWork.AdminDeviceTokens.DeleteByAdminIdAsync(adminId);
-        return OkResponse(new { message = "Tokens cleared" });
+        await unitOfWork.AdminDeviceTokens.DeleteAsync(adminId, token);
+        return OkResponse(new { message = "Token removed" });
     }
 }

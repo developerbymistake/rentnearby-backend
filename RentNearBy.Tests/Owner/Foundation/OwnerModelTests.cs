@@ -129,6 +129,7 @@ public class OwnerModelTests
     [InlineData("CalendarEntries", "ix_calendarentries_dateto", "DateTo", false, null)]
     [InlineData("CalendarEntries", "ix_calendarentries_traveller", "TravellerUserId", false, "\"TravellerUserId\" IS NOT NULL")]
     [InlineData("CalendarEntries", "ix_calendarentries_owner", "OwnerUserId", false, null)]
+    [InlineData("CalendarEntries", "ix_calendarentries_auto_datefrom", "DateFrom,Id", false, "\"Kind\" = 'Auto' AND NOT \"Cancelled\"")]
     [InlineData("StayBlockedRanges", "ix_stayblockedranges_stay_dateto", "StayListingId,DateTo,Id", false, null)]
     [InlineData("StayBlockedRanges", "ix_stayblockedranges_dateto", "DateTo", false, null)]
     [InlineData("StaySpecialPrices", "ix_stayspecialprices_stay_dateto", "StayListingId,DateTo,Id", false, null)]

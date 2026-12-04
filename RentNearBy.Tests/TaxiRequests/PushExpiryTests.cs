@@ -139,7 +139,8 @@ public class PushExpiryTests
     {
         Assert.Equal(RabbitTopology.Retry30Key, PushBatchProcessor.HopRoute(Ring(null, attempt: 0), PushVerdict.Retry, Now));
         Assert.Equal(RabbitTopology.Retry5mKey, PushBatchProcessor.HopRoute(Ring(null, attempt: 1), PushVerdict.Retry, Now));
-        Assert.Equal(RabbitTopology.DeadKey, PushBatchProcessor.HopRoute(Ring(null, attempt: 2), PushVerdict.Retry, Now));
+        Assert.Equal(RabbitTopology.Retry1hKey, PushBatchProcessor.HopRoute(Ring(null, attempt: 2), PushVerdict.Retry, Now));
+        Assert.Equal(RabbitTopology.DeadKey, PushBatchProcessor.HopRoute(Ring(null, attempt: 3), PushVerdict.Retry, Now));
         Assert.Equal(RabbitTopology.DeadKey, PushBatchProcessor.HopRoute(new PushDelivery(1, null, 0), PushVerdict.Dead, Now));
         Assert.Null(PushBatchProcessor.HopRoute(Ring(null), PushVerdict.Ack, Now));
     }
@@ -188,7 +189,7 @@ public class PushExpiryTests
         var sent = Assert.Single(fcm.Sent).Data;
         Assert.Equal(TaxiRingPayload.Instant(Now), sent["sentAt"]);
         Assert.Equal(TaxiRingPayload.Instant(Now.AddSeconds(10)), sent["expiresAt"]);
-        Assert.Equal(10, FcmService.RingTtlSeconds(sent, Now));
+        Assert.Equal(TimeSpan.FromSeconds(10), fcm.Sent[0].TimeToLive);
         Assert.Equal(TaxiRingPayload.Instant(written), data["sentAt"]);
     }
 

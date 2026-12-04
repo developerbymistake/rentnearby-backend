@@ -37,8 +37,8 @@ public class StayRingFix1Tests
     public void Stay_ring_fcm_message_has_the_taxi_ring_shape()
     {
         var expires = Now.AddSeconds(StayRingRules.RingSeconds);
-        var stay = FcmService.ToMessage(new FcmMessageSpec("tok", "t", "b", StayRing(expires), "stay_ring_x"), Now);
-        var taxi = FcmService.ToMessage(new FcmMessageSpec("tok", "t", "b", TaxiRing(expires), "taxi_ring_x"), Now);
+        var stay = Wire(NotificationTypes.StayEnquiryRing, StayRing(expires), expires);
+        var taxi = Wire(NotificationTypes.TaxiRequestRing, TaxiRing(expires), expires);
         foreach (var m in new[] { stay, taxi })
         {
             Assert.Null(m.Notification);
@@ -52,14 +52,20 @@ public class StayRingFix1Tests
         Assert.Equal(Owner.ToString("D"), stay.Data[StayRingPayload.OwnerUserIdKey]);
     }
 
-    // The old second push: a visible message the system draws without app code, so it always wins the race with the ring.
+    // The old second push was drawn by the system and always won the race with the ring. Now nothing is: the app draws every push.
     [Fact]
-    public void New_enquiry_push_is_system_drawn_which_is_why_it_must_not_go_next_to_the_ring()
+    public void No_push_is_system_drawn_not_even_the_new_enquiry_one()
     {
-        var data = new Dictionary<string, string> { ["notification_type"] = NotificationTypes.ToWireValue(NotificationTypes.TripEnquiryReceived) };
-        var m = FcmService.ToMessage(new FcmMessageSpec("tok", "New enquiry", "b", data, "trip-enq-x"), Now);
-        Assert.NotNull(m.Notification);
-        Assert.NotNull(m.Android.Notification);
+        var m = Wire(NotificationTypes.TripEnquiryReceived, new Dictionary<string, string>(), null);
+        Assert.Null(m.Notification);
+        Assert.Null(m.Android.Notification);
+    }
+
+    private static FirebaseAdmin.Messaging.Message Wire(string type, Dictionary<string, string> data, DateTime? expires)
+    {
+        var payload = new OutboxPushPayload("k", Owner, null, "t", "b", null, null, "tag", 0, type, expires, data);
+        var wire = PushContract.Build(payload, Owner, type, Now);
+        return FcmService.ToMessage(new FcmMessageSpec("tok", "t", "b", wire.Data, "tag", wire.CollapseKey, wire.TimeToLive));
     }
 
     [Theory]

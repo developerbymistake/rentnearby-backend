@@ -18,16 +18,18 @@ public sealed record ListingRemovalResult(bool Concurrent, int CancelledBookings
 // requests first, lock order request -> driver listing) -> soft delete + pending live edit dropped -> owner tables purge
 // (calendar, blocks, special prices, weekly stats) -> close the stay's jobs -> commit. After commit: closure pushes,
 // reports auto-resolved, cache bust, photo files best effort (never before the commit, so a refused delete keeps them).
+// byAdmin: the owner is told (inbox row + push) in the same transaction; his own delete says nothing.
 public static class ListingRemoval
 {
     public static async Task<ListingRemovalResult> SoftDeleteStayAsync(
         StayListing stay, IUnitOfWork unitOfWork, ApplicationDbContext db, ITripEnquiryClosure tripClosure,
-        IOwnerListingPurge ownerPurge, IListingPurgeService listingPurge, IServiceProvider sp)
+        IOwnerListingPurge ownerPurge, IListingPurgeService listingPurge, IServiceProvider sp, bool byAdmin = false)
     {
         var now = DateTime.UtcNow;
         var today = IstTime.TodayIst(now);
         IReadOnlyList<TripClosurePush> tripPushes;
         int cancelled;
+        var inbox = byAdmin ? sp.GetRequiredService<IInboxPush>() : null;
         await unitOfWork.BeginTransactionAsync();
         try
         {
@@ -42,6 +44,7 @@ public static class ListingRemoval
             await unitOfWork.SaveChangesAsync();
             await ownerPurge.PurgeAsync(ListingKinds.Stay, [stay.Id]);
             await unitOfWork.StayJobs.CloseActiveForStayAsync(stay.Id);
+            if (inbox != null) await inbox.StageOnceAsync([InboxPushCopy.StayRemoved(stay.UserId, stay.Id)]);
             await unitOfWork.CommitTransactionAsync();
         }
         catch (DbUpdateConcurrencyException)
@@ -54,6 +57,7 @@ public static class ListingRemoval
             await unitOfWork.RollbackTransactionAsync();
             throw;
         }
+        inbox?.Wake();
         await tripClosure.AfterCommitAsync(tripPushes);
         await unitOfWork.ListingReports.AutoResolvePendingForListingAsync(stay.Id, ListingKinds.Stay);
         await StayCache.InvalidateAsync(sp.GetService<IConnectionMultiplexer>(), stay.DistrictId);
@@ -63,13 +67,14 @@ public static class ListingRemoval
 
     public static async Task<ListingRemovalResult> SoftDeleteTaxiAsync(
         TaxiListing taxi, IUnitOfWork unitOfWork, ApplicationDbContext db, ITripEnquiryClosure tripClosure,
-        IOwnerListingPurge ownerPurge, IListingPurgeService listingPurge, IServiceProvider sp)
+        IOwnerListingPurge ownerPurge, IListingPurgeService listingPurge, IServiceProvider sp, bool byAdmin = false)
     {
         var now = DateTime.UtcNow;
         var today = IstTime.TodayIst(now);
         IReadOnlyList<TripClosurePush> tripPushes;
         int cancelled;
         string[] active = [.. BookingStates.Active];
+        var inbox = byAdmin ? sp.GetRequiredService<IInboxPush>() : null;
         await unitOfWork.BeginTransactionAsync();
         try
         {
@@ -88,6 +93,7 @@ public static class ListingRemoval
             await db.Database.ExecuteSqlRawAsync("DELETE FROM \"TaxiPhotos\" WHERE \"TaxiListingId\" = {0}", taxi.Id);
             await unitOfWork.SaveChangesAsync();
             await ownerPurge.PurgeAsync(ListingKinds.Taxi, [taxi.Id]);
+            if (inbox != null) await inbox.StageOnceAsync([InboxPushCopy.TaxiRemoved(taxi.UserId, taxi.Id)]);
             await unitOfWork.CommitTransactionAsync();
         }
         catch (DbUpdateConcurrencyException)
@@ -100,6 +106,7 @@ public static class ListingRemoval
             await unitOfWork.RollbackTransactionAsync();
             throw;
         }
+        inbox?.Wake();
         await tripClosure.AfterCommitAsync(tripPushes);
         await unitOfWork.ListingReports.AutoResolvePendingForListingAsync(taxi.Id, ListingKinds.Taxi);
         await TaxiCache.InvalidateAsync(sp.GetService<IConnectionMultiplexer>(), taxi.DistrictId);

@@ -13,7 +13,7 @@ using RentNearBy.Infrastructure.Data;
 namespace RentNearBy.Infrastructure.Migrations
 {
     [DbContext(typeof(ApplicationDbContext))]
-    [Migration("20261204014242_InitialCreate")]
+    [Migration("20261204080807_InitialCreate")]
     partial class InitialCreate
     {
         /// <inheritdoc />
@@ -2145,6 +2145,9 @@ namespace RentNearBy.Infrastructure.Migrations
                         .HasDefaultValue(1);
 
                     b.HasKey("Id");
+
+                    b.HasIndex(new[] { "DateFrom", "Id" }, "ix_calendarentries_auto_datefrom")
+                        .HasFilter("\"Kind\" = 'Auto' AND NOT \"Cancelled\"");
 
                     b.HasIndex(new[] { "DateTo" }, "ix_calendarentries_dateto");
 

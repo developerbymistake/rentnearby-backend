@@ -84,8 +84,8 @@ public class FcmRingMessageTests
     [Fact]
     public async Task Ring_message_has_no_notification_block()
     {
-        var (spec, sentAt) = await RingSpecAsync();
-        var message = FcmService.ToMessage(spec, sentAt);
+        var (spec, _) = await RingSpecAsync();
+        var message = FcmService.ToMessage(spec);
 
         Assert.Null(message.Notification);
         Assert.Null(message.Android.Notification);
@@ -96,14 +96,18 @@ public class FcmRingMessageTests
     [Fact]
     public async Task Ring_ttl_is_the_time_left()
     {
-        var (spec, sentAt) = await RingSpecAsync();
+        var (spec, _) = await RingSpecAsync();
 
         Assert.Equal(TimeSpan.FromSeconds(Sample("push_ring.json").GetProperty("android").GetProperty("ttlSeconds").GetInt32()),
-            FcmService.ToMessage(spec, sentAt).Android.TimeToLive);
-        Assert.Equal(TimeSpan.FromSeconds(10), FcmService.ToMessage(spec, Utc(spec.Data["expiresAt"]).AddSeconds(-10.4)).Android.TimeToLive);
-        Assert.Equal(TimeSpan.FromSeconds(1), FcmService.ToMessage(spec, Utc(spec.Data["expiresAt"]).AddMilliseconds(-300)).Android.TimeToLive);
-        Assert.Equal(TimeSpan.FromSeconds(1), FcmService.ToMessage(spec, Utc(spec.Data["expiresAt"]).AddSeconds(5)).Android.TimeToLive);
-        Assert.Equal(TimeSpan.FromSeconds(300), FcmService.ToMessage(spec, Utc(spec.Data["expiresAt"]).AddMinutes(-20)).Android.TimeToLive);
+            FcmService.ToMessage(spec).Android.TimeToLive);
+
+        var expires = Utc(spec.Data["expiresAt"]);
+        var payload = new OutboxPushPayload("ring:x", Driver, null, "t", "b", null, null, "tag", 0, NotificationTypes.TaxiRequestRing, expires);
+        TimeSpan? Ttl(DateTime now) => PushContract.TimeToLive(payload, NotificationTypes.TaxiRequestRing, now);
+        Assert.Equal(TimeSpan.FromSeconds(10), Ttl(expires.AddSeconds(-10.4)));
+        Assert.Equal(TimeSpan.FromSeconds(1), Ttl(expires.AddMilliseconds(-300)));
+        Assert.Equal(TimeSpan.FromSeconds(1), Ttl(expires.AddSeconds(5)));
+        Assert.Equal(TimeSpan.FromSeconds(300), Ttl(expires.AddMinutes(-20)));
     }
 
     [Fact]
@@ -116,7 +120,7 @@ public class FcmRingMessageTests
 
         var spec = await SpecAsync(payload, sentAt);
 
-        Assert.Equal(TimeSpan.FromSeconds(42), FcmService.ToMessage(spec, sentAt).Android.TimeToLive);
+        Assert.Equal(TimeSpan.FromSeconds(42), FcmService.ToMessage(spec).Android.TimeToLive);
     }
 
     [Fact]
@@ -129,7 +133,7 @@ public class FcmRingMessageTests
         var payload = new OutboxPushPayload("ring:test", Driver, null, "t", "b", null, null, "tag", 0,
             NotificationTypes.TaxiRequestRing, sentAt.AddSeconds(30), data);
 
-        var message = FcmService.ToMessage(await SpecAsync(payload, sentAt), sentAt);
+        var message = FcmService.ToMessage(await SpecAsync(payload, sentAt));
 
         Assert.Null(message.Notification);
         Assert.Equal(TimeSpan.FromSeconds(30), message.Android.TimeToLive);
@@ -139,62 +143,74 @@ public class FcmRingMessageTests
     [Fact]
     public async Task Ring_has_no_collapse_key()
     {
-        var (spec, sentAt) = await RingSpecAsync();
-        var message = FcmService.ToMessage(spec, sentAt);
+        var (spec, _) = await RingSpecAsync();
+        var message = FcmService.ToMessage(spec);
 
         Assert.Null(message.Android.CollapseKey);
         Assert.Null(message.Apns);
         Assert.Null(message.Webpush);
     }
 
-    [Fact]
-    public async Task Ring_data_equals_the_contract_sample()
+    // The contract sample's entries are unchanged; the pipeline adds only the recipient, the words and the replace tag.
+    private static void AssertSampleData(IReadOnlyDictionary<string, string> expected, IReadOnlyDictionary<string, string> actual)
     {
-        var (spec, sentAt) = await RingSpecAsync();
-        var message = FcmService.ToMessage(spec, sentAt);
-
-        var expected = DataOf(Sample("push_ring.json"));
-        Assert.Equal(expected.OrderBy(kv => kv.Key, StringComparer.Ordinal), message.Data.OrderBy(kv => kv.Key, StringComparer.Ordinal));
-        Assert.All(message.Data.Values, Assert.NotNull);
+        Assert.All(expected, kv => Assert.Equal(kv.Value, actual[kv.Key]));
+        Assert.Subset(new HashSet<string> { "uid", "title", "body", "tag" }, actual.Keys.Except(expected.Keys).ToHashSet());
+        Assert.Equal(Driver.ToString("D"), actual["uid"]);
+        Assert.All(actual.Values, Assert.NotNull);
     }
 
     [Fact]
-    public async Task Ring_end_is_visible_and_carries_the_ring_tag()
+    public async Task Ring_data_equals_the_contract_sample()
+    {
+        var (spec, _) = await RingSpecAsync();
+        var message = FcmService.ToMessage(spec);
+
+        AssertSampleData(DataOf(Sample("push_ring.json")), new Dictionary<string, string>(message.Data));
+        Assert.False(message.Data.ContainsKey("key"));
+        Assert.False(message.Data.ContainsKey("keep"));
+    }
+
+    [Fact]
+    public async Task Ring_end_is_data_only_and_carries_the_ring_tag()
     {
         var sample = Sample("push_ring_end.json");
         var android = sample.GetProperty("android");
         var now = new DateTime(2026, 12, 10, 9, 43, 0, DateTimeKind.Utc);
 
-        var message = FcmService.ToMessage(await RingEndSpecAsync(now), now);
+        var message = FcmService.ToMessage(await RingEndSpecAsync(now));
 
-        Assert.Equal(sample.GetProperty("notification").GetProperty("title").GetString(), message.Notification.Title);
-        Assert.Equal(sample.GetProperty("notification").GetProperty("body").GetString(), message.Notification.Body);
-        Assert.Equal(android.GetProperty("tag").GetString(), message.Android.Notification.Tag);
-        Assert.Equal(TaxiPushKinds.RingTag(OfferId), message.Android.Notification.Tag);
-        Assert.Equal(android.GetProperty("channelId").GetString(), message.Android.Notification.ChannelId);
+        Assert.Null(message.Notification);
+        Assert.Null(message.Android.Notification);
+        Assert.Equal(sample.GetProperty("notification").GetProperty("title").GetString(), message.Data["title"]);
+        Assert.Equal(sample.GetProperty("notification").GetProperty("body").GetString(), message.Data["body"]);
+        Assert.Equal(android.GetProperty("tag").GetString(), message.Data["tag"]);
+        Assert.Equal(TaxiPushKinds.RingTag(OfferId), message.Data["tag"]);
         Assert.Equal(TimeSpan.FromSeconds(android.GetProperty("ttlSeconds").GetInt32()), message.Android.TimeToLive);
         Assert.Equal(Priority.High, message.Android.Priority);
         Assert.Null(message.Android.CollapseKey);
-        Assert.Equal(DataOf(sample).OrderBy(kv => kv.Key, StringComparer.Ordinal), message.Data.OrderBy(kv => kv.Key, StringComparer.Ordinal));
+        AssertSampleData(DataOf(sample), new Dictionary<string, string>(message.Data));
     }
 
-    // Serialised with the SDK's own JSON attributes; the golden text is today's shape (general_notifications, no TTL, key in data).
-    private const string LegacyGolden =
-        """{"token":"tok-1","data":{"a":"b","notification_type":"trip_reminder","key":"k1","action_route":"/trip-plan","action_args_json":"{}"},"notification":{"title":"T","body":"B"},"android":{"notification":{"sound":"default","tag":"tag-1","click_action":"FLUTTER_NOTIFICATION_CLICK","channel_id":"general_notifications","sticky":false,"local_only":false,"default_vibrate_timings":false,"default_sound":false,"default_light_settings":false,"event_time":"2026-12-10T09:43:00.000000000Z"},"priority":"high"}}""";
-
     [Fact]
-    public async Task Legacy_push_shape_is_unchanged()
+    public async Task An_ordinary_push_is_data_only_with_the_recipient_and_the_words()
     {
         var now = new DateTime(2026, 12, 10, 9, 43, 0, DateTimeKind.Utc);
         var payload = new OutboxPushPayload("k1", Driver, null, "T", "B", "/trip-plan", "{}", "tag-1", 0, null, null,
             new Dictionary<string, string> { ["a"] = "b" });
 
-        var spec = await SpecAsync(payload, now);
-        var json = Newtonsoft.Json.JsonConvert.SerializeObject(FcmService.ToMessage(spec, now),
-            new Newtonsoft.Json.JsonSerializerSettings { NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore });
+        var message = FcmService.ToMessage(await SpecAsync(payload, now));
 
-        Assert.Equal(LegacyGolden, json);
-        var stamp = FcmService.ToMessage(spec).Android.Notification.EventTimestamp;
-        Assert.True(Math.Abs((stamp - DateTime.UtcNow).TotalMinutes) < 1);
+        Assert.Null(message.Notification);
+        Assert.Null(message.Android.Notification);
+        Assert.Null(message.Android.TimeToLive);
+        Assert.Null(message.Android.CollapseKey);
+        Assert.Equal(Priority.High, message.Android.Priority);
+        var expected = new Dictionary<string, string>
+        {
+            ["a"] = "b", ["notification_type"] = "trip_reminder", ["uid"] = Driver.ToString("D"), ["title"] = "T", ["body"] = "B",
+            ["tag"] = "tag-1", ["key"] = "k1", ["action_route"] = "/trip-plan", ["action_args_json"] = "{}",
+        };
+        Assert.Equal(expected.OrderBy(kv => kv.Key, StringComparer.Ordinal), message.Data.OrderBy(kv => kv.Key, StringComparer.Ordinal));
     }
 }

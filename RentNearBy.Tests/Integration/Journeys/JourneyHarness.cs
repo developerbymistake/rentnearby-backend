@@ -289,14 +289,14 @@ public sealed class RecordingTripNotifier : ITripNotifier
 
     public Task PublishLiveAsync(IEnumerable<NotificationEvent> events) => Task.CompletedTask;
 
-    public Task<bool> SendOnceAsync(NotificationEvent n, string dedupeKey, Guid? tripId, Guid? enquiryId)
+    public Task<bool> SendOnceAsync(NotificationEvent n, string dedupeKey, Guid? tripId, Guid? enquiryId, DateTime? expiresAtUtc = null)
     {
         Events.Add(n);
         Keys.Add(dedupeKey);
         return Task.FromResult(true);
     }
 
-    public Task<TripSendOutcome> TrySendOnceAsync(NotificationEvent n, string dedupeKey, Guid? tripId, Guid? enquiryId)
+    public Task<TripSendOutcome> TrySendOnceAsync(NotificationEvent n, string dedupeKey, Guid? tripId, Guid? enquiryId, DateTime? expiresAtUtc = null)
     {
         Events.Add(n);
         Keys.Add(dedupeKey);

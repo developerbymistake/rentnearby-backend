@@ -10,6 +10,7 @@ using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Data;
+using RentNearBy.Infrastructure.Services.Buddy.Be4;
 using static RentNearBy.Infrastructure.Services.Outings.OutingParams;
 
 namespace RentNearBy.Infrastructure.Services.Outings;
@@ -18,8 +19,9 @@ namespace RentNearBy.Infrastructure.Services.Outings;
 // PlacesVersion. Names, categories, points and images are snapshotted from the Atlas spot cache, never from the body.
 public sealed class OutingPlacesService(
     ApplicationDbContext db, IOutingAccess access, IOutingPlacesReader places, ITripSpotCache spots, ISeekerLimits seekerLimits,
-    IBuddyLiveHints hints, TimeProvider clock, ILogger<OutingPlacesService> logger)
+    IBuddyLiveHints hints, TimeProvider clock, ILogger<OutingPlacesService> logger, INoticeWriter? noticeWriter = null)
 {
+    private readonly INoticeWriter notices = noticeWriter ?? new NoticeWriter(db);
     private static readonly string LockSql = $"""
         SELECT t."Kind", t."State", t."LockedAt", t."HiddenByAdminAt", t."PlacesVersion", t."CityKey", t."DateMode",
                t."StartDate", t."EndDate"
@@ -67,6 +69,7 @@ public sealed class OutingPlacesService(
 
         var now = clock.GetUtcNow().UtcDateTime;
         int version;
+        bool changed;
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
             await db.Database.ExecuteSqlRawAsync(OutingService.LockTimeoutSql, ct);
@@ -103,6 +106,12 @@ public sealed class OutingPlacesService(
                 });
             }
 
+            var before = await db.TripPlaces.AsNoTracking().Where(p => p.TripId == tripId)
+                .OrderBy(p => p.Position).ThenBy(p => p.Id)
+                .Select(p => new { p.SpotId, p.DayNumber })
+                .ToListAsync(ct);
+            changed = !SameList(before.Select(p => (p.SpotId, p.DayNumber)), rows.Select(p => (p.SpotId, p.DayNumber)));
+
             await db.Database.ExecuteSqlRawAsync(ClearSql, [Uuid("trip", tripId)], ct);
             if (rows.Count > 0)
             {
@@ -110,13 +119,20 @@ public sealed class OutingPlacesService(
                 await db.SaveChangesAsync(ct);
             }
             version = (await db.Database.SqlQueryRaw<int>(BumpSql, Uuid("trip", tripId)).ToListAsync(ct))[0];
+            // The members are told only when a place or its day really changed.
+            if (changed) await OutingMemberTell.TellAsync(db, notices, me, tripId, row.Kind, now, ct);
             await tx.CommitAsync(ct);
         }
         db.ChangeTracker.Clear();
+        if (changed) notices.Wake();
         await hints.PlanWatchersAsync(tripId, OutingLive.Places);
         logger.LogInformation("outing.places {UserId} {TripId} {Count}", me, tripId, r.Places.Count);
         return OutingResult<OutingPlacesDto>.Success(ToDto(version, await places.ReadAsync(tripId, ct)));
     }
+
+    // Same places in the same order on the same days (names and pictures are catalogue snapshots, not a change of the plan).
+    public static bool SameList(IEnumerable<(string SpotId, short? Day)> before, IEnumerable<(string SpotId, short? Day)> after)
+        => before.SequenceEqual(after);
 
     public static OutingPlacesDto ToDto(int version, OutingPlaces list) => new()
     {

@@ -131,11 +131,10 @@ public class StayRingSourceGuardTests
     [Fact]
     public void Pipeline_generalises_by_type_not_by_copy()
     {
-        var worker = Src("RentNearBy.Infrastructure", "Services", "PushDeliveryWorkerService.cs");
-        Assert.Contains("if (RingPushTypes.IsRing(type))", worker);
-        Assert.Contains("else if (RingPushTypes.IsRingEnd(type)) data.Remove(\"key\");", worker);
+        var contract = Src("RentNearBy.Core", "Models", "PushContract.cs");
+        Assert.Contains("var ring = RingPushTypes.IsRing(type);", contract);
+        Assert.Contains("var ringEnd = RingPushTypes.IsRingEnd(type);", contract);
         var fcm = Src("RentNearBy.Infrastructure", "Services", "FcmService.cs");
-        Assert.Contains("RingEndMessage(spec, TaxiPushKinds.UpdatesChannelId, RingEndTtl, utcNow)", fcm);
-        Assert.Single(Regex.Matches(fcm, Regex.Escape("private static Message RingMessage(")));
+        Assert.Single(Regex.Matches(fcm, Regex.Escape("public static Message ToMessage(")));
     }
 }

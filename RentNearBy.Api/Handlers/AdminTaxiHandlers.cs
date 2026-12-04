@@ -136,7 +136,7 @@ public static class AdminTaxiHandlers
 
     public static async Task<IResult> ApproveTaxi(
         Guid id, ClaimsPrincipal principal, IUnitOfWork unitOfWork, ApplicationDbContext db, IServiceProvider sp,
-        IPlanEntitlementService entitlements, IHubContext<NotificationHub> hubContext, IRabbitMqPublisher publisher)
+        IPlanEntitlementService entitlements, IHubContext<NotificationHub> hubContext)
     {
         var taxi = await unitOfWork.Taxis.GetByIdAsync(id);
         if (taxi == null || taxi.IsDeleted) return NotFoundResponse(TaxiNotFound);
@@ -166,7 +166,7 @@ public static class AdminTaxiHandlers
 
             var notification = BuildTaxiNotification(taxi.UserId, NotificationTypes.TaxiApproved,
                 "Your taxi is now live", "Your taxi has been approved and is now live.");
-            db.NotificationEvents.Add(notification);
+            InboxPush.Stage(db, notification, DateTime.UtcNow);
 
             try
             {
@@ -182,7 +182,7 @@ public static class AdminTaxiHandlers
 
             await TaxiCache.InvalidateAsync(sp.GetService<IConnectionMultiplexer>(), taxi.DistrictId);
 
-            await AdminHandlers.SendGoLiveNotificationAsync(hubContext, publisher, notification);
+            await AdminHandlers.SendGoLiveNotificationAsync(hubContext, notification);
 
             return OkResponse(new { success = true });
         }
@@ -199,7 +199,7 @@ public static class AdminTaxiHandlers
     public static async Task<IResult> RejectTaxi(
         Guid id, RejectGoLiveRequest request, IValidator<RejectGoLiveRequest> validator,
         ClaimsPrincipal principal, IUnitOfWork unitOfWork, ApplicationDbContext db,
-        IHubContext<NotificationHub> hubContext, IRabbitMqPublisher publisher, TaxiRequestClosure taxiRequests)
+        IHubContext<NotificationHub> hubContext, TaxiRequestClosure taxiRequests)
     {
         var validation = await validator.ValidateAsync(request);
         if (!validation.IsValid) return BadRequestResponse(validation.Errors[0].ErrorMessage);
@@ -225,7 +225,7 @@ public static class AdminTaxiHandlers
 
             var notification = BuildTaxiNotification(taxi.UserId, NotificationTypes.TaxiRejected,
                 "Your taxi was not approved", $"Your taxi was rejected. Reason: {request.Reason}");
-            db.NotificationEvents.Add(notification);
+            InboxPush.Stage(db, notification, DateTime.UtcNow);
 
             try
             {
@@ -240,7 +240,7 @@ public static class AdminTaxiHandlers
             await unitOfWork.CommitTransactionAsync();
 
             if (taxiSignals != null) await taxiRequests.AfterCommitAsync(taxiSignals, poolChanged: true);
-            await AdminHandlers.SendGoLiveNotificationAsync(hubContext, publisher, notification);
+            await AdminHandlers.SendGoLiveNotificationAsync(hubContext, notification);
 
             return OkResponse(new { success = true });
         }
@@ -264,14 +264,14 @@ public static class AdminTaxiHandlers
     internal static Task<IResult> RejectReportedTaxiAsync(
         ListingReport report, string reason, Guid? adminId,
         IUnitOfWork unitOfWork, ApplicationDbContext db, IServiceProvider sp,
-        IHubContext<NotificationHub> hubContext, IRabbitMqPublisher publisher)
-        => TakeDownCoreAsync(report.ListingId, reason, adminId, report.Id, unitOfWork, db, sp, hubContext, publisher);
+        IHubContext<NotificationHub> hubContext)
+        => TakeDownCoreAsync(report.ListingId, reason, adminId, report.Id, unitOfWork, db, sp, hubContext);
 
     // Admin unpublish of a live taxi: the same takedown as a report, with no report to resolve.
     public static async Task<IResult> UnpublishTaxi(
         Guid id, RejectGoLiveRequest request, IValidator<RejectGoLiveRequest> validator,
         ClaimsPrincipal principal, IUnitOfWork unitOfWork, ApplicationDbContext db, IServiceProvider sp,
-        IHubContext<NotificationHub> hubContext, IRabbitMqPublisher publisher)
+        IHubContext<NotificationHub> hubContext)
     {
         var validation = await validator.ValidateAsync(request);
         if (!validation.IsValid) return BadRequestResponse(validation.Errors[0].ErrorMessage);
@@ -280,13 +280,13 @@ public static class AdminTaxiHandlers
         if (taxi == null || taxi.IsDeleted) return NotFoundResponse(TaxiNotFound);
         if (taxi.Status != TaxiStatuses.Approved) return BadRequestResponse("Only a live taxi can be unpublished");
 
-        return await TakeDownCoreAsync(id, request.Reason, GetAdminId(principal), null, unitOfWork, db, sp, hubContext, publisher);
+        return await TakeDownCoreAsync(id, request.Reason, GetAdminId(principal), null, unitOfWork, db, sp, hubContext);
     }
 
     private static async Task<IResult> TakeDownCoreAsync(
         Guid taxiId, string reason, Guid? adminId, Guid? reportId,
         IUnitOfWork unitOfWork, ApplicationDbContext db, IServiceProvider sp,
-        IHubContext<NotificationHub> hubContext, IRabbitMqPublisher publisher)
+        IHubContext<NotificationHub> hubContext)
     {
         var taxi = await unitOfWork.Taxis.GetByIdAsync(taxiId);
         if (taxi == null || taxi.IsDeleted) return NotFoundResponse(TaxiNotFound);
@@ -308,7 +308,7 @@ public static class AdminTaxiHandlers
 
             var notification = BuildTaxiNotification(taxi.UserId, NotificationTypes.TaxiRejected,
                 "Your taxi was taken down", $"Your taxi was taken down: {reason}");
-            db.NotificationEvents.Add(notification);
+            InboxPush.Stage(db, notification, DateTime.UtcNow);
 
             var tripChat = sp.GetRequiredService<ITripChatService>();
             var tripPosts = new List<TripChatPost>();
@@ -334,7 +334,7 @@ public static class AdminTaxiHandlers
             await taxiRequests.AfterCommitAsync(taxiSignals, poolChanged: true);
             await TaxiCache.InvalidateAsync(sp.GetService<IConnectionMultiplexer>(), taxi.DistrictId);
 
-            await AdminHandlers.SendGoLiveNotificationAsync(hubContext, publisher, notification);
+            await AdminHandlers.SendGoLiveNotificationAsync(hubContext, notification);
 
             return OkResponse(new { success = true });
         }
@@ -378,7 +378,7 @@ public static class AdminTaxiHandlers
     // Removes every display photo (cover column and the list; the taxi stays live, no review); the proof is untouched. Files go after the commit.
     public static async Task<IResult> RemoveDisplayPhoto(
         Guid id, IUnitOfWork unitOfWork, ApplicationDbContext db, IPhotoService photoService, IServiceProvider sp,
-        IHubContext<NotificationHub> hubContext, IRabbitMqPublisher publisher)
+        IHubContext<NotificationHub> hubContext)
     {
         DisplayPhotoClearRow? cleared;
         List<string> listPaths = [];
@@ -396,7 +396,7 @@ public static class AdminTaxiHandlers
                     .Select(r => r.FilePath).ToList();
                 notification = BuildTaxiNotification(cleared.UserId, NotificationTypes.DriverPhotoRemoved,
                     DisplayPhotoRemovedTitle, DisplayPhotoRemovedBody);
-                db.NotificationEvents.Add(notification);
+                InboxPush.Stage(db, notification, DateTime.UtcNow);
                 await unitOfWork.SaveChangesAsync();
                 await unitOfWork.CommitTransactionAsync();
             }
@@ -413,7 +413,7 @@ public static class AdminTaxiHandlers
             await PhotoCleanup.TryDeleteAsync(photoService, path, PhotoCleanup.Logger(sp));
         if (cleared.Status == TaxiStatuses.Approved)
             await TaxiCache.InvalidateAsync(sp.GetService<IConnectionMultiplexer>(), cleared.DistrictId);
-        await AdminHandlers.SendGoLiveNotificationAsync(hubContext, publisher, notification!);
+        await AdminHandlers.SendGoLiveNotificationAsync(hubContext, notification!);
         return NoContentResponse();
     }
 
@@ -426,7 +426,7 @@ public static class AdminTaxiHandlers
         var taxi = await unitOfWork.Taxis.GetByIdAsync(id);
         if (taxi == null || taxi.IsDeleted) return NotFoundResponse(TaxiNotFound);
 
-        var removed = await ListingRemoval.SoftDeleteTaxiAsync(taxi, unitOfWork, db, tripClosure, ownerPurge, listingPurge, sp);
+        var removed = await ListingRemoval.SoftDeleteTaxiAsync(taxi, unitOfWork, db, tripClosure, ownerPurge, listingPurge, sp, byAdmin: true);
         return removed.Concurrent ? Concurrent() : NoContentResponse();
     }
 

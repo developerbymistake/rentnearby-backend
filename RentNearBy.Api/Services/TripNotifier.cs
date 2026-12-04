@@ -14,9 +14,12 @@ public sealed class TripNotifier(
     IOutboxWriter outbox, ILogger<TripNotifier> logger) : ITripNotifier
 {
     // The push is an outbox row written with the inbox row (one SaveChanges), so a crash or a broker outage never loses it.
-    private void QueuePush(NotificationEvent n)
-        => outbox.AddPush(new OutboxPushPayload(
-            $"ev:{n.Id:N}", n.TargetUserId!.Value, n.Id, n.Title, n.Body, n.ActionRoute, n.ActionArgumentsJson, $"n:{n.Id:N}"), DateTime.UtcNow);
+    private void QueuePush(NotificationEvent n, DateTime? expiresAtUtc = null)
+        => outbox.AddPush(PushOf(n, expiresAtUtc), DateTime.UtcNow);
+
+    public static OutboxPushPayload PushOf(NotificationEvent n, DateTime? expiresAtUtc)
+        => new($"ev:{n.Id:N}", n.TargetUserId!.Value, n.Id, n.Title, n.Body, n.ActionRoute, n.ActionArgumentsJson, $"n:{n.Id:N}",
+            ExpiresAtUtc: expiresAtUtc);
 
     private async Task AfterCommitAsync(NotificationEvent n)
     {
@@ -69,11 +72,11 @@ public sealed class TripNotifier(
         await AfterCommitAsync(n);
     }
 
-    public async Task<bool> SendOnceAsync(NotificationEvent n, string dedupeKey, Guid? tripId, Guid? enquiryId)
-        => await TrySendOnceAsync(n, dedupeKey, tripId, enquiryId) == TripSendOutcome.Sent;
+    public async Task<bool> SendOnceAsync(NotificationEvent n, string dedupeKey, Guid? tripId, Guid? enquiryId, DateTime? expiresAtUtc = null)
+        => await TrySendOnceAsync(n, dedupeKey, tripId, enquiryId, expiresAtUtc) == TripSendOutcome.Sent;
 
     // The dedupe row and the inbox row commit together, so a failed inbox save leaves the key free for the next pass.
-    public async Task<TripSendOutcome> TrySendOnceAsync(NotificationEvent n, string dedupeKey, Guid? tripId, Guid? enquiryId)
+    public async Task<TripSendOutcome> TrySendOnceAsync(NotificationEvent n, string dedupeKey, Guid? tripId, Guid? enquiryId, DateTime? expiresAtUtc = null)
     {
         var tx = db.Database.CurrentTransaction == null ? await db.Database.BeginTransactionAsync() : null;
         try
@@ -96,7 +99,7 @@ public sealed class TripNotifier(
             if (n.TargetUserId != null)
             {
                 await unitOfWork.Notifications.AddAsync(n);
-                QueuePush(n);
+                QueuePush(n, expiresAtUtc);
                 await unitOfWork.SaveChangesAsync();
             }
             if (tx != null) await tx.CommitAsync();

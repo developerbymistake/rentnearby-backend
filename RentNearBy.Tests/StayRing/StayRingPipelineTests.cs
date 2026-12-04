@@ -120,7 +120,7 @@ public class StayRingPipelineTests
         Assert.Equal([Enquiry], Assert.Single(store.StayQueries));
         Assert.Empty(store.OfferQueries);
 
-        var message = FcmService.ToMessage(spec, Now);
+        var message = FcmService.ToMessage(spec);
         Assert.Null(message.Notification);
         Assert.Equal(Priority.High, message.Android.Priority);
         Assert.Equal(TimeSpan.FromSeconds(300), message.Android.TimeToLive);
@@ -146,25 +146,26 @@ public class StayRingPipelineTests
         Assert.Empty(fcm.Sent);
     }
 
-    // Use case 9: visible, the ring tag (replaces the ringing notification), stay channel, enquiry route.
+    // Use case 9: data-only with the ring tag (the app replaces the ringing notification on the stay channel), enquiry route.
     [Fact]
-    public async Task Missed_ring_is_visible_with_the_ring_tag()
+    public async Task Missed_ring_carries_the_words_and_the_ring_tag()
     {
         var fcm = new FakeFcm();
         await Run(new FakeStore(), fcm, MissedPayload());
         var spec = Assert.Single(fcm.Sent);
         Assert.False(spec.Data.ContainsKey("key"));
-        var message = FcmService.ToMessage(spec, Now);
-        Assert.Equal(StayRingPayload.MissedTitle, message.Notification.Title);
-        Assert.Equal(StayRingPushKinds.RingTag(Enquiry), message.Android.Notification.Tag);
-        Assert.Equal(StayRingPushKinds.UpdatesChannelId, message.Android.Notification.ChannelId);
+        var message = FcmService.ToMessage(spec);
+        Assert.Null(message.Notification);
+        Assert.Equal(StayRingPayload.MissedTitle, message.Data["title"]);
+        Assert.Equal(StayRingPushKinds.RingTag(Enquiry), message.Data["tag"]);
+        Assert.Equal("stay_enquiry_ring_missed", message.Data["notification_type"]);
         Assert.Equal(TimeSpan.FromSeconds(StayRingRules.MissedTtlSeconds), message.Android.TimeToLive);
         Assert.Equal(UserNotificationRoutes.StayEnquiries, message.Data["action_route"]);
     }
 
-    // Use case 7: ring end is visible with the ring tag, TTL 60 s, never to the answering device.
+    // Use case 7: ring end carries the ring tag, TTL 60 s, never to the answering device.
     [Fact]
-    public async Task Ring_end_is_visible_and_skips_the_answering_device()
+    public async Task Ring_end_carries_the_ring_tag_and_skips_the_answering_device()
     {
         var fcm = new FakeFcm();
         var store = new FakeStore();
@@ -176,10 +177,11 @@ public class StayRingPipelineTests
         await Run(store, fcm, EndPayload());
         var spec = Assert.Single(fcm.Sent);
         Assert.False(spec.Data.ContainsKey("key"));
-        var message = FcmService.ToMessage(spec, Now);
-        Assert.Equal(StayRingEndReasons.Body(StayRingEndReasons.Answered), message.Notification.Body);
-        Assert.Equal(StayRingPushKinds.RingTag(Enquiry), message.Android.Notification.Tag);
-        Assert.Equal(StayRingPushKinds.UpdatesChannelId, message.Android.Notification.ChannelId);
+        var message = FcmService.ToMessage(spec);
+        Assert.Null(message.Notification);
+        Assert.Equal(StayRingEndReasons.Body(StayRingEndReasons.Answered), message.Data["body"]);
+        Assert.Equal(StayRingPushKinds.RingTag(Enquiry), message.Data["tag"]);
+        Assert.Equal("stay_enquiry_ring_ended", message.Data["notification_type"]);
         Assert.Equal(TimeSpan.FromSeconds(60), message.Android.TimeToLive);
     }
 

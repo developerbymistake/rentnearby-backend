@@ -15,8 +15,9 @@ namespace RentNearBy.Infrastructure.Services.Owner.Be4;
 
 // Contract 5.1: the daily calendar reminder (drivers 07:00 IST: trips today; stay owners 08:00 IST: check-ins today). Run row per
 // (IST day, kind) inserted ON CONFLICT DO NOTHING, a finished row = return. Per batch of listings (keyset by Id from LastListingId),
-// one short transaction: (1) ONE select (Approved, not deleted, RemindersOn, plan value Reminders = 1, active owner with a valid
-// device token, today's rows as JSON), (2) ONE outbox insert, (3) the run row update. Skipped when it would start after the late limit.
+// one short transaction: (1) ONE select (not deleted, RemindersOn, plan value Reminders = 1, active owner with a valid
+// device token, today's rows as JSON; the review status does not matter, bookings stay while a listing is back in review),
+// (2) ONE outbox insert, (3) the run row update. Skipped when it would start after the late limit.
 public abstract class OwnerMorningReminderJob(
     ApplicationDbContext db,
     IOwnerNotifier notifier,
@@ -70,7 +71,7 @@ public abstract class OwnerMorningReminderJob(
         FROM {Table(Kind)} l
         JOIN "Users" u ON u."Id" = l."UserId" AND u."IsActive"
         {PlanJoin("l", Kind)}
-        WHERE l."Id" > @after AND l."Status" = 'Approved' AND NOT l."IsDeleted" AND l."RemindersOn"
+        WHERE l."Id" > @after AND NOT l."IsDeleted" AND l."RemindersOn"
           AND {PlanKeySql.Column(PlanFeatureKeys.Reminders)} = 1
           AND {HasValidToken("l")}
         ORDER BY l."Id"

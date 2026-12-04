@@ -83,7 +83,8 @@ public class PushCollapseSeamTests
             Assert.Equal(push.Tag, spec.Tag);
             Assert.Null(spec.CollapseKey);
             Assert.Null(FcmService.ToMessage(spec).Android.CollapseKey);
-            Assert.Equal(push.Tag, FcmService.ToMessage(spec).Android.Notification.Tag);
+            Assert.Equal(push.Tag, FcmService.ToMessage(spec).Data["tag"]);
+            Assert.Null(FcmService.ToMessage(spec).Android.Notification);
         }
     }
 }

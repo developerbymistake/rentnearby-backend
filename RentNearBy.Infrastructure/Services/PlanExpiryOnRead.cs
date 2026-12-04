@@ -10,7 +10,7 @@ namespace RentNearBy.Infrastructure.Services;
 // Matrix L6 "on the first request": the owner's own non-Play row whose EndsAt passed is claimed now, with the same claim,
 // effects and PlanExpired push as PlanLifecycleService (whichever comes first wins; the other gets 0 rows). Play rows wait for sync.
 public sealed class PlanExpiryOnRead(
-    ApplicationDbContext db, ILiveSlotService slots, IPlanCatalogCache catalog, IRabbitMqPublisher publisher,
+    ApplicationDbContext db, ILiveSlotService slots, IPlanCatalogCache catalog,
     IListingCacheInvalidator invalidator, ILogger<PlanExpiryOnRead> logger)
 {
     private sealed class Claimed
@@ -60,7 +60,7 @@ public sealed class PlanExpiryOnRead(
                 {
                     var n = PlanNotifications.Expired(userId, row.FeatureKey, snapshot.GetPlan(row.PlanId)?.Name ?? "Your plan");
                     await PlanNotifications.ForSeekerEndAsync(db, n, row.FeatureKey, userId);
-                    db.NotificationEvents.Add(n);
+                    InboxPush.Stage(db, n, DateTime.UtcNow);
                     notifications.Add(n);
                 }
                 await db.SaveChangesAsync(ct);
@@ -76,8 +76,6 @@ public sealed class PlanExpiryOnRead(
         }
 
         await slots.AfterCommitAsync();
-        foreach (var n in notifications)
-            await PlanNotifications.PublishAsync(publisher, n, logger);
         foreach (var kind in kinds)
         {
             try

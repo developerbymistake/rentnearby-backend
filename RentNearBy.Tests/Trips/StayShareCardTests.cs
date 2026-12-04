@@ -112,7 +112,7 @@ public class StayShareCardTests(TestDatabase db) : IntegrationTestBase(db)
         return await ChatHandlers.SendMessage(conversation,
             new SendMessageRequest { Type = "stay_contact_share", PayloadJson = payload },
             new SendMessageRequestValidator(), Principal(caller), s.Uow, h.RateLimit, new NullHubContext(),
-            new RecordingPublisher(), s.Db, s.Http, h.Cache);
+            new RentNearBy.Infrastructure.Repositories.OutboxWriter(s.Db), s.Db, s.Http, h.Cache);
     }
 
     [IntegrationFact]

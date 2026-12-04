@@ -35,7 +35,7 @@ public class ServiceCollectionExtensionsTests
     [InlineData(typeof(PushDeliveryWorkerService))]
     [InlineData(typeof(PushDeadLetterWorkerService))]
     [InlineData(typeof(TripReminderService))]
-    [InlineData(typeof(NotificationPushWorkerService))]
+    [InlineData(typeof(StayJobPostedSeekerWorkerService))]
     public void TimedJob_IsRegisteredAsHostedService(Type worker)
     {
         var hosted = Registered()

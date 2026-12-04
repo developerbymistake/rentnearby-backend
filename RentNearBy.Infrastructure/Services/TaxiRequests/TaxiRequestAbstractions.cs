@@ -25,6 +25,8 @@ public enum TaxiNoticeKind
     BookingCancelled,
     RingsMissed,
     ChooseDriver,
+    // To the selected driver whose confirm window ran out.
+    SelectionMissed,
 }
 
 // PersonName is the other side's name for the copy that needs one ({driver}, {name}); Count is the number the copy shows
@@ -49,6 +51,7 @@ public static class TaxiNoticeTypes
         TaxiNoticeKind.BookingCancelled => NotificationTypes.TaxiBookingCancelled,
         TaxiNoticeKind.RingsMissed => NotificationTypes.TaxiRingsMissed,
         TaxiNoticeKind.ChooseDriver => NotificationTypes.TaxiChooseDriver,
+        TaxiNoticeKind.SelectionMissed => NotificationTypes.TaxiSelectionMissed,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown notice kind"),
     };
 }

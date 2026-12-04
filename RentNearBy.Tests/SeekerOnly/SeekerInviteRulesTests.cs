@@ -137,6 +137,8 @@ public class SeekerInviteRulesTests
         NotificationTypes.SocialJoinRequestsFull, NotificationTypes.PlanHidden, NotificationTypes.LinkJoined,
         NotificationTypes.FriendJoined, NotificationTypes.ProfileViewed,
         NotificationTypes.TravelLevelUp,
+        NotificationTypes.TripMemberLeft, NotificationTypes.PlanHiddenOwner, NotificationTypes.TripHostShared,
+        NotificationTypes.TravellerBookingTomorrow, NotificationTypes.TripShortlistReminder,
     ];
 
     // Sent to hosts, drivers, admins or any role (TripReminder and TaxiTripEnded reach both sides).
@@ -159,6 +161,9 @@ public class SeekerInviteRulesTests
         NotificationTypes.StayEditRejected, NotificationTypes.FestivalReminder, NotificationTypes.PlanLimitsChanged,
         NotificationTypes.OwnerMorningReminder, NotificationTypes.PlansStarting, NotificationTypes.OwnerBookingTomorrow,
         NotificationTypes.StayEnquiryRing, NotificationTypes.StayEnquiryRingEnded, NotificationTypes.StayEnquiryRingMissed,
+        NotificationTypes.StayRemovedByAdmin, NotificationTypes.TaxiRemovedByAdmin, NotificationTypes.StayJobClosedByAdmin,
+        NotificationTypes.StayJobRemovedByAdmin, NotificationTypes.TaxiSelectionMissed, NotificationTypes.ListingReported,
+        NotificationTypes.ChatMessage, NotificationTypes.Broadcast,
     ];
 
     [Fact]

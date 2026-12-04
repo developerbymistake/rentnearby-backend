@@ -177,7 +177,7 @@ public static class ChatHandlers
     public static async Task<IResult> SendMessage(
         Guid conversationId, SendMessageRequest request, IValidator<SendMessageRequest> validator,
         ClaimsPrincipal principal, IUnitOfWork unitOfWork, IRateLimitService rateLimiter,
-        IHubContext<ChatHub> hubContext, IRabbitMqPublisher publisher,
+        IHubContext<ChatHub> hubContext, IOutboxWriter outbox,
         ApplicationDbContext db, HttpContext httpContext, IMemoryCache cache)
     {
         var validation = await validator.ValidateAsync(request);
@@ -270,6 +270,8 @@ public static class ChatHandlers
         };
 
         await unitOfWork.Messages.AddAsync(message);
+        var preview = await BuildPreviewAsync(message, unitOfWork, cache);
+        await StageChatPushAsync(outbox, db, conversation, callerId, otherPartyId, message, preview);
 
         try
         {
@@ -305,9 +307,9 @@ public static class ChatHandlers
 
         // Only reached once the message is durably persisted — see ApplyToConversationAsync's
         // own comment for why this ordering matters.
-        var (recipientUnreadCount, preview) = await ApplyToConversationAsync(conversation, callerId, otherPartyId, message, unitOfWork, cache);
+        outbox.Wake();
+        var recipientUnreadCount = await ApplyToConversationAsync(conversation, otherPartyId, message, preview, unitOfWork);
         await BroadcastMessageAsync(hubContext, conversation, message, isNewMessage: true, recipientUnreadCount: recipientUnreadCount);
-        await PublishPushNotificationAsync(publisher, db, conversation, callerId, otherPartyId, message, preview);
 
         return CreatedResponse(message.ToDto(isMine: true), $"/api/v1/chat/conversations/{conversationId}/messages/{message.Id}");
     }
@@ -373,7 +375,7 @@ public static class ChatHandlers
     public static async Task<IResult> RespondContact(
         Guid messageId, RespondContactRequest request,
         ClaimsPrincipal principal, IUnitOfWork unitOfWork, IHubContext<ChatHub> hubContext, IMemoryCache cache,
-        ApplicationDbContext db, IRabbitMqPublisher publisher, IRateLimitService rateLimiter, HttpContext httpContext)
+        ApplicationDbContext db, IOutboxWriter outbox, IRateLimitService rateLimiter, HttpContext httpContext)
     {
         if (!UsersHandlers.TryGetUserId(principal, out var callerId)) return UnauthorizedResponse();
 
@@ -432,6 +434,8 @@ public static class ChatHandlers
         };
 
         await unitOfWork.Messages.AddAsync(response);
+        var preview = await BuildPreviewAsync(response, unitOfWork, cache);
+        await StageChatPushAsync(outbox, db, conversation, callerId, otherPartyId, response, preview, responder.Name);
 
         try
         {
@@ -448,9 +452,9 @@ public static class ChatHandlers
             throw;
         }
 
-        var (recipientUnreadCount, preview) = await ApplyToConversationAsync(conversation, callerId, otherPartyId, response, unitOfWork, cache);
+        outbox.Wake();
+        var recipientUnreadCount = await ApplyToConversationAsync(conversation, otherPartyId, response, preview, unitOfWork);
         await BroadcastMessageAsync(hubContext, conversation, response, isNewMessage: true, recipientUnreadCount: recipientUnreadCount);
-        await PublishPushNotificationAsync(publisher, db, conversation, callerId, otherPartyId, response, preview, responder.Name);
 
         return OkResponse(response.ToDto(isMine: true));
     }
@@ -460,7 +464,7 @@ public static class ChatHandlers
     public static async Task<IResult> RespondSchedule(
         Guid messageId, RespondScheduleRequest request, IValidator<RespondScheduleRequest> validator,
         ClaimsPrincipal principal, IUnitOfWork unitOfWork, IHubContext<ChatHub> hubContext, IMemoryCache cache,
-        ApplicationDbContext db, IRabbitMqPublisher publisher, IRateLimitService rateLimiter, HttpContext httpContext)
+        ApplicationDbContext db, IOutboxWriter outbox, IRateLimitService rateLimiter, HttpContext httpContext)
     {
         var validation = await validator.ValidateAsync(request);
         if (!validation.IsValid) return BadRequestResponse(validation.Errors[0].ErrorMessage);
@@ -525,6 +529,8 @@ public static class ChatHandlers
                 CreatedAt = DateTime.UtcNow,
             };
             await unitOfWork.Messages.AddAsync(counter);
+            var counterPreview = await BuildPreviewAsync(counter, unitOfWork, cache);
+            await StageChatPushAsync(outbox, db, conversation, callerId, otherPartyId, counter, counterPreview);
 
             try
             {
@@ -545,14 +551,14 @@ public static class ChatHandlers
                 throw;
             }
 
-            var (counterRecipientUnreadCount, counterPreview) = await ApplyToConversationAsync(conversation, callerId, otherPartyId, counter, unitOfWork, cache);
+            outbox.Wake();
+            var counterRecipientUnreadCount = await ApplyToConversationAsync(conversation, otherPartyId, counter, counterPreview, unitOfWork);
             await BroadcastMessageAsync(hubContext, conversation, counter, isNewMessage: true, recipientUnreadCount: counterRecipientUnreadCount);
             // The original proposal's PayloadJson was persisted as "superseded" above — without
             // this, the other party's screen kept showing it as pending/actionable until they
             // left and re-entered the conversation (forcing a REST refetch). Not a new unread
             // message, so no recipientUnreadCount needed here.
             await BroadcastMessageAsync(hubContext, conversation, original, isNewMessage: false);
-            await PublishPushNotificationAsync(publisher, db, conversation, callerId, otherPartyId, counter, counterPreview);
             return OkResponse(counter.ToDto(isMine: true));
         }
 
@@ -603,6 +609,8 @@ public static class ChatHandlers
         };
 
         await unitOfWork.Messages.AddAsync(response);
+        var preview = await BuildPreviewAsync(response, unitOfWork, cache);
+        await StageChatPushAsync(outbox, db, conversation, callerId, otherPartyId, response, preview);
 
         try
         {
@@ -619,9 +627,9 @@ public static class ChatHandlers
             throw;
         }
 
-        var (recipientUnreadCount, preview) = await ApplyToConversationAsync(conversation, callerId, otherPartyId, response, unitOfWork, cache);
+        outbox.Wake();
+        var recipientUnreadCount = await ApplyToConversationAsync(conversation, otherPartyId, response, preview, unitOfWork);
         await BroadcastMessageAsync(hubContext, conversation, response, isNewMessage: true, recipientUnreadCount: recipientUnreadCount);
-        await PublishPushNotificationAsync(publisher, db, conversation, callerId, otherPartyId, response, preview);
         return OkResponse(response.ToDto(isMine: true));
     }
 
@@ -910,12 +918,11 @@ public static class ChatHandlers
     // LastMessagePreview/the unread bump from ever pointing at a message that didn't actually
     // make it in, without needing a wrapping transaction. Returns the recipient's fresh unread
     // count for the caller to broadcast live.
-    private static async Task<(int RecipientUnreadCount, string Preview)> ApplyToConversationAsync(Conversation conversation, Guid senderId, Guid recipientId, Message message, IUnitOfWork unitOfWork, IMemoryCache cache)
+    // The recipient's new unread count.
+    private static async Task<int> ApplyToConversationAsync(Conversation conversation, Guid recipientId, Message message, string preview, IUnitOfWork unitOfWork)
     {
-        var preview = await BuildPreviewAsync(message, unitOfWork, cache);
         var recipientIsRenter = recipientId == conversation.RenterId;
-        var unread = await unitOfWork.Conversations.ApplyIncomingMessageAsync(conversation.Id, message.CreatedAt, preview, recipientIsRenter);
-        return (unread, preview);
+        return await unitOfWork.Conversations.ApplyIncomingMessageAsync(conversation.Id, message.CreatedAt, preview, recipientIsRenter);
     }
 
     // Parses payloadJson as a JSON object and sets `key` to `value`, preserving every other
@@ -1163,32 +1170,34 @@ public static class ChatHandlers
             .SendAsync("UnreadCountChanged", new { conversationId = conversation.Id, unreadCount = recipientUnreadCount });
     }
 
-    // Fire-and-forget by design: a slow/failed publish here must never block the
-    // sender's response. The consumer worker resolves device tokens and sends the
-    // actual push independently (see ChatMessageNotificationWorkerService).
-    private static async Task PublishPushNotificationAsync(
-        IRabbitMqPublisher publisher, ApplicationDbContext db, Conversation conversation,
+    // The push of one chat message: an outbox row (no inbox row, the chat list is the inbox) added to this unit of work before
+    // the message is saved, so message and push commit together or not at all.
+    private static async Task StageChatPushAsync(
+        IOutboxWriter outbox, ApplicationDbContext db, Conversation conversation,
         Guid senderId, Guid recipientId, Message message, string preview, string? knownSenderName = null)
     {
-        try
+        var senderName = knownSenderName;
+        if (senderName == null)
         {
-            var senderName = knownSenderName
-                ?? await db.Users.AsNoTracking().Where(u => u.Id == senderId).Select(u => u.Name).FirstOrDefaultAsync();
-            var payload = JsonSerializer.Serialize(new
+            try
             {
-                recipientUserId = recipientId,
-                conversationId = conversation.Id,
-                senderName = senderName ?? "Someone",
-                preview,
-                messageId = message.Id,
-                createdAt = DateTime.SpecifyKind(message.CreatedAt, DateTimeKind.Utc),
-            });
-            await publisher.PublishAsync("chat.message.push", payload);
+                senderName = await db.Users.AsNoTracking().Where(u => u.Id == senderId).Select(u => u.Name).FirstOrDefaultAsync();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // A name that cannot be read never fails the send.
+            }
         }
-        catch
-        {
-            // Never let a push-notification publish failure fail the message send itself.
-        }
+        outbox.AddPush(ChatPush(recipientId, conversation.Id, message, senderName, preview), DateTime.UtcNow);
+    }
+
+    // No expiry (the whole retry ladder; the app drops a repeated message_id) and no route (the app opens conversation_id).
+    public static OutboxPushPayload ChatPush(Guid recipientId, Guid conversationId, Message message, string? senderName, string preview)
+    {
+        var key = InboxPushKeys.Chat(message.Id);
+        return new OutboxPushPayload(
+            key, recipientId, null, senderName ?? "Someone", preview, null, null, key, Kind: NotificationTypes.ChatMessage,
+            Data: PushContract.ChatData(conversationId, message.Id, message.CreatedAt));
     }
 
     // Lazily reconciles a conversation's Status against its underlying listing's

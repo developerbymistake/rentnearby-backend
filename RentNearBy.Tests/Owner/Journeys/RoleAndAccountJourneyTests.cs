@@ -65,6 +65,11 @@ public class RoleAndAccountJourneyTests
             var delete = src.IndexOf("DeviceTokenCleanup.DeleteAllAsync", StringComparison.Ordinal);
             Assert.True(stamp > 0 && delete > stamp, file);
         }
-        Assert.Contains("SendGoLiveNotificationAsync(hubContext, publisher, notification, targetTokens: tokenCopy)", Src("RentNearBy.Api", "Handlers", "AdminRoleHandlers.cs"));
+        // "Role updated" is staged after the copy (its outbox payload keeps it for every retry) and before the delete.
+        var role = Src("RentNearBy.Api", "Handlers", "AdminRoleHandlers.cs");
+        var copy = role.IndexOf("PushTokenSnapshot.ValidTokensAsync(db, user.Id)", StringComparison.Ordinal);
+        var staged = role.IndexOf("InboxPush.Stage(db, notification, DateTime.UtcNow, targetTokens: tokenCopy)", StringComparison.Ordinal);
+        Assert.True(copy > 0 && staged > copy && role.IndexOf("DeviceTokenCleanup.DeleteAllAsync", StringComparison.Ordinal) > staged);
+        Assert.DoesNotContain("NotificationEvents.Add(", role);
     }
 }

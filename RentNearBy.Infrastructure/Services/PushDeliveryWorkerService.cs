@@ -12,7 +12,6 @@ using RentNearBy.Core.Entities;
 using RentNearBy.Core.Entities.TaxiRequests;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Models;
-using RentNearBy.Core.Models.StayRing;
 using RentNearBy.Core.Models.TaxiRequests;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Repositories;
@@ -22,6 +21,13 @@ namespace RentNearBy.Infrastructure.Services;
 public sealed record PushDelivery(ulong Tag, OutboxPushPayload? Payload, int Attempt);
 
 public enum PushVerdict { Ack, Retry, Dead }
+
+// A message on its way to a retry or dead queue. Partial: it replaces an original of which some recipients may be served.
+public sealed record PushHop(ulong Tag, ConfirmedMessage Message, bool Partial);
+
+// Verdicts in batch order. Replacements: what to publish again instead of the original (a fan-out page that reached only some
+// of its users goes back with the others).
+public sealed record PushBatchResult(IReadOnlyList<PushVerdict> Verdicts, IReadOnlyDictionary<int, OutboxPushPayload> Replacements);
 
 public interface IPushDeliveryStore
 {
@@ -102,11 +108,13 @@ public sealed class PushDeliveryStore(IServiceScopeFactory scopeFactory) : IPush
 }
 
 // One batch: one token query, one NotificationEvent query, one role query (only when it holds a traveller push), FCM in chunks
-// of 500, one UPDATE for dead tokens.
-// A message is delivered when any of its tokens took it; only an all-transient failure retries (so a three-device user never gets duplicates).
+// of 500, one UPDATE for dead tokens. Tokens are looked up here, at send time, so a queued push of a logged-out user reaches
+// nobody (only a payload with its own token copy does).
+// A recipient is served when any of his tokens took it; only an all-transient failure retries (so a three-device user never gets
+// duplicates). A fan-out page (UserIds) is judged per user and only the users not served go round again.
 // A payload past its ExpiresAtUtc is acked and counted, never sent.
-// Ring and ring end data carry no key (contract 10); a ring's expiresAt is the payload expiry, which FcmService turns into the TTL,
-// and its sentAt is this send (a retry hop too), so the app's clock offset is measured against the moment the TTL starts.
+// The message itself is PushContract.Build: data-only, high priority, with the recipient's id; a retry hop rebuilds it, so a
+// ring's sentAt and TTL are those of this send.
 public static class PushBatchProcessor
 {
     public static Task<IReadOnlyList<PushVerdict>> ProcessAsync(
@@ -115,19 +123,29 @@ public static class PushBatchProcessor
 
     public static async Task<IReadOnlyList<PushVerdict>> ProcessAsync(
         IReadOnlyList<PushDelivery> batch, IPushDeliveryStore store, IFcmService fcm, ILogger logger, DateTime utcNow, CancellationToken ct)
+        => (await RunAsync(batch, store, fcm, logger, utcNow, ct)).Verdicts;
+
+    public static bool IsPage(OutboxPushPayload? payload) => payload?.UserIds is { Count: > 0 };
+
+    private static IEnumerable<Guid> Recipients(OutboxPushPayload p) => IsPage(p) ? p.UserIds!.Distinct() : [p.UserId];
+
+    public static async Task<PushBatchResult> RunAsync(
+        IReadOnlyList<PushDelivery> batch, IPushDeliveryStore store, IFcmService fcm, ILogger logger, DateTime utcNow, CancellationToken ct)
     {
         var verdicts = new PushVerdict[batch.Count];
+        var replacements = new Dictionary<int, OutboxPushPayload>();
+        var result = new PushBatchResult(verdicts, replacements);
         var live = new List<int>(batch.Count);
         var expired = 0;
         for (var i = 0; i < batch.Count; i++)
         {
             var p = batch[i].Payload;
-            if (p is null || p.UserId == Guid.Empty) verdicts[i] = PushVerdict.Dead;
+            if (p is null || (p.UserId == Guid.Empty && !IsPage(p))) verdicts[i] = PushVerdict.Dead;
             else if (IsExpired(p, utcNow)) { verdicts[i] = PushVerdict.Ack; expired++; }
             else live.Add(i);
         }
         if (expired > 0) logger.LogInformation("Dropped {Count} expired pushes without sending", expired);
-        if (live.Count == 0) return verdicts;
+        if (live.Count == 0) return result;
 
         // A ring whose offer the driver already answered (in-app list) or that already closed is acked, never sent.
         var ringOffers = live.Select(i => RingOfferId(batch[i].Payload!)).Where(id => id != null).Select(id => id!.Value).Distinct().ToList();
@@ -144,7 +162,7 @@ public static class PushBatchProcessor
                     return true;
                 });
                 logger.LogInformation("Dropped {Count} rings of offers no longer ringing", before - live.Count);
-                if (live.Count == 0) return verdicts;
+                if (live.Count == 0) return result;
             }
         }
 
@@ -163,11 +181,11 @@ public static class PushBatchProcessor
                     return true;
                 });
                 logger.LogInformation("Dropped {Count} stay rings of enquiries no longer ringing", before - live.Count);
-                if (live.Count == 0) return verdicts;
+                if (live.Count == 0) return result;
             }
         }
 
-        var userIds = live.Select(i => batch[i].Payload!.UserId).Distinct().ToList();
+        var userIds = live.SelectMany(i => Recipients(batch[i].Payload!)).Distinct().ToList();
         var eventIds = live.Select(i => batch[i].Payload!.NotificationId).Where(id => id != null).Select(id => id!.Value).Distinct().ToList();
         var tokenRows = await store.GetTokensAsync(userIds, ct);
         var tokens = tokenRows.ToLookup(r => r.UserId, r => r.Token);
@@ -176,44 +194,39 @@ public static class PushBatchProcessor
         // A traveller push reaches only an account whose live role is SEEKER; the inbox row stays (hidden from other roles).
         var travellerUsers = live.Select(i => batch[i].Payload!)
             .Where(p => HasType(p, types) && TravellerOnly.IsTravellerPush(TypeOf(p, types), p.Route))
-            .Select(p => p.UserId).Distinct().ToList();
+            .SelectMany(Recipients).Distinct().ToList();
         IReadOnlySet<Guid> seekers = travellerUsers.Count == 0 ? new HashSet<Guid>() : await store.GetSeekersAsync(travellerUsers, ct);
         var notSeeker = 0;
 
         var specs = new List<FcmMessageSpec>();
-        var owner = new List<int>();
+        var owner = new List<(int Index, Guid UserId)>();
         foreach (var i in live)
         {
             var p = batch[i].Payload!;
             if (!HasType(p, types)) { verdicts[i] = PushVerdict.Ack; continue; }
+            if (p.NotificationId is null && string.IsNullOrWhiteSpace(p.Kind))
+                logger.LogWarning("Push {Key} names no type, sent as a trip reminder", p.Key);
             var type = TypeOf(p, types);
-            if (TravellerOnly.IsTravellerPush(type, p.Route) && !seekers.Contains(p.UserId)) { verdicts[i] = PushVerdict.Ack; notSeeker++; continue; }
-            var userTokens = PushTargets.Tokens(p, tokens[p.UserId]);
-            if (userTokens.Count == 0) { verdicts[i] = PushVerdict.Ack; continue; }
-            var data = new Dictionary<string, string>();
-            if (p.Data != null)
-                foreach (var kv in p.Data)
-                    if (kv.Value != null) data[kv.Key] = kv.Value;
-            data["notification_type"] = NotificationTypes.ToWireValue(type);
-            if (RingPushTypes.IsRing(type))
+            var traveller = TravellerOnly.IsTravellerPush(type, p.Route);
+            var shortened = false;
+            foreach (var userId in Recipients(p))
             {
-                data.Remove("key");
-                if (p.ExpiresAtUtc is { } expires) data["expiresAt"] = TaxiRingPayload.Instant(expires);
-                data["sentAt"] = TaxiRingPayload.Instant(utcNow);
-            }
-            else if (RingPushTypes.IsRingEnd(type)) data.Remove("key");
-            else data["key"] = p.Key;
-            if (p.Route != null) data["action_route"] = p.Route;
-            if (p.ArgsJson != null) data["action_args_json"] = p.ArgsJson;
-            foreach (var token in userTokens)
-            {
+                if (traveller && !seekers.Contains(userId)) { notSeeker++; continue; }
+                var userTokens = PushTargets.Tokens(p, tokens[userId]);
+                if (userTokens.Count == 0) continue;
+                var wire = PushContract.Build(p, userId, type, utcNow);
+                shortened |= wire.Shortened;
                 var tag = string.IsNullOrEmpty(p.Tag) ? p.Key : p.Tag;
-                specs.Add(new FcmMessageSpec(token, p.Title, p.Body, data, tag, data.GetValueOrDefault("collapse") == "1" ? tag : null));
-                owner.Add(i);
+                foreach (var token in userTokens)
+                {
+                    specs.Add(new FcmMessageSpec(token, p.Title, p.Body, wire.Data, tag, wire.CollapseKey, wire.TimeToLive));
+                    owner.Add((i, userId));
+                }
             }
+            if (shortened) logger.LogWarning("Push {Key} was shortened to fit the FCM data limit", p.Key);
         }
         if (notSeeker > 0) logger.LogInformation("Dropped {Count} traveller pushes to accounts that are not seekers", notSeeker);
-        if (specs.Count == 0) return verdicts;
+        if (specs.Count == 0) return result;
 
         IReadOnlyList<FcmSendOutcome> outcomes;
         try
@@ -226,8 +239,8 @@ public static class PushBatchProcessor
             outcomes = Enumerable.Repeat(FcmSendOutcome.Failed, specs.Count).ToList();
         }
 
-        var sent = new HashSet<int>();
-        var transient = new HashSet<int>();
+        var sent = new HashSet<(int, Guid)>();
+        var transient = new HashSet<(int, Guid)>();
         var dead = new HashSet<string>();
         for (var s = 0; s < specs.Count; s++)
         {
@@ -236,15 +249,20 @@ public static class PushBatchProcessor
             else if (outcome == FcmSendOutcome.InvalidToken) dead.Add(specs[s].Token);
             else transient.Add(owner[s]);
         }
-        foreach (var i in owner.Distinct())
-            verdicts[i] = sent.Contains(i) || !transient.Contains(i) ? PushVerdict.Ack : PushVerdict.Retry;
+        foreach (var message in owner.Distinct().GroupBy(o => o.Index))
+        {
+            var failed = message.Where(o => !sent.Contains(o) && transient.Contains(o)).Select(o => o.UserId).ToList();
+            verdicts[message.Key] = failed.Count == 0 ? PushVerdict.Ack : PushVerdict.Retry;
+            var p = batch[message.Key].Payload!;
+            if (failed.Count > 0 && IsPage(p)) replacements[message.Key] = p with { UserIds = failed };
+        }
 
         if (dead.Count > 0)
         {
             try { await store.MarkInvalidAsync(dead, ct); }
             catch (Exception ex) when (ex is not OperationCanceledException) { logger.LogWarning(ex, "Could not mark {Count} dead tokens", dead.Count); }
         }
-        return verdicts;
+        return result;
     }
 
     public static bool IsExpired(OutboxPushPayload payload, DateTime utcNow)
@@ -278,11 +296,12 @@ public static class PushBatchProcessor
     }
 }
 
-// Consumes push.send: prefetch 200, up to 200 messages or 150 ms per batch, two batch loops. Retry hops go through the confirmed
-// publisher (30 s, 5 min, then push.dead) before the original is acked. Delivery is at-least-once; the FCM tag lets a duplicate replace.
+// Consumes push.send: prefetch 200, up to 200 messages or 150 ms per batch, two batch loops. Fan-out pages (UserIds) go to a
+// third loop, one page at a time, so a ring never waits behind them. Retry hops go through the confirmed publisher (30 s, 5 min,
+// 1 h, then push.dead) before the original is acked. Delivery is at-least-once; the app drops a repeat of the same tag and key.
 public sealed class PushDeliveryWorkerService : BackgroundService
 {
-    public const int Prefetch = 200, MaxBatch = 200, BatchWaitMs = 150, Loops = 2;
+    public const int Prefetch = 200, MaxBatch = 200, BatchWaitMs = 150, Loops = 2, RepublishDelayMs = 5000;
 
     private readonly ConnectionFactory _factory;
     private readonly IPushDeliveryStore _store;
@@ -323,16 +342,19 @@ public sealed class PushDeliveryWorkerService : BackgroundService
                 await channel.BasicQosAsync(0, Prefetch, false, stoppingToken);
 
                 var inbox = Channel.CreateUnbounded<PushDelivery>();
+                var pages = Channel.CreateUnbounded<PushDelivery>();
                 var consumer = new AsyncEventingBasicConsumer(channel);
                 consumer.ReceivedAsync += (_, ea) =>
                 {
-                    inbox.Writer.TryWrite(Parse(ea));
+                    var delivery = Parse(ea);
+                    (PushBatchProcessor.IsPage(delivery.Payload) ? pages : inbox).Writer.TryWrite(delivery);
                     return Task.CompletedTask;
                 };
                 await channel.BasicConsumeAsync(RabbitTopology.SendQueue, autoAck: false, consumer: consumer, cancellationToken: stoppingToken);
                 _logger.LogInformation("PushDeliveryWorkerService consuming '{Queue}'", RabbitTopology.SendQueue);
 
-                var loops = Enumerable.Range(0, Loops).Select(_ => LoopAsync(channel, inbox.Reader, stoppingToken)).ToArray();
+                var loops = Enumerable.Range(0, Loops).Select(_ => LoopAsync(channel, inbox.Reader, MaxBatch, stoppingToken))
+                    .Append(LoopAsync(channel, pages.Reader, 1, stoppingToken)).ToArray();
                 await Task.WhenAny(loops.Append(BeatWhileConnectedAsync(channel, stoppingToken)));
                 if (stoppingToken.IsCancellationRequested) break;
                 throw new InvalidOperationException("push delivery loop stopped");
@@ -360,16 +382,16 @@ public sealed class PushDeliveryWorkerService : BackgroundService
         while (await timer.WaitForNextTickAsync(ct));
     }
 
-    private async Task LoopAsync(IChannel channel, ChannelReader<PushDelivery> reader, CancellationToken ct)
+    private async Task LoopAsync(IChannel channel, ChannelReader<PushDelivery> reader, int maxBatch, CancellationToken ct)
     {
         while (await reader.WaitToReadAsync(ct))
         {
-            var batch = new List<PushDelivery>(MaxBatch);
+            var batch = new List<PushDelivery>(maxBatch);
             using var window = CancellationTokenSource.CreateLinkedTokenSource(ct);
             window.CancelAfter(BatchWaitMs);
             try
             {
-                while (batch.Count < MaxBatch)
+                while (batch.Count < maxBatch)
                 {
                     if (reader.TryRead(out var next)) { batch.Add(next); continue; }
                     if (batch.Count == 0 || !await reader.WaitToReadAsync(window.Token)) break;
@@ -385,9 +407,11 @@ public sealed class PushDeliveryWorkerService : BackgroundService
     private async Task HandleBatchAsync(IChannel channel, List<PushDelivery> batch, CancellationToken ct)
     {
         IReadOnlyList<PushVerdict> verdicts;
+        IReadOnlyDictionary<int, OutboxPushPayload> replacements = new Dictionary<int, OutboxPushPayload>();
         try
         {
-            verdicts = await PushBatchProcessor.ProcessAsync(batch, _store, _fcm, _logger, ct);
+            var result = await PushBatchProcessor.RunAsync(batch, _store, _fcm, _logger, DateTime.UtcNow, ct);
+            (verdicts, replacements) = (result.Verdicts, result.Replacements);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -395,7 +419,7 @@ public sealed class PushDeliveryWorkerService : BackgroundService
             verdicts = Enumerable.Repeat(PushVerdict.Retry, batch.Count).ToList();
         }
 
-        var hops = new List<(PushDelivery Delivery, ConfirmedMessage Message)>();
+        var hops = new List<PushHop>();
         var now = DateTime.UtcNow;
         var dropped = 0;
         for (var i = 0; i < batch.Count; i++)
@@ -408,17 +432,60 @@ public sealed class PushDeliveryWorkerService : BackgroundService
                 continue;
             }
             var failures = batch[i].Attempt + 1;
-            var body = batch[i].Payload is { } p ? JsonSerializer.Serialize(p with { Attempt = failures }, Json) : string.Empty;
-            hops.Add((batch[i], new ConfirmedMessage(RabbitTopology.Exchange, route, body, batch[i].Payload?.Key ?? Guid.NewGuid().ToString("N"), failures)));
+            var replacement = replacements.GetValueOrDefault(i);
+            var again = replacement ?? batch[i].Payload;
+            var body = again is { } p ? JsonSerializer.Serialize(p with { Attempt = failures }, Json) : string.Empty;
+            hops.Add(new PushHop(batch[i].Tag,
+                new ConfirmedMessage(RabbitTopology.Exchange, route, body, batch[i].Payload?.Key ?? Guid.NewGuid().ToString("N"), failures),
+                replacement is not null));
         }
         if (dropped > 0) _logger.LogInformation("Dropped {Count} expiring pushes that would outlive their retry", dropped);
         if (hops.Count == 0) return;
 
-        var results = await _publisher.PublishBatchAsync(hops.Select(h => h.Message).ToList(), ct);
-        for (var i = 0; i < hops.Count; i++)
+        await SettleAsync(hops, _publisher,
+            tag => channel.BasicAckAsync(tag, false, ct).AsTask(),
+            tag => channel.BasicNackAsync(tag, false, true, ct).AsTask(),
+            token => Task.Delay(RepublishDelayMs, token), _logger, ct);
+    }
+
+    // An original is acked only once its hop is confirmed. An unconfirmed hop of a whole message is requeued (nobody was
+    // served). A partial one is never requeued: the original still names the users already served, so its replacement is
+    // published again after a pause until confirmed. Only the page loop holds such hops, so rings do not wait. On shutdown
+    // the pause is cancelled and the closing channel gives the unacked original back to the broker.
+    public static async Task SettleAsync(
+        IReadOnlyList<PushHop> hops, IConfirmedPublisher publisher, Func<ulong, Task> ack, Func<ulong, Task> requeue,
+        Func<CancellationToken, Task> pause, ILogger logger, CancellationToken ct)
+    {
+        var pending = hops;
+        while (true)
         {
-            if (results[i].Confirmed) await channel.BasicAckAsync(hops[i].Delivery.Tag, false, ct);
-            else await channel.BasicNackAsync(hops[i].Delivery.Tag, false, true, ct);
+            var confirmed = await PublishHopsAsync(pending, publisher, logger, ct);
+            var again = new List<PushHop>();
+            for (var i = 0; i < pending.Count; i++)
+            {
+                if (confirmed[i]) await ack(pending[i].Tag);
+                else if (pending[i].Partial) again.Add(pending[i]);
+                else await requeue(pending[i].Tag);
+            }
+            if (again.Count == 0) return;
+            logger.LogWarning("{Count} partly delivered pushes could not be queued again, retrying in {Delay} ms", again.Count, RepublishDelayMs);
+            await pause(ct);
+            pending = again;
+        }
+    }
+
+    private static async Task<IReadOnlyList<bool>> PublishHopsAsync(
+        IReadOnlyList<PushHop> hops, IConfirmedPublisher publisher, ILogger logger, CancellationToken ct)
+    {
+        try
+        {
+            var results = await publisher.PublishBatchAsync(hops.Select(h => h.Message).ToList(), ct);
+            return hops.Select((_, i) => i < results.Count && results[i].Confirmed).ToList();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Publishing {Count} push retries failed", hops.Count);
+            return new bool[hops.Count];
         }
     }
 

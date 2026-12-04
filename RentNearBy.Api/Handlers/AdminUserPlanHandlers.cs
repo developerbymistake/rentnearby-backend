@@ -127,7 +127,7 @@ public static class AdminUserPlanHandlers
         }
     }
 
-    // SignalR only: the row was already published to notification.push by the plan service.
+    // SignalR only: the plan service already wrote the phone push (outbox) with the row.
     internal static async Task PushNotificationAsync(IHubContext<NotificationHub> hubContext, NotificationEvent notification)
     {
         try

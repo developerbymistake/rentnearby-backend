@@ -2,9 +2,11 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using NpgsqlTypes;
 using RentNearBy.Core.Entities;
+using RentNearBy.Core.Entities.Buddy;
 using RentNearBy.Core.Entities.TaxiRequests;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Buddy;
 using RentNearBy.Core.Models.TaxiRequests;
 using RentNearBy.Core.Models.Outings;
 using RentNearBy.Infrastructure.Data;
@@ -25,16 +27,29 @@ public class TripRepository(ApplicationDbContext context) : Repository<Trip>(con
         var active = OutingStates.Active;
         var exact = OutingDateModes.Exact;
         var plan = OutingKinds.Plan;
+        var eventKind = OutingKinds.Event;
+        // Mute is the owner's setting only (TripTimerService): the members of a muted plan are still reminded. A plan is picked
+        // while somebody is left to tell: the unmuted owner (d3/d0 key) or its Joined members (d3m/d0m key). A muted plan
+        // without members is never picked.
+        var joined = TripMemberStatuses.Joined;
         var ids = await _context.Database
             .SqlQuery<Guid>($"""
                 SELECT t."Id" AS "Value" FROM "Trips" t
-                WHERE t."State" = {active} AND t."Kind" = {plan} AND t."DateMode" = {exact} AND t."MutedAt" IS NULL
+                WHERE t."State" = {active} AND ((t."Kind" = {plan} AND t."DateMode" = {exact}) OR t."Kind" = {eventKind})
                   AND t."LockedAt" IS NULL AND t."HiddenByAdminAt" IS NULL
                   AND ({after}::uuid IS NULL OR t."Id" > {after}::uuid)
-                  AND ((t."StartDate" = ANY({startsIn}) AND NOT EXISTS (SELECT 1 FROM "TripPushLogs" p
-                          WHERE p."DedupeKey" = 'd3:' || t."Id"::text || ':' || to_char(t."StartDate", 'YYYYMMDD')))
-                    OR (t."StartDate" = ANY({startsToday}) AND NOT EXISTS (SELECT 1 FROM "TripPushLogs" p
-                          WHERE p."DedupeKey" = 'd0:' || t."Id"::text || ':' || to_char(t."StartDate", 'YYYYMMDD'))))
+                  AND ((t."StartDate" = ANY({startsIn}) AND (
+                          (t."MutedAt" IS NULL AND NOT EXISTS (SELECT 1 FROM "TripPushLogs" p
+                              WHERE p."DedupeKey" = 'd3:' || t."Id"::text || ':' || to_char(t."StartDate", 'YYYYMMDD')))
+                          OR (EXISTS (SELECT 1 FROM "TripMembers" m WHERE m."TripId" = t."Id" AND m."Status" = {joined})
+                              AND NOT EXISTS (SELECT 1 FROM "TripPushLogs" p
+                              WHERE p."DedupeKey" = 'd3m:' || t."Id"::text || ':' || to_char(t."StartDate", 'YYYYMMDD')))))
+                    OR (t."StartDate" = ANY({startsToday}) AND (
+                          (t."MutedAt" IS NULL AND NOT EXISTS (SELECT 1 FROM "TripPushLogs" p
+                              WHERE p."DedupeKey" = 'd0:' || t."Id"::text || ':' || to_char(t."StartDate", 'YYYYMMDD')))
+                          OR (EXISTS (SELECT 1 FROM "TripMembers" m WHERE m."TripId" = t."Id" AND m."Status" = {joined})
+                              AND NOT EXISTS (SELECT 1 FROM "TripPushLogs" p
+                              WHERE p."DedupeKey" = 'd0m:' || t."Id"::text || ':' || to_char(t."StartDate", 'YYYYMMDD'))))))
                 ORDER BY t."Id"
                 LIMIT {size}
                 """)

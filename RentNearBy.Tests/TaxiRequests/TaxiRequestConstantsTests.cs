@@ -225,12 +225,12 @@ public class TaxiRequestConstantsTests
     }
 
     [Fact]
-    public void Thirteen_notice_kinds_map_to_thirteen_distinct_types_that_have_wire_values()
+    public void Fourteen_notice_kinds_map_to_fourteen_distinct_types_that_have_wire_values()
     {
         var kinds = Enum.GetValues<TaxiNoticeKind>();
-        Assert.Equal(13, kinds.Length);
+        Assert.Equal(14, kinds.Length);
         var types = kinds.Select(TaxiNoticeTypes.TypeOf).ToArray();
-        Assert.Equal(13, types.Distinct().Count());
+        Assert.Equal(14, types.Distinct().Count());
         Assert.All(types, t => Assert.NotEqual(t, NotificationTypes.ToWireValue(t)));
         Assert.Contains(nameof(TaxiNoticeKind.RingsMissed), kinds.Select(k => k.ToString()));
         Assert.Contains(nameof(TaxiNoticeKind.ChooseDriver), kinds.Select(k => k.ToString()));

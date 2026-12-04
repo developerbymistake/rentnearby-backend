@@ -4,8 +4,10 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using RentNearBy.Core.Entities;
+using RentNearBy.Core.Entities.Buddy;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Buddy;
 using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Data;
@@ -15,15 +17,17 @@ namespace RentNearBy.Infrastructure.Services;
 
 // Every 5 min (first pass at startup), one scope per pass, one transaction per row:
 //   1. Pending offers past ValidUntil -> Expired; the enquiry goes back to Asked (or Expired when its own window is over); push to both sides (offerexp:{offerId}:t|o).
+//      A change request or revised price on a booking that runs out tells both sides too (TripLapsePushes, row + push in the same transaction).
 //   2. Unconfirmed enquiries past ExpiresAt or whose check-in day has passed -> Expired, silently (the one final push is the morning reminder run);
-//      the shortlist row of that listing closes as NoReply so it joins the "No reply" list.
+//      the shortlist row of that listing closes as NoReply so it joins the "No reply" list. A stay ask that ends while the guest's price
+//      proposal waits also tells the host.
 //   3. IsUrgent refresh for open rows whose check-in is now within 72 h.
 //   4. Purges: push logs after 90 days, trip-less enquiries after 180 days, published outbox rows after 3 days,
 //      closed shortlist rows after 30 days, reminder runs after 30 days.
 //   7. Taxi FareSent leads past ExpiresAt -> Expired, silently.
 //   8. Shortlist items past ClosesAt (72 h) -> Closed/NoReply, silently; the morning run sends the one final push.
-//   9. Trip date reminders: 3 days before (d3, 48 h window), start day (d0, until that day ends), day after the last day
-//      (done, until that day ends); keyed by date, muted trips skipped.
+//   9. Date reminders of exact plans and of events: 3 days before (d3, 48 h window) and the start day (d0, until that day ends), to
+//      the owner (unless muted) and the Joined members; claimed once per trip and date (TripPushLog).
 // Pass 9 reads keyset pages of only un-done work (key not logged) until exhausted.
 //  12. Stay nudges (TripStayNudgeRunner): Quiet and ended pushes to the traveller, host ladder; held 22:00-07:00 IST.
 // Order: 1, 2, 12, 7, 8, 9, 3, 4. Skipped while the trip bookings setting is off.
@@ -151,6 +155,7 @@ public class TripTimerService(
             var posts = new List<TripChatPost>();
             TripEnquiry? lapsed = null;
             List<TripPendingPush> pushes = [];
+            var told = 0;
             await unitOfWork.BeginTransactionAsync();
             try
             {
@@ -179,6 +184,12 @@ public class TripTimerService(
                         lapsed = enquiry;
                     }
                 }
+                // A change request or a revised price sits on a booking: the booking stays, both sides are told it ran out.
+                else if (enquiry is { Kind: TripEnquiryKinds.Stay, Status: TripEnquiryStatuses.ConfirmedByBoth }
+                         && offer.Kind is TripOfferKinds.ChangeRequest or TripOfferKinds.Revised)
+                {
+                    told = await TripLapsePushes.WriteBookingAsync(db, unitOfWork.TripEnquiries, enquiry, offer.Kind, offer.Id, now, ct);
+                }
 
                 if (lapsed != null)
                 {
@@ -192,6 +203,7 @@ public class TripTimerService(
 
                 await unitOfWork.CommitTransactionAsync();
                 done++;
+                if (told > 0) sp.GetService<IOutboxSignal>()?.Wake();
             }
             catch (DbUpdateConcurrencyException)
             {
@@ -240,6 +252,7 @@ public class TripTimerService(
         {
             if (ct.IsCancellationRequested) break;
             var posts = new List<TripChatPost>();
+            var told = 0;
             await unitOfWork.BeginTransactionAsync();
             try
             {
@@ -250,6 +263,12 @@ public class TripTimerService(
                     await unitOfWork.RollbackTransactionAsync();
                     continue;
                 }
+                // Read before the offer is closed: the guest's price proposal the host never answered.
+                Guid? counterId = row is { Kind: TripEnquiryKinds.Stay, Status: TripEnquiryStatuses.Countered }
+                    ? await db.TripOffers.AsNoTracking()
+                        .Where(o => o.TripEnquiryId == row.Id && o.Kind == TripOfferKinds.Counter && o.Status == TripOfferStatuses.Pending)
+                        .Select(o => (Guid?)o.Id).FirstOrDefaultAsync(ct)
+                    : null;
                 await TripEnquiryOps.CloseOpenOfferAsync(db, chat, row, TripOfferStatuses.Expired, TripCardStatuses.Expired, posts, now);
                 await TripEnquiryOps.PostSystemAsync(db, chat, row, row.OwnerUserId, TripSystemLines.Expired, posts);
                 await db.SaveChangesAsync(ct);
@@ -257,8 +276,11 @@ public class TripTimerService(
                 row.UpdatedAt = now;
                 await JourneyLegSync.SyncAsync(db, row, now);
                 await CloseShortlistOfAsync(db, row, now, ct);
+                if (counterId is { } counter)
+                    told = await TripLapsePushes.WriteCounterAsync(db, unitOfWork.TripEnquiries, row, counter, now, ct);
                 await unitOfWork.CommitTransactionAsync();
                 done++;
+                if (told > 0) sp.GetService<IOutboxSignal>()?.Wake();
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -378,6 +400,7 @@ public class TripTimerService(
         var today = TripExecutionRules.TodayIst(now);
         var startsIn = TripReminderRules.StartsInOpenDates(now);
         var startsToday = TripReminderRules.TodayOpenDates(now);
+        var signal = sp.GetService<IOutboxSignal>();
         var done = 0;
         Guid? after = null;
         do
@@ -385,16 +408,16 @@ public class TripTimerService(
             if (ct.IsCancellationRequested) break;
             var (trips, next) = await unitOfWork.Trips.GetDateReminderCandidatesAsync(startsIn, startsToday, after, Batch);
             after = next;
-            done += await DateReminderPageAsync(trips, today, now, db, unitOfWork, notifier, ct);
+            done += await DateReminderPageAsync(trips, today, now, db, unitOfWork, notifier, signal, ct);
         }
         while (after != null);
         return done;
     }
 
-    // The owner's own reminders only: the push names no title, city or date of the plan (push copy rule).
+    // The owner (unless he muted the plan) and the Joined members; the push names no title, city or date of the plan (push copy rule).
     private async Task<int> DateReminderPageAsync(
         IReadOnlyList<Trip> trips, DateOnly today, DateTime now, ApplicationDbContext db, IUnitOfWork unitOfWork,
-        ITripNotifier notifier, CancellationToken ct)
+        ITripNotifier notifier, IOutboxSignal? signal, CancellationToken ct)
     {
         if (trips.Count == 0) return 0;
         ILookup<Guid, TripEnquiry> enquiries;
@@ -413,22 +436,32 @@ public class TripTimerService(
         {
             if (ct.IsCancellationRequested) break;
             if (trip.OwnerUserId is not { } owner || trip.StartDate is not { } start) continue;
+            var eventKind = trip.Kind == OutingKinds.Event;
             try
             {
-                if (TripReminderRules.StartsInOpen(start, now)
-                    && TripReminderRules.DaysLeft(start, today) > 0
-                    && await TripRemindableAsync(db, trip.Id, ct)
-                    && await notifier.SendOnceAsync(
-                        TripReminderNotifications.StartsIn(owner, trip.Id, ReminderTitle, TripReminderRules.DaysLeft(start, today), StartsInBody),
-                        TripReminderRules.StartsInKey(trip.Id, start), trip.Id, null))
-                    done++;
+                if (TripReminderRules.StartsInOpen(start, now) && TripReminderRules.DaysLeft(start, today) > 0)
+                {
+                    var days = TripReminderRules.DaysLeft(start, today);
+                    var title = eventKind ? EventReminderTitle : ReminderTitle;
+                    done += await SendDateReminderAsync(db, unitOfWork, notifier, signal, trip.Id,
+                        TripReminderRules.StartsInKey(trip.Id, start), TripReminderRules.StartsInMembersKey(trip.Id, start),
+                        () => TripReminderNotifications.StartsIn(owner, trip.Id, title, days, StartsInBody),
+                        member => TripReminderNotifications.StartsIn(
+                            member, trip.Id, title, days, TripReminderNotifications.MemberStartsInBody(eventKind)),
+                        now, ct);
+                }
 
-                if (TripReminderRules.TodayOpen(start, now)
-                    && await TripRemindableAsync(db, trip.Id, ct)
-                    && await notifier.SendOnceAsync(
-                        TripReminderNotifications.StartsToday(owner, trip.Id, TripReminderRules.TodayBody(enquiries[trip.Id].ToList(), start)),
-                        TripReminderRules.TodayKey(trip.Id, start), trip.Id, null))
-                    done++;
+                if (TripReminderRules.TodayOpen(start, now))
+                {
+                    var title = eventKind ? TripReminderNotifications.EventTodayTitle : TripReminderNotifications.TodayTitle;
+                    done += await SendDateReminderAsync(db, unitOfWork, notifier, signal, trip.Id,
+                        TripReminderRules.TodayKey(trip.Id, start), TripReminderRules.TodayMembersKey(trip.Id, start),
+                        () => TripReminderNotifications.StartsToday(
+                            owner, trip.Id, TripReminderRules.TodayBody(enquiries[trip.Id].ToList(), start), title),
+                        member => TripReminderNotifications.StartsToday(
+                            member, trip.Id, TripReminderNotifications.MemberTodayBody(eventKind), title),
+                        now, ct);
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -442,13 +475,51 @@ public class TripTimerService(
         return done;
     }
 
-    private const string ReminderTitle = "Your plan";
-    private const string StartsInBody = "Check your taxi and stay.";
+    // One transaction per trip and date: two claims (TripPushLog), the owner's (never while muted) and the members' (at most the
+    // seat limit), each inbox row with its push. A restart finds the claims and writes nothing. A completed, locked or hidden
+    // plan gets none. A muted owner is not claimed, so unmuting inside the window still reminds him, and him only.
+    // Nobody to tell: the transaction rolls back, claims included.
+    internal static async Task<int> SendDateReminderAsync(
+        ApplicationDbContext db, IUnitOfWork unitOfWork, ITripNotifier notifier, IOutboxSignal? signal, Guid tripId,
+        string ownerKey, string membersKey,
+        Func<NotificationEvent> ownerRow, Func<Guid, NotificationEvent> memberRow, DateTime now, CancellationToken ct)
+    {
+        var rows = new List<NotificationEvent>();
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        {
+            var facts = await db.Trips.AsNoTracking()
+                .Where(t => t.Id == tripId && t.State == OutingStates.Active && t.LockedAt == null && t.HiddenByAdminAt == null)
+                .Select(t => new { t.MutedAt })
+                .FirstOrDefaultAsync(ct);
+            if (facts is null) return 0;
+            var owner = ownerRow();
+            Task<bool> Claim(string key) => unitOfWork.TripPushLogs.TryInsertAsync(new TripPushLog
+            {
+                Id = Guid.NewGuid(), TripId = tripId, DedupeKey = key, Kind = owner.Type, SentAt = now,
+            });
 
-    // Mute silences the owner's reminders; a completed, locked or hidden plan gets none.
-    private static async Task<bool> TripRemindableAsync(ApplicationDbContext db, Guid tripId, CancellationToken ct)
-        => await db.Trips.AsNoTracking().AnyAsync(
-            t => t.Id == tripId && t.MutedAt == null && t.State == OutingStates.Active && t.LockedAt == null && t.HiddenByAdminAt == null, ct);
+            var members = await db.Set<TripMember>().AsNoTracking()
+                .Where(m => m.TripId == tripId && m.Status == TripMemberStatuses.Joined)
+                .Select(m => m.UserId)
+                .ToListAsync(ct);
+
+            // Mute silences the owner only.
+            if (facts.MutedAt == null && await Claim(ownerKey)) rows.Add(owner);
+            // An unmuted run also closes the members' key when nobody has joined yet, as the one claim did before.
+            if ((facts.MutedAt == null || members.Count > 0) && await Claim(membersKey)) rows.AddRange(members.Select(memberRow));
+            if (rows.Count == 0) return 0;
+            foreach (var row in rows) InboxPush.Stage(db, row, now);
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+        signal?.Wake();
+        await notifier.PublishLiveAsync(rows);
+        return rows.Count;
+    }
+
+    private const string ReminderTitle = "Your plan";
+    private const string EventReminderTitle = "Your event";
+    private const string StartsInBody = "Check your taxi and stay.";
 
     private static async Task<int> UrgentPassAsync(IServiceProvider sp)
     {
@@ -513,6 +584,43 @@ internal static class TripTimerLoop
         }
         return counts;
     }
+}
+
+// What ran out on a stay enquiry (change request, revised price, price proposal): the inbox rows and pushes are written in the
+// caller's transaction (once per offer and side), held to 07:00 IST when the offer ends at night.
+internal static class TripLapsePushes
+{
+    public static Task<int> WriteBookingAsync(
+        ApplicationDbContext db, ITripEnquiryRepository enquiries, TripEnquiry e, string offerKind, Guid offerId, DateTime now,
+        CancellationToken ct)
+    {
+        var change = offerKind == TripOfferKinds.ChangeRequest;
+        return WriteAsync(db, enquiries, e, offerId,
+            change ? TripNotifications.TripChangeLapsedOwner : TripNotifications.TripRevisedLapsedOwner,
+            change ? TripNotifications.TripChangeLapsedTraveller : TripNotifications.TripRevisedLapsedTraveller, now, ct);
+    }
+
+    public static Task<int> WriteCounterAsync(
+        ApplicationDbContext db, ITripEnquiryRepository enquiries, TripEnquiry e, Guid offerId, DateTime now, CancellationToken ct)
+        => WriteAsync(db, enquiries, e, offerId, TripNotifications.TripCounterLapsedOwner, null, now, ct);
+
+    private static async Task<int> WriteAsync(
+        ApplicationDbContext db, ITripEnquiryRepository enquiries, TripEnquiry e, Guid offerId,
+        Func<TripEnquiry, TripPushContext, NotificationEvent> owner, Func<TripEnquiry, TripPushContext, NotificationEvent>? traveller,
+        DateTime now, CancellationToken ct)
+    {
+        var due = TripQuietHours.IsNight(now) ? TripQuietHours.NextMorningUtc(now) : (DateTime?)null;
+        var specs = new List<InboxPushSpec>();
+        if (e.OwnerUserId is { } ownerId)
+            specs.Add(Spec(owner(e, await enquiries.LoadPushContextAsync(e, ownerId)), ownerId, InboxPushKeys.OfferLapsedOwner(offerId), due));
+        if (traveller != null && e.TravellerUserId is { } travellerId)
+            specs.Add(Spec(traveller(e, await enquiries.LoadPushContextAsync(e, travellerId)), travellerId,
+                InboxPushKeys.OfferLapsedTraveller(offerId), due));
+        return await InboxPush.WriteOnceAsync(db, specs, ct);
+    }
+
+    private static InboxPushSpec Spec(NotificationEvent n, Guid userId, string key, DateTime? dueAtUtc)
+        => new(userId, n.Type, key, n.Title, n.Body, n.ActionRoute, n.ActionArgumentsJson, DueAtUtc: dueAtUtc);
 }
 
 // Splits one page's batch rows into what GetByTripAsync (enquiries) and GetByTripAsync(tripId, ownerUserId) (journeys)

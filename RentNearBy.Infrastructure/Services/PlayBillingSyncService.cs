@@ -77,7 +77,6 @@ public class PlayBillingSyncService(
     {
         public required PlaySyncResult Result { get; init; }
         public PlayApplyResult? Apply { get; init; }
-        public List<NotificationEvent> Notifications { get; } = [];
         public (Guid UserId, string FeatureKey)? Bust { get; set; }
     }
 
@@ -503,7 +502,6 @@ public class PlayBillingSyncService(
                     Result = Result(PlaySyncOutcome.CarriedOver, sub.Id, userPlanId: ownedPlan.Id, userId: userId, feature: feature,
                         expiry: snapshot.ExpiryTime, notification: flip),
                 };
-                carried.Notifications.Add(flip);
                 carried.Bust = (userId, ownedPlan.FeatureKey);
                 return carried;
             }
@@ -512,12 +510,11 @@ public class PlayBillingSyncService(
                 var n = PlanNotifications.ForSeekerHold(paused
                     ? PlanNotifications.Paused(userId, ownedPlan.FeatureKey, planName, snapshot.PausedAutoResumeTime)
                     : PlanNotifications.OnHold(userId, ownedPlan.FeatureKey, planName), ownedPlan.FeatureKey);
-                db.NotificationEvents.Add(n);
+                InboxPush.Stage(db, n, now);
                 var expired = new Applied
                 {
                     Result = applied.Result with { UserPlanId = ownedPlan.Id, Notification = n },
                 };
-                expired.Notifications.Add(n);
                 expired.Bust = (userId, ownedPlan.FeatureKey);
                 return expired;
             }
@@ -530,9 +527,8 @@ public class PlayBillingSyncService(
             var n = PlanNotifications.ForSeekerHold(paused
                 ? PlanNotifications.Paused(userId, feature, planName, snapshot.PausedAutoResumeTime)
                 : PlanNotifications.OnHold(userId, feature, planName), feature);
-            db.NotificationEvents.Add(n);
+            InboxPush.Stage(db, n, now);
             var pushed = new Applied { Result = applied.Result with { Notification = n } };
-            pushed.Notifications.Add(n);
             return pushed;
         }
         return applied;
@@ -569,13 +565,12 @@ public class PlayBillingSyncService(
                 if (!ended) return applied;
                 n = PlanNotifications.Ended(userId, feature, planName, await LatestChargeRefundedAsync(sub, snapshot));
                 await PlanNotifications.ForSeekerEndAsync(db, n, feature, userId);
-                db.NotificationEvents.Add(n);
+                InboxPush.Stage(db, n, now);
             }
             var done = new Applied
             {
                 Result = applied.Result with { Outcome = outcome, UserPlanId = ownedPlan.Id, Notification = n },
             };
-            done.Notifications.Add(n);
             done.Bust = (userId, ownedPlan.FeatureKey);
             return done;
         }
@@ -589,9 +584,8 @@ public class PlayBillingSyncService(
             var planName = cat.GetPlan(ownedPlan.PlanId)?.Name ?? mapping.Plan.Name;
             var n = PlanNotifications.Ended(userId, ownedPlan.FeatureKey, planName, await LatestChargeRefundedAsync(sub, snapshot));
             await PlanNotifications.ForSeekerEndAsync(db, n, ownedPlan.FeatureKey, userId);
-            db.NotificationEvents.Add(n);
+            InboxPush.Stage(db, n, now);
             var pushed = new Applied { Result = applied.Result with { UserPlanId = ownedPlan.Id, Notification = n } };
-            pushed.Notifications.Add(n);
             pushed.Bust = (userId, ownedPlan.FeatureKey);
             return pushed;
         }
@@ -654,7 +648,7 @@ public class PlayBillingSyncService(
         logger.LogInformation(PlaySyncLogEvents.CarryOverApplied, "Plan {UserPlanId} of user {UserId} moved to {Days} carry-over days",
             row.Id, row.UserId, days);
         var n = PlanNotifications.CarryOverActivated(row.UserId, row.FeatureKey, planName, days, endsAt);
-        db.NotificationEvents.Add(n);
+        InboxPush.Stage(db, n, now);
         return n;
     }
 
@@ -985,8 +979,6 @@ public class PlayBillingSyncService(
                 await applier.AfterCommitAsync(applied.Apply);
                 return;
             }
-            foreach (var n in applied.Notifications)
-                await PlanNotifications.PublishAsync(publisher, n, logger);
             if (applied.Bust is { } bust)
                 await cacheInvalidator.BustForUserAsync(bust.UserId, bust.FeatureKey);
         }
@@ -1158,9 +1150,8 @@ public class PlayBillingSyncService(
 
         var n = PlanNotifications.Ended(charge.UserId.Value, charge.FeatureKey, charge.PlanNameSnapshot, refunded: true);
         await PlanNotifications.ForSeekerEndAsync(db, n, charge.FeatureKey, charge.UserId.Value);
-        db.NotificationEvents.Add(n);
+        InboxPush.Stage(db, n, DateTime.UtcNow);
         await db.SaveChangesAsync();
-        await PlanNotifications.PublishAsync(publisher, n, logger);
         return result with { Notification = n };
     }
 

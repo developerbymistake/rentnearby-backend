@@ -193,7 +193,7 @@ public static class SeekerRouteTable
         "POST /api/v1/taxi-requests/{requestId:guid}/rating",
     ];
 
-    // 6 routes
+    // 5 routes
     public static readonly string[] PersonSafety =
     [
         "POST /api/v1/users/{userId:guid}/block",
@@ -201,7 +201,6 @@ public static class SeekerRouteTable
         "POST /api/v1/users/{userId:guid}/report",
         "GET /api/v1/users/me/blocks",
         "GET /api/v1/users/{userId:guid}/block-context",
-        "GET /api/v1/report-reasons",
     ];
 
     // 8 routes
@@ -245,10 +244,11 @@ public static class SeekerRouteTable
         "GET /api/v1/home/seeker-feed",
     ];
 
-    // 74 routes
+    // 75 routes
     public static readonly string[] OpenUser =
     [
         "POST /api/v1/trips/cities/nearest",
+        "GET /api/v1/report-reasons",
         "POST /api/v1/auth/send-otp",
         "POST /api/v1/auth/verify-phone",
         "POST /api/v1/auth/logout",

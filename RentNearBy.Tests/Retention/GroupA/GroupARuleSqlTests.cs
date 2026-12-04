@@ -60,6 +60,14 @@ public class GroupARuleSqlTests
         Assert.Contains(TripEnquiryStatuses.OpenSqlList, sql);
     }
 
+    [Theory]
+    [InlineData("FROM \"StayListings\" s WHERE s.\"UserId\" = t.\"UserId\" AND s.\"IsDeleted\" = false")]
+    [InlineData("FROM \"TaxiListings\" x WHERE x.\"UserId\" = t.\"UserId\" AND x.\"IsDeleted\" = false")]
+    [InlineData("m.\"UserId\" = t.\"UserId\" AND m.\"Status\" = 'Joined' AND jt.\"State\" = 'A' AND (jt.\"EndDate\" IS NULL OR jt.\"EndDate\" >= @today)")]
+    [InlineData("c.\"TravellerUserId\" = t.\"UserId\" AND NOT c.\"Cancelled\" AND c.\"DateTo\" >= @today")]
+    public void DeviceTokens_of_a_live_owner_or_something_upcoming_are_kept(string keep)
+        => Assert.Contains(keep, Def("DeviceTokens").EligibleSql);
+
     [Fact]
     public void AdminDeviceTokens_only_invalid_ones()
     {

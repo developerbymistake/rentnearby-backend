@@ -141,9 +141,10 @@ public class RoomsPlotsRemovalGuardTests
         Assert.NotNull(method);
         Assert.True(method.IsAssembly);
         Assert.Equal(typeof(Task), method.ReturnType);
-        Assert.Equal(5, method.GetParameters().Length); // + targetTokens (FB-23)
-        Assert.Equal(typeof(IRabbitMqPublisher), method.GetParameters()[1].ParameterType);
-        Assert.Equal(typeof(NotificationEvent), method.GetParameters()[2].ParameterType);
+        // Live hub event only: the push is staged in the outbox with the inbox row, so no publisher or token copy here.
+        Assert.Equal(3, method.GetParameters().Length);
+        Assert.Equal(typeof(NotificationEvent), method.GetParameters()[1].ParameterType);
+        Assert.DoesNotContain(method.GetParameters(), p => p.ParameterType == typeof(IRabbitMqPublisher));
     }
 
     // G8

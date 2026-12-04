@@ -22,7 +22,8 @@ public sealed record HideOutcome(bool Found, bool Changed)
 
 // POST /admin/trips/{id}/hide and /unhide (the old admin post removal, moved and extended). Hide, in ONE
 // transaction: HiddenByAdminAt set, pending invites cancelled, Waiting requests closed with their join notices deleted, the
-// room read-only (ITripGroupChat), the outing's notices neutralised, PlanHidden notices + push to the members, and the
+// room read-only (ITripGroupChat), the outing's notices neutralised, PlanHidden notices + push to the members, an inbox row +
+// push to the owner, and the
 // AdminAuditLog row written by the caller's audit step (AdminActionLog, the one writer). A tombstone is not found; a repeat
 // changes nothing and writes no audit row. Admin path: lock_timeout 3 s.
 public sealed class OutingHideService(
@@ -38,7 +39,7 @@ public sealed class OutingHideService(
         WITH t AS (
           UPDATE "Trips" SET "HiddenByAdminAt" = now(), "UpdatedAt" = now()
           WHERE "Id" = @trip AND "State" <> '{OutingStates.Deleted}' AND "HiddenByAdminAt" IS NULL
-          RETURNING "Id", "OwnerUserId"),
+          RETURNING "Id", "OwnerUserId", "Kind"),
         inv AS (
           UPDATE "TripMembers" SET "Status" = '{TripMemberStatuses.Cancelled}', "EndedAt" = now(), "UpdatedAt" = now(), "Version" = "Version" + 1
           WHERE "TripId" IN (SELECT "Id" FROM t) AND "Status" = '{TripMemberStatuses.Invited}'
@@ -51,6 +52,7 @@ public sealed class OutingHideService(
         SELECT EXISTS (SELECT 1 FROM "Trips" x WHERE x."Id" = @trip AND x."State" <> '{OutingStates.Deleted}') AS "Found",
                EXISTS (SELECT 1 FROM t) AS "Changed",
                (SELECT t."OwnerUserId" FROM t) AS "OwnerUserId",
+               (SELECT t."Kind" FROM t) AS "Kind",
                ARRAY(SELECT r."RequesterId" FROM r) AS "Requesters",
                ARRAY(SELECT inv."UserId" FROM inv) AS "Invitees",
                ARRAY(SELECT m."UserId" FROM "TripMembers" m WHERE m."TripId" = @trip AND m."Status" = '{TripMemberStatuses.Joined}') AS "Members"
@@ -60,10 +62,11 @@ public sealed class OutingHideService(
         WITH t AS (
           UPDATE "Trips" SET "HiddenByAdminAt" = NULL, "UpdatedAt" = now()
           WHERE "Id" = @trip AND "State" <> '{OutingStates.Deleted}' AND "HiddenByAdminAt" IS NOT NULL
-          RETURNING "Id", "OwnerUserId")
+          RETURNING "Id", "OwnerUserId", "Kind")
         SELECT EXISTS (SELECT 1 FROM "Trips" x WHERE x."Id" = @trip AND x."State" <> '{OutingStates.Deleted}') AS "Found",
                EXISTS (SELECT 1 FROM t) AS "Changed",
                (SELECT t."OwnerUserId" FROM t) AS "OwnerUserId",
+               (SELECT t."Kind" FROM t) AS "Kind",
                ARRAY[]::uuid[] AS "Requesters", ARRAY[]::uuid[] AS "Invitees",
                ARRAY(SELECT m."UserId" FROM "TripMembers" m WHERE m."TripId" = @trip AND m."Status" = '{TripMemberStatuses.Joined}') AS "Members"
         """;
@@ -101,6 +104,9 @@ public sealed class OutingHideService(
                     await writer.UpsertAsync(memberIds.Select(m => new NoticeUpsert(m, NoticeKinds.PlanHidden, tripId, null)).ToList(), ct);
                     await writer.PushAsync(memberIds.Select(m => HiddenPush(m, tripId)).ToList(), ct);
                 }
+                if (row.OwnerUserId is { } ownerId)
+                    await InboxPush.WriteOnceAsync(db,
+                        [InboxPushCopy.PlanHiddenOwner(ownerId, tripId, row.Kind ?? OutingKinds.Plan, DateTime.UtcNow)], ct);
             }
             await audit(ct);
             await tx.CommitAsync(ct);
@@ -129,6 +135,7 @@ public sealed class OutingHideService(
         public bool Found { get; set; }
         public bool Changed { get; set; }
         public Guid? OwnerUserId { get; set; }
+        public string? Kind { get; set; }
         public Guid[]? Requesters { get; set; }
         public Guid[]? Invitees { get; set; }
         public Guid[]? Members { get; set; }

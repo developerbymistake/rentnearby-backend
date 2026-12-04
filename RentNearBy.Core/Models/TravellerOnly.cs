@@ -39,6 +39,11 @@ public static class TravellerOnly
         global::RentNearBy.Core.Models.NotificationTypes.TaxiChooseDriver,
         .. global::RentNearBy.Core.Models.NotificationTypes.BuddyPushKinds,
         global::RentNearBy.Core.Models.NotificationTypes.TravelLevelUp,
+        global::RentNearBy.Core.Models.NotificationTypes.TripMemberLeft,
+        global::RentNearBy.Core.Models.NotificationTypes.PlanHiddenOwner,
+        global::RentNearBy.Core.Models.NotificationTypes.TripHostShared,
+        global::RentNearBy.Core.Models.NotificationTypes.TravellerBookingTomorrow,
+        global::RentNearBy.Core.Models.NotificationTypes.TripShortlistReminder,
     ];
 
     // Push action routes that open a traveller page (trips, trip taxi, buddies, sharing, money, journeys).

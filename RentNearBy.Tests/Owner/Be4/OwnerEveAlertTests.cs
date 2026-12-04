@@ -54,7 +54,7 @@ public class OwnerEveAlertTests
         Assert.Equal("Trip (all day)", TaxiDriverPushCopy.TripTomorrow(User, entry, Tomorrow, null).Body);
 
         var job = Job(ListingKinds.Taxi);
-        var pushes = job.Plan([Row($$"""[{"id":"{{entry}}","label":"Seema Rawat","detail":null,"from":"Kathgodam hub"}]""")], Tomorrow);
+        var pushes = job.Plan([Row(entry, "Seema Rawat", null, "Kathgodam hub")], Tomorrow);
         Assert.DoesNotContain("Seema", Assert.Single(pushes).Body);
     }
 
@@ -68,13 +68,19 @@ public class OwnerEveAlertTests
         Assert.DoesNotContain("Reminders", sql);
         Assert.DoesNotContain("JOIN pv", sql);
         Assert.DoesNotContain("UserPlans", sql);
-        Assert.Contains("e.\"Kind\" = 'Auto'", sql);
+        Assert.Contains("e.\"Kind\" = 'Auto' AND NOT e.\"Cancelled\"", sql);
         Assert.Contains("NOT e.\"Cancelled\"", sql);
         Assert.Contains("e.\"DateFrom\" = @tomorrow", sql);
-        Assert.Contains("l.\"Status\" = 'Approved'", sql);
+        // A listing back in review keeps its bookings, so its reminders.
+        Assert.DoesNotContain("l.\"Status\"", sql);
         Assert.Contains("NOT l.\"IsDeleted\"", sql);
         Assert.Contains("u.\"IsActive\"", sql);
-        Assert.Contains("\"IsValid\"", sql);
+        // Driven by the entries (keyset by entry id); the traveller must not depend on the owner's device token.
+        Assert.Contains("FROM \"CalendarEntries\" e", sql);
+        Assert.Contains("e.\"Id\" > @after", sql);
+        Assert.Contains("ORDER BY e.\"Id\"", sql);
+        Assert.DoesNotContain("DeviceTokens", sql);
+        Assert.Contains("\"DeviceTokens\"", OwnerNotifier.PushSql);
         Assert.Equal(new TimeOnly(18, 0), job.DailyAtIst);
         Assert.Equal(TimeSpan.FromDays(1), job.Interval);
         Assert.Equal(kind == ListingKinds.Stay ? "owner.eve.stay" : "owner.eve.taxi", job.Name);
@@ -91,14 +97,13 @@ public class OwnerEveAlertTests
     [Fact]
     public void One_push_per_booking_and_the_same_booking_keeps_its_key()
     {
-        Guid a = Guid.NewGuid(), b = Guid.NewGuid();
-        var lines = $$"""[{"id":"{{a}}","label":"Neha","detail":"2 guests","from":null},{"id":"{{b}}","label":"Ravi","detail":null,"from":null}]""";
+        OwnerEveAlertJob.EveEntry[] rows = [Row(Guid.NewGuid(), "Neha", "2 guests", null), Row(Guid.NewGuid(), "Ravi", null, null)];
         var job = Job(ListingKinds.Stay);
-        var first = job.Plan([Row(lines), Row(null)], Tomorrow);
+        var first = job.Plan(rows, Tomorrow);
         Assert.Equal(2, first.Count);
         Assert.Equal(2, first.Select(p => p.Key).Distinct().Count());
 
-        var again = job.Plan([Row(lines)], Tomorrow);
+        var again = job.Plan(rows, Tomorrow);
         Assert.Equal(first.Select(p => p.Key), again.Select(p => p.Key));
         Assert.Contains("ON CONFLICT (\"Key\") DO NOTHING", OwnerNotifier.PushSql);
     }
@@ -114,19 +119,61 @@ public class OwnerEveAlertTests
         Assert.True(OwnerEveAlertJob.LateHour < OwnerEveAlertJob.QuietFrom);
 
         var entry = Guid.NewGuid();
-        var lines = $$"""[{"id":"{{entry}}","label":"Neha","detail":null,"from":"Kathgodam hub"}]""";
-        Assert.Equal(Job(ListingKinds.Stay).Plan([Row(lines)], Tomorrow).Single().Key, stay.Plan([Row(lines)], Tomorrow).Single().Key);
-        Assert.Equal(Job(ListingKinds.Taxi).Plan([Row(lines)], Tomorrow).Single().Key, taxi.Plan([Row(lines)], Tomorrow).Single().Key);
+        var row = Row(entry, "Neha", null, "Kathgodam hub");
+        Assert.Equal(Job(ListingKinds.Stay).Plan([row], Tomorrow).Single().Key, stay.Plan([row], Tomorrow).Single().Key);
+        Assert.Equal(Job(ListingKinds.Taxi).Plan([row], Tomorrow).Single().Key, taxi.Plan([row], Tomorrow).Single().Key);
         Assert.Equal(Job(ListingKinds.Stay).BatchSql, stay.BatchSql);
     }
 
+    // Traveller A7: the traveller of the booking is told once per booking, with no guest name, number or amount.
     [Fact]
-    public void Bad_lines_are_skipped()
+    public void The_traveller_of_a_stay_gets_one_line_per_booking_with_the_stay_name_only()
     {
-        Assert.Empty(OwnerEveAlertJob.ParseLines("not json"));
-        Assert.Empty(OwnerEveAlertJob.ParseLines("""[{"id":"x"}]"""));
-        Assert.Empty(OwnerEveAlertJob.ParseLines(null));
+        var traveller = Guid.NewGuid();
+        var enquiry = Guid.NewGuid();
+        var a = Row(Guid.NewGuid(), "Neha Joshi", "2 guests", null);
+        a.TravellerUserId = traveller;
+        a.SourceType = CalendarSourceTypes.StayEnquiry;
+        a.SourceId = enquiry;
+        a.ListingName = "Hill View";
+        var manual = Row(Guid.NewGuid(), "Ravi", null, null);
+
+        var spec = Assert.Single(Job(ListingKinds.Stay).PlanTravellers([a, a, manual], Tomorrow));
+
+        Assert.Equal(traveller, spec.UserId);
+        Assert.Equal(NotificationTypes.TravellerBookingTomorrow, spec.Type);
+        Assert.Equal("Check-in tomorrow", spec.Title);
+        Assert.Equal("Hill View", spec.Body);
+        Assert.DoesNotContain("Neha", spec.Body + spec.ArgsJson);
+        Assert.Equal(UserNotificationRoutes.MyEnquiries, spec.Route);
+        Assert.Equal(InboxPushKeys.TravellerEve(CalendarSourceTypes.StayEnquiry, enquiry, Tomorrow), spec.Key);
+        Assert.Equal(IstTime.IstMidnightUtc(Tomorrow), spec.ExpiresAtUtc);
     }
 
-    private static OwnerEveAlertJob.ListingRow Row(string? lines) => new() { ListingId = Guid.NewGuid(), UserId = User, Lines = lines };
+    [Fact]
+    public void The_traveller_of_a_ride_opens_the_taxi_status_or_the_plan()
+    {
+        var trip = Guid.NewGuid();
+        var booking = Row(Guid.NewGuid(), "x", null, "Kathgodam hub");
+        booking.TravellerUserId = Guid.NewGuid();
+        booking.SourceType = CalendarSourceTypes.TaxiBooking;
+        booking.SourceId = Guid.NewGuid();
+        booking.TripId = trip;
+        var lead = Row(Guid.NewGuid(), "x", null, null);
+        lead.TravellerUserId = Guid.NewGuid();
+        lead.SourceType = CalendarSourceTypes.TaxiLead;
+        lead.SourceId = Guid.NewGuid();
+        lead.TripId = trip;
+
+        var specs = Job(ListingKinds.Taxi).PlanTravellers([booking, lead], Tomorrow);
+
+        Assert.Equal(2, specs.Count);
+        Assert.Equal("Ride tomorrow", specs[0].Title);
+        Assert.Equal("Pickup: Kathgodam hub.", specs[0].Body);
+        Assert.Equal(UserNotificationRoutes.TripTaxiStatus, specs[0].Route);
+        Assert.Equal(UserNotificationRoutes.TripPlan, specs[1].Route);
+    }
+
+    private static OwnerEveAlertJob.EveEntry Row(Guid entry, string? label, string? detail, string? from)
+        => new() { EntryId = entry, UserId = User, Label = label, Detail = detail, FromPlace = from };
 }

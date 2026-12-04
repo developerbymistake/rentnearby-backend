@@ -1,9 +1,13 @@
 using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
+using RentNearBy.Core.Entities.Buddy;
+using RentNearBy.Core.Models.Buddy;
 using RentNearBy.Infrastructure.Data;
+using RentNearBy.Infrastructure.Repositories;
 using RentNearBy.Infrastructure.Services;
 using RentNearBy.Tests.Data;
+using RentNearBy.Tests.Integration.Journeys;
 
 namespace RentNearBy.Tests.Integration;
 
@@ -383,6 +387,72 @@ public class TripReminderIntegrationTests(TestDatabase db) : IntegrationTestBase
         await RunAsync();
         Assert.Empty(await OutboxKeysAsync(openUser));
         Assert.Empty(await OutboxKeysAsync(oldUser));
+    }
+
+    [IntegrationFact]
+    public async Task Muted_plan_without_members_keeps_the_date_claim_free_and_unmuting_reminds_the_owner()
+    {
+        Guid owner, trip;
+        await using (var ctx = CreateContext())
+        {
+            owner = await UserAsync(ctx, "Asha");
+            trip = await TripAsync(ctx, owner, start: Today, mutedAt: DateTime.UtcNow);
+        }
+        var key = TripReminderRules.TodayKey(trip, Today);
+
+        Assert.Equal(0, await DateReminderAsync(owner, trip, key));
+        await using (var check = CreateContext())
+        {
+            Assert.False(await check.TripPushLogs.AsNoTracking().AnyAsync(p => p.DedupeKey == key));
+            await check.Database.ExecuteSqlInterpolatedAsync($"""UPDATE "Trips" SET "MutedAt" = NULL WHERE "Id" = {trip}""");
+        }
+
+        Assert.Equal(1, await DateReminderAsync(owner, trip, key));
+        Assert.Equal(0, await DateReminderAsync(owner, trip, key));
+        await using var after = CreateContext();
+        Assert.Single(await after.NotificationEvents.AsNoTracking().Where(n => n.TargetUserId == owner).ToListAsync());
+    }
+
+    [IntegrationFact]
+    public async Task Muted_plan_with_members_reminds_them_once_and_unmuting_reminds_only_the_owner()
+    {
+        Guid owner, member, trip;
+        await using (var ctx = CreateContext())
+        {
+            owner = await UserAsync(ctx, "Asha");
+            member = await UserAsync(ctx, "Ravi");
+            trip = await TripAsync(ctx, owner, start: Today, mutedAt: DateTime.UtcNow);
+            var now = DateTime.UtcNow;
+            ctx.Add(new TripMember
+            {
+                Id = Guid.NewGuid(), TripId = trip, UserId = member, Status = TripMemberStatuses.Joined, InvitedByUserId = owner,
+                InvitedAt = now, InviteExpiresAt = now + RentNearBy.Core.Models.Buddy.BuddyLimits.InviteExpiry, JoinedAt = now,
+                CreatedAt = now, UpdatedAt = now,
+            });
+            await ctx.SaveChangesAsync();
+        }
+        var key = TripReminderRules.TodayKey(trip, Today);
+
+        Assert.Equal(1, await DateReminderAsync(owner, trip, key));
+        Assert.Equal(0, await DateReminderAsync(owner, trip, key));
+        await using (var check = CreateContext())
+            await check.Database.ExecuteSqlInterpolatedAsync($"""UPDATE "Trips" SET "MutedAt" = NULL WHERE "Id" = {trip}""");
+
+        Assert.Equal(1, await DateReminderAsync(owner, trip, key));
+        Assert.Equal(0, await DateReminderAsync(owner, trip, key));
+        await using var after = CreateContext();
+        Assert.Single(await after.NotificationEvents.AsNoTracking().Where(n => n.TargetUserId == owner).ToListAsync());
+        Assert.Single(await after.NotificationEvents.AsNoTracking().Where(n => n.TargetUserId == member).ToListAsync());
+    }
+
+    private async Task<int> DateReminderAsync(Guid owner, Guid trip, string key)
+    {
+        await using var ctx = CreateContext();
+        return await TripTimerService.SendDateReminderAsync(ctx, new UnitOfWork(ctx), new RecordingTripNotifier(), null, trip, key,
+            TripReminderRules.TodayMembersKey(trip, Today),
+            () => TripReminderNotifications.StartsToday(owner, trip, "x", "Your plan is today"),
+            member => TripReminderNotifications.StartsToday(member, trip, "x", "Your plan is today"),
+            DateTime.UtcNow, CancellationToken.None);
     }
 
     [IntegrationFact]

@@ -124,46 +124,8 @@ public static partial class JourneyLeadText
     private static string Cut(string s, int max) => s.Length <= max ? s : s[..max].TrimEnd();
 }
 
-public static class JourneyNotificationTypes
-{
-    public const string JourneyDriverPaused = "JourneyDriverPaused";
-    public const string JourneyDriverBack = "JourneyDriverBack";
-    public const string JourneyDayBefore = "JourneyDayBefore";
-}
-
+// The saved journey page of old builds: only the route is left (the journey pushes were removed 2026-12-04).
 public static class JourneyNotifications
 {
     public const string Route = "/my-journeys";
-
-    // A journey linked to a trip opens the trip plan; a free journey opens My journeys.
-    public static NotificationEvent DriverPaused(
-        Guid userId, Guid journeyId, string driverName, string from, string to, string? backupName, Guid? tripId = null)
-        => Make(userId, journeyId, JourneyNotificationTypes.JourneyDriverPaused, "A driver is unavailable",
-            string.IsNullOrWhiteSpace(backupName)
-                ? $"{driverName} paused his taxi for {from} to {to}. Open the journey to pick another driver."
-                : $"{driverName} paused his taxi for {from} to {to}. Backup ready: {backupName}.", tripId);
-
-    public static NotificationEvent DriverBack(Guid userId, Guid journeyId, string driverName, string from, string to, Guid? tripId = null)
-        => Make(userId, journeyId, JourneyNotificationTypes.JourneyDriverBack, "Driver available again",
-            $"{driverName} is back for {from} to {to}.", tripId);
-
-    public static NotificationEvent DayBefore(Guid userId, Guid journeyId, string from, string to, int notAsked)
-        => Make(userId, journeyId, JourneyNotificationTypes.JourneyDayBefore, "Your journey is tomorrow",
-            notAsked > 0
-                ? $"{from} to {to}. {notAsked} {(notAsked == 1 ? "driver" : "drivers")} not asked yet."
-                : $"{from} to {to}. All drivers answered.");
-
-    private static NotificationEvent Make(Guid userId, Guid journeyId, string type, string title, string body, Guid? tripId = null) => new()
-    {
-        Id = Guid.NewGuid(),
-        TargetUserId = userId,
-        Type = type,
-        Title = title,
-        Body = body,
-        ActionRoute = tripId == null ? Route : UserNotificationRoutes.TripPlan,
-        ActionArgumentsJson = tripId is { } t
-            ? $"{{\"tripId\":\"{t}\",\"journeyId\":\"{journeyId}\"}}"
-            : $"{{\"journeyId\":\"{journeyId}\"}}",
-        CreatedAt = DateTime.UtcNow,
-    };
 }

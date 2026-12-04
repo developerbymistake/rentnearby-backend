@@ -201,8 +201,16 @@ public class PlayHoldLockShieldTests(TestDatabase db) : OutingLimitsDbBase(db)
             invalidator, publisher, Options.Create(new PlayBillingOptions { PackageName = "app.test", AccountIdSalt = new string('s', 40) }),
             NullLogger<PlayBillingSyncService>.Instance);
 
+        var before = await PushRowsAsync();
         var result = await sync.SyncTokenAsync(new PlaySyncRequest(token, PurchaseSources.Rtdn));
-        return new SyncRun(result, publisher.Published.Count, invalidator.Busts, client.Gets, kit.Hints.PlanChanged.Count);
+        return new SyncRun(result, await PushRowsAsync() - before, invalidator.Busts, client.Gets, kit.Hints.PlanChanged.Count);
+    }
+
+    // The end notice is an outbox push row, not a broker publish.
+    private async Task<int> PushRowsAsync()
+    {
+        await using var ctx = CreateContext();
+        return await ctx.OutboxMessages.CountAsync(m => m.Key.StartsWith("ev:"));
     }
 
     private static PlaySubscriptionSnapshot ExpiredSnapshot(string token) => new PlaySnapshotBuilder()

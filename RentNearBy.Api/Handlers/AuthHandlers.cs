@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
 using FluentValidation;
 using Microsoft.Extensions.Caching.Memory;
@@ -354,26 +355,22 @@ public static class AuthHandlers
             return UnauthorizedResponse();
 
         // Owner contract 6.1: one session per user, so logout also deletes every device token of the user in the same transaction
-        // as the session revoke. A forced logout whose unregister call never reached the server still stops every push.
+        // as the session revoke. The app repeats a logout it could not deliver, so the tokens go only when THIS call revoked the
+        // session: a late repeat (past the cached session check) can never remove the tokens of a newer login.
+        var revoked = false;
         await unitOfWork.BeginTransactionAsync();
         try
         {
-            var sessionIdClaim = principal.FindFirst("session_id")?.Value;
-            if (Guid.TryParse(sessionIdClaim, out var sessionId))
+            if (Guid.TryParse(principal.FindFirst("session_id")?.Value, out var sessionId))
             {
-                var session = await unitOfWork.Sessions.GetByIdAsync(sessionId);
-                if (session != null && session.UserId == userId)
-                {
-                    // Soft-revoke (not delete) so the row survives as the user's last-known session
-                    // for support/audit purposes — DeleteAllUserSessionsAsync on the next login still
-                    // wipes it, so this never accumulates beyond one row per user (see CreateSessionAndRespond).
-                    session.IsActive = false;
-                    session.LoggedOutAt = DateTime.UtcNow;
-                    await unitOfWork.Sessions.UpdateAsync(session);
-                    await unitOfWork.SaveChangesAsync();
-                }
+                // Soft-revoke (not delete) so the row survives as the user's last-known session for support/audit purposes;
+                // the next login wipes it (see CreateSessionAndRespond).
+                var now = DateTime.UtcNow;
+                revoked = await db.Sessions
+                    .Where(s => s.Id == sessionId && s.UserId == userId && s.IsActive)
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.IsActive, false).SetProperty(x => x.LoggedOutAt, now)) == 1;
             }
-            await DeviceTokenCleanup.DeleteAllAsync(db, userId);
+            if (revoked) await DeviceTokenCleanup.DeleteAllAsync(db, userId);
             await unitOfWork.CommitTransactionAsync();
         }
         catch
@@ -382,7 +379,7 @@ public static class AuthHandlers
             throw;
         }
         // Social chat sockets of this account end after the commit (contract 3.1).
-        if (hubSessions != null) await hubSessions.RevokeAsync(userId, "loggedOut");
+        if (revoked && hubSessions != null) await hubSessions.RevokeAsync(userId, "loggedOut");
         return OkResponse(new { message = "Logged out successfully" });
     }
 }

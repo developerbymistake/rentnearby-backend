@@ -134,6 +134,32 @@ public static class TripNotifications
             $"{Name(ctx.TravellerName, "The guest")} did not answer."
             + (e.Status == TripEnquiryStatuses.Asked ? " Send a new offer." : string.Empty), ChatOrEnquiries(e, ctx));
 
+    // -- change request, revised price, price proposal: one reminder to the host, then what ran out (stay rows) --
+
+    public static NotificationEvent TripChangeWaiting(TripEnquiry e, TripPushContext ctx) =>
+        Host(e, ctx, NotificationTypes.TripReminder, "Change request waiting", "Reply before it ends.", StayHost(e));
+
+    public static NotificationEvent TripCounterWaiting(TripEnquiry e, TripPushContext ctx) =>
+        Host(e, ctx, NotificationTypes.TripReminder, "Price proposal waiting", "Reply before it ends.", StayHost(e));
+
+    public static NotificationEvent TripChangeLapsedOwner(TripEnquiry e, TripPushContext ctx) =>
+        Host(e, ctx, NotificationTypes.TripOfferDeclined, "Change request ended",
+            "You did not reply in time. The booking stays as before.", StayHost(e));
+
+    public static NotificationEvent TripChangeLapsedTraveller(TripEnquiry e, TripPushContext ctx) =>
+        Traveller(e, ctx, NotificationTypes.TripEnquiryExpired, "No answer to your change", "Your booking stays as before.", MyEnquiries(e));
+
+    public static NotificationEvent TripRevisedLapsedOwner(TripEnquiry e, TripPushContext ctx) =>
+        Host(e, ctx, NotificationTypes.TripOfferDeclined, "Revised price ended",
+            "The guest did not answer. The booking stays as before.", StayHost(e));
+
+    public static NotificationEvent TripRevisedLapsedTraveller(TripEnquiry e, TripPushContext ctx) =>
+        Traveller(e, ctx, NotificationTypes.TripEnquiryExpired, "Revised price ended", "Your booking stays as before.", MyEnquiries(e));
+
+    // The traveller of an ask that ends gets the one end-of-ask push of the reminder pass, so this is for the host only.
+    public static NotificationEvent TripCounterLapsedOwner(TripEnquiry e, TripPushContext ctx) =>
+        Host(e, ctx, NotificationTypes.TripOfferDeclined, "Price proposal ended", "You did not reply in time.", StayHost(e));
+
     // A driver whose lead lost days to another booked taxi; e already holds only the kept days.
     public static NotificationEvent TripLeadDaysTaken(TripEnquiry e, TripPushContext ctx, string removed, bool quoteAgain) =>
         Host(e, ctx, NotificationTypes.TripLeadReceived,
@@ -442,8 +468,15 @@ public static class TripReminderNotifications
         _ => $"{City(city)} in {daysLeft} days",
     };
 
-    public static NotificationEvent StartsToday(Guid userId, Guid tripId, string body) =>
-        Build(userId, NotificationTypes.TripStartsToday, "Your trip starts today", body, tripId);
+    public const string TodayTitle = "Your trip starts today", EventTodayTitle = "Your event is today";
+
+    public static NotificationEvent StartsToday(Guid userId, Guid tripId, string body, string title = TodayTitle) =>
+        Build(userId, NotificationTypes.TripStartsToday, title, body, tripId);
+
+    // Joined members of a plan or event: same types and days as the owner, their own line (eventKind = the trip is an event).
+    public static string MemberStartsInBody(bool eventKind) => eventKind ? "An event you joined starts soon." : "A plan you joined starts soon.";
+
+    public static string MemberTodayBody(bool eventKind) => eventKind ? "An event you joined starts today." : "A plan you joined starts today.";
 
     public static NotificationEvent MarkComplete(Guid userId, Guid tripId, string city) =>
         Build(userId, NotificationTypes.TripMarkComplete, $"How was {City(city)}?", "Mark the trip complete.", tripId);

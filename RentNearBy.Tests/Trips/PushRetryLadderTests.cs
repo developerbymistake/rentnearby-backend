@@ -11,15 +11,17 @@ public class PushRetryLadderTests
     [Theory]
     [InlineData(1, "retry.30s")]
     [InlineData(2, "retry.5m")]
-    [InlineData(3, "dead")]
+    [InlineData(3, "retry.1h")]
+    [InlineData(4, "dead")]
     [InlineData(9, "dead")]
-    public void Ladder_is_30_seconds_then_5_minutes_then_dead(int failure, string route)
+    public void Ladder_is_30_seconds_then_5_minutes_then_1_hour_then_dead(int failure, string route)
         => Assert.Equal(route, RabbitTopology.NextRoute(failure));
 
     [Theory]
     [InlineData(1, "retry.30s")]
     [InlineData(2, "retry.5m")]
-    [InlineData(3, "dead")]
+    [InlineData(3, "retry.1h")]
+    [InlineData(4, "dead")]
     public void A_push_without_expiry_keeps_the_same_ladder(int failure, string route)
         => Assert.Equal(route, RabbitTopology.NextRoute(failure, null, DateTime.UtcNow));
 
@@ -35,15 +37,16 @@ public class PushRetryLadderTests
     }
 
     [Fact]
-    public void Topology_names_are_the_additive_set_and_not_the_old_queue()
+    public void Topology_names_are_the_push_set_and_not_the_old_queue()
     {
         Assert.Equal("rnb.push", RabbitTopology.Exchange);
         Assert.Equal("rnb.push.dlx", RabbitTopology.DeadExchange);
-        Assert.Equal(["push.send", "push.retry.30s", "push.retry.5m", "push.dead"],
-            new[] { RabbitTopology.SendQueue, RabbitTopology.Retry30Queue, RabbitTopology.Retry5mQueue, RabbitTopology.DeadQueue });
+        string[] queues = [RabbitTopology.SendQueue, RabbitTopology.Retry30Queue, RabbitTopology.Retry5mQueue, RabbitTopology.Retry1hQueue, RabbitTopology.DeadQueue];
+        Assert.Equal(["push.send", "push.retry.30s", "push.retry.5m", "push.retry.1h", "push.dead"], queues);
+        Assert.Equal(3_600_000, RabbitTopology.Retry1hMs);
         Assert.Equal(30_000, RabbitTopology.Retry30Ms);
         Assert.Equal(300_000, RabbitTopology.Retry5mMs);
-        Assert.DoesNotContain("notification.push", new[] { RabbitTopology.SendQueue, RabbitTopology.Retry30Queue, RabbitTopology.Retry5mQueue, RabbitTopology.DeadQueue });
+        Assert.DoesNotContain("notification.push", queues);
     }
 
     private sealed class FakeStore(Dictionary<Guid, string[]> tokens, Dictionary<Guid, string>? types = null) : IPushDeliveryStore
@@ -216,17 +219,6 @@ public class PushRetryLadderTests
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir != null && !File.Exists(Path.Combine(dir.FullName, "RentNearBy.sln"))) dir = dir.Parent;
         return dir == null ? null : Path.Combine([dir.FullName, .. parts]);
-    }
-
-    [Fact]
-    public void The_old_notification_push_queue_keeps_null_arguments()
-    {
-        var path = BackendFile("RentNearBy.Infrastructure", "Services", "NotificationPushWorkerService.cs");
-        if (path == null) return;
-        var text = File.ReadAllText(path);
-        Assert.Contains("queue: QueueName", text);
-        Assert.Contains("arguments: null", text);
-        Assert.Contains("\"notification.push\"", text);
     }
 
     [Fact]

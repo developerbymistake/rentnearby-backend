@@ -359,29 +359,36 @@ public static class TripOwnerHandlers
         // Old-build travellers still read the chat card; the new app reads ownerShare.
         var posts = new List<TripChatPost>();
         var conversation = e.ConversationId is { } cid ? await unitOfWork.Conversations.GetByIdAsync(cid) : null;
-        if (conversation != null && conversation.Status == ConversationActiveStatus)
+        var now = DateTime.UtcNow;
+        var told = false;
+        await unitOfWork.BeginTransactionAsync();
+        try
         {
-            await unitOfWork.BeginTransactionAsync();
-            try
-            {
+            if (conversation != null && conversation.Status == ConversationActiveStatus)
                 posts.Add(await chat.PostAsync(conversation, callerId, StayShareRules.MessageType, payload, StayShareRules.Preview));
-                await unitOfWork.CommitTransactionAsync();
-            }
-            catch
+            var first = await unitOfWork.TripPushLogs.TryInsertAsync(new TripPushLog
             {
-                await unitOfWork.RollbackTransactionAsync();
-                throw;
+                Id = Guid.NewGuid(),
+                TripId = e.TripId,
+                TripEnquiryId = e.Id,
+                DedupeKey = ShareKey(e.Id),
+                Kind = "ShareDetails",
+                SentAt = now,
+            });
+            // The traveller is told on the first share only; the push names the stay, never the number or the UPI id.
+            if (first && e.TravellerUserId is { } travellerId)
+            {
+                var bucket = TripMyBuckets.Of(e.Status, e.CheckOut, TripExecutionRules.TodayIst(now));
+                told = await InboxPush.WriteOnceAsync(db, [InboxPushCopy.HostShared(travellerId, e.Id, stay.Name, bucket)]) > 0;
             }
+            await unitOfWork.CommitTransactionAsync();
         }
-        await unitOfWork.TripPushLogs.TryInsertAsync(new TripPushLog
+        catch
         {
-            Id = Guid.NewGuid(),
-            TripId = e.TripId,
-            TripEnquiryId = e.Id,
-            DedupeKey = ShareKey(e.Id),
-            Kind = "ShareDetails",
-            SentAt = DateTime.UtcNow,
-        });
+            await unitOfWork.RollbackTransactionAsync();
+            throw;
+        }
+        if (told) httpContext.RequestServices?.GetService<IOutboxSignal>()?.Wake();
         await chat.AfterCommitAsync(posts);
         return OkResponse(await TripEnquiryViews.BuildOneAsync(unitOfWork, e, callerId));
     }

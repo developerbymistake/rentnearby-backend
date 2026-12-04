@@ -99,7 +99,8 @@ public static class TripReminderPlanner
             var args = rows.Count == 1 ? JsonSerializer.Serialize(new { enquiryId = first.Id }) : "{}";
             var key = TripReminderRules.HostKey(group.Key, today);
             plans.Add(new ReminderPlan(group.Key, ReminderCategory.Host,
-                new OutboxPushPayload(key, group.Key, null, copy.Title, copy.Body, route, args, key), [], rows.Select(r => r.Id).ToList()));
+                new OutboxPushPayload(key, group.Key, null, copy.Title, copy.Body, route, args, key, Kind: NotificationTypes.TripReminder),
+                    [], rows.Select(r => r.Id).ToList()));
         }
         return plans;
     }
@@ -111,7 +112,8 @@ public static class TripReminderPlanner
         IEnumerable<Guid> shortlistIds, IEnumerable<Guid> enquiryIds)
         => new(user, category,
             new OutboxPushPayload(key, user, null, copy.Title, copy.Body, UserNotificationRoutes.TripPlan,
-                TripReminderPush.TravellerArgs(first.TripId ?? Guid.Empty, first.StepKey, nudge, reopen, first.Name), key),
+                TripReminderPush.TravellerArgs(first.TripId ?? Guid.Empty, first.StepKey, nudge, reopen, first.Name), key,
+                    Kind: NotificationTypes.TripReminder),
             shortlistIds.ToList(), enquiryIds.ToList());
 }
 
@@ -215,7 +217,8 @@ public sealed class TripReminderRunner(ILogger logger)
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var inserted = await InsertOutboxAsync(db, tx, plans, json, now, ct);
         var claimed = plans.Where(p => inserted.Contains(p.Push.Key)).ToList();
-        await TripReminderInbox.InsertAsync((NpgsqlConnection)db.Database.GetDbConnection(), (NpgsqlTransaction)tx.GetDbTransaction(), TripReminderInbox.ForHosts(claimed, now), ct);
+        await TripReminderInbox.InsertAsync((NpgsqlConnection)db.Database.GetDbConnection(), (NpgsqlTransaction)tx.GetDbTransaction(),
+            [.. TripReminderInbox.ForHosts(claimed, now), .. TripReminderInbox.ForTravellers(claimed, now)], ct);
 
         var finalShortlist = Ids(claimed, ReminderCategory.Final, p => p.ShortlistIds);
         var finalEnquiries = Ids(claimed, ReminderCategory.Final, p => p.EnquiryIds);
@@ -353,6 +356,98 @@ public static class TripStayNudgeRunner
         sent += await QuietAsync(db, enquiries, pushLogs, notifier, nowUtc, take, logger, ct);
         sent += await EndedAsync(db, enquiries, pushLogs, notifier, nowUtc, take, logger, ct);
         sent += await HostLadderAsync(db, enquiries, notifier, nowUtc, take, logger, ct);
+        sent += await OfferWaitingAsync(db, enquiries, notifier, TripOfferKinds.ChangeRequest, nowUtc, take, logger, ct);
+        sent += await OfferWaitingAsync(db, enquiries, notifier, TripOfferKinds.Counter, nowUtc, take, logger, ct);
+        return sent;
+    }
+
+    // D. One reminder to the host for a change request or a price proposal still unanswered: after 4 h, or earlier when under 4 h
+    // remain (never in its first hour). Key chgnudge:{offer} / cntnudge:{offer}, once.
+    public const int OfferWaitingHours = 4, OfferWaitingMinAgeHours = 1;
+
+    // Change requests: Pending offers keyset over (ValidUntil, Id) on ix_tripoffers_valid; claimed ones are left out.
+    public static readonly string ChangeWaitingSql = $"""
+        SELECT o."Id" AS "OfferId", o."TripEnquiryId" AS "EnquiryId", o."ValidUntil" AS "At"
+        FROM "TripOffers" o JOIN "TripEnquiries" e ON e."Id" = o."TripEnquiryId"
+        WHERE o."Status" = '{TripOfferStatuses.Pending}' AND o."ValidUntil" > @now AND (o."ValidUntil", o."Id") > (@afterAt, @afterId)
+          AND o."Kind" = '{TripOfferKinds.ChangeRequest}' AND o."CreatedAt" <= @young
+          AND (o."CreatedAt" <= @waited OR o."ValidUntil" <= @soon)
+          AND e."Kind" = '{TripEnquiryKinds.Stay}' AND e."Status" = '{TripEnquiryStatuses.ConfirmedByBoth}' AND e."OwnerUserId" IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM "TripPushLogs" p WHERE p."DedupeKey" = 'chgnudge:' || replace(o."Id"::text, '-', ''))
+        ORDER BY o."ValidUntil", o."Id"
+        LIMIT @take
+        """;
+
+    // Price proposals have no ValidUntil of their own: their time is the enquiry's ExpiresAt; keyset by offer id.
+    public static readonly string CounterWaitingSql = $"""
+        SELECT o."Id" AS "OfferId", o."TripEnquiryId" AS "EnquiryId", e."ExpiresAt" AS "At"
+        FROM "TripOffers" o JOIN "TripEnquiries" e ON e."Id" = o."TripEnquiryId"
+        WHERE o."Status" = '{TripOfferStatuses.Pending}' AND o."ValidUntil" IS NULL AND o."Id" > @afterId
+          AND o."Kind" = '{TripOfferKinds.Counter}' AND o."CreatedAt" <= @young
+          AND (o."CreatedAt" <= @waited OR e."ExpiresAt" <= @soon)
+          AND e."Kind" = '{TripEnquiryKinds.Stay}' AND e."Status" = '{TripEnquiryStatuses.Countered}' AND e."ExpiresAt" > @now
+          AND e."OwnerUserId" IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM "TripPushLogs" p WHERE p."DedupeKey" = 'cntnudge:' || replace(o."Id"::text, '-', ''))
+        ORDER BY o."Id"
+        LIMIT @take
+        """;
+
+    // At = when the offer ends (the offer's ValidUntil, or the enquiry's ExpiresAt for a price proposal).
+    private sealed class WaitingOffer
+    {
+        public Guid OfferId { get; set; }
+        public Guid EnquiryId { get; set; }
+        public DateTime? At { get; set; }
+    }
+
+    private static async Task<int> OfferWaitingAsync(
+        ApplicationDbContext db, ITripEnquiryRepository enquiries, ITripNotifier notifier, string offerKind, DateTime nowUtc,
+        int take, ILogger logger, CancellationToken ct)
+    {
+        var change = offerKind == TripOfferKinds.ChangeRequest;
+        var sent = 0;
+        var afterAt = nowUtc;
+        var afterId = Guid.Empty;
+        while (!ct.IsCancellationRequested)
+        {
+            var parameters = new List<object>
+            {
+                new NpgsqlParameter("now", NpgsqlDbType.TimestampTz) { Value = nowUtc },
+                new NpgsqlParameter("young", NpgsqlDbType.TimestampTz) { Value = nowUtc.AddHours(-OfferWaitingMinAgeHours) },
+                new NpgsqlParameter("waited", NpgsqlDbType.TimestampTz) { Value = nowUtc.AddHours(-OfferWaitingHours) },
+                new NpgsqlParameter("soon", NpgsqlDbType.TimestampTz) { Value = nowUtc.AddHours(OfferWaitingHours) },
+                new NpgsqlParameter("afterId", NpgsqlDbType.Uuid) { Value = afterId },
+                new NpgsqlParameter("take", NpgsqlDbType.Integer) { Value = take },
+            };
+            if (change) parameters.Add(new NpgsqlParameter("afterAt", NpgsqlDbType.TimestampTz) { Value = afterAt });
+            var page = await db.Database.SqlQueryRaw<WaitingOffer>(change ? ChangeWaitingSql : CounterWaitingSql, parameters.ToArray())
+                .ToListAsync(ct);
+            if (page.Count == 0) break;
+
+            var ids = page.Select(x => x.EnquiryId).ToList();
+            var rows = await db.TripEnquiries.AsNoTracking().Where(e => ids.Contains(e.Id)).ToDictionaryAsync(e => e.Id, ct);
+            foreach (var due in page)
+            {
+                if (ct.IsCancellationRequested) break;
+                if (!rows.TryGetValue(due.EnquiryId, out var row) || row.OwnerUserId is not { } owner) continue;
+                try
+                {
+                    var ctx = await enquiries.LoadPushContextAsync(row, owner);
+                    var n = change ? TripNotifications.TripChangeWaiting(row, ctx) : TripNotifications.TripCounterWaiting(row, ctx);
+                    var key = change ? InboxPushKeys.ChangeNudge(due.OfferId) : InboxPushKeys.CounterNudge(due.OfferId);
+                    // "Reply before it ends": the push is never sent or retried past that moment.
+                    var ends = due.At is { } until ? DateTime.SpecifyKind(until, DateTimeKind.Utc) : (DateTime?)null;
+                    if (await notifier.SendOnceAsync(n, key, row.TripId, row.Id, ends)) sent++;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogError(ex, "Trip stay nudge: offer reminder failed for {OfferId}", due.OfferId);
+                }
+            }
+            if (page.Count < take) break;
+            afterId = page[^1].OfferId;
+            afterAt = page[^1].At is { } at ? DateTime.SpecifyKind(at, DateTimeKind.Utc) : afterAt;
+        }
         return sent;
     }
 

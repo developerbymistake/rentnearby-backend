@@ -12,7 +12,7 @@ public enum CaptureOutcome
     NotFound,
 }
 
-// Notification is the PlanActivated row written with the grant (already published to notification.push);
+// Notification is the PlanActivated row written with the grant (its push is already in the outbox);
 // API paths may also push it over SignalR.
 public sealed record CaptureResult(CaptureOutcome Outcome, PlanPurchase? Purchase, NotificationEvent? Notification);
 

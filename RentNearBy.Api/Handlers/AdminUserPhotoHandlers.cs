@@ -33,7 +33,7 @@ public static class AdminUserPhotoHandlers
 
     public static async Task<IResult> RemoveProfilePhoto(
         Guid id, HttpContext http, IUnitOfWork unitOfWork, ApplicationDbContext db, IPhotoService photoService, IServiceProvider sp,
-        IHubContext<NotificationHub> hubContext, IRabbitMqPublisher publisher)
+        IHubContext<NotificationHub> hubContext)
     {
         ProfilePhotoClearRow? cleared;
         NotificationEvent? notification = null;
@@ -46,7 +46,7 @@ public static class AdminUserPhotoHandlers
             if (cleared != null)
             {
                 notification = BuildNotice(id);
-                db.NotificationEvents.Add(notification);
+                InboxPush.Stage(db, notification, DateTime.UtcNow);
                 await unitOfWork.SaveChangesAsync();
                 await unitOfWork.CommitTransactionAsync();
             }
@@ -60,7 +60,7 @@ public static class AdminUserPhotoHandlers
         if (cleared == null) return NotFoundResponse("No profile photo");
 
         await PhotoCleanup.TryDeleteAsync(photoService, cleared.OldPath, PhotoCleanup.Logger(sp));
-        await AdminHandlers.SendGoLiveNotificationAsync(hubContext, publisher, notification!);
+        await AdminHandlers.SendGoLiveNotificationAsync(hubContext, notification!);
         AdminActionLog.Write(http, "user.profile_photo.remove", id);
         return NoContentResponse();
     }

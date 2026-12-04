@@ -2143,6 +2143,9 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex(new[] { "DateFrom", "Id" }, "ix_calendarentries_auto_datefrom")
+                        .HasFilter("\"Kind\" = 'Auto' AND NOT \"Cancelled\"");
+
                     b.HasIndex(new[] { "DateTo" }, "ix_calendarentries_dateto");
 
                     b.HasIndex(new[] { "ListingKind", "ListingId", "DateFrom", "Id" }, "ix_calendarentries_listing_datefrom");

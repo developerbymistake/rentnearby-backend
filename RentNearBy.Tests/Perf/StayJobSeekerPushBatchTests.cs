@@ -1,131 +1,89 @@
 using System.Text.Json;
-using Microsoft.Extensions.Logging.Abstractions;
-using RentNearBy.Core.Models;
 using RentNearBy.Infrastructure.Services;
+using RentNearBy.Tests.Trips;
 
 namespace RentNearBy.Tests.Perf;
 
+// New job push to travellers: the claim and the push pages commit together; the pipeline does the sending.
 public class StayJobSeekerPushBatchTests
 {
-    private static readonly string Wire = NotificationTypes.ToWireValue(NotificationTypes.StayJobPosted);
     private static readonly Guid JobId = Guid.Parse("11111111-2222-3333-4444-555555555555");
-    private static readonly NotificationDestination Destination =
-        new(UserNotificationRoutes.JobDetail, JsonSerializer.Serialize(new { id = JobId }));
+
+    private static string Worker() => File.ReadAllText(Path.Combine(
+        CompletionCounterGuardTests.Root(), "RentNearBy.Infrastructure", "Services", "StayJobPostedSeekerWorkerService.cs"));
 
     [Fact]
-    public void Batched_message_is_identical_to_the_old_per_token_message()
+    public void Words_and_destination_are_unchanged()
     {
-        var now = new DateTime(2026, 12, 3, 10, 0, 0, DateTimeKind.Utc);
-        var spec = StayJobPostedSeekerWorkerService.SpecFor("tok", "New job near stays", "Cook at Pine Stay, Nainital", Wire, Destination);
-
-        var batched = FcmService.ToMessage(spec, now);
-        var old = FcmService.DirectMessage("tok", "New job near stays", "Cook at Pine Stay, Nainital", Wire, Destination.ToFcmData(), now);
-
-        Assert.Equal(old.Token, batched.Token);
-        Assert.Equal((old.Notification.Title, old.Notification.Body), (batched.Notification.Title, batched.Notification.Body));
-        Assert.Equal(old.Data.OrderBy(kv => kv.Key), batched.Data.OrderBy(kv => kv.Key));
-        Assert.Equal(Wire, batched.Data["notification_type"]);
-        Assert.Equal(UserNotificationRoutes.JobDetail, batched.Data["action_route"]);
-        Assert.Equal(Destination.ActionArgumentsJson, batched.Data["action_args_json"]);
-        Assert.Equal(3, batched.Data.Count);
-        Assert.Equal(old.Android.Priority, batched.Android.Priority);
-        Assert.Equal(old.Android.CollapseKey, batched.Android.CollapseKey);
-        Assert.Equal(old.Android.TimeToLive, batched.Android.TimeToLive);
-        var (o, b) = (old.Android.Notification, batched.Android.Notification);
-        Assert.Equal((o.ChannelId, o.Sound, o.ClickAction, o.Tag, o.EventTimestamp), (b.ChannelId, b.Sound, b.ClickAction, b.Tag, b.EventTimestamp));
-        Assert.Null(batched.Topic);
+        Assert.Equal(("New job near stays", "Cook at Pine Stay, Nainital"), StayJobPostedSeekerWorkerService.Text("Cook", "Pine Stay", "Nainital"));
+        Assert.Equal(("New job near stays", "Cook at a stay"), StayJobPostedSeekerWorkerService.Text("Cook", null, " "));
+        var destination = StayJobPostedSeekerWorkerService.Destination(JobId);
+        Assert.Equal(UserNotificationRoutes.JobDetail, destination.ActionRoute);
+        Assert.Equal(JsonSerializer.Serialize(new { id = JobId }), destination.ActionArgumentsJson);
+        Assert.Equal("stay_job_posted", NotificationTypes.ToWireValue(NotificationTypes.StayJobPosted));
     }
 
+    // Shape only: not run against PostgreSQL.
     [Fact]
-    public async Task Tokens_are_sent_in_batches_with_one_invalidation_per_batch()
+    public void The_pages_are_one_statement_over_active_seekers_with_a_token()
     {
-        var tokens = new FakeTokens(1201);
-        var dead = new HashSet<string> { "t5", "t600", "t1200" };
-        var fcm = new FakeFcm(s => dead.Contains(s.Token) ? FcmSendOutcome.InvalidToken : FcmSendOutcome.Sent);
-
-        await StayJobPostedSeekerWorkerService.FanOutAsync(tokens, fcm, NullLogger.Instance, JobId, "T", "B", Wire, Destination);
-
-        Assert.Equal([500, 500, 201], fcm.BatchSizes);
-        Assert.Equal(1201, fcm.Sent.Select(s => s.Token).Distinct().Count());
-        Assert.Equal(0, fcm.SingleCalls);
-        Assert.Equal(3, tokens.MarkBatches.Count);
-        Assert.Equal(["t5", "t600", "t1200"], tokens.MarkBatches.SelectMany(b => b));
-        Assert.All(fcm.Sent, s => Assert.Equal(Wire, s.Data["notification_type"]));
-        Assert.Equal(3, tokens.PageCalls);
+        var sql = PushFanOut.NewJobSql;
+        Assert.Contains("d.\"IsValid\" AND u.\"RoleId\" = @role AND u.\"IsActive\"", sql);
+        Assert.Contains("INSERT INTO \"OutboxMessages\"", sql);
+        Assert.DoesNotContain("NotificationEvents", sql);
+        Assert.Contains("GROUP BY p.page", sql);
+        Assert.Equal(500, OutboxTargets.FanOutPageSize);
+        Assert.True((PushFanOut.NewJobKeyPrefix(JobId) + "99999").Length <= 120);
     }
 
     [Fact]
-    public async Task A_thrown_batch_invalidates_nothing_and_the_next_batch_still_runs()
+    public void Claim_and_pages_are_one_transaction_with_no_send_in_the_worker()
     {
-        var tokens = new FakeTokens(700);
-        var fcm = new FakeFcm(s => s.Token == "t3" ? FcmSendOutcome.InvalidToken : FcmSendOutcome.Sent) { ThrowOnCall = 1 };
-
-        await StayJobPostedSeekerWorkerService.FanOutAsync(tokens, fcm, NullLogger.Instance, JobId, "T", "B", Wire, Destination);
-
-        Assert.Equal(2, fcm.Calls);
-        Assert.Empty(tokens.MarkBatches);
+        var src = Worker();
+        int At(string s) => src.IndexOf(s, StringComparison.Ordinal);
+        Assert.True(At("BeginTransactionAsync") > 0);
+        Assert.True(At("BeginTransactionAsync") < At("SetProperty(j => j.SeekerPushedAt"));
+        Assert.True(At("SetProperty(j => j.SeekerPushedAt") < At("PushFanOut.StageNewJobAsync"));
+        Assert.True(At("PushFanOut.StageNewJobAsync") < src.LastIndexOf("tx.CommitAsync", StringComparison.Ordinal));
+        Assert.DoesNotContain("IFcmService", src);
+        Assert.DoesNotContain("SendEachAsync", src);
     }
 
-    private sealed class FakeTokens(int count) : IDeviceTokenRepository
+    [Fact]
+    public void A_database_error_requeues_after_a_pause()
     {
-        private readonly List<(Guid Id, string Token)> _rows = Enumerable.Range(1, count)
-            .Select(i => (new Guid(i, 0, 0, new byte[8]), "t" + i)).ToList();
-        public List<List<string>> MarkBatches { get; } = [];
-        public int PageCalls { get; private set; }
-
-        public Task<IReadOnlyList<(Guid Id, string Token)>> GetValidTokensByRoleAfterAsync(Guid roleId, Guid? afterId, int limit)
-        {
-            PageCalls++;
-            Assert.Equal(UserRoles.SeekerId, roleId);
-            IReadOnlyList<(Guid Id, string Token)> page = _rows.Where(r => afterId == null || r.Id.CompareTo(afterId.Value) > 0).Take(limit).ToList();
-            return Task.FromResult(page);
-        }
-
-        public Task<int> MarkInvalidManyAsync(IReadOnlyCollection<string> tokens, CancellationToken ct = default)
-        {
-            MarkBatches.Add(tokens.ToList());
-            return Task.FromResult(tokens.Count);
-        }
-
-        public Task<IReadOnlyList<Guid>> GetValidTokenUserIdsAfterAsync(Guid? afterUserId, int limit) => throw new NotSupportedException();
-        public Task<IReadOnlyList<(Guid UserId, string Token)>> GetValidByUserIdsAsync(IReadOnlyCollection<Guid> userIds, CancellationToken ct = default) => throw new NotSupportedException();
-        public Task<int> GetValidTokenUserCountAsync() => throw new NotSupportedException();
-        public Task<IEnumerable<DeviceToken>> GetValidByUserIdAsync(Guid userId) => throw new NotSupportedException();
-        public Task MarkInvalidAsync(string token) => throw new NotSupportedException("per-token update is the N+1 path");
-        public Task UpsertAsync(Guid userId, string token) => throw new NotSupportedException();
-        public Task DeleteByUserIdAsync(Guid userId) => throw new NotSupportedException();
-        public Task DeleteForUserAsync(Guid userId, string token) => throw new NotSupportedException();
+        var src = Worker();
+        Assert.Contains("await Task.Delay(pause, stoppingToken);", src);
+        Assert.Contains("requeue: true", src);
+        Assert.Equal(5000, StayJobPostedSeekerWorkerService.RequeueDelayMs);
+        Assert.Equal(5000, new SeekerPushRetry().Failed(JobId, new TimeoutException()));
+        // The queue keeps null arguments: the shared publisher redeclares it that way.
+        Assert.Contains("arguments: null", src);
     }
 
-    private sealed class FakeFcm(Func<FcmMessageSpec, FcmSendOutcome> decide) : IFcmService
+    [Fact]
+    public void A_job_that_always_fails_is_given_up_with_a_growing_pause()
     {
-        public List<FcmMessageSpec> Sent { get; } = [];
-        public List<int> BatchSizes { get; } = [];
-        public int Calls { get; private set; }
-        public int SingleCalls { get; private set; }
-        public int ThrowOnCall { get; init; }
+        var retry = new SeekerPushRetry();
+        var pauses = new List<int>();
+        while (retry.Failed(JobId, new InvalidOperationException("bad row")) is { } pause) pauses.Add(pause);
+        Assert.Equal(new[] { 5000, 10000, 20000, 40000, 60000, 60000, 60000 }, pauses);
+        // The count starts again after a give up or a success.
+        Assert.Equal(5000, retry.Failed(JobId, new InvalidOperationException()));
+        retry.Forget(JobId);
+        Assert.Equal(5000, retry.Failed(JobId, new InvalidOperationException()));
+        Assert.Contains("LogCritical", Worker());
+    }
 
-        public Task<IReadOnlyList<FcmSendOutcome>> SendEachAsync(IReadOnlyList<FcmMessageSpec> messages, CancellationToken ct = default)
-        {
-            Calls++;
-            if (Calls == ThrowOnCall) throw new InvalidOperationException("fcm down");
-            BatchSizes.Add(messages.Count);
-            Sent.AddRange(messages);
-            return Task.FromResult<IReadOnlyList<FcmSendOutcome>>(messages.Select(decide).ToList());
-        }
-
-        public Task<bool> SendAsync(string token, string title, string body, string notificationType, IDictionary<string, string>? data = null)
-        {
-            SingleCalls++;
-            throw new NotSupportedException("per-token send");
-        }
-
-        public Task<bool> SendAsync(string token, string title, string body, string notificationType, NotificationDestination destination)
-        {
-            SingleCalls++;
-            throw new NotSupportedException("per-token send");
-        }
-
-        public Task<bool> SendToTopicAsync(string topic, string title, string body, IDictionary<string, string>? data = null) => throw new NotSupportedException();
+    [Fact]
+    public void A_database_outage_is_retried_far_longer()
+    {
+        var outage = new InvalidOperationException("likely transient", new Npgsql.NpgsqlException("down", new IOException()));
+        Assert.True(SeekerPushRetry.IsTransient(outage));
+        Assert.False(SeekerPushRetry.IsTransient(new InvalidOperationException("bad row")));
+        var retry = new SeekerPushRetry();
+        var requeues = 0;
+        while (retry.Failed(JobId, outage) != null) requeues++;
+        Assert.Equal(SeekerPushRetry.MaxTransientAttempts - 1, requeues);
     }
 }

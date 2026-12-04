@@ -313,12 +313,10 @@ public static class TripLifecycleHandlers
 
         var message = new ReportFiledMessage
         {
-            OwnerId = callerId,
             ListingId = e.Id,
             ListingType = ListingReportTypes.TripEnquiry,
             ReasonName = reason.Name,
             ListingTitle = $"{TripDateText.FirstName(traveller?.Name)} · {e.ListingName}",
-            NotifyOwner = false,
         };
         try { await publisher.PublishAsync("report.filed", JsonSerializer.Serialize(message)); }
         catch (Exception) { /* best-effort: the report row is already saved */ }

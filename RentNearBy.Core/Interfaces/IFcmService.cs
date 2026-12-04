@@ -2,7 +2,10 @@ using RentNearBy.Core.Models;
 
 namespace RentNearBy.Core.Interfaces;
 
-public sealed record FcmMessageSpec(string Token, string Title, string Body, IReadOnlyDictionary<string, string> Data, string? Tag = null, string? CollapseKey = null);
+// Data is the whole message (PushContract): the user app draws it. Title, Body and Tag repeat what is in it.
+public sealed record FcmMessageSpec(
+    string Token, string Title, string Body, IReadOnlyDictionary<string, string> Data, string? Tag = null, string? CollapseKey = null,
+    TimeSpan? TimeToLive = null);
 
 public enum FcmSendOutcome { Sent, InvalidToken, Failed }
 

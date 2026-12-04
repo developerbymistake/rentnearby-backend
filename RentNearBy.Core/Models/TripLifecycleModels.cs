@@ -208,6 +208,9 @@ public static class TripReminderRules
 
     public static string StartsInKey(Guid tripId, DateOnly start) => $"d3:{tripId}:{start:yyyyMMdd}";
     public static string TodayKey(Guid tripId, DateOnly start) => $"d0:{tripId}:{start:yyyyMMdd}";
+    // The members' claims are separate from the owner's: a muted owner stays unclaimed while his members are reminded.
+    public static string StartsInMembersKey(Guid tripId, DateOnly start) => $"d3m:{tripId}:{start:yyyyMMdd}";
+    public static string TodayMembersKey(Guid tripId, DateOnly start) => $"d0m:{tripId}:{start:yyyyMMdd}";
     public static string MarkCompleteKey(Guid tripId, DateOnly end) => $"done:{tripId}:{end:yyyyMMdd}";
     public static string TravelEveKey(Guid tripId, DateOnly travelDate) => $"trv:{tripId}:{travelDate:yyyyMMdd}";
 

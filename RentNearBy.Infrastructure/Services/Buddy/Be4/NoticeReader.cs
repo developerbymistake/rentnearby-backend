@@ -165,7 +165,8 @@ public sealed class NoticeReader(ApplicationDbContext db, IPaymentFeatureReader?
     public static NoticeItemDto ToDto(Row r)
     {
         var route = NoticeRoutes.For(r.Kind, r.TripId, r.RefId, ViewerKind(r.ViewerRoleId));
-        if (r.Kind == NoticeKinds.FestivalReminder && r.RefDateFrom is { } from && r.RefDateTo is { } to && route.Args.ContainsKey("festivalId"))
+        // Both owner kinds need the festival dates to draw the row (the taxi route carries only its section).
+        if (r.Kind == NoticeKinds.FestivalReminder && r.RefDateFrom is { } from && r.RefDateTo is { } to)
             route = route with { Args = new Dictionary<string, string>(route.Args) { ["dateFrom"] = from.ToString("yyyy-MM-dd"), ["dateTo"] = to.ToString("yyyy-MM-dd") } };
         var isJoin = r.Kind == NoticeKinds.JoinRequest;
         var isFriend = r.Kind is NoticeKinds.FriendRequest or NoticeKinds.FriendAccepted;

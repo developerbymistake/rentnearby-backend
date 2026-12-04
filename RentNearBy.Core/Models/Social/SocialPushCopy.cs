@@ -27,14 +27,14 @@ public static class SocialPushCopy
     public static readonly TimeSpan NearbyPushLife = TimeSpan.FromHours(14);
 
     // The 07:00 IST digest: one per receiver per IST day. One outing names the owner and opens it; several give the count and
-    // open the Trips tab.
+    // open the outing feed.
     public static PushSpec NearbyDigest(Guid toUserId, int trips, Guid firstTripId, string? posterName, DateOnly todayIst) => trips <= 1
         ? new PushSpec(toUserId, NotificationTypes.SocialNearbyTrips, NearbyKey(toUserId, todayIst),
             "Plan near you", $"{OutingPushCopy.First(posterName)} made a plan near you",
             OutingRoutes.Outing, Args(("tripId", firstTripId.ToString())), $"nearby:{N(toUserId)}", Expires: NearbyPushLife)
         : new PushSpec(toUserId, NotificationTypes.SocialNearbyTrips, NearbyKey(toUserId, todayIst),
             "Plans near you", $"{trips} new plans near you",
-            OutingRoutes.MyOutings, Args(), $"nearby:{N(toUserId)}", Expires: NearbyPushLife);
+            UserNotificationRoutes.OutingFeed, Args(), $"nearby:{N(toUserId)}", Expires: NearbyPushLife);
 
     public static string NearbyKey(Guid toUserId, DateOnly todayIst) => $"nearby:{N(toUserId)}:{todayIst:yyyyMMdd}";
 }

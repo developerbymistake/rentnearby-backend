@@ -75,6 +75,8 @@ public static class OwnerFeatureModel
             e.HasIndex(x => x.DateTo, "ix_calendarentries_dateto");
             e.HasIndex(x => x.TravellerUserId, "ix_calendarentries_traveller").HasFilter("\"TravellerUserId\" IS NOT NULL");
             e.HasIndex(x => x.OwnerUserId, "ix_calendarentries_owner");
+            // The evening-before job reads only tomorrow's app bookings, keyset by id.
+            e.HasIndex(x => new { x.DateFrom, x.Id }, "ix_calendarentries_auto_datefrom").HasFilter("\"Kind\" = 'Auto' AND NOT \"Cancelled\"");
         });
 
         modelBuilder.Entity<StayBlockedRange>(e =>

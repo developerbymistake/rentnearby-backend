@@ -5,7 +5,7 @@ public sealed record TaxiNoticeDetail(string? Reason = null, bool DuringTrip = f
 
 public sealed record TaxiNoticeCopy(string Type, string Title, string Body, string Route, string ArgsJson);
 
-// The words, route and args of the 12 visible notices (contract table 10.3) and the choose reminder (O7).
+// The words, route and args of the 12 visible notices (contract table 10.3), the choose reminder (O7) and the missed selection.
 public static class TaxiRequestNotifications
 {
     public static readonly IReadOnlyList<string> Types =
@@ -14,7 +14,7 @@ public static class TaxiRequestNotifications
         NotificationTypes.TaxiRequestEnded, NotificationTypes.TaxiDriverWithdrew, NotificationTypes.TaxiRateDriver,
         NotificationTypes.TaxiTripEnded, NotificationTypes.TaxiSelected, NotificationTypes.TaxiNotSelected,
         NotificationTypes.TaxiRequestClosed, NotificationTypes.TaxiBookingCancelled, NotificationTypes.TaxiRingsMissed,
-        NotificationTypes.TaxiChooseDriver,
+        NotificationTypes.TaxiChooseDriver, NotificationTypes.TaxiSelectionMissed,
     ];
 
     public static TaxiNoticeCopy Build(string type, Guid tripId, Guid requestId, Guid? offerId = null, string? personName = null, TaxiNoticeDetail? detail = null)
@@ -66,6 +66,8 @@ public static class TaxiRequestNotifications
                 return ToDriverList("You are missing requests", "Open Get ready for requests to fix your phone", UserNotificationRoutes.TaxiReady);
             case NotificationTypes.TaxiChooseDriver:
                 return ToTraveller("Choose your driver", ChooseDriverBody(detail.Count));
+            case NotificationTypes.TaxiSelectionMissed:
+                return ToDriverList(InboxPushCopy.SelectionMissedTitle, InboxPushCopy.SelectionMissedBody, UserNotificationRoutes.TaxiRequests);
             default:
                 throw new ArgumentOutOfRangeException(nameof(type), type, "Not a taxi request notice");
         }

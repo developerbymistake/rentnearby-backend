@@ -306,7 +306,7 @@ public static class TaxiHandlers
         Guid id, CreateListingReportRequest request,
         ClaimsPrincipal principal,
         IValidator<CreateListingReportRequest> validator,
-        IUnitOfWork unitOfWork, IRabbitMqPublisher publisher,
+        IUnitOfWork unitOfWork, ApplicationDbContext db, IRabbitMqPublisher publisher,
         IRateLimitService rateLimiter, HttpContext httpContext)
     {
         if (!UsersHandlers.TryGetUserId(principal, out var userId))
@@ -353,6 +353,13 @@ public static class TaxiHandlers
         };
 
         await unitOfWork.ListingReports.AddAsync(report);
+        var listingTitle = $"{taxi.VehicleType?.Name ?? "Taxi"} {TaxiPlate.Format(taxi.NumberPlate)}".Trim();
+        // The owner hears of the first pending report only: inbox row and push in the report's own transaction.
+        if (isFirstPending)
+        {
+            var notice = InboxPushCopy.ListingReported(taxi.UserId, taxi.Id, report.Id, ListingKinds.Taxi, listingTitle, reason.Name);
+            RentNearBy.Infrastructure.Services.InboxPush.Stage(db, notice.ToEvent(report.CreatedAt), report.CreatedAt, key: notice.Key, data: notice.Data);
+        }
         try
         {
             await unitOfWork.SaveChangesAsync();
@@ -364,12 +371,10 @@ public static class TaxiHandlers
 
         var message = new ReportFiledMessage
         {
-            OwnerId = taxi.UserId,
             ListingId = taxi.Id,
             ListingType = ListingKinds.Taxi,
             ReasonName = reason.Name,
-            ListingTitle = $"{taxi.VehicleType?.Name ?? "Taxi"} {TaxiPlate.Format(taxi.NumberPlate)}".Trim(),
-            NotifyOwner = isFirstPending,
+            ListingTitle = listingTitle,
         };
         try { await publisher.PublishAsync("report.filed", JsonSerializer.Serialize(message)); }
         catch (Exception) { /* best-effort — report row is already saved regardless of push delivery */ }

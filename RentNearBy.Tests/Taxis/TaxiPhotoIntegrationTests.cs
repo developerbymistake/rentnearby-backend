@@ -193,7 +193,7 @@ public class TaxiPhotoIntegrationTests(TestDatabase db) : IntegrationTestBase(db
         await using (var c = CreateContext())
         {
             var result = await AdminTaxiHandlers.RemoveDisplayPhoto(driver.ListingId, new UnitOfWork(c), c, photos, Services(),
-                new NullHubContext(), new RecordingPublisher());
+                new NullHubContext());
             Assert.Equal(204, Status(result));
         }
 
@@ -208,7 +208,7 @@ public class TaxiPhotoIntegrationTests(TestDatabase db) : IntegrationTestBase(db
 
         await using var again = CreateContext();
         var second = await AdminTaxiHandlers.RemoveDisplayPhoto(driver.ListingId, new UnitOfWork(again), again, photos, Services(),
-            new NullHubContext(), new RecordingPublisher());
+            new NullHubContext());
         Assert.Equal(404, Status(second));
     }
 
@@ -350,7 +350,7 @@ public class TaxiPhotoIntegrationTests(TestDatabase db) : IntegrationTestBase(db
 
         await using (var c = CreateContext())
             Assert.Equal(204, Status(await AdminTaxiHandlers.RemoveDisplayPhoto(driver.ListingId, new UnitOfWork(c), c, photos, Services(),
-                new NullHubContext(), new RecordingPublisher())));
+                new NullHubContext())));
 
         Assert.Empty(await PhotosAsync(driver.ListingId));
         Assert.Null((await ReadAsync(driver.ListingId)).DisplayPhotoUrl);

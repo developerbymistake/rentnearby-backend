@@ -128,7 +128,7 @@ public static class AdminStayHandlers
 
     public static async Task<IResult> ApproveStay(
         Guid id, ClaimsPrincipal principal, IUnitOfWork unitOfWork, ApplicationDbContext db, IServiceProvider sp,
-        IPlanEntitlementService entitlements, IHubContext<NotificationHub> hubContext, IRabbitMqPublisher publisher)
+        IPlanEntitlementService entitlements, IHubContext<NotificationHub> hubContext)
     {
         var stay = await unitOfWork.Stays.GetByIdAsync(id);
         if (stay == null || stay.IsDeleted) return NotFoundResponse("Stay not found");
@@ -160,7 +160,7 @@ public static class AdminStayHandlers
 
             var notification = BuildStayNotification(stay.UserId, NotificationTypes.StayApproved,
                 "Your stay is now live", "Your stay has been approved and is now live.");
-            db.NotificationEvents.Add(notification);
+            InboxPush.Stage(db, notification, DateTime.UtcNow);
 
             try
             {
@@ -176,7 +176,7 @@ public static class AdminStayHandlers
 
             await StayCache.InvalidateAsync(sp.GetService<IConnectionMultiplexer>(), stay.DistrictId);
 
-            await AdminHandlers.SendGoLiveNotificationAsync(hubContext, publisher, notification);
+            await AdminHandlers.SendGoLiveNotificationAsync(hubContext, notification);
 
             return OkResponse(new { success = true });
         }
@@ -191,7 +191,7 @@ public static class AdminStayHandlers
     public static async Task<IResult> RejectStay(
         Guid id, RejectGoLiveRequest request, IValidator<RejectGoLiveRequest> validator,
         ClaimsPrincipal principal, IUnitOfWork unitOfWork, ApplicationDbContext db,
-        IHubContext<NotificationHub> hubContext, IRabbitMqPublisher publisher)
+        IHubContext<NotificationHub> hubContext)
     {
         var validation = await validator.ValidateAsync(request);
         if (!validation.IsValid) return BadRequestResponse(validation.Errors[0].ErrorMessage);
@@ -214,7 +214,7 @@ public static class AdminStayHandlers
 
             var notification = BuildStayNotification(stay.UserId, NotificationTypes.StayRejected,
                 "Your stay was not approved", $"Your stay was rejected. Reason: {request.Reason}");
-            db.NotificationEvents.Add(notification);
+            InboxPush.Stage(db, notification, DateTime.UtcNow);
 
             try
             {
@@ -228,7 +228,7 @@ public static class AdminStayHandlers
 
             await unitOfWork.CommitTransactionAsync();
 
-            await AdminHandlers.SendGoLiveNotificationAsync(hubContext, publisher, notification);
+            await AdminHandlers.SendGoLiveNotificationAsync(hubContext, notification);
 
             return OkResponse(new { success = true });
         }
@@ -254,14 +254,14 @@ public static class AdminStayHandlers
     internal static Task<IResult> RejectReportedStayAsync(
         ListingReport report, string reason, Guid? adminId,
         IUnitOfWork unitOfWork, ApplicationDbContext db, IServiceProvider sp,
-        IHubContext<NotificationHub> hubContext, IRabbitMqPublisher publisher)
-        => TakeDownCoreAsync(report.ListingId, reason, adminId, report.Id, unitOfWork, db, sp, hubContext, publisher);
+        IHubContext<NotificationHub> hubContext)
+        => TakeDownCoreAsync(report.ListingId, reason, adminId, report.Id, unitOfWork, db, sp, hubContext);
 
     // Admin unpublish of a live stay: the same takedown as a report, with no report to resolve.
     public static async Task<IResult> UnpublishStay(
         Guid id, RejectGoLiveRequest request, IValidator<RejectGoLiveRequest> validator,
         ClaimsPrincipal principal, IUnitOfWork unitOfWork, ApplicationDbContext db, IServiceProvider sp,
-        IHubContext<NotificationHub> hubContext, IRabbitMqPublisher publisher)
+        IHubContext<NotificationHub> hubContext)
     {
         var validation = await validator.ValidateAsync(request);
         if (!validation.IsValid) return BadRequestResponse(validation.Errors[0].ErrorMessage);
@@ -270,13 +270,13 @@ public static class AdminStayHandlers
         if (stay == null || stay.IsDeleted) return NotFoundResponse("Stay not found");
         if (stay.Status != StayStatuses.Approved) return BadRequestResponse("Only a live stay can be unpublished");
 
-        return await TakeDownCoreAsync(id, request.Reason, GetAdminId(principal), null, unitOfWork, db, sp, hubContext, publisher);
+        return await TakeDownCoreAsync(id, request.Reason, GetAdminId(principal), null, unitOfWork, db, sp, hubContext);
     }
 
     private static async Task<IResult> TakeDownCoreAsync(
         Guid stayId, string reason, Guid? adminId, Guid? reportId,
         IUnitOfWork unitOfWork, ApplicationDbContext db, IServiceProvider sp,
-        IHubContext<NotificationHub> hubContext, IRabbitMqPublisher publisher)
+        IHubContext<NotificationHub> hubContext)
     {
         var stay = await unitOfWork.Stays.GetByIdAsync(stayId);
         if (stay == null || stay.IsDeleted) return NotFoundResponse("Stay not found");
@@ -297,7 +297,7 @@ public static class AdminStayHandlers
 
             var notification = BuildStayNotification(stay.UserId, NotificationTypes.StayRejected,
                 "Your stay was taken down", $"Your stay was taken down: {reason}");
-            db.NotificationEvents.Add(notification);
+            InboxPush.Stage(db, notification, DateTime.UtcNow);
 
             var tripChat = sp.GetRequiredService<ITripChatService>();
             var tripPosts = new List<TripChatPost>();
@@ -322,7 +322,7 @@ public static class AdminStayHandlers
                 sp.GetRequiredService<ILoggerFactory>().CreateLogger("TripTakeDown"), tripPosts, tripPushes);
             await StayCache.InvalidateAsync(sp.GetService<IConnectionMultiplexer>(), stay.DistrictId);
 
-            await AdminHandlers.SendGoLiveNotificationAsync(hubContext, publisher, notification);
+            await AdminHandlers.SendGoLiveNotificationAsync(hubContext, notification);
 
             return OkResponse(new { success = true });
         }
@@ -341,7 +341,7 @@ public static class AdminStayHandlers
         var stay = await unitOfWork.Stays.GetByIdAsync(id);
         if (stay == null || stay.IsDeleted) return NotFoundResponse("Stay not found");
 
-        var removed = await ListingRemoval.SoftDeleteStayAsync(stay, unitOfWork, db, tripClosure, ownerPurge, listingPurge, sp);
+        var removed = await ListingRemoval.SoftDeleteStayAsync(stay, unitOfWork, db, tripClosure, ownerPurge, listingPurge, sp, byAdmin: true);
         return removed.Concurrent
             ? ConflictResponse("This stay was just modified by another request. Please retry.", "CONCURRENT_UPDATE")
             : NoContentResponse();

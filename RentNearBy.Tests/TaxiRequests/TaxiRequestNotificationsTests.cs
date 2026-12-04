@@ -46,6 +46,7 @@ public class TaxiRequestNotificationsTests
             new(NotificationTypes.TaxiRingsMissed, "taxi_rings_missed", "You are missing requests", "Open Get ready for requests to fix your phone", "/taxi-ready", "{}"),
             new(NotificationTypes.TaxiChooseDriver, "taxi_choose_driver", "Choose your driver", "3 drivers replied. Choose one to confirm your taxi.", "/trip-taxi-status", TravellerArgs, null, new(Count: 3)),
             new(NotificationTypes.TaxiChooseDriver, "taxi_choose_driver", "Choose your driver", "1 driver replied. Choose the driver to confirm your taxi.", "/trip-taxi-status", TravellerArgs, null, new(Count: 1)),
+            new(NotificationTypes.TaxiSelectionMissed, "taxi_selection_missed", "Selection ended", "You did not confirm in time.", "/taxi-requests", "{}"),
         };
 
         foreach (var r in rows)
@@ -58,7 +59,7 @@ public class TaxiRequestNotificationsTests
             Assert.Equal(r.Route, copy.Route);
             Assert.Equal(r.Args, copy.ArgsJson);
         }
-        Assert.Equal(13, rows.Select(r => r.Type).Distinct().Count());
+        Assert.Equal(14, rows.Select(r => r.Type).Distinct().Count());
         Assert.Equal(TaxiRequestNotifications.Types.OrderBy(t => t), rows.Select(r => r.Type).Distinct().OrderBy(t => t));
     }
 

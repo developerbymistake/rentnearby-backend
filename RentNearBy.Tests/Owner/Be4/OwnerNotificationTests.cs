@@ -251,7 +251,7 @@ public class OwnerJobRulesTests
     }
 
     [Fact]
-    public void Morning_job_selection_needs_reminders_plan_value_switch_token_and_approval()
+    public void Morning_job_selection_needs_reminders_plan_value_switch_and_token_not_approval()
     {
         var job = new TaxiMorningReminderJob(null!, null!, null!, null!, Microsoft.Extensions.Options.Options.Create(new OwnerFeatureOptions()),
             TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<TaxiMorningReminderJob>.Instance);
@@ -259,7 +259,9 @@ public class OwnerJobRulesTests
         Assert.Contains($"pv.\"{PlanFeatureKeys.Reminders}\" = 1", sql);
         Assert.Contains("l.\"RemindersOn\"", sql);
         Assert.Contains("\"IsValid\"", sql);
-        Assert.Contains("l.\"Status\" = 'Approved'", sql);
+        // A listing back in review keeps its bookings, so its reminders.
+        Assert.DoesNotContain("l.\"Status\"", sql);
+        Assert.Contains("NOT l.\"IsDeleted\"", sql);
         Assert.Contains("NOT e.\"Cancelled\"", sql);
         Assert.Contains("u.\"IsActive\"", sql);
         Assert.Equal(new TimeOnly(7, 0), job.DailyAtIst);

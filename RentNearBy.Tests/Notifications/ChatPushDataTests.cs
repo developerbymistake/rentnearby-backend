@@ -1,38 +1,55 @@
+using RentNearBy.Api.Handlers;
+
 namespace RentNearBy.Tests.Notifications;
 
 public class ChatPushDataTests
 {
     private static readonly Guid Conversation = Guid.Parse("cccccccc-0000-0000-0000-000000000001");
-    private static readonly Guid Message = Guid.Parse("dddddddd-0000-0000-0000-000000000001");
+    private static readonly Guid MessageId = Guid.Parse("dddddddd-0000-0000-0000-000000000001");
+    private static readonly Guid Recipient = Guid.Parse("eeeeeeee-0000-0000-0000-000000000001");
+
+    private static IReadOnlyDictionary<string, string> Wire(DateTime createdAt, Guid id, string sender, string preview)
+    {
+        var payload = ChatHandlers.ChatPush(Recipient, Conversation, new Message { Id = id, CreatedAt = createdAt }, sender, preview);
+        return PushContract.Build(payload, Recipient, payload.Kind!, createdAt).Data;
+    }
 
     [Fact]
     public void WithMessage_CarriesIdAndUnixMs()
     {
-        var data = ChatPushData.Build(Conversation, "Asha", "Rent 6000", Message, Dates.Utc(2026, 11, 5, 10, 0, 0).AddMilliseconds(200));
+        var data = Wire(Dates.Utc(2026, 11, 5, 10, 0, 0).AddMilliseconds(200), MessageId, "Asha", "Rent 6000");
 
-        Assert.Equal(Conversation.ToString(), data[ChatPushData.ConversationId]);
-        Assert.Equal("Asha", data[ChatPushData.Title]);
-        Assert.Equal("Rent 6000", data[ChatPushData.Body]);
-        Assert.Equal(Message.ToString(), data[ChatPushData.MessageId]);
-        Assert.Equal("1793872800200", data[ChatPushData.CreatedAt]);
+        Assert.Equal("chat_message", data["notification_type"]);
+        Assert.Equal(Recipient.ToString("D"), data["uid"]);
+        Assert.Equal(Conversation.ToString(), data["conversation_id"]);
+        Assert.Equal("Asha", data["title"]);
+        Assert.Equal("Rent 6000", data["body"]);
+        Assert.Equal(MessageId.ToString(), data["message_id"]);
+        Assert.Equal("1793872800200", data["created_at"]);
+        Assert.False(data.ContainsKey("action_route"));
     }
 
     [Fact]
     public void OrderKey_LaterMessageSortsAfter()
     {
-        var first = ChatPushData.Build(Conversation, "A", "Yes available", Message, Dates.Utc(2026, 11, 5, 10));
-        var second = ChatPushData.Build(Conversation, "A", "Rent 6000", Guid.NewGuid(), Dates.Utc(2026, 11, 5, 10).AddMilliseconds(200));
+        var first = Wire(Dates.Utc(2026, 11, 5, 10), MessageId, "A", "Yes available");
+        var second = Wire(Dates.Utc(2026, 11, 5, 10).AddMilliseconds(200), Guid.NewGuid(), "A", "Rent 6000");
 
-        Assert.True(long.Parse(first[ChatPushData.CreatedAt]) < long.Parse(second[ChatPushData.CreatedAt]));
+        Assert.True(long.Parse(first["created_at"]) < long.Parse(second["created_at"]));
     }
 
+    // No inbox row, no expiry (the whole retry ladder), one outbox key per message, a name even when it cannot be read.
     [Fact]
-    public void OldPayload_KeepsTheThreeKeysOnly()
+    public void The_chat_push_is_an_outbox_row_without_inbox_row_or_expiry()
     {
-        var data = ChatPushData.Build(Conversation, "A", "B", null, null);
+        var payload = ChatHandlers.ChatPush(Recipient, Conversation, new Message { Id = MessageId, CreatedAt = Dates.Utc(2026, 11, 5, 10) }, null, "Hi");
 
-        Assert.Equal(3, data.Count);
-        Assert.False(data.ContainsKey(ChatPushData.MessageId));
-        Assert.False(data.ContainsKey(ChatPushData.CreatedAt));
+        Assert.Equal(InboxPushKeys.Chat(MessageId), payload.Key);
+        Assert.Equal(NotificationTypes.ChatMessage, payload.Kind);
+        Assert.Equal("Someone", payload.Title);
+        Assert.Null(payload.NotificationId);
+        Assert.Null(payload.ExpiresAtUtc);
+        Assert.Null(payload.Route);
+        Assert.True(payload.Key.Length <= 120);
     }
 }

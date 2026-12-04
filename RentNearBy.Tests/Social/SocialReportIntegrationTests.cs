@@ -57,7 +57,7 @@ public class SocialReportIntegrationTests(TestDatabase db) : IntegrationTestBase
     // The admin seam of the reject route: no admin id claim, so the resolver column stays empty (no Admins row needed).
     private static Task<Microsoft.AspNetCore.Http.IResult> RejectAsync(ApplicationDbContext ctx, Guid reportId)
         => AdminHandlers.RejectReport(reportId, new RejectGoLiveRequest("Nothing against the rules"), new RejectGoLiveRequestValidator(),
-            new ClaimsPrincipal(new ClaimsIdentity()), new UnitOfWork(ctx), ctx, new ServiceCollection().BuildServiceProvider(), null!, null!);
+            new ClaimsPrincipal(new ClaimsIdentity()), new UnitOfWork(ctx), ctx, new ServiceCollection().BuildServiceProvider(), null!);
 
     private async Task<List<Guid>> PeopleAsync(int n)
     {

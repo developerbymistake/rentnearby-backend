@@ -190,9 +190,9 @@ public class TripTravelEndpointTests(TestDatabase db) : IntegrationTestBase(db)
 
         public Task PublishLiveAsync(IEnumerable<NotificationEvent> events) => Task.CompletedTask;
 
-        public Task<bool> SendOnceAsync(NotificationEvent n, string dedupeKey, Guid? tripId, Guid? enquiryId) => Task.FromResult(true);
+        public Task<bool> SendOnceAsync(NotificationEvent n, string dedupeKey, Guid? tripId, Guid? enquiryId, DateTime? expiresAtUtc = null) => Task.FromResult(true);
 
-        public Task<TripSendOutcome> TrySendOnceAsync(NotificationEvent n, string dedupeKey, Guid? tripId, Guid? enquiryId)
+        public Task<TripSendOutcome> TrySendOnceAsync(NotificationEvent n, string dedupeKey, Guid? tripId, Guid? enquiryId, DateTime? expiresAtUtc = null)
             => Task.FromResult(TripSendOutcome.Sent);
     }
 }

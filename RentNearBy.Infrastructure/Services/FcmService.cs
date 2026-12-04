@@ -1,4 +1,3 @@
-using System.Globalization;
 using FirebaseAdmin;
 using FirebaseAdmin.Messaging;
 using Google.Apis.Auth.OAuth2;
@@ -6,11 +5,10 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Models;
-using RentNearBy.Core.Models.StayRing;
-using RentNearBy.Core.Models.TaxiRequests;
 
 namespace RentNearBy.Infrastructure.Services;
 
+// SendAsync, DirectMessage and SendToTopicAsync serve the ADMIN app only; the user app gets SendEachAsync (ToMessage).
 public class FcmService : IFcmService
 {
     // Created by the user app at start (notification_service.dart); an unknown id falls back to the default channel.
@@ -174,115 +172,12 @@ public class FcmService : IFcmService
                 && errorMessage != null
                 && errorMessage.Contains("registration token", StringComparison.OrdinalIgnoreCase));
 
-    public static readonly TimeSpan RingEndTtl = TimeSpan.FromSeconds(60);
-    public const int RingMaxTtlSeconds = 300;
-
-    public static Message ToMessage(FcmMessageSpec spec) => ToMessage(spec, DateTime.UtcNow);
-
-    // notification_type is always set by the push pipeline from the payload kind, so it picks the shape (contract 10).
-    public static Message ToMessage(FcmMessageSpec spec, DateTime utcNow)
-    {
-        spec.Data.TryGetValue("notification_type", out var type);
-        if (type == RingWireType || type == StayRingWireType) return RingMessage(spec, utcNow);
-        if (type == RingEndWireType) return RingEndMessage(spec, utcNow);
-        if (type == StayRingEndWireType) return RingEndMessage(spec, StayRingPushKinds.UpdatesChannelId, StayRingEndTtl, utcNow);
-        if (type == StayRingMissedWireType) return RingEndMessage(spec, StayRingPushKinds.UpdatesChannelId, StayRingMissedTtl, utcNow);
-        if (IsHostNudge(spec.Data)) return HostNudgeMessage(spec);
-        return LegacyMessage(spec, utcNow);
-    }
-
-    private static readonly string ReminderWireType = NotificationTypes.ToWireValue(NotificationTypes.TripReminder);
-
-    // The host nudge carries Reply and Not available actions, which only an app-drawn notification can show.
-    public static bool IsHostNudge(IReadOnlyDictionary<string, string> data)
-        => data.TryGetValue("notification_type", out var type) && type == ReminderWireType
-            && data.TryGetValue("action_route", out var route) && route == UserNotificationRoutes.StayEnquiries
-            && data.TryGetValue("action_args_json", out var args) && args.Contains($"\"{TripNotifications.ActionNotAvailable}\"", StringComparison.Ordinal);
-
-    // Data-only and high priority so the app draws it with its buttons from the background isolate too.
-    private static Message HostNudgeMessage(FcmMessageSpec spec)
-    {
-        var data = spec.Data.ToDictionary(kv => kv.Key, kv => kv.Value);
-        data.TryAdd("title", spec.Title);
-        data.TryAdd("body", spec.Body);
-        return new Message
-        {
-            Token = spec.Token,
-            Data = data,
-            Android = new AndroidConfig { Priority = Priority.High, CollapseKey = spec.CollapseKey },
-        };
-    }
-
-    private static readonly string RingWireType = NotificationTypes.ToWireValue(NotificationTypes.TaxiRequestRing);
-    private static readonly string RingEndWireType = NotificationTypes.ToWireValue(NotificationTypes.TaxiRequestRingEnded);
-    // Stay enquiry ring (kind stay): the same ring and ring end shapes, on the stay channels.
-    private static readonly string StayRingWireType = NotificationTypes.ToWireValue(NotificationTypes.StayEnquiryRing);
-    private static readonly string StayRingEndWireType = NotificationTypes.ToWireValue(NotificationTypes.StayEnquiryRingEnded);
-    private static readonly string StayRingMissedWireType = NotificationTypes.ToWireValue(NotificationTypes.StayEnquiryRingMissed);
-    public static readonly TimeSpan StayRingEndTtl = TimeSpan.FromSeconds(StayRingRules.RingEndTtlSeconds);
-    public static readonly TimeSpan StayRingMissedTtl = TimeSpan.FromSeconds(StayRingRules.MissedTtlSeconds);
-
-    // Data-only and high priority so the app rings from its background isolate; no collapse key so rings never replace each other in FCM.
-    private static Message RingMessage(FcmMessageSpec spec, DateTime utcNow) => new()
+    // The one shape of every push of the user app: data-only and high priority, so the app draws it (and can drop it when
+    // nobody, or somebody else, is signed in). Data, TTL and collapse key come from PushContract.Build.
+    public static Message ToMessage(FcmMessageSpec spec) => new()
     {
         Token = spec.Token,
         Data = spec.Data.ToDictionary(kv => kv.Key, kv => kv.Value),
-        Android = new AndroidConfig
-        {
-            Priority = Priority.High,
-            TimeToLive = TimeSpan.FromSeconds(RingTtlSeconds(spec.Data, utcNow)),
-        }
-    };
-
-    public static int RingTtlSeconds(IReadOnlyDictionary<string, string> data, DateTime utcNow)
-    {
-        if (!data.TryGetValue("expiresAt", out var raw)
-            || !DateTime.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var expiresAt))
-            return RingMaxTtlSeconds;
-        var left = Math.Floor((expiresAt - DateTime.SpecifyKind(utcNow, DateTimeKind.Utc)).TotalSeconds);
-        return (int)Math.Clamp(left, 1, RingMaxTtlSeconds);
-    }
-
-    // Visible, with the ring's tag, so the system replaces the ringing notification even when no app code runs.
-    private static Message RingEndMessage(FcmMessageSpec spec, DateTime? utcNow = null) => RingEndMessage(spec, TaxiPushKinds.UpdatesChannelId, RingEndTtl, utcNow);
-
-    private static Message RingEndMessage(FcmMessageSpec spec, string channelId, TimeSpan ttl, DateTime? utcNow = null) => new()
-    {
-        Token = spec.Token,
-        Notification = new Notification { Title = spec.Title, Body = spec.Body },
-        Data = spec.Data.ToDictionary(kv => kv.Key, kv => kv.Value),
-        Android = new AndroidConfig
-        {
-            Priority = Priority.High,
-            TimeToLive = ttl,
-            Notification = new AndroidNotification
-            {
-                EventTimestamp = utcNow ?? DateTime.UtcNow,
-                Sound = "default",
-                ClickAction = "FLUTTER_NOTIFICATION_CLICK",
-                ChannelId = channelId,
-                Tag = spec.Tag,
-            }
-        }
-    };
-
-    private static Message LegacyMessage(FcmMessageSpec spec, DateTime? utcNow = null) => new()
-    {
-        Token = spec.Token,
-        Notification = new Notification { Title = spec.Title, Body = spec.Body },
-        Data = spec.Data.ToDictionary(kv => kv.Key, kv => kv.Value),
-        Android = new AndroidConfig
-        {
-            Priority = Priority.High,
-            CollapseKey = spec.CollapseKey,
-            Notification = new AndroidNotification
-            {
-                EventTimestamp = utcNow ?? DateTime.UtcNow,
-                Sound = "default",
-                ClickAction = "FLUTTER_NOTIFICATION_CLICK",
-                ChannelId = GeneralChannelId,
-                Tag = spec.Tag,
-            }
-        }
+        Android = new AndroidConfig { Priority = Priority.High, CollapseKey = spec.CollapseKey, TimeToLive = spec.TimeToLive },
     };
 }

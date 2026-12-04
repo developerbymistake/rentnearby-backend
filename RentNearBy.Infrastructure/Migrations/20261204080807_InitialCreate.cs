@@ -3323,6 +3323,12 @@ namespace RentNearBy.Infrastructure.Migrations
                 column: "DismissedAt");
 
             migrationBuilder.CreateIndex(
+                name: "ix_calendarentries_auto_datefrom",
+                table: "CalendarEntries",
+                columns: new[] { "DateFrom", "Id" },
+                filter: "\"Kind\" = 'Auto' AND NOT \"Cancelled\"");
+
+            migrationBuilder.CreateIndex(
                 name: "ix_calendarentries_dateto",
                 table: "CalendarEntries",
                 column: "DateTo");

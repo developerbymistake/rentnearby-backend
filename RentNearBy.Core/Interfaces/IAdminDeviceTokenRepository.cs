@@ -7,5 +7,5 @@ public interface IAdminDeviceTokenRepository
     Task UpsertAsync(Guid adminId, string token);
     Task<IEnumerable<AdminDeviceToken>> GetAllValidAsync();
     Task MarkInvalidAsync(string token);
-    Task DeleteByAdminIdAsync(Guid adminId);
+    Task DeleteAsync(Guid adminId, string token);
 }

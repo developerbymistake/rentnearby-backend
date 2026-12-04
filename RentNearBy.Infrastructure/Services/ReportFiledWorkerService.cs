@@ -44,7 +44,7 @@ public class ReportFiledWorkerService : BackgroundService
                 await using var connection = await _factory.CreateConnectionAsync(stoppingToken);
                 await using var channel = await connection.CreateChannelAsync(cancellationToken: stoppingToken);
 
-                // No DLQ — a missed report notification is best-effort/informational,
+                // No DLQ: the admin nudge is best-effort,
                 // the report row is already durably saved regardless of push delivery
                 // (same as the other informational pushes).
                 await channel.QueueDeclareAsync(
@@ -112,38 +112,7 @@ public class ReportFiledWorkerService : BackgroundService
         using var scope = _serviceScopeFactory.CreateScope();
         var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
-        if (msg.NotifyOwner)
-        {
-            const string ownerTitle = "Listing flagged for review";
-            var ownerBody = $"Your listing '{msg.ListingTitle}' was flagged: {msg.ReasonName}. Please review it to avoid removal.";
-            var ownerData = new Dictionary<string, string>
-            {
-                { "listing_id", msg.ListingId.ToString() },
-                { "listing_type", msg.ListingType },
-                { "listing_title", msg.ListingTitle },
-            };
-
-            var ownerTokens = (await unitOfWork.DeviceTokens.GetValidByUserIdAsync(msg.OwnerId)).ToList();
-            if (ownerTokens.Count == 0)
-            {
-                _logger.LogInformation("No valid device tokens for owner {OwnerId}", msg.OwnerId);
-            }
-            foreach (var token in ownerTokens)
-            {
-                try
-                {
-                    var ok = await _fcmService.SendAsync(token.Token, ownerTitle, ownerBody, "report", ownerData);
-                    if (!ok) await unitOfWork.DeviceTokens.MarkInvalidAsync(token.Token);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "FCM send failed for owner {OwnerId}", msg.OwnerId);
-                }
-            }
-        }
-
-        // Admins are notified on every report (not just the first pending one) — unlike
-        // the owner, there's no per-listing anti-spam concern for moderation staff.
+        // Admin app only, on every report. The listing owner's notice is an inbox row + outbox push written with the report.
         var isPerson = msg.ListingType == RentNearBy.Core.Models.Buddy.ReportScopes.User;
         var adminTitle = isPerson ? "New person report" : "New listing report";
         var adminBody = isPerson

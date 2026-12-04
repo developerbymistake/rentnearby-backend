@@ -1223,7 +1223,7 @@ public static class AdminHandlers
     public static async Task<IResult> RejectReport(
         Guid id, RejectGoLiveRequest request, IValidator<RejectGoLiveRequest> validator,
         ClaimsPrincipal principal, IUnitOfWork unitOfWork, ApplicationDbContext db, IServiceProvider sp,
-        IHubContext<NotificationHub> hubContext, IRabbitMqPublisher publisher)
+        IHubContext<NotificationHub> hubContext)
     {
         var validation = await validator.ValidateAsync(request);
         if (!validation.IsValid) return BadRequestResponse(validation.Errors[0].ErrorMessage);
@@ -1237,8 +1237,8 @@ public static class AdminHandlers
 
         return report.ListingType switch
         {
-            ListingKinds.Stay => await AdminStayHandlers.RejectReportedStayAsync(report, request.Reason, adminId, unitOfWork, db, sp, hubContext, publisher),
-            ListingKinds.Taxi => await AdminTaxiHandlers.RejectReportedTaxiAsync(report, request.Reason, adminId, unitOfWork, db, sp, hubContext, publisher),
+            ListingKinds.Stay => await AdminStayHandlers.RejectReportedStayAsync(report, request.Reason, adminId, unitOfWork, db, sp, hubContext),
+            ListingKinds.Taxi => await AdminTaxiHandlers.RejectReportedTaxiAsync(report, request.Reason, adminId, unitOfWork, db, sp, hubContext),
             ListingReportTypes.TripEnquiry => BadRequestResponse("A traveller report has no listing to take down"),
             ReportScopes.User or RentNearBy.Core.Models.Social.SocialReportTypes.Plan or RentNearBy.Core.Models.Social.SocialReportTypes.Event or RentNearBy.Core.Models.Social.SocialReportTypes.Message
                 => await RejectSocialReportAsync(report.Id, adminId, unitOfWork),
@@ -1253,13 +1253,10 @@ public static class AdminHandlers
         return OkResponse(new { success = true });
     }
 
-    // Single-notification push shape — SignalR
-    // user_{id} push via NotificationHub (the same hub every other generic NotificationEvent producer
-    // reuses) + RabbitMQ notification.push publish for NotificationPushWorkerService. Best-effort:
-    // a push failure must never turn an already-committed Approve/Reject into an error response.
+    // The live (SignalR user_{id}, NotificationHub) side of one notification. The phone push is not sent here: it is the outbox
+    // row InboxPush.Stage wrote with the inbox row. Best-effort: a hub failure never turns a committed action into an error.
     internal static async Task SendGoLiveNotificationAsync(
-        IHubContext<NotificationHub> hubContext, IRabbitMqPublisher publisher, NotificationEvent notification,
-        ILogger? logger = null, IReadOnlyList<string>? targetTokens = null)
+        IHubContext<NotificationHub> hubContext, NotificationEvent notification, ILogger? logger = null)
     {
         try
         {
@@ -1276,16 +1273,6 @@ public static class AdminHandlers
         catch (Exception ex)
         {
             logger?.LogWarning(ex, "notify.hub_failed {NotificationId} {Type}", notification.Id, notification.Type);
-        }
-
-        try
-        {
-            var payload = JsonSerializer.Serialize(new NotificationPushPayload(notification.Id, notification.TargetUserId!.Value, targetTokens));
-            await publisher.PublishAsync("notification.push", payload);
-        }
-        catch (Exception ex)
-        {
-            logger?.LogWarning(ex, "notify.publish_failed {NotificationId} {Type}", notification.Id, notification.Type);
         }
     }
 }

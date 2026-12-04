@@ -19,7 +19,8 @@ public static class BuddyEndpoints
 
     public static RouteGroupBuilder MapUserReportReasonEndpoints(this RouteGroupBuilder group)
     {
-        group.MapGet("/", UserReportHandlers.Reasons).SeekerOnly();
+        // Every signed-in role: stay owners and drivers report a traveller too (the group itself carries no auth).
+        group.MapGet("/", UserReportHandlers.Reasons).RequireAuthorization();
         return group;
     }
 

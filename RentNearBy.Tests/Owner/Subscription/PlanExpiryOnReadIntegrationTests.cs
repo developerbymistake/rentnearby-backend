@@ -26,8 +26,8 @@ public class PlanExpiryOnReadIntegrationTests(TestDatabase db) : StayLifecycleDb
         => new(c, Entitlements(c, true), new FixedPlanCatalog(OwnerPlanCatalog.Seeded()), new FixedPaymentFeature(PaymentFeatureStates.On()),
             Reconcile(c, true, notifier));
 
-    private static PlanExpiryOnRead Expiry(ApplicationDbContext c, RecordingPublisher publisher, CountingInvalidator invalidator)
-        => new(c, Slots(c, new RecordingNotifier()), new FixedPlanCatalog(OwnerPlanCatalog.Seeded()), publisher, invalidator,
+    private static PlanExpiryOnRead Expiry(ApplicationDbContext c, CountingInvalidator invalidator)
+        => new(c, Slots(c, new RecordingNotifier()), new FixedPlanCatalog(OwnerPlanCatalog.Seeded()), invalidator,
             NullLogger<PlanExpiryOnRead>.Instance);
 
     [IntegrationFact]
@@ -61,10 +61,9 @@ public class PlanExpiryOnReadIntegrationTests(TestDatabase db) : StayLifecycleDb
 
         // L6: EndsAt passes, status still Active. The first owner read claims it.
         await SetPlanAsync(grant, UserPlanStatuses.Active, endsInDays: -1);
-        var publisher = new RecordingPublisher();
         var invalidator = new CountingInvalidator();
         await using (var c = CreateContext())
-            Assert.Equal(1, await Expiry(c, publisher, invalidator).ExpireDueAsync(owner.UserId));
+            Assert.Equal(1, await Expiry(c, invalidator).ExpireDueAsync(owner.UserId));
 
         await using (var c = CreateContext())
         {
@@ -80,13 +79,23 @@ public class PlanExpiryOnReadIntegrationTests(TestDatabase db) : StayLifecycleDb
         var now = await RoomsOfAsync(owner.ListingId);
         Assert.Equal(6, now.Count);
         Assert.Equal([rooms[4].Id, rooms[5].Id], now.Where(r => !r.HiddenByPlan).OrderBy(r => r.RoomIndex).Select(r => r.Id).ToList());
-        Assert.Single(publisher.Published);
+        Assert.Single(await PushesAsync(owner.UserId));
         Assert.Equal(1, invalidator.Busts);
 
         // A second read (or the 5-minute pass after it) finds nothing to claim: no second push.
         await using (var c = CreateContext())
-            Assert.Equal(0, await Expiry(c, publisher, invalidator).ExpireDueAsync(owner.UserId));
-        Assert.Single(publisher.Published);
+            Assert.Equal(0, await Expiry(c, invalidator).ExpireDueAsync(owner.UserId));
+        Assert.Single(await PushesAsync(owner.UserId));
+    }
+
+    // The plan-ended pushes waiting in the outbox (written with the inbox row, key ev:{notification id}).
+    private async Task<List<string>> PushesAsync(Guid userId)
+    {
+        await using var c = CreateContext();
+        var ids = await c.NotificationEvents.AsNoTracking()
+            .Where(n => n.TargetUserId == userId && n.Type == NotificationTypes.PlanExpired).Select(n => n.Id).ToListAsync();
+        var keys = ids.Select(id => $"ev:{id:N}").ToList();
+        return await c.OutboxMessages.AsNoTracking().Where(o => keys.Contains(o.Key)).Select(o => o.Key).ToListAsync();
     }
 
     private async Task<StayListing> ListingAsync(Guid id)

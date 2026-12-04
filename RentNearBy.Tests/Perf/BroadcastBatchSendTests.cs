@@ -1,351 +1,50 @@
-using System.Reflection;
 using System.Text.Json;
-using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
 using RentNearBy.Api.Handlers;
+using RentNearBy.Core.Interfaces;
 using RentNearBy.Infrastructure.Services;
-using RentNearBy.Tests.Support;
-using StackExchange.Redis;
 
 namespace RentNearBy.Tests.Perf;
 
+// Broadcast and new job go through the one push pipeline as pages: one outbox row per 500 recipients.
 public class BroadcastBatchSendTests
 {
-    private static readonly Guid U1 = Guid.Parse("00000000-0000-0000-0000-000000000001");
-    private static readonly Guid U2 = Guid.Parse("00000000-0000-0000-0000-000000000002");
-    private static readonly Guid U3 = Guid.Parse("00000000-0000-0000-0000-000000000003");
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly DateTime Now = new(2026, 12, 3, 10, 0, 0, DateTimeKind.Utc);
 
-    private static FcmMessageSpec Spec(string token)
-        => new(token, "T", "B", new Dictionary<string, string> { ["notification_type"] = "broadcast" });
+    private static Guid User(int i) => new(i, 0, 0, new byte[8]);
 
-    private static BroadcastMessage First(int limit = 100) => new() { Title = "Hi", Body = "News", Limit = limit, BroadcastId = Guid.NewGuid() };
-
-    [Fact]
-    public void Tally_counts_sent_and_failed_and_collects_invalid_tokens()
+    private sealed class Store(IReadOnlyDictionary<Guid, string[]> tokens) : IPushDeliveryStore
     {
-        var specs = new[] { Spec("a"), Spec("b"), Spec("c"), Spec("d") };
-        var outcomes = new[] { FcmSendOutcome.Sent, FcmSendOutcome.InvalidToken, FcmSendOutcome.Failed, FcmSendOutcome.Sent };
-
-        var (sent, failed, invalid) = BroadcastWorkerService.Tally(specs, outcomes);
-
-        Assert.Equal(2, sent);
-        Assert.Equal(2, failed);
-        Assert.Equal(["b"], invalid);
-    }
-
-    [Fact]
-    public void Tally_dedupes_invalid_tokens_but_counts_every_row_failed()
-    {
-        var specs = new[] { Spec("x"), Spec("x"), Spec("y") };
-        var outcomes = new[] { FcmSendOutcome.InvalidToken, FcmSendOutcome.InvalidToken, FcmSendOutcome.InvalidToken };
-
-        var (sent, failed, invalid) = BroadcastWorkerService.Tally(specs, outcomes);
-
-        Assert.Equal(0, sent);
-        Assert.Equal(3, failed);
-        Assert.Equal(["x", "y"], invalid);
-    }
-
-    [Fact]
-    public void Tally_whole_call_exception_counts_all_failed_with_no_invalidation()
-    {
-        var specs = new[] { Spec("a"), Spec("b") };
-
-        var (sent, failed, invalid) = BroadcastWorkerService.Tally(specs, null);
-
-        Assert.Equal(0, sent);
-        Assert.Equal(2, failed);
-        Assert.Empty(invalid);
-    }
-
-    [Fact]
-    public async Task One_batch_uses_one_token_query_one_send_and_one_invalidation()
-    {
-        var repo = new FakeTokens([(U1, "t1"), (U1, "t1b"), (U2, "dead"), (U3, "t3")]);
-        var fcm = new FakeFcm(s => s.Token == "dead" ? FcmSendOutcome.InvalidToken : FcmSendOutcome.Sent);
-
-        await BroadcastWorkerService.ProcessBatchAsync(First(), UnitOfWorkProxy.Create(repo), fcm, NullLogger.Instance, new FakePublisher(), null);
-
-        Assert.Equal(1, repo.PagedCalls);
-        Assert.Equal(1, repo.ByUserIdsCalls);
-        Assert.Equal(1, fcm.Calls);
-        Assert.Equal(1, repo.MarkManyCalls);
-        Assert.Equal(["dead"], repo.Marked);
-        Assert.Equal(["t1", "t1b", "dead", "t3"], fcm.Sent.Select(s => s.Token));
-        Assert.All(fcm.Sent, s =>
-        {
-            Assert.Equal("Hi", s.Title);
-            Assert.Equal("News", s.Body);
-            Assert.Null(s.Tag);
-            Assert.Equal(new Dictionary<string, string> { ["notification_type"] = "broadcast" }, s.Data);
-        });
-    }
-
-    [Fact]
-    public async Task No_invalid_tokens_means_no_invalidation_call()
-    {
-        var repo = new FakeTokens([(U1, "t1")]);
-        var fcm = new FakeFcm(_ => FcmSendOutcome.Failed);
-
-        await BroadcastWorkerService.ProcessBatchAsync(First(), UnitOfWorkProxy.Create(repo), fcm, NullLogger.Instance, new FakePublisher(), null);
-
-        Assert.Equal(1, fcm.Calls);
-        Assert.Equal(0, repo.MarkManyCalls);
-    }
-
-    [Fact]
-    public async Task Send_exception_invalidates_nothing()
-    {
-        var repo = new FakeTokens([(U1, "t1")]);
-        var fcm = new FakeFcm(_ => throw new InvalidOperationException("boom"));
-
-        await BroadcastWorkerService.ProcessBatchAsync(First(), UnitOfWorkProxy.Create(repo), fcm, NullLogger.Instance, new FakePublisher(), null);
-
-        Assert.Equal(0, repo.MarkManyCalls);
-    }
-
-    [Fact]
-    public async Task Three_page_chain_reaches_every_user_exactly_once_even_when_page_one_kills_tokens()
-    {
-        var users = Enumerable.Range(1, 10_010).Select(i => new Guid(i, 0, 0, new byte[8])).ToList();
-        var repo = new FakeTokens(users.Select(u => (u, "tok-" + u.ToString("N"))).ToList());
-        var killed = users.Take(5000).Where((_, i) => i % 7 == 0).Select(u => "tok-" + u.ToString("N")).ToHashSet();
-        var fcm = new FakeFcm(s => killed.Contains(s.Token) ? FcmSendOutcome.InvalidToken : FcmSendOutcome.Sent);
-        var publisher = new FakePublisher();
-        var redis = new FakeRedis();
-
-        var queue = new Queue<BroadcastMessage>([First(BroadcastWorkerService.PageMax)]);
-        var pages = 0;
-        while (queue.Count > 0)
-        {
-            await BroadcastWorkerService.ProcessBatchAsync(queue.Dequeue(), UnitOfWorkProxy.Create(repo), fcm, NullLogger.Instance, publisher,
-                redis.Connection.GetDatabase());
-            pages++;
-            foreach (var m in publisher.Drain()) queue.Enqueue(m);
-        }
-
-        Assert.Equal(3, pages);
-        Assert.Equal(users.Count, fcm.Sent.Count);
-        Assert.Equal(users.Count, fcm.Sent.Select(s => s.Token).Distinct().Count());
-        Assert.Equal(killed.Count, repo.Marked.Count);
-    }
-
-    [Fact]
-    public async Task A_full_page_publishes_exactly_one_next_message_and_a_short_page_none()
-    {
-        var repo = new FakeTokens([(U1, "t1"), (U2, "t2"), (U3, "t3")]);
-        var fcm = new FakeFcm(_ => FcmSendOutcome.Sent);
-        var publisher = new FakePublisher();
-        var first = First(limit: 2);
-
-        await BroadcastWorkerService.ProcessBatchAsync(first, UnitOfWorkProxy.Create(repo), fcm, NullLogger.Instance, publisher, null);
-        var next = Assert.Single(publisher.Drain());
-        Assert.Equal(first.BroadcastId, next.BroadcastId);
-        Assert.Equal(U2, next.AfterUserId);
-        Assert.Equal(("Hi", "News", 2), (next.Title, next.Body, next.Limit));
-        Assert.Equal(BroadcastWorkerService.QueueName, publisher.Queues.Single());
-
-        await BroadcastWorkerService.ProcessBatchAsync(next, UnitOfWorkProxy.Create(repo), fcm, NullLogger.Instance, publisher, null);
-        Assert.Empty(publisher.Drain());
-        Assert.Equal(["t1", "t2", "t3"], fcm.Sent.Select(s => s.Token));
-    }
-
-    [Fact]
-    public async Task A_redelivered_page_whose_claim_exists_sends_nothing()
-    {
-        var repo = new FakeTokens([(U1, "t1")]);
-        var fcm = new FakeFcm(_ => FcmSendOutcome.Sent);
-        var redis = new FakeRedis();
-        var msg = First();
-
-        await BroadcastWorkerService.ProcessBatchAsync(msg, UnitOfWorkProxy.Create(repo), fcm, NullLogger.Instance, new FakePublisher(), redis.Connection.GetDatabase());
-        await BroadcastWorkerService.ProcessBatchAsync(msg, UnitOfWorkProxy.Create(repo), fcm, NullLogger.Instance, new FakePublisher(), redis.Connection.GetDatabase());
-
-        Assert.Equal(1, fcm.Calls);
-        Assert.Equal(1, repo.PagedCalls);
-        Assert.True(redis.Has(BroadcastWorkerService.ClaimKey(msg.BroadcastId, null)));
-        Assert.Equal(TimeSpan.FromHours(1), redis.Store[BroadcastWorkerService.ClaimKey(msg.BroadcastId, null)].Ttl);
-        Assert.Equal(BroadcastWorkerService.ClaimHandedOff, redis.Store[BroadcastWorkerService.ClaimKey(msg.BroadcastId, null)].Value);
-    }
-
-    [Fact]
-    public async Task A_page_that_died_before_the_hand_off_is_done_again_on_redelivery()
-    {
-        var repo = new FakeTokens([(U1, "t1"), (U2, "t2")]) { FailPagedCalls = 1 };
-        var fcm = new FakeFcm(_ => FcmSendOutcome.Sent);
-        var publisher = new FakePublisher();
-        var redis = new FakeRedis();
-        var msg = First(limit: 1);
-        var key = BroadcastWorkerService.ClaimKey(msg.BroadcastId, null);
-
-        await Assert.ThrowsAsync<InvalidOperationException>(() => BroadcastWorkerService.ProcessBatchAsync(
-            msg, UnitOfWorkProxy.Create(repo), fcm, NullLogger.Instance, publisher, redis.Connection.GetDatabase()));
-        Assert.Equal(BroadcastWorkerService.ClaimStarted, redis.Store[key].Value);
-        Assert.Empty(publisher.Drain());
-        Assert.Equal(0, fcm.Calls);
-
-        await BroadcastWorkerService.ProcessBatchAsync(
-            msg, UnitOfWorkProxy.Create(repo), fcm, NullLogger.Instance, publisher, redis.Connection.GetDatabase());
-        Assert.Equal(U1, Assert.Single(publisher.Drain()).AfterUserId);
-        Assert.Equal(["t1"], fcm.Sent.Select(s => s.Token));
-        Assert.Equal(BroadcastWorkerService.ClaimHandedOff, redis.Store[key].Value);
-
-        await BroadcastWorkerService.ProcessBatchAsync(
-            msg, UnitOfWorkProxy.Create(repo), fcm, NullLogger.Instance, publisher, redis.Connection.GetDatabase());
-        Assert.Empty(publisher.Drain());
-        Assert.Equal(1, fcm.Calls);
-    }
-
-    [Fact]
-    public void A_failed_page_is_requeued_once_only()
-    {
-        Assert.True(BroadcastWorkerService.RequeueOnFailure(redelivered: false));
-        Assert.False(BroadcastWorkerService.RequeueOnFailure(redelivered: true));
-    }
-
-    [Fact]
-    public async Task Redis_down_still_sends_the_page()
-    {
-        var repo = new FakeTokens([(U1, "t1")]);
-        var fcm = new FakeFcm(_ => FcmSendOutcome.Sent);
-        var redis = new FakeRedis { Fail = true };
-
-        await BroadcastWorkerService.ProcessBatchAsync(First(), UnitOfWorkProxy.Create(repo), fcm, NullLogger.Instance, new FakePublisher(), redis.Connection.GetDatabase());
-
-        Assert.Equal(1, fcm.Calls);
-    }
-
-    [Fact]
-    public async Task A_legacy_offset_message_is_ignored_and_a_legacy_first_page_starts_a_chain()
-    {
-        var repo = new FakeTokens([(U1, "t1"), (U2, "t2")]);
-        var fcm = new FakeFcm(_ => FcmSendOutcome.Sent);
-        var publisher = new FakePublisher();
-
-        await BroadcastWorkerService.ProcessBatchAsync(new BroadcastMessage { Title = "Hi", Body = "News", Offset = 5000, Limit = 5000 },
-            UnitOfWorkProxy.Create(repo), fcm, NullLogger.Instance, publisher, null);
-        Assert.Equal(0, repo.PagedCalls);
-        Assert.Equal(0, fcm.Calls);
-
-        await BroadcastWorkerService.ProcessBatchAsync(new BroadcastMessage { Title = "Hi", Body = "News", Offset = 0, Limit = 1 },
-            UnitOfWorkProxy.Create(repo), fcm, NullLogger.Instance, publisher, null);
-        var next = Assert.Single(publisher.Drain());
-        Assert.NotEqual(Guid.Empty, next.BroadcastId);
-        Assert.Equal(U1, next.AfterUserId);
-    }
-
-    [Fact]
-    public void Old_in_flight_json_still_deserialises()
-    {
-        var msg = JsonSerializer.Deserialize<BroadcastMessage>("""{"Title":"T","Body":"B","Offset":10000,"Limit":5000}""",
-            new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
-        Assert.Equal((10000, 5000, Guid.Empty, (Guid?)null), (msg.Offset, msg.Limit, msg.BroadcastId, msg.AfterUserId));
-    }
-
-    [Fact]
-    public async Task Handler_publishes_one_message_and_keeps_the_response_shape()
-    {
-        var repo = new FakeTokens(Enumerable.Range(1, 12_001).Select(i => (new Guid(i, 0, 0, new byte[8]), "t" + i)).ToList());
-        var publisher = new FakePublisher();
-
-        var result = await BroadcastHandlers.SendBroadcast(new BroadcastHandlers.BroadcastRequest(" Hi ", " News "),
-            UnitOfWorkProxy.Create(repo), publisher, NullLoggerFactory.Instance);
-
-        var msg = Assert.Single(publisher.Drain());
-        Assert.Equal(("Hi", "News", 5000, (Guid?)null), (msg.Title, msg.Body, msg.Limit, msg.AfterUserId));
-        Assert.NotEqual(Guid.Empty, msg.BroadcastId);
-        var json = JsonSerializer.SerializeToElement(((IValueHttpResult)result).Value).GetProperty("Data");
-        Assert.Equal(3, json.GetProperty("queued").GetInt32());
-        Assert.Equal(12_001, json.GetProperty("totalUsers").GetInt32());
-    }
-
-    [Fact]
-    public void Repository_pages_by_user_id_keyset_not_offset()
-    {
-        var src = File.ReadAllText(Path.Combine(RepoRoot(), "RentNearBy.Infrastructure", "Repositories", "DeviceTokenRepository.cs"));
-        var body = src[src.IndexOf("GetValidTokenUserIdsAfterAsync", StringComparison.Ordinal)..];
-        body = body[..body.IndexOf("ToListAsync", StringComparison.Ordinal)];
-        Assert.Contains("d.UserId > afterUserId.Value", body);
-        Assert.Contains("OrderBy(id => id)", body);
-        Assert.DoesNotContain("Skip(", body);
-        Assert.DoesNotContain("GetValidTokenUserIdsPagedAsync", src);
-    }
-
-    private static string RepoRoot()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "RentNearBy.sln"))) dir = dir.Parent;
-        return dir?.FullName ?? throw new InvalidOperationException("repo root not found");
-    }
-
-    private sealed class FakeTokens(IReadOnlyList<(Guid UserId, string Token)> rows) : IDeviceTokenRepository
-    {
-        private readonly HashSet<string> _dead = [];
-        public int PagedCalls { get; private set; }
-        public int FailPagedCalls { get; set; }
-        public int ByUserIdsCalls { get; private set; }
-        public int MarkManyCalls { get; private set; }
+        public int TokenQueries { get; private set; }
+        public int MarkCalls { get; private set; }
         public List<string> Marked { get; } = [];
 
-        private IEnumerable<(Guid UserId, string Token)> Valid => rows.Where(r => !_dead.Contains(r.Token));
-
-        public Task<IReadOnlyList<Guid>> GetValidTokenUserIdsAfterAsync(Guid? afterUserId, int limit)
+        public Task<IReadOnlyList<(Guid UserId, string Token)>> GetTokensAsync(IReadOnlyCollection<Guid> userIds, CancellationToken ct)
         {
-            PagedCalls++;
-            if (FailPagedCalls-- > 0) throw new InvalidOperationException("db down");
-            IReadOnlyList<Guid> page = Valid.Select(r => r.UserId).Distinct()
-                .Where(u => afterUserId == null || u.CompareTo(afterUserId.Value) > 0)
-                .OrderBy(u => u).Take(limit).ToList();
-            return Task.FromResult(page);
+            TokenQueries++;
+            return Task.FromResult<IReadOnlyList<(Guid, string)>>(
+                userIds.Where(tokens.ContainsKey).SelectMany(u => tokens[u].Select(t => (u, t))).ToList());
         }
 
-        public Task<IReadOnlyList<(Guid UserId, string Token)>> GetValidByUserIdsAsync(IReadOnlyCollection<Guid> userIds, CancellationToken ct = default)
+        public Task<IReadOnlyDictionary<Guid, string>> GetNotificationTypesAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
+            => Task.FromResult<IReadOnlyDictionary<Guid, string>>(new Dictionary<Guid, string>());
+
+        public Task MarkInvalidAsync(IReadOnlyCollection<string> t, CancellationToken ct)
         {
-            ByUserIdsCalls++;
-            var set = userIds.ToHashSet();
-            return Task.FromResult<IReadOnlyList<(Guid UserId, string Token)>>(Valid.Where(r => set.Contains(r.UserId)).ToList());
-        }
-
-        public Task<int> MarkInvalidManyAsync(IReadOnlyCollection<string> tokens, CancellationToken ct = default)
-        {
-            MarkManyCalls++;
-            Marked.AddRange(tokens);
-            foreach (var t in tokens) _dead.Add(t);
-            return Task.FromResult(tokens.Count);
-        }
-
-        public Task<int> GetValidTokenUserCountAsync() => Task.FromResult(Valid.Select(r => r.UserId).Distinct().Count());
-
-        public Task<IEnumerable<DeviceToken>> GetValidByUserIdAsync(Guid userId) => throw new NotSupportedException("per-user lookup is the N+1 path");
-        public Task MarkInvalidAsync(string token) => throw new NotSupportedException("per-token update is the N+1 path");
-        public Task UpsertAsync(Guid userId, string token) => throw new NotSupportedException();
-        public Task DeleteByUserIdAsync(Guid userId) => throw new NotSupportedException();
-        public Task DeleteForUserAsync(Guid userId, string token) => throw new NotSupportedException();
-        public Task<IReadOnlyList<(Guid Id, string Token)>> GetValidTokensByRoleAfterAsync(Guid roleId, Guid? afterId, int limit) => throw new NotSupportedException();
-    }
-
-    private sealed class FakePublisher : IRabbitMqPublisher
-    {
-        private readonly List<string> _bodies = [];
-        public List<string> Queues { get; } = [];
-
-        public Task PublishAsync(string queue, string message)
-        {
-            Queues.Add(queue);
-            _bodies.Add(message);
+            MarkCalls++;
+            Marked.AddRange(t);
             return Task.CompletedTask;
         }
 
-        public List<BroadcastMessage> Drain()
-        {
-            var list = _bodies.Select(b => JsonSerializer.Deserialize<BroadcastMessage>(b,
-                new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!).ToList();
-            _bodies.Clear();
-            return list;
-        }
+        public Task<IReadOnlySet<Guid>> GetEndedRingOffersAsync(IReadOnlyCollection<Guid> offerIds, CancellationToken ct)
+            => Task.FromResult<IReadOnlySet<Guid>>(new HashSet<Guid>());
+
+        public Task<IReadOnlySet<Guid>> GetSeekersAsync(IReadOnlyCollection<Guid> userIds, CancellationToken ct)
+            => Task.FromResult<IReadOnlySet<Guid>>(userIds.ToHashSet());
     }
 
-    private sealed class FakeFcm(Func<FcmMessageSpec, FcmSendOutcome> decide) : IFcmService
+    private sealed class Fcm(Func<FcmMessageSpec, FcmSendOutcome> decide) : IFcmService
     {
         public List<FcmMessageSpec> Sent { get; } = [];
         public int Calls { get; private set; }
@@ -362,20 +61,185 @@ public class BroadcastBatchSendTests
         public Task<bool> SendToTopicAsync(string topic, string title, string body, IDictionary<string, string>? data = null) => throw new NotSupportedException();
     }
 
-    public class UnitOfWorkProxy : DispatchProxy
+    // Exactly what the jsonb_build_object of PushFanOut writes.
+    private static OutboxPushPayload PageAsStored(params Guid[] users)
     {
-        private IDeviceTokenRepository _tokens = null!;
+        var json = "{\"key\":\"bc:ab:0\",\"tag\":\"bc:ab\",\"body\":\"News\",\"kind\":\"Broadcast\",\"route\":null,\"title\":\"Hi\","
+            + "\"userId\":\"00000000-0000-0000-0000-000000000000\",\"argsJson\":null,\"attempt\":0,\"userIds\":["
+            + string.Join(",", users.Select(u => $"\"{u:D}\"")) + "]}";
+        return JsonSerializer.Deserialize<OutboxPushPayload>(json, Json)!;
+    }
 
-        public static IUnitOfWork Create(IDeviceTokenRepository tokens)
+    private static Task<PushBatchResult> Run(OutboxPushPayload page, Store store, Fcm fcm)
+        => PushBatchProcessor.RunAsync([new PushDelivery(1, page, 0)], store, fcm, NullLogger.Instance, Now, CancellationToken.None);
+
+    [Fact]
+    public async Task A_page_is_not_dead_and_reaches_every_token_with_its_own_recipient_id()
+    {
+        var store = new Store(new Dictionary<Guid, string[]> { [User(1)] = ["t1", "t1b"], [User(2)] = ["dead"], [User(3)] = ["t3"] });
+        var fcm = new Fcm(s => s.Token == "dead" ? FcmSendOutcome.InvalidToken : FcmSendOutcome.Sent);
+        var page = PageAsStored(User(1), User(2), User(3), User(4));
+        Assert.True(PushBatchProcessor.IsPage(page));
+
+        var result = await Run(page, store, fcm);
+
+        Assert.Equal([PushVerdict.Ack], result.Verdicts);
+        Assert.Empty(result.Replacements);
+        Assert.Equal((1, 1, 1), (store.TokenQueries, fcm.Calls, store.MarkCalls));
+        Assert.Equal(["dead"], store.Marked);
+        Assert.Equal(["t1", "t1b", "dead", "t3"], fcm.Sent.Select(s => s.Token));
+        Assert.Equal([User(1), User(1), User(2), User(3)], fcm.Sent.Select(s => Guid.Parse(s.Data["uid"])));
+        Assert.All(fcm.Sent, s =>
         {
-            var uow = DispatchProxy.Create<IUnitOfWork, UnitOfWorkProxy>();
-            ((UnitOfWorkProxy)(object)uow)._tokens = tokens;
-            return uow;
-        }
+            Assert.Equal("broadcast", s.Data["notification_type"]);
+            Assert.Equal(("Hi", "News"), (s.Data["title"], s.Data["body"]));
+            Assert.Equal("bc:ab", s.Data["tag"]);
+            Assert.Equal("bc:ab:0", s.Data["key"]);
+            Assert.False(s.Data.ContainsKey("action_route"));
+        });
+    }
 
-        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
-            => targetMethod?.Name == "get_DeviceTokens"
-                ? _tokens
-                : throw new NotSupportedException($"Unexpected unit-of-work call {targetMethod?.Name}");
+    // No resend to people already served: the retry carries only the users none of whose tokens took it.
+    [Fact]
+    public async Task A_partly_failed_page_goes_round_again_with_the_failed_users_only()
+    {
+        var store = new Store(new Dictionary<Guid, string[]> { [User(1)] = ["ok1"], [User(2)] = ["bad2"], [User(3)] = ["bad3", "ok3"] });
+        var fcm = new Fcm(s => s.Token.StartsWith("ok") ? FcmSendOutcome.Sent : FcmSendOutcome.Failed);
+
+        var result = await Run(PageAsStored(User(1), User(2), User(3)), store, fcm);
+
+        Assert.Equal([PushVerdict.Retry], result.Verdicts);
+        Assert.Equal([User(2)], result.Replacements[0].UserIds);
+        Assert.Equal("bc:ab:0", result.Replacements[0].Key);
+        Assert.Empty(store.Marked);
+    }
+
+    // The first publish is not confirmed (or throws): the original still names the served users, so it is never requeued.
+    private sealed class FailsOnce(bool throws) : IConfirmedPublisher
+    {
+        public List<ConfirmedMessage> Confirmed { get; } = [];
+        public int Calls { get; private set; }
+
+        public Task<IReadOnlyList<PublishResult>> PublishBatchAsync(IReadOnlyList<ConfirmedMessage> messages, CancellationToken ct = default)
+        {
+            if (++Calls == 1)
+            {
+                if (throws) throw new InvalidOperationException("broker down");
+                return Task.FromResult<IReadOnlyList<PublishResult>>(messages.Select(_ => new PublishResult(false, "nack")).ToList());
+            }
+            Confirmed.AddRange(messages);
+            return Task.FromResult<IReadOnlyList<PublishResult>>(messages.Select(_ => new PublishResult(true)).ToList());
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_unconfirmed_page_retry_is_published_again_and_the_served_users_get_no_second_send(bool throws)
+    {
+        var store = new Store(new Dictionary<Guid, string[]> { [User(1)] = ["ok1"], [User(2)] = ["bad2"], [User(3)] = ["ok3"] });
+        var fcm = new Fcm(s => s.Token.StartsWith("ok") ? FcmSendOutcome.Sent : FcmSendOutcome.Failed);
+        var result = await Run(PageAsStored(User(1), User(2), User(3)), store, fcm);
+        var body = JsonSerializer.Serialize(result.Replacements[0] with { Attempt = 1 }, Json);
+        var publisher = new FailsOnce(throws);
+        var acked = new List<ulong>();
+        var requeued = new List<ulong>();
+        var pauses = 0;
+
+        await PushDeliveryWorkerService.SettleAsync(
+            [new PushHop(7, new ConfirmedMessage(RabbitTopology.Exchange, RabbitTopology.Retry30Key, body, "bc:ab:0", 1), Partial: true)],
+            publisher, tag => { acked.Add(tag); return Task.CompletedTask; }, tag => { requeued.Add(tag); return Task.CompletedTask; },
+            _ => { pauses++; Assert.Empty(acked); return Task.CompletedTask; }, NullLogger.Instance, CancellationToken.None);
+
+        Assert.Equal((2, 1), (publisher.Calls, pauses));
+        Assert.Equal([7UL], acked);
+        Assert.Empty(requeued);
+
+        var again = JsonSerializer.Deserialize<OutboxPushPayload>(Assert.Single(publisher.Confirmed).Body, Json)!;
+        fcm.Sent.Clear();
+        await Run(again, store, fcm);
+        Assert.Equal(["bad2"], fcm.Sent.Select(s => s.Token));
+    }
+
+    [Fact]
+    public async Task An_unconfirmed_whole_message_is_requeued_and_shutdown_leaves_a_partial_one_unsettled()
+    {
+        var message = new ConfirmedMessage(RabbitTopology.Exchange, RabbitTopology.Retry30Key, "{}", "k", 1);
+        var acked = new List<ulong>();
+        var requeued = new List<ulong>();
+        Task Ack(ulong tag) { acked.Add(tag); return Task.CompletedTask; }
+        Task Requeue(ulong tag) { requeued.Add(tag); return Task.CompletedTask; }
+
+        await PushDeliveryWorkerService.SettleAsync([new PushHop(1, message, Partial: false)], new FailsOnce(false), Ack, Requeue,
+            _ => throw new InvalidOperationException("no pause for a whole message"), NullLogger.Instance, CancellationToken.None);
+        Assert.Equal([1UL], requeued);
+
+        requeued.Clear();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => PushDeliveryWorkerService.SettleAsync(
+            [new PushHop(2, message, Partial: true)], new FailsOnce(false), Ack, Requeue,
+            _ => throw new OperationCanceledException(), NullLogger.Instance, CancellationToken.None));
+        Assert.Empty(acked);
+        Assert.Empty(requeued);
+    }
+
+    // 12,001 users in pages of 500: every user once.
+    [Fact]
+    public async Task Many_pages_reach_every_user_exactly_once()
+    {
+        var users = Enumerable.Range(1, 12_001).Select(User).ToList();
+        var store = new Store(users.ToDictionary(u => u, u => new[] { "tok-" + u.ToString("N") }));
+        var fcm = new Fcm(_ => FcmSendOutcome.Sent);
+
+        foreach (var chunk in users.Chunk(OutboxTargets.FanOutPageSize))
+            await Run(PageAsStored(chunk), store, fcm);
+
+        Assert.Equal(25, store.TokenQueries);
+        Assert.Equal(users.Count, fcm.Sent.Select(s => s.Token).Distinct().Count());
+        Assert.Equal(users.Count, fcm.Sent.Count);
+    }
+
+    [Fact]
+    public void The_broadcast_statement_has_its_own_timeout_and_gives_the_pooled_context_its_old_one_back()
+    {
+        Assert.Equal(60, PushFanOut.BroadcastTimeoutSeconds);
+        var src = File.ReadAllText(Path.Combine(
+            RentNearBy.Tests.Trips.CompletionCounterGuardTests.Root(), "RentNearBy.Infrastructure", "Services", "PushFanOut.cs"));
+        Assert.Contains("db.Database.SetCommandTimeout(BroadcastTimeoutSeconds);", src);
+        Assert.Contains("db.Database.SetCommandTimeout(previous);", src);
+    }
+
+    // Shape only: the statements have not been run against PostgreSQL.
+    [Fact]
+    public void The_broadcast_is_one_statement_with_inbox_rows_and_pages()
+    {
+        var sql = PushFanOut.BroadcastSql;
+        Assert.Contains("SELECT DISTINCT d.\"UserId\" AS id FROM \"DeviceTokens\" d WHERE d.\"IsValid\"", sql);
+        Assert.Contains("INSERT INTO \"NotificationEvents\"", sql);
+        Assert.Contains("INSERT INTO \"OutboxMessages\"", sql);
+        Assert.Contains("(row_number() OVER (ORDER BY r.id) - 1) / @size", sql);
+        Assert.Contains("make_interval(secs => p.page * @spacing)", sql);
+        Assert.Contains("ON CONFLICT (\"Key\") DO NOTHING", sql);
+        Assert.Contains("AS \"Pages\"", sql);
+        Assert.DoesNotContain(";", sql);
+        foreach (var name in new[] { "'key'", "'userId'", "'title'", "'body'", "'route'", "'argsJson'", "'tag'", "'attempt'", "'kind'", "'userIds'" })
+            Assert.Contains(name, sql);
+    }
+
+    [Theory]
+    [InlineData(" ", "b", "Title is required")]
+    [InlineData("t", " ", "Body is required")]
+    [InlineData("t", "b", null)]
+    public void Broadcast_text_is_validated(string title, string body, string? error)
+        => Assert.Equal(error, BroadcastHandlers.Validate(new BroadcastHandlers.BroadcastRequest(title, body)));
+
+    [Fact]
+    public void Broadcast_text_has_a_length_limit_that_fits_one_message()
+    {
+        Assert.NotNull(BroadcastHandlers.Validate(new BroadcastHandlers.BroadcastRequest(new string('t', 101), "b")));
+        Assert.NotNull(BroadcastHandlers.Validate(new BroadcastHandlers.BroadcastRequest("t", new string('b', 1001))));
+        Assert.Null(BroadcastHandlers.Validate(new BroadcastHandlers.BroadcastRequest(new string('t', 100), new string('b', 1000))));
+        var data = PushContract.Build(PageAsStored(User(1)) with { Title = new string('अ', 100), Body = new string('अ', 1000) },
+            User(1), NotificationTypes.Broadcast, Now).Data;
+        Assert.True(PushContract.Size(data) <= PushContract.MaxDataBytes);
     }
 }

@@ -1,6 +1,6 @@
-using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using RentNearBy.Core.Interfaces;
+using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Services;
 using static RentNearBy.Api.Extensions.ApiResults;
 
@@ -10,43 +10,32 @@ public static class BroadcastHandlers
 {
     public record BroadcastRequest(string Title, string Body);
 
+    public const int TitleMax = 100, BodyMax = 1000;
+
+    public static string? Validate(BroadcastRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Title)) return "Title is required";
+        if (string.IsNullOrWhiteSpace(request.Body)) return "Body is required";
+        if (request.Title.Trim().Length > TitleMax) return $"Title must be at most {TitleMax} characters";
+        if (request.Body.Trim().Length > BodyMax) return $"Body must be at most {BodyMax} characters";
+        return null;
+    }
+
+    // One statement: an inbox row for every user with a device token and one push row per page of them.
     public static async Task<IResult> SendBroadcast(
         BroadcastRequest request,
-        IUnitOfWork unitOfWork,
-        IRabbitMqPublisher publisher,
+        ApplicationDbContext db,
+        IOutboxWriter outbox,
         ILoggerFactory loggerFactory)
     {
-        if (string.IsNullOrWhiteSpace(request.Title))
-            return BadRequestResponse("Title is required");
-        if (string.IsNullOrWhiteSpace(request.Body))
-            return BadRequestResponse("Body is required");
+        if (Validate(request) is { } error) return BadRequestResponse(error);
 
-        const int batchSize = BroadcastWorkerService.PageMax;
-        var totalUsers = await unitOfWork.DeviceTokens.GetValidTokenUserCountAsync();
+        var broadcastId = Guid.NewGuid();
+        var count = await PushFanOut.StageBroadcastAsync(db, broadcastId, request.Title.Trim(), request.Body.Trim());
+        outbox.Wake();
 
-        if (totalUsers == 0)
-            return OkResponse(new { queued = 0, totalUsers = 0 });
-
-        var batches = (int)Math.Ceiling((double)totalUsers / batchSize);
-
-        try
-        {
-            var msg = new BroadcastMessage
-            {
-                Title       = request.Title.Trim(),
-                Body        = request.Body.Trim(),
-                Limit       = batchSize,
-                BroadcastId = Guid.NewGuid(),
-                AfterUserId = null,
-            };
-            await publisher.PublishAsync(BroadcastWorkerService.QueueName, JsonSerializer.Serialize(msg));
-        }
-        catch (Exception ex)
-        {
-            loggerFactory.CreateLogger("Broadcast").LogError(ex, "Broadcast publish failed");
-            return ServerErrorResponse($"Failed to queue broadcast: {ex.Message}");
-        }
-
-        return OkResponse(new { queued = batches, totalUsers });
+        loggerFactory.CreateLogger("Broadcast").LogInformation(
+            "Broadcast {Broadcast} queued: users={Users}, pages={Pages}", broadcastId, count.Users, count.Pages);
+        return OkResponse(new { queued = count.Pages, totalUsers = count.Users });
     }
 }

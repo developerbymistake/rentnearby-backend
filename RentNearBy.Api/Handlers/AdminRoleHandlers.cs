@@ -90,7 +90,7 @@ public static class AdminRoleHandlers
     public static async Task<IResult> ApproveRoleRequest(
         Guid id, ClaimsPrincipal principal, IUnitOfWork unitOfWork, ApplicationDbContext db,
         IListingPurgeService listingPurge, IRoleChangeGuardService guard, IPlanPurchaseService purchases,
-        IHubContext<NotificationHub> hubContext, IRabbitMqPublisher publisher, IServiceProvider sp, IMemoryCache cache)
+        IHubContext<NotificationHub> hubContext, IServiceProvider sp, IMemoryCache cache)
     {
         var request = await unitOfWork.RoleChangeRequests.GetByIdAsync(id);
         if (request == null) return NotFoundResponse("Role request not found");
@@ -109,7 +109,7 @@ public static class AdminRoleHandlers
 
         var outcome = await ChangeUserRoleCoreAsync(
             user, target, GetAdminId(principal), request.Id, enforceLiveGuard: true,
-            unitOfWork, db, listingPurge, guard, purchases, hubContext, publisher, sp);
+            unitOfWork, db, listingPurge, guard, purchases, hubContext, sp);
 
         return outcome switch
         {
@@ -123,7 +123,7 @@ public static class AdminRoleHandlers
     public static async Task<IResult> RejectRoleRequest(
         Guid id, RejectRoleChangeRequest request, IValidator<RejectRoleChangeRequest> validator,
         ClaimsPrincipal principal, IUnitOfWork unitOfWork, ApplicationDbContext db,
-        IHubContext<NotificationHub> hubContext, IRabbitMqPublisher publisher)
+        IHubContext<NotificationHub> hubContext)
     {
         var validation = await validator.ValidateAsync(request);
         if (!validation.IsValid) return BadRequestResponse(validation.Errors[0].ErrorMessage);
@@ -150,12 +150,12 @@ public static class AdminRoleHandlers
             }
 
             var notification = BuildRoleRejectedNotification(roleRequest.UserId, target.Name, request.Reason);
-            db.NotificationEvents.Add(notification);
+            RentNearBy.Infrastructure.Services.InboxPush.Stage(db, notification, DateTime.UtcNow);
             await unitOfWork.SaveChangesAsync();
 
             await unitOfWork.CommitTransactionAsync();
 
-            await AdminHandlers.SendGoLiveNotificationAsync(hubContext, publisher, notification);
+            await AdminHandlers.SendGoLiveNotificationAsync(hubContext, notification);
 
             return OkResponse(new { success = true });
         }
@@ -170,7 +170,7 @@ public static class AdminRoleHandlers
         Guid id, RoleKeyRequest request, IValidator<RoleKeyRequest> validator,
         ClaimsPrincipal principal, IUnitOfWork unitOfWork, ApplicationDbContext db,
         IListingPurgeService listingPurge, IRoleChangeGuardService guard, IPlanPurchaseService purchases,
-        IHubContext<NotificationHub> hubContext, IRabbitMqPublisher publisher, IServiceProvider sp, IMemoryCache cache)
+        IHubContext<NotificationHub> hubContext, IServiceProvider sp, IMemoryCache cache)
     {
         var validation = await validator.ValidateAsync(request);
         if (!validation.IsValid) return BadRequestResponse(validation.Errors[0].ErrorMessage);
@@ -186,7 +186,7 @@ public static class AdminRoleHandlers
 
         await ChangeUserRoleCoreAsync(
             user, target, GetAdminId(principal), approveRequestId: null, enforceLiveGuard: false,
-            unitOfWork, db, listingPurge, guard, purchases, hubContext, publisher, sp);
+            unitOfWork, db, listingPurge, guard, purchases, hubContext, sp);
 
         return OkResponse(new { id = user.Id, role = target.Key });
     }
@@ -194,7 +194,7 @@ public static class AdminRoleHandlers
     private static async Task<RoleChangeOutcome> ChangeUserRoleCoreAsync(
         User user, Role target, Guid? adminId, Guid? approveRequestId, bool enforceLiveGuard,
         IUnitOfWork unitOfWork, ApplicationDbContext db, IListingPurgeService listingPurge, IRoleChangeGuardService guard,
-        IPlanPurchaseService purchases, IHubContext<NotificationHub> hubContext, IRabbitMqPublisher publisher, IServiceProvider sp)
+        IPlanPurchaseService purchases, IHubContext<NotificationHub> hubContext, IServiceProvider sp)
     {
         var leftKind = UserRoles.ListingKindOf(user.RoleId);
         var targetKind = UserRoles.ListingKindOf(target.Id);
@@ -261,8 +261,6 @@ public static class AdminRoleHandlers
 
             await unitOfWork.Users.SetRoleAsync(user.Id, target.Id);
 
-            var notification = BuildRoleApprovedNotification(user.Id, target.Name);
-            db.NotificationEvents.Add(notification);
             await unitOfWork.SaveChangesAsync();
 
             await unitOfWork.Sessions.RevokeAllUserSessionsAsync(user.Id, SessionRevokeReasons.SessionRoleChanged);
@@ -272,6 +270,10 @@ public static class AdminRoleHandlers
             var tokenCopy = await RentNearBy.Infrastructure.Services.PushTokenSnapshot.ValidTokensAsync(db, user.Id);
             RentNearBy.Infrastructure.Services.PushTokenSnapshot.Stamp(db, user.Id, tokenCopy,
                 k => k.StartsWith("ringend:", StringComparison.Ordinal) || RentNearBy.Infrastructure.Services.StayRing.StayRingWriter.IsRingEndKey(k));
+            // "Role updated" is staged only now, with the copy inside its outbox payload (every retry keeps it). An empty copy
+            // writes the inbox row and no push: a lookup at send time could reach a later sign-in and force it out.
+            var notification = BuildRoleApprovedNotification(user.Id, target.Name);
+            RentNearBy.Infrastructure.Services.InboxPush.Stage(db, notification, DateTime.UtcNow, targetTokens: tokenCopy);
             await unitOfWork.SaveChangesAsync();
             await RentNearBy.Infrastructure.Services.Owner.Be4.DeviceTokenCleanup.DeleteAllAsync(db, user.Id);
 
@@ -287,7 +289,7 @@ public static class AdminRoleHandlers
             if (purgeKind == ListingKinds.Stay && sp.GetService<RentNearBy.Infrastructure.Services.Owner.Quote.StayQuoteRoleCleanup>() is { } quoteCleanup)
                 await quoteCleanup.DeleteImagesBestEffortAsync(user.Id);
 
-            await AdminHandlers.SendGoLiveNotificationAsync(hubContext, publisher, notification, targetTokens: tokenCopy);
+            await AdminHandlers.SendGoLiveNotificationAsync(hubContext, notification);
 
             return RoleChangeOutcome.Changed;
         }

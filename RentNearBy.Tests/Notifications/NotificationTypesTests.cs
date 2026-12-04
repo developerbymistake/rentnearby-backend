@@ -36,6 +36,19 @@ public class NotificationTypesTests
     [InlineData(NotificationTypes.TaxiRequestRing, "taxi_request_ring")]
     [InlineData(NotificationTypes.TaxiRequestRingEnded, "taxi_request_ring_ended")]
     [InlineData(NotificationTypes.OwnerBookingTomorrow, "owner_booking_tomorrow")]
+    [InlineData(NotificationTypes.TripMemberLeft, "trip_member_left")]
+    [InlineData(NotificationTypes.PlanHiddenOwner, "plan_hidden_owner")]
+    [InlineData(NotificationTypes.TripHostShared, "trip_host_shared")]
+    [InlineData(NotificationTypes.TravellerBookingTomorrow, "traveller_booking_tomorrow")]
+    [InlineData(NotificationTypes.TripShortlistReminder, "trip_shortlist_reminder")]
+    [InlineData(NotificationTypes.StayRemovedByAdmin, "stay_removed_by_admin")]
+    [InlineData(NotificationTypes.TaxiRemovedByAdmin, "taxi_removed_by_admin")]
+    [InlineData(NotificationTypes.StayJobClosedByAdmin, "stay_job_closed_by_admin")]
+    [InlineData(NotificationTypes.StayJobRemovedByAdmin, "stay_job_removed_by_admin")]
+    [InlineData(NotificationTypes.TaxiSelectionMissed, "taxi_selection_missed")]
+    [InlineData(NotificationTypes.ListingReported, "report")]
+    [InlineData(NotificationTypes.ChatMessage, "chat_message")]
+    [InlineData(NotificationTypes.Broadcast, "broadcast")]
     public void ToWireValue_KnownType_SnakeValue(string type, string expected)
         => Assert.Equal(expected, NotificationTypes.ToWireValue(type));
 
@@ -46,10 +59,20 @@ public class NotificationTypesTests
         => Assert.Equal(type, NotificationTypes.ToWireValue(type));
 
     [Fact]
-    public void Taxi_request_types_are_the_thirteen_notices_plus_ring_and_ring_end()
+    public void Every_type_constant_has_its_own_wire_value()
     {
-        var names = typeof(NotificationTypes).GetFields().Where(f => f.IsLiteral && f.Name.StartsWith("Taxi") && f.Name is not ("TaxiApproved" or "TaxiRejected")).Select(f => f.Name).ToArray();
-        Assert.Equal(15, names.Length);
+        var types = typeof(NotificationTypes).GetFields().Where(f => f.IsLiteral && f.FieldType == typeof(string))
+            .Select(f => (string)f.GetRawConstantValue()!).ToArray();
+        Assert.All(types, t => Assert.NotEqual(t, NotificationTypes.ToWireValue(t)));
+        Assert.Equal(types.Length, types.Select(NotificationTypes.ToWireValue).Distinct().Count());
+    }
+
+    // TaxiApproved, TaxiRejected and TaxiRemovedByAdmin are listing notices, not taxi request notices.
+    [Fact]
+    public void Taxi_request_types_are_the_fourteen_notices_plus_ring_and_ring_end()
+    {
+        var names = typeof(NotificationTypes).GetFields().Where(f => f.IsLiteral && f.Name.StartsWith("Taxi") && f.Name is not ("TaxiApproved" or "TaxiRejected" or "TaxiRemovedByAdmin")).Select(f => f.Name).ToArray();
+        Assert.Equal(16, names.Length);
         Assert.All(names, n => Assert.Equal(n, (string)typeof(NotificationTypes).GetField(n)!.GetRawConstantValue()!));
     }
 }

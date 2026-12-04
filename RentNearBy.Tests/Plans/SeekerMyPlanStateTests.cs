@@ -26,7 +26,7 @@ public class SeekerMyPlanStateTests(TestDatabase db) : OutingLimitsDbBase(db)
         var payment = new FixedPaymentFeature(paymentOn ? PaymentFeatureStates.On() : PaymentFeatureStates.Off());
         var uow = new UnitOfWork(ctx);
         var service = new PlanPurchaseService(ctx, uow, null!, catalog, payment, new PlanEntitlementService(ctx, catalog, payment), null!, null!,
-            null!, null!, null!, uow.PlaySubscriptions, Options.Create(new PlayBillingOptions { PackageName = "in.bakhli.test" }),
+            null!, null!, uow.PlaySubscriptions, Options.Create(new PlayBillingOptions { PackageName = "in.bakhli.test" }),
             NullLogger<PlanPurchaseService>.Instance);
         return await service.GetMyPlanAsync(user);
     }

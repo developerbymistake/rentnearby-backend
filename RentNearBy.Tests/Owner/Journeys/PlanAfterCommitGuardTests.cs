@@ -52,14 +52,15 @@ public class PlanAfterCommitGuardTests
         var revoke = src[src.IndexOf("public async Task<AdminRevokeResult> AdminRevokeAsync", StringComparison.Ordinal)..];
         revoke = revoke[..revoke.IndexOf("    public async Task<AdminPurchaseDto> AdminRefundAsync", StringComparison.Ordinal)];
         Assert.Contains("PlanNotifications.Ended(userId", revoke);
-        Assert.True(revoke.IndexOf("db.NotificationEvents.Add(ended)", StringComparison.Ordinal)
-                    < revoke.IndexOf("await tx.CommitAsync()", StringComparison.Ordinal));
-        Assert.Contains("PlanNotifications.PublishAsync(publisher, ended, logger)", revoke);
+        var seekerWords = revoke.IndexOf("PlanNotifications.ForSeekerEndAsync(db, ended", StringComparison.Ordinal);
+        var staged = revoke.IndexOf("InboxPush.Stage(db, ended, now)", StringComparison.Ordinal);
+        Assert.True(seekerWords > 0 && staged > seekerWords && staged < revoke.IndexOf("await tx.CommitAsync()", StringComparison.Ordinal));
 
         var refund = src[src.IndexOf("private async Task<string?> ApplyRefundAsync", StringComparison.Ordinal)..];
         refund = refund[..refund.IndexOf("    private static void Cancel(", StringComparison.Ordinal)];
         Assert.Contains("refunded: true", refund);
-        Assert.Contains("PlanNotifications.PublishAsync(publisher, ended, logger)", refund);
+        Assert.Contains("InboxPush.Stage(db, ended, now)", refund);
+        Assert.DoesNotContain("PublishAsync(", refund);
     }
 
     [Fact]

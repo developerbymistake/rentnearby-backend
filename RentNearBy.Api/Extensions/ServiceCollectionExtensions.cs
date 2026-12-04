@@ -199,8 +199,9 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IRabbitMqPublisher, RabbitMqPublisher>();
 
         // Trip push pipeline: transactional outbox -> confirmed publisher -> rnb.push/push.send -> batched FCM, plus the 3-day morning reminder run.
-        // Additive: the old notification.push queue keeps its shape; its worker hands transient failures to this pipeline. push.dead is logged (7003).
+        // Every push of the user app goes this one way (retries 30 s, 5 min, 1 h). push.dead is logged (7003).
         services.AddScoped<IOutboxWriter, OutboxWriter>();
+        services.AddScoped<IInboxPush, InboxPush>();
         services.AddSingleton<OutboxSignal>();
         services.AddSingleton<IOutboxSignal>(sp => sp.GetRequiredService<OutboxSignal>());
         services.AddSingleton<IConfirmedPublisher, ConfirmedRabbitPublisher>();
@@ -213,23 +214,8 @@ public static class ServiceCollectionExtensions
         // Every 5 s: a stay enquiry ring ends on every device once its enquiry leaves Asked (contract stay_ring/CONTRACT.md).
         services.AddHostedService<RentNearBy.Infrastructure.Services.StayRing.StayRingEndWatcherService>();
 
-        // Broadcast worker — consumes broadcast.notification queue and sends FCM to all users
-        services.AddHostedService<BroadcastWorkerService>();
-
-        // Report-filed worker — consumes report.filed queue and notifies the listing owner
+        // Report-filed worker: consumes report.filed and notifies admins (the owner's notice is written with the report).
         services.AddHostedService<ReportFiledWorkerService>();
-
-        // Chat FCM — independent of IFcmService/FcmService above (see IChatFcmService),
-        // Singleton for the same FirebaseApp.Create()-once reason.
-        services.AddSingleton<IChatFcmService, ChatFcmService>();
-
-        // Chat push worker — consumes chat.message.push queue and sends FCM via ChatFcmService
-        services.AddHostedService<ChatMessageNotificationWorkerService>();
-
-        // Notification-inbox push worker — consumes notification.push queue, delivers FCM for any
-        // NotificationEvent row from any producer — fully
-        // separate from every other push worker, no shared queue or code.
-        services.AddHostedService<NotificationPushWorkerService>();
 
         // Go-Live-requested worker — consumes golive.requested queue (a fresh, never-before-approved
         // Go-Live submission) and notifies admins via AdminDeviceTokens + FCM (same pattern as
@@ -239,7 +225,7 @@ public static class ServiceCollectionExtensions
         // Role-requested worker: consumes role.requested and notifies admins via AdminDeviceTokens + FCM.
         services.AddHostedService<RoleRequestedWorkerService>();
 
-        // Stay-job-posted seeker fan-out: consumes stayjob.posted.seekers (no DLQ — queue args must stay null to match RabbitMqPublisher), FCM to every active Seeker's valid tokens in batches.
+        // Stay-job-posted seeker fan-out: consumes stayjob.posted.seekers (no DLQ — queue args must stay null to match RabbitMqPublisher) and writes the push pages for every active Seeker with a token.
         services.AddHostedService<StayJobPostedSeekerWorkerService>();
 
         // Stay-job-posted admin nudge: consumes stayjob.posted.admin, FCM via AdminDeviceTokens (own queue, not golive.requested).

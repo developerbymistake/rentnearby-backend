@@ -88,7 +88,9 @@ public class FriendRouteMapTests
             var e = Assert.Single(endpoints, x => x.Template == template && x.Methods.SequenceEqual([method]));
             Assert.NotEmpty(e.Authorize);
             Assert.Equal(admin, e.Authorize.Any(a => a.Policy == "AdminOnly"));
-            if (!admin) Assert.Equal([AuthPolicies.SeekerOnly], e.Authorize.Select(a => a.Policy).ToList());
+            // Person report reasons: every signed-in role (owners and drivers report travellers), no policy.
+            if (template == "/api/v1/report-reasons") Assert.All(e.Authorize, a => Assert.Null(a.Policy));
+            else if (!admin) Assert.Equal([AuthPolicies.SeekerOnly], e.Authorize.Select(a => a.Policy).ToList());
         }
     }
 

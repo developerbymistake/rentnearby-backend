@@ -13,26 +13,27 @@ using RentNearBy.Infrastructure.Data;
 
 namespace RentNearBy.Infrastructure.Services;
 
-// Push-only fan-out (no NotificationEvent row) to every active Seeker. SeekerPushedAt is an
-// at-most-once claim, so a redelivered message is a no-op.
+// Push-only fan-out (no NotificationEvent row) to every active Seeker. The SeekerPushedAt claim and the push pages commit in
+// one transaction, so a crash or a database error loses neither and a redelivered message is a no-op. No FCM here: the push
+// pipeline sends the pages (retry ladder, tokens looked up at send). A failing job is requeued with a growing pause and given
+// up after a limit (SeekerPushRetry), so one bad job cannot block every later one.
 public class StayJobPostedSeekerWorkerService : BackgroundService
 {
     private const string QueueName = StayJobPostedPublisher.SeekerQueue;
-    internal const int BatchSize = 500;
+    public const int RequeueDelayMs = 5000;
+    // Failures per job since this process started (one consumer, prefetch 1).
+    private readonly SeekerPushRetry _retry = new();
 
     private readonly IServiceScopeFactory _serviceScopeFactory;
-    private readonly IFcmService _fcmService;
     private readonly ILogger<StayJobPostedSeekerWorkerService> _logger;
     private readonly ConnectionFactory _factory;
 
     public StayJobPostedSeekerWorkerService(
         IServiceScopeFactory serviceScopeFactory,
-        IFcmService fcmService,
         IConfiguration configuration,
         ILogger<StayJobPostedSeekerWorkerService> logger)
     {
         _serviceScopeFactory = serviceScopeFactory;
-        _fcmService = fcmService;
         _logger = logger;
 
         _factory = new ConnectionFactory { Uri = new Uri(RabbitMqUrl.Build(configuration)) };
@@ -52,7 +53,7 @@ public class StayJobPostedSeekerWorkerService : BackgroundService
                 // arguments: null — must match what the shared RabbitMqPublisher.PublishAsync
                 // declares with (it has no way to pass custom queue arguments), or RabbitMQ
                 // rejects the mismatched redeclare with a 406 and every publish silently fails.
-                // No DLQ: a redelivery would hit the SeekerPushedAt claim and skip anyway.
+                // No DLQ: a failed message goes back to the queue after a pause.
                 await channel.QueueDeclareAsync(
                     queue: QueueName,
                     durable: true,
@@ -71,21 +72,44 @@ public class StayJobPostedSeekerWorkerService : BackgroundService
                 var consumer = new AsyncEventingBasicConsumer(channel);
                 consumer.ReceivedAsync += async (_, ea) =>
                 {
+                    StayJobPostedMessage? msg = null;
                     try
                     {
-                        var body = Encoding.UTF8.GetString(ea.Body.ToArray());
-                        var msg = JsonSerializer.Deserialize<StayJobPostedMessage>(body,
+                        msg = JsonSerializer.Deserialize<StayJobPostedMessage>(Encoding.UTF8.GetString(ea.Body.Span),
                             new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                    }
+                    catch (JsonException ex)
+                    {
+                        _logger.LogError(ex, "StayJobPostedSeekerWorker: unreadable message, dropping");
+                    }
 
+                    try
+                    {
                         if (msg != null)
-                            await ProcessMessageAsync(msg);
+                        {
+                            await ProcessMessageAsync(msg, stoppingToken);
+                            _retry.Forget(msg.JobId);
+                        }
 
                         await channel.BasicAckAsync(ea.DeliveryTag, multiple: false);
                     }
+                    catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                    {
+                    }
                     catch (Exception ex)
                     {
-                        _logger.LogError(ex, "StayJobPostedSeekerWorker: error processing message — nacking (dropped)");
-                        await channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: false);
+                        if (_retry.Failed(msg?.JobId ?? Guid.Empty, ex) is { } pause)
+                        {
+                            _logger.LogError(ex, "StayJobPostedSeekerWorker: job {JobId} failed, requeued in {Delay} ms", msg?.JobId, pause);
+                            await Task.Delay(pause, stoppingToken);
+                            await channel.BasicNackAsync(ea.DeliveryTag, multiple: false, requeue: true);
+                        }
+                        else
+                        {
+                            // The claim rolled back with the transaction: SeekerPushedAt stays empty for this job.
+                            _logger.LogCritical(ex, "StayJobPostedSeekerWorker: job {JobId} given up, no seeker push was queued", msg?.JobId);
+                            await channel.BasicAckAsync(ea.DeliveryTag, multiple: false);
+                        }
                     }
                 };
 
@@ -113,15 +137,15 @@ public class StayJobPostedSeekerWorkerService : BackgroundService
         _logger.LogInformation("StayJobPostedSeekerWorkerService stopped");
     }
 
-    private async Task ProcessMessageAsync(StayJobPostedMessage msg)
+    private async Task ProcessMessageAsync(StayJobPostedMessage msg, CancellationToken ct)
     {
         using var scope = _serviceScopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
         var claimed = await db.StayJobs
             .Where(j => j.Id == msg.JobId && j.SeekerPushedAt == null)
-            .ExecuteUpdateAsync(s => s.SetProperty(j => j.SeekerPushedAt, DateTime.UtcNow));
+            .ExecuteUpdateAsync(s => s.SetProperty(j => j.SeekerPushedAt, DateTime.UtcNow), ct);
         if (claimed == 0)
         {
             _logger.LogInformation("StayJobPostedSeekerWorker: job {JobId} already pushed or missing, skipping", msg.JobId);
@@ -140,77 +164,69 @@ public class StayJobPostedSeekerWorkerService : BackgroundService
                 CityName = s.City != null ? s.City.Name : null,
                 DistrictName = s.District != null ? s.District.Name : null,
                 IsPublic = s.Status == StayStatuses.Approved && !s.IsDeleted && s.User.IsActive,
-            }).FirstOrDefaultAsync();
+            }).FirstOrDefaultAsync(ct);
 
         if (info == null || info.Status != StayJobStatuses.Active || !info.IsPublic)
         {
+            // The claim is kept: a job that is not public is never announced.
+            await tx.CommitAsync(ct);
             _logger.LogInformation("StayJobPostedSeekerWorker: job {JobId} not public, skipping push", msg.JobId);
             return;
         }
 
-        const string title = "New job near stays";
-        var place = info.CityName ?? info.DistrictName;
-        var body = string.IsNullOrWhiteSpace(place)
-            ? $"{info.RoleName} at {info.StayName ?? "a stay"}"
-            : $"{info.RoleName} at {info.StayName ?? "a stay"}, {place}";
+        var (title, body) = Text(info.RoleName, info.StayName, info.CityName ?? info.DistrictName);
+        var destination = Destination(msg.JobId);
+        var pages = await PushFanOut.StageNewJobAsync(db, msg.JobId, title, body, destination.ActionRoute, destination.ActionArgumentsJson, ct);
+        await tx.CommitAsync(ct);
+        scope.ServiceProvider.GetService<IOutboxSignal>()?.Wake();
 
-        var destination = new NotificationDestination(
-            UserNotificationRoutes.JobDetail,
-            JsonSerializer.Serialize(new { id = msg.JobId }));
-        var wire = NotificationTypes.ToWireValue(NotificationTypes.StayJobPosted);
-
-        await FanOutAsync(unitOfWork.DeviceTokens, _fcmService, _logger, msg.JobId, title, body, wire, destination);
+        _logger.LogInformation("StayJobPostedSeekerWorker: job {JobId} queued as {Pages} push pages", msg.JobId, pages);
     }
 
-    public static FcmMessageSpec SpecFor(string token, string title, string body, string wire, NotificationDestination destination)
-    {
-        var data = new Dictionary<string, string> { ["notification_type"] = wire };
-        foreach (var kv in destination.ToFcmData()) data[kv.Key] = kv.Value;
-        return new FcmMessageSpec(token, title, body, data);
-    }
+    public static (string Title, string Body) Text(string roleName, string? stayName, string? place)
+        => ("New job near stays", string.IsNullOrWhiteSpace(place)
+            ? $"{roleName} at {stayName ?? "a stay"}"
+            : $"{roleName} at {stayName ?? "a stay"}, {place}");
 
-    // Keyset over seeker tokens; per page one SendEachAsync and one invalidation UPDATE.
-    internal static async Task FanOutAsync(
-        IDeviceTokenRepository tokens, IFcmService fcm, ILogger logger, Guid jobId,
-        string title, string body, string wire, NotificationDestination destination)
-    {
-        Guid? after = null;
-        var totalSent = 0;
-        var totalFailed = 0;
+    public static NotificationDestination Destination(Guid jobId)
+        => new(UserNotificationRoutes.JobDetail, JsonSerializer.Serialize(new { id = jobId }));
+}
 
-        while (true)
+// Pure part of the retry rule. A transient database error (outage, deadlock, lost connection) gets a long run of attempts
+// (about eight hours at the 60 s cap); any other error is given up after a few minutes.
+public sealed class SeekerPushRetry
+{
+    public const int MaxAttempts = 8, MaxTransientAttempts = 480, MaxDelayMs = 60_000;
+
+    private readonly Dictionary<Guid, int> _failures = new();
+
+    // The pause before the requeue, or null when the job is given up.
+    public int? Failed(Guid jobId, Exception ex)
+    {
+        var attempt = _failures.GetValueOrDefault(jobId) + 1;
+        if (attempt >= (IsTransient(ex) ? MaxTransientAttempts : MaxAttempts))
         {
-            var batch = await tokens.GetValidTokensByRoleAfterAsync(UserRoles.SeekerId, after, BatchSize);
-            if (batch.Count == 0) break;
-
-            var specs = batch.Select(t => SpecFor(t.Token, title, body, wire, destination)).ToList();
-
-            IReadOnlyList<FcmSendOutcome>? outcomes = null;
-            try
-            {
-                outcomes = await fcm.SendEachAsync(specs);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                logger.LogError(ex, "StayJobPostedSeekerWorker: FCM batch failed for job {JobId}", jobId);
-            }
-
-            var (sent, failed, deadTokens) = BroadcastWorkerService.Tally(specs, outcomes);
-            if (deadTokens.Count > 0)
-                await tokens.MarkInvalidManyAsync(deadTokens);
-
-            totalSent += sent;
-            totalFailed += failed;
-            logger.LogInformation(
-                "StayJobPostedSeekerWorker: job {JobId} batch done, tokens={Tokens}, sent={Sent}, failed={Failed}",
-                jobId, batch.Count, sent, failed);
-
-            after = batch[^1].Id;
-            if (batch.Count < BatchSize) break;
+            _failures.Remove(jobId);
+            return null;
         }
+        _failures[jobId] = attempt;
+        return DelayMs(attempt);
+    }
 
-        logger.LogInformation(
-            "StayJobPostedSeekerWorker: job {JobId} fan-out complete, sent={Sent}, failed={Failed}",
-            jobId, totalSent, totalFailed);
+    public void Forget(Guid jobId) => _failures.Remove(jobId);
+
+    // 5 s, 10 s, 20 s, 40 s, then 60 s.
+    public static int DelayMs(int attempt)
+        => (int)Math.Min(MaxDelayMs, StayJobPostedSeekerWorkerService.RequeueDelayMs * (1L << Math.Clamp(attempt - 1, 0, 10)));
+
+    // EF wraps a transient database error, so the inner exceptions are looked at too.
+    public static bool IsTransient(Exception? ex)
+    {
+        for (; ex != null; ex = ex.InnerException)
+            if (ex is TimeoutException or System.IO.IOException or System.Net.Sockets.SocketException
+                || ex is System.Data.Common.DbException { IsTransient: true })
+                return true;
+        return false;
     }
 }
+

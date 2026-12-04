@@ -350,7 +350,7 @@ public sealed class TaxiOfferService(
     }
 
     // A selection that ends without a booking (declined by the driver, confirm window over, driver gone): the offer moves,
-    // its confirm timer stops, the request goes back to Collecting or Open (2.3) and the traveller is told. Caller holds the
+    // its confirm timer stops, the request goes back to Collecting or Open (2.3) and the traveller is told (a timeout tells the driver too). Caller holds the
     // request lock. null = the offer was not Selected any more.
     public async Task<TaxiClosureResult?> LapseSelectionInTxAsync(ApplicationDbContext context, Guid requestId, TaxiOfferFacts offer,
         string to, string endReason, string? chip, CancellationToken ct)
@@ -363,6 +363,9 @@ public sealed class TaxiOfferService(
         if (reopened is not null && change is not null)
             await pushes.NotifyAsync(context, new TaxiNotice(TaxiNoticeKind.SelectionLapsed, change.TravellerUserId, change.TripId, requestId, offer.Id,
                 Reason: endReason), ct);
+        // Only the 15 minute timeout tells the driver: a decline is his own act, a booking elsewhere is already told.
+        if (endReason == OfferEndReasons.ConfirmTimeout && change is not null)
+            await pushes.NotifyAsync(context, new TaxiNotice(TaxiNoticeKind.SelectionMissed, offer.DriverUserId, change.TripId, requestId, offer.Id), ct);
         var city = reopened?.DispatchCityKey ?? await context.Set<TaxiRequest>().AsNoTracking()
             .Where(r => r.Id == requestId).Select(r => r.DispatchCityKey).FirstAsync(ct);
         return new TaxiClosureResult([city], [offer.DriverListingId], change is null ? [] : [change]);

@@ -17,12 +17,10 @@ using RentNearBy.Infrastructure.Data;
 
 namespace RentNearBy.Infrastructure.Services;
 
-// Plan notification rows (inbox + FCM via notification.push). Hosted services publish RabbitMQ only;
+// Plan notification rows. The writer stages each with InboxPush (inbox row + push outbox row in its own transaction);
 // API paths may additionally push the returned row over SignalR.
 public static class PlanNotifications
 {
-    public const string Queue = "notification.push";
-
     private static string Day(DateTime utc) => utc.AddMinutes(330).ToString("dd MMM yyyy");
 
     public static NotificationEvent Activated(Guid userId, string featureKey, string planName, DateTime endsAt) =>
@@ -92,21 +90,6 @@ public static class PlanNotifications
         ActionRoute = RouteOf(featureKey),
         CreatedAt = DateTime.UtcNow,
     };
-
-    // Best-effort, after commit.
-    public static async Task PublishAsync(IRabbitMqPublisher publisher, NotificationEvent notification, ILogger logger)
-    {
-        if (notification.TargetUserId == null) return;
-        try
-        {
-            var payload = JsonSerializer.Serialize(new NotificationPushPayload(notification.Id, notification.TargetUserId.Value));
-            await publisher.PublishAsync(Queue, payload);
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "Plan push publish failed for notification {NotificationId}", notification.Id);
-        }
-    }
 }
 
 public class PlanPurchaseService(
@@ -120,7 +103,6 @@ public class PlanPurchaseService(
     IListingCacheInvalidator cacheInvalidator,
     IRazorpayService razorpay,
     IRateLimitService rateLimiter,
-    IRabbitMqPublisher publisher,
     IPlaySubscriptionRepository playSubscriptions,
     IOptions<PlayBillingOptions> playOptions,
     ILogger<PlanPurchaseService> logger) : IPlanPurchaseService
@@ -837,7 +819,7 @@ public class PlanPurchaseService(
 
         if (granted != null)
         {
-            await AfterGrantAsync(userId, q.FeatureKey, granted);
+            await AfterGrantAsync(userId, q.FeatureKey);
             return ToOrderDto(purchase, requiresPayment: false);
         }
 
@@ -1216,7 +1198,7 @@ public class PlanPurchaseService(
         }
 
         if (granted != null)
-            await AfterGrantAsync(purchase.UserId!.Value, purchase.FeatureKey, granted);
+            await AfterGrantAsync(purchase.UserId!.Value, purchase.FeatureKey);
         logger.LogInformation("Purchase {PurchaseId} settled via {Source}: {Outcome}", purchase.Id, source, outcome);
         return new CaptureResult(outcome, purchase, granted?.Notification);
     }
@@ -1345,7 +1327,7 @@ public class PlanPurchaseService(
         await slots.ApplyGrantEffectsAsync(userId, featureKey);
 
         var notification = PlanNotifications.Activated(userId, featureKey, planName, active.EndsAt);
-        db.NotificationEvents.Add(notification);
+        InboxPush.Stage(db, notification, now);
         await db.SaveChangesAsync();
         return new GrantOutcome(active, notification);
     }
@@ -1442,7 +1424,7 @@ public class PlanPurchaseService(
             : PlanNotifications.Activated(play.UserId, play.FeatureKey, planName, active.EndsAt);
         if (persistNotification)
         {
-            db.NotificationEvents.Add(notification);
+            InboxPush.Stage(db, notification, now);
             await db.SaveChangesAsync();
         }
         return new GrantOutcome(active, notification, wasNew, carryTaken);
@@ -1460,7 +1442,7 @@ public class PlanPurchaseService(
         logger.LogInformation(new EventId(0, "play.carryover.applied"),
             "{Days} days parked as carry-over on Play plan {UserPlanId} of user {UserId}", days, active.Id, userId);
         var notification = PlanNotifications.AdminGrantCarryOver(userId, active.FeatureKey, days);
-        db.NotificationEvents.Add(notification);
+        InboxPush.Stage(db, notification, now);
         await db.SaveChangesAsync();
         return new GrantOutcome(active, notification);
     }
@@ -1485,11 +1467,10 @@ public class PlanPurchaseService(
         return new PlayGrantOutcome(granted.UserPlan, granted.Notification, granted.WasNewRow, granted.CarryOverDaysTaken);
     }
 
-    private async Task AfterGrantAsync(Guid userId, string featureKey, GrantOutcome granted)
+    private async Task AfterGrantAsync(Guid userId, string featureKey)
     {
         // FB-03: routes un-hidden by the grant ring at once (matcher wake, pickup pool), before the cache bust.
         await slots.AfterCommitAsync();
-        await PlanNotifications.PublishAsync(publisher, granted.Notification, logger);
         await cacheInvalidator.BustForUserAsync(userId, featureKey);
     }
 
@@ -1518,7 +1499,6 @@ public class PlanPurchaseService(
         var tx = await db.Database.BeginTransactionAsync();
         Guid? userId = null;
         string? feature = null;
-        NotificationEvent? ended = null;
         try
         {
             if (ownerId != null) await slots.LockOwnerAsync(ownerId.Value);
@@ -1617,12 +1597,13 @@ public class PlanPurchaseService(
                     else
                     {
                         Cancel(plan, now, note);
-                        // FB-13: the owner is told that Plus ended (refunded), in the same transaction.
-                        ended = PlanNotifications.Ended(userId.Value, feature, (await catalog.GetAsync()).GetPlan(plan.PlanId)?.Name ?? "Your plan", refunded: true);
-                        db.NotificationEvents.Add(ended);
                         await db.SaveChangesAsync();
                         await slots.ExpireEffectsAsync(userId.Value, feature);
+                        // FB-13: the owner is told that Plus ended (refunded), in the same transaction. Staged after the Seeker
+                        // words are final: the push carries the text as it is now.
+                        var ended = PlanNotifications.Ended(userId.Value, feature, (await catalog.GetAsync()).GetPlan(plan.PlanId)?.Name ?? "Your plan", refunded: true);
                         await PlanNotifications.ForSeekerEndAsync(db, ended, feature, userId.Value);
+                        InboxPush.Stage(db, ended, now);
                         await db.SaveChangesAsync();
                     }
                 }
@@ -1642,7 +1623,6 @@ public class PlanPurchaseService(
         }
 
         await slots.AfterCommitAsync();
-        if (ended != null) await PlanNotifications.PublishAsync(publisher, ended, logger);
         if (userId != null && feature != null)
             await cacheInvalidator.BustForUserAsync(userId.Value, feature);
         return feature ?? string.Empty;
@@ -1952,7 +1932,7 @@ public class PlanPurchaseService(
             await tx.DisposeAsync();
         }
 
-        await AfterGrantAsync(userId, plan.FeatureKey, granted);
+        await AfterGrantAsync(userId, plan.FeatureKey);
         return await GetMyPlanAsync(userId);
     }
 
@@ -2031,7 +2011,7 @@ public class PlanPurchaseService(
             await tx.DisposeAsync();
         }
 
-        await AfterGrantAsync(userId, plan.FeatureKey, granted);
+        await AfterGrantAsync(userId, plan.FeatureKey);
         return new AdminGrantResult(await ToAdminDtoAsync(purchase), granted.Notification, false);
     }
 
@@ -2072,12 +2052,12 @@ public class PlanPurchaseService(
                     "Admin {AdminId} revoked Play plan {UserPlanId}; prorated refund queued: {Queued}", adminId, plan.Id, proratedQueued);
             }
             Cancel(plan, now, $"Revoked: {request.Reason}");
-            // FB-13: the owner is told that Plus ended, in the same transaction.
-            ended = PlanNotifications.Ended(userId, feature, (await catalog.GetAsync()).GetPlan(plan.PlanId)?.Name ?? "Your plan", refunded: false);
-            db.NotificationEvents.Add(ended);
             await db.SaveChangesAsync();
             await slots.ExpireEffectsAsync(userId, feature);
+            // FB-13: the owner is told that Plus ended, in the same transaction (staged once the Seeker words are final).
+            ended = PlanNotifications.Ended(userId, feature, (await catalog.GetAsync()).GetPlan(plan.PlanId)?.Name ?? "Your plan", refunded: false);
             await PlanNotifications.ForSeekerEndAsync(db, ended, feature, userId);
+            InboxPush.Stage(db, ended, now);
             await db.SaveChangesAsync();
             await tx.CommitAsync();
         }
@@ -2095,7 +2075,6 @@ public class PlanPurchaseService(
         logger.LogInformation("Admin {AdminId} revoked plan {UserPlanId} of user {UserId}", adminId, request.UserPlanId, userId);
         logger.LogInformation("admin.action {Action} {AdminId} {TargetId}", "plan.revoke", adminId, userId);
         await slots.AfterCommitAsync();
-        await PlanNotifications.PublishAsync(publisher, ended, logger);
         await cacheInvalidator.BustForUserAsync(userId, feature);
         return new AdminRevokeResult(proratedQueued, ended);
     }

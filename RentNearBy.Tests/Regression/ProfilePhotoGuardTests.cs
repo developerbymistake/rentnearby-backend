@@ -164,7 +164,7 @@ public class ProfilePhotoGuardTests
         var body = Method(Src("RentNearBy.Api", "Handlers", "AdminUserPhotoHandlers.cs"), "public static async Task<IResult> RemoveProfilePhoto(");
         int At(string s) => body.IndexOf(s, StringComparison.Ordinal);
         Assert.True(At("BeginTransactionAsync") < At("ClearProfilePhotoSql"));
-        Assert.True(At("db.NotificationEvents.Add(notification)") < At("CommitTransactionAsync"));
+        Assert.True(At("InboxPush.Stage(db, notification") < At("CommitTransactionAsync"));
         Assert.True(At("CommitTransactionAsync") < At("TryDeleteAsync(photoService, cleared.OldPath"));
         Assert.True(At("TryDeleteAsync(photoService, cleared.OldPath") < At("SendGoLiveNotificationAsync"));
         Assert.Contains("NotFoundResponse(\"No profile photo\")", body);

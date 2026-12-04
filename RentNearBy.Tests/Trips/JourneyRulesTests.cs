@@ -59,21 +59,6 @@ public class JourneyRulesTests
         Assert.Equal(JourneyRules.PausedKey(j, t), JourneyRules.PausedKey(j, t));
     }
 
-    // ---- journeys in a trip (CONTRACT_MCB D8)
-
-    [Fact]
-    public void Paused_and_back_route_to_my_journeys_without_a_trip()
-    {
-        var journey = Guid.NewGuid();
-        var paused = JourneyNotifications.DriverPaused(Guid.NewGuid(), journey, "Sunil", "Haridwar", "Badrinath", "Mohan");
-        var back = JourneyNotifications.DriverBack(Guid.NewGuid(), journey, "Sunil", "Haridwar", "Badrinath");
-
-        Assert.Equal(JourneyNotifications.Route, paused.ActionRoute);
-        Assert.Equal(JourneyNotifications.Route, back.ActionRoute);
-        Assert.Equal($"{{\"journeyId\":\"{journey}\"}}", paused.ActionArgumentsJson);
-    }
-
-
     [Fact]
     public void Eve_key_is_unchanged()
     {
@@ -95,30 +80,21 @@ public class JourneyRulesTests
     private static JourneyTaxiInfo Taxi(Guid id, bool isPublic) =>
         new(id, Guid.NewGuid(), "Sunil", "Innova", 7, null, null, "new", null, null, isPublic);
 
+    // The journey pushes were removed (2026-12-04, the app has no journey screen): the watch pass only keeps leg state.
     [Fact]
-    public void Watch_skips_the_eve_push_only_for_a_segment_journey()
+    public void Watch_marks_a_leg_whose_driver_went_off_and_back_without_any_push()
     {
-        var today = new DateOnly(2026, 11, 5);
-        var eve = new DateTime(2026, 11, 5, 13, 0, 0, DateTimeKind.Utc);
+        var now = new DateTime(2026, 11, 5, 13, 0, 0, DateTimeKind.Utc);
         var driver = Guid.NewGuid();
-        var taxis = new Dictionary<Guid, JourneyTaxiInfo> { [driver] = Taxi(driver, true) };
+        var journey = WatchedJourney(new DateOnly(2026, 11, 6), null, driver);
+        var off = new Dictionary<Guid, JourneyTaxiInfo> { [driver] = Taxi(driver, false) };
+        var on = new Dictionary<Guid, JourneyTaxiInfo> { [driver] = Taxi(driver, true) };
 
-        var free = new List<RentNearBy.Infrastructure.Services.JourneyWatchService.Pending>();
-        RentNearBy.Infrastructure.Services.JourneyWatchService.Evaluate(
-            WatchedJourney(today.AddDays(1), null, driver), taxis, today, eve, free);
-        var step = new List<RentNearBy.Infrastructure.Services.JourneyWatchService.Pending>();
-        RentNearBy.Infrastructure.Services.JourneyWatchService.Evaluate(
-            WatchedJourney(today.AddDays(1), Guid.NewGuid(), driver), taxis, today, eve, step, new HashSet<Guid>());
-        var segmentJourney = WatchedJourney(today.AddDays(1), Guid.NewGuid(), driver);
-        var segment = new List<RentNearBy.Infrastructure.Services.JourneyWatchService.Pending>();
-        RentNearBy.Infrastructure.Services.JourneyWatchService.Evaluate(
-            segmentJourney, taxis, today, eve, segment, new HashSet<Guid> { segmentJourney.Id });
-
-        Assert.Single(free);
-        Assert.Equal(JourneyEveRules.Key(Assert.Single(step).JourneyId, today.AddDays(1)), step[0].Dedupe);
-        Assert.Empty(segment);
+        Assert.False(RentNearBy.Infrastructure.Services.JourneyWatchService.Evaluate(journey, on, now));
+        Assert.True(RentNearBy.Infrastructure.Services.JourneyWatchService.Evaluate(journey, off, now));
+        Assert.False(journey.Legs.Single().DriverAvailable);
+        Assert.Equal(now, journey.Legs.Single().UpdatedAt);
+        Assert.True(RentNearBy.Infrastructure.Services.JourneyWatchService.Evaluate(journey, on, now));
+        Assert.True(journey.Legs.Single().DriverAvailable);
     }
-
-
-
 }

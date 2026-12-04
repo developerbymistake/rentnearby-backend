@@ -1,38 +1,43 @@
-using RentNearBy.Core.Interfaces;
-using RentNearBy.Core.Models;
 using RentNearBy.Infrastructure.Services;
 
 namespace RentNearBy.Tests.Trips;
 
-// The host nudge goes data-only so the app can draw its Reply and Not available buttons in the background too.
+// The host nudge is data-only like every push, so the app draws its Reply and Not available buttons in the background too.
 public class FcmHostNudgeMessageTests
 {
-    private static Dictionary<string, string> Data(string route, string args) => new()
-    {
-        ["notification_type"] = NotificationTypes.ToWireValue(NotificationTypes.TripReminder),
-        ["action_route"] = route,
-        ["action_args_json"] = args,
-    };
-
+    private static readonly Guid Host = Guid.Parse("00000000-0000-0000-0000-0000000000a7");
+    private static readonly DateTime Now = new(2026, 12, 10, 9, 0, 0, DateTimeKind.Utc);
     private const string NudgeArgs = "{\"enquiryId\":\"e1\",\"bucket\":\"New\",\"waitingHours\":2,\"actions\":[\"reply\",\"notAvailable\"]}";
 
-    [Fact]
-    public void The_host_nudge_is_data_only_with_title_and_body_in_data()
+    private static FirebaseAdmin.Messaging.Message Build(string route, string args)
     {
-        var message = FcmService.ToMessage(new FcmMessageSpec("tok", "1 traveller waiting", "Waiting 2 h.", Data(UserNotificationRoutes.StayEnquiries, NudgeArgs)));
+        var payload = new OutboxPushPayload("n1", Host, null, "1 traveller waiting", "Waiting 2 h.", route, args, "n1",
+            Kind: NotificationTypes.TripReminder);
+        var wire = PushContract.Build(payload, Host, NotificationTypes.TripReminder, Now);
+        return FcmService.ToMessage(new FcmMessageSpec("tok", payload.Title, payload.Body, wire.Data, "n1", wire.CollapseKey, wire.TimeToLive));
+    }
+
+    [Fact]
+    public void The_host_nudge_is_data_only_with_title_body_route_and_actions_in_data()
+    {
+        var message = Build(UserNotificationRoutes.StayEnquiries, NudgeArgs);
 
         Assert.Null(message.Notification);
         Assert.Null(message.Android.Notification);
         Assert.Equal("1 traveller waiting", message.Data["title"]);
         Assert.Equal("Waiting 2 h.", message.Data["body"]);
+        Assert.Equal("trip_reminder", message.Data["notification_type"]);
+        Assert.Equal(UserNotificationRoutes.StayEnquiries, message.Data["action_route"]);
+        Assert.Equal(NudgeArgs, message.Data["action_args_json"]);
     }
 
     [Fact]
-    public void Other_reminders_keep_the_visible_shape()
+    public void Other_reminders_have_the_same_shape()
     {
-        var message = FcmService.ToMessage(new FcmMessageSpec("tok", "t", "b", Data("/my-enquiries", "{\"enquiryId\":\"e1\"}")));
+        var message = Build("/my-enquiries", "{\"enquiryId\":\"e1\"}");
 
-        Assert.NotNull(message.Notification);
-        Assert.False(FcmService.IsHostNudge(Data(UserNotificationRoutes.StayEnquiries, "{\"enquiryId\":\"e1\"}")));
+        Assert.Null(message.Notification);
+        Assert.Null(message.Android.Notification);
+        Assert.Equal("/my-enquiries", message.Data["action_route"]);
     }
 }

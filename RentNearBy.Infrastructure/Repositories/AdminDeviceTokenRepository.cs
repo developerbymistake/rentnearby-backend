@@ -53,8 +53,8 @@ public class AdminDeviceTokenRepository(ApplicationDbContext context) : IAdminDe
         }
     }
 
-    public async Task DeleteByAdminIdAsync(Guid adminId)
+    public async Task DeleteAsync(Guid adminId, string token)
         => await context.AdminDeviceTokens
-            .Where(d => d.AdminId == adminId)
+            .Where(d => d.AdminId == adminId && d.Token == token)
             .ExecuteDeleteAsync();
 }

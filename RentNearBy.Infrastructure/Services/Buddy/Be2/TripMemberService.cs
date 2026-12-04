@@ -221,13 +221,16 @@ public sealed class TripMemberService(
         return result;
     }
 
-    // A Joined member leaves (the owner deletes instead: 404 for him). Idempotent for a Former caller; no notice.
+    // A Joined member leaves (the owner deletes instead: 404 for him). Idempotent for a Former caller. The owner is told once,
+    // only by the call that really ended the membership (inbox row + push in the same transaction).
     public async Task<BuddyResult<TripLeftDto>> LeaveAsync(Guid tripId, Guid me, CancellationToken ct = default)
     {
         Guid owner = default;
+        var told = false;
         var left = await LockTimeout.RunAsync(() => PgRetry.OnceAsync(db, async c =>
         {
             afterCommit.Clear();
+            told = false;
             await using var tx = await db.Database.BeginTransactionAsync(c);
             await LockTimeout.SetAsync(db, c);
             var trip = (await db.Database.SqlQueryRaw<TripRow>(LockAnySql, Uuid("trip", tripId)).ToListAsync(c)).FirstOrDefault();
@@ -239,6 +242,9 @@ public sealed class TripMemberService(
                 await seats.GiveBackAsync(tripId, c);
                 await groupChat.OnMemberGoneAsync(tripId, me, c);
                 await outingNotices.NeutraliseAsync(me, tripId, c);
+                var name = await db.Users.AsNoTracking().Where(u => u.Id == me).Select(u => u.Name).FirstOrDefaultAsync(c);
+                await InboxPush.WriteOnceAsync(db, [InboxPushCopy.MemberLeft(o, tripId, me, trip.Kind, name, Now)], c);
+                told = true;
             }
             else
             {
@@ -246,6 +252,7 @@ public sealed class TripMemberService(
                 if (status is not (TripMemberStatuses.Left or TripMemberStatuses.Removed)) return Fail<bool>(SocialErrorTypes.TripNotFound);
             }
             await tx.CommitAsync(c);
+            if (told) afterCommit.Wake();
             afterCommit.Plan(tripId, OutingLive.Members, o, me);
             afterCommit.Watchers(tripId, OutingLive.Page);
             return BuddyResult<bool>.Success(true);

@@ -20,6 +20,10 @@ public static class OutboxTargets
 {
     public const string PushExchange = "rnb.push";
     public const string PushRoutingKey = "send";
+
+    // Fan-out (broadcast, new job): one push row per page of recipients, page n due n * spacing seconds after the cause.
+    public const int FanOutPageSize = 500;
+    public const int FanOutPageSpacingSeconds = 2;
 }
 
 // Payload of a push outbox row (also the FCM data map). NotificationId is set when an inbox row exists.
@@ -30,4 +34,6 @@ public sealed record OutboxPushPayload(
     string? Kind = null, DateTime? ExpiresAtUtc = null, IReadOnlyDictionary<string, string>? Data = null, string? ExceptToken = null,
     // D-14 / FB-23: the device tokens copied in the same transaction that deletes them (suspend, role change); delivery uses
     // these instead of the token lookup. Only the last pushes before a sign-out carry them.
-    IReadOnlyList<string>? TargetTokens = null);
+    IReadOnlyList<string>? TargetTokens = null,
+    // A fan-out page: the recipients (UserId is then Guid.Empty, NotificationId null and Kind names the type).
+    IReadOnlyList<Guid>? UserIds = null);

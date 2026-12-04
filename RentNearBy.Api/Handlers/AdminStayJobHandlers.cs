@@ -37,44 +37,69 @@ public static class AdminStayJobHandlers
 
     // An Inactive job closes too (else a re-bought Plus would bring it back); an open job leaving frees a plan slot at once.
     public static async Task<IResult> CloseJob(
-        Guid id, IUnitOfWork unitOfWork, ApplicationDbContext db, IPlanEntitlementService entitlements, IOwnerNotifier notifier)
+        Guid id, IUnitOfWork unitOfWork, ApplicationDbContext db, IPlanEntitlementService entitlements, IOwnerNotifier notifier,
+        IInboxPush inbox)
     {
         var job = await unitOfWork.StayJobs.GetByIdAsync(id);
         if (job == null) return NotFoundResponse(JobNotFound);
 
         if (job.Status is StayJobStatuses.Active or StayJobStatuses.Inactive)
         {
-            await InStayLockAsync(job, unitOfWork, db, entitlements, notifier, () =>
+            var role = await RoleNameAsync(db, job.JobRoleId);
+            await InStayLockAsync(job, unitOfWork, db, entitlements, notifier, async () =>
             {
                 var now = DateTime.UtcNow;
                 job.Status = StayJobStatuses.Closed;
                 job.ClosedAt = now;
                 job.UpdatedAt = now;
-                return Task.CompletedTask;
+                await inbox.StageOnceAsync([InboxPushCopy.JobClosed(job.UserId, job.Id, role)]);
             });
+            inbox.Wake();
         }
 
         return OkResponse(new { success = true });
     }
 
     public static async Task<IResult> DeleteJob(
-        Guid id, IUnitOfWork unitOfWork, ApplicationDbContext db, IPlanEntitlementService entitlements, IOwnerNotifier notifier)
+        Guid id, IUnitOfWork unitOfWork, ApplicationDbContext db, IPlanEntitlementService entitlements, IOwnerNotifier notifier,
+        IInboxPush inbox)
     {
         var job = await unitOfWork.StayJobs.GetByIdAsync(id);
         if (job == null) return NotFoundResponse(JobNotFound);
 
+        var role = await RoleNameAsync(db, job.JobRoleId);
+        async Task RemoveAsync()
+        {
+            await unitOfWork.StayJobs.DeleteAsync(job);
+            await inbox.StageOnceAsync([InboxPushCopy.JobRemoved(job.UserId, job.Id, role)]);
+        }
+
         if (job.Status is StayJobStatuses.Active or StayJobStatuses.Inactive)
         {
-            await InStayLockAsync(job, unitOfWork, db, entitlements, notifier, () => unitOfWork.StayJobs.DeleteAsync(job));
+            await InStayLockAsync(job, unitOfWork, db, entitlements, notifier, RemoveAsync);
         }
         else
         {
-            await unitOfWork.StayJobs.DeleteAsync(job);
-            await unitOfWork.SaveChangesAsync();
+            await unitOfWork.BeginTransactionAsync();
+            try
+            {
+                await RemoveAsync();
+                await unitOfWork.SaveChangesAsync();
+                await unitOfWork.CommitTransactionAsync();
+            }
+            catch
+            {
+                await unitOfWork.RollbackTransactionAsync();
+                throw;
+            }
         }
 
+        inbox.Wake();
         return NoContentResponse();
     }
+
+    private static Task<string?> RoleNameAsync(ApplicationDbContext db, Guid jobRoleId)
+        => db.JobRoles.AsNoTracking().Where(r => r.Id == jobRoleId).Select(r => (string?)r.Name).FirstOrDefaultAsync();
 
     // Same shape as the owner close: stay row lock, the change, plan jobs re-applied, notice cleared when nothing is inactive.
     private static async Task InStayLockAsync(

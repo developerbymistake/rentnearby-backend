@@ -2,7 +2,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using RentNearBy.Core.Entities;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Models;
@@ -12,19 +11,15 @@ namespace RentNearBy.Infrastructure.Services;
 
 // Every 10 min (first pass after 1 min), journeys with TravelDate >= today (IST) and not Completed, only those with work
 // (keyset pages to the end, GetWatchedPageAsync):
-//   a chosen driver no longer public -> leg unavailable, journey DriverUnavailable, push once (jrn:p:...)
-//   the same driver public again     -> leg available, status recomputed, push once per day (jrn:b:...)
-//   18:00-24:00 IST the day before   -> push once per date (jrn:e:{id}:{date}), not when the trip's travel-eve push covers it (JourneyEveCover)
-// A journey in a trip routes the paused/back pushes to the trip plan.
-public class JourneyWatchService(
-    IServiceScopeFactory scopeFactory, ITripExecutionFeatureReader tripExecution, ILogger<JourneyWatchService> logger)
+//   a chosen driver no longer public -> leg unavailable, journey DriverUnavailable
+//   the same driver public again     -> leg available, status recomputed
+// State only: saved journeys have no screen in the app any more, so nothing is pushed (the journey pushes were removed 2026-12-04).
+public class JourneyWatchService(IServiceScopeFactory scopeFactory, ILogger<JourneyWatchService> logger)
     : BackgroundService
 {
     private static readonly TimeSpan FirstDelay = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan Interval = TimeSpan.FromMinutes(10);
     private const int Batch = 500;
-
-    internal sealed record Pending(string Dedupe, NotificationEvent Event, Guid JourneyId);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -50,30 +45,24 @@ public class JourneyWatchService(
             using var scope = scopeFactory.CreateScope();
             var sp = scope.ServiceProvider;
             var repo = sp.GetRequiredService<ISavedJourneyRepository>();
-            var notifier = sp.GetRequiredService<ITripNotifier>();
-
             var db = sp.GetRequiredService<ApplicationDbContext>();
 
             var now = DateTime.UtcNow;
             var today = JourneyRules.TodayIst(now);
-            var tomorrow = today.AddDays(1);
-            DateOnly? eveDate = JourneyEveRules.InWindow(tomorrow, now) ? tomorrow : null;
 
-            int changed = 0, sent = 0;
+            var changed = 0;
             Guid? after = null;
             do
             {
                 if (ct.IsCancellationRequested) break;
-                var (journeys, next) = await repo.GetWatchedPageAsync(today, eveDate, after, Batch);
+                var (journeys, next) = await repo.GetWatchedPageAsync(today, null, after, Batch);
                 after = next;
-                var (c, s) = await PageAsync(journeys, repo, notifier, db, today, now, ct);
-                changed += c;
-                sent += s;
+                changed += await PageAsync(journeys, repo, db, now, ct);
                 db.ChangeTracker.Clear();
             }
             while (after != null);
 
-            if (changed + sent > 0) logger.LogInformation("journey.watch changed={Changed} pushes={Pushes}", changed, sent);
+            if (changed > 0) logger.LogInformation("journey.watch changed={Changed}", changed);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -81,67 +70,40 @@ public class JourneyWatchService(
         }
     }
 
-    private async Task<(int Changed, int Sent)> PageAsync(
-        IReadOnlyList<SavedJourney> journeys, ISavedJourneyRepository repo, ITripNotifier notifier, ApplicationDbContext db,
-        DateOnly today, DateTime now, CancellationToken ct)
+    private async Task<int> PageAsync(
+        IReadOnlyList<SavedJourney> journeys, ISavedJourneyRepository repo, ApplicationDbContext db, DateTime now, CancellationToken ct)
     {
-        if (journeys.Count == 0) return (0, 0);
+        if (journeys.Count == 0) return 0;
         var taxiIds = journeys
             .SelectMany(j => j.Legs)
             .SelectMany(l => new[] { l.DriverTaxiId, l.Backup1TaxiId ?? Guid.Empty, l.Backup2TaxiId ?? Guid.Empty })
             .Where(id => id != Guid.Empty)
             .ToHashSet();
         var taxis = await repo.LoadTaxisAsync(taxiIds);
-        var segmentIds = await SegmentJourneyIdsAsync(
-            db, journeys.Where(j => j.TravelDate == today.AddDays(1)).ToList(), await tripExecution.IsEnabledAsync(), now, ct);
         var booked = await BookedLegsAsync(db, journeys, ct);
 
-        int changed = 0, sent = 0;
+        var changed = 0;
         foreach (var journey in journeys)
         {
             if (ct.IsCancellationRequested) break;
-            var pushes = new List<Pending>();
-            var bookedLegs = booked.GetValueOrDefault(journey.Id);
-            var dirty = Evaluate(journey, taxis, today, now, pushes, segmentIds, bookedLegs);
-            if (dirty)
+            if (!Evaluate(journey, taxis, now)) continue;
+            journey.Status = JourneyRules.JourneyStatusOf(journey.Legs, booked.GetValueOrDefault(journey.Id));
+            journey.UpdatedAt = now;
+            try
             {
-                journey.Status = JourneyRules.JourneyStatusOf(journey.Legs, bookedLegs);
-                journey.UpdatedAt = now;
-                try
-                {
-                    await repo.SaveChangesAsync();
-                    changed++;
-                }
-                catch (DbUpdateConcurrencyException)
-                {
-                    // Only this journey is skipped: its stale entries leave the tracker, the next pass reads it fresh.
-                    pushes.Clear();
-                    foreach (var leg in journey.Legs) db.Entry(leg).State = EntityState.Detached;
-                    db.Entry(journey).State = EntityState.Detached;
-                    logger.LogInformation("journey.watch concurrent {JourneyId}", journey.Id);
-                    continue;
-                }
+                await repo.SaveChangesAsync();
+                changed++;
             }
-
-            foreach (var p in pushes)
+            catch (DbUpdateConcurrencyException)
             {
-                try
-                {
-                    if (await notifier.SendOnceAsync(p.Event, p.Dedupe, null, null)) sent++;
-                }
-                catch (Exception ex)
-                {
-                    logger.LogError(ex, "journey.watch.push_failed {JourneyId}", p.JourneyId);
-                }
+                // Only this journey is skipped: its stale entries leave the tracker, the next pass reads it fresh.
+                foreach (var leg in journey.Legs) db.Entry(leg).State = EntityState.Detached;
+                db.Entry(journey).State = EntityState.Detached;
+                logger.LogInformation("journey.watch concurrent {JourneyId}", journey.Id);
             }
         }
-        return (changed, sent);
+        return changed;
     }
-
-    // A plan has one city, so no trip sends a travel-eve push between two cities: every journey keeps its own eve push.
-    private static Task<HashSet<Guid>> SegmentJourneyIdsAsync(
-        ApplicationDbContext db, IReadOnlyList<SavedJourney> tomorrow, bool tripExecutionEnabled, DateTime now, CancellationToken ct)
-        => Task.FromResult(new HashSet<Guid>());
 
     // Cars of trip journeys with a booked trip row, per journey (one enquiries query per pass).
     private static async Task<Dictionary<Guid, IReadOnlySet<int>>> BookedLegsAsync(
@@ -161,58 +123,17 @@ public class JourneyWatchService(
     }
 
     // Applies availability to the legs; returns true when a leg changed.
-    // segmentIds: journeys that are travel between two cities; their eve is the trip's (step journeys keep this push).
-    // bookedLegs: cars booked in the trip; their driver going off only marks the leg (soft line in the app), no backup push.
-    internal static bool Evaluate(
-        SavedJourney journey, Dictionary<Guid, JourneyTaxiInfo> taxis, DateOnly today, DateTime now, List<Pending> pushes,
-        IReadOnlySet<Guid>? segmentIds = null, IReadOnlySet<int>? bookedLegs = null)
+    internal static bool Evaluate(SavedJourney journey, Dictionary<Guid, JourneyTaxiInfo> taxis, DateTime now)
     {
         var dirty = false;
         foreach (var leg in journey.Legs.OrderBy(l => l.LegIndex))
         {
             var isPublic = taxis.TryGetValue(leg.DriverTaxiId, out var driver) && driver.IsPublic;
-            var booked = bookedLegs?.Contains(leg.LegIndex) == true;
-            if (!isPublic && leg.DriverAvailable)
-            {
-                leg.DriverAvailable = false;
-                leg.UpdatedAt = now;
-                dirty = true;
-                if (booked) continue;
-                var name = driver?.DriverName ?? "Your driver";
-                pushes.Add(new Pending(
-                    JourneyRules.PausedKey(journey.Id, leg.DriverTaxiId),
-                    JourneyNotifications.DriverPaused(
-                        journey.UserId, journey.Id, name, leg.FromName, leg.ToName, FirstLiveBackup(leg, taxis), journey.TripId),
-                    journey.Id));
-            }
-            else if (isPublic && !leg.DriverAvailable)
-            {
-                leg.DriverAvailable = true;
-                leg.UpdatedAt = now;
-                dirty = true;
-                if (booked) continue;
-                pushes.Add(new Pending(
-                    JourneyRules.BackKey(journey.Id, leg.DriverTaxiId, today),
-                    JourneyNotifications.DriverBack(journey.UserId, journey.Id, driver!.DriverName, leg.FromName, leg.ToName, journey.TripId),
-                    journey.Id));
-            }
-        }
-
-        if (JourneyEveRules.InWindow(journey.TravelDate, now) && segmentIds?.Contains(journey.Id) != true)
-        {
-            var notAsked = journey.Legs.Count(l => l.LastEnquiryId == null);
-            pushes.Add(new Pending(
-                JourneyEveRules.Key(journey.Id, journey.TravelDate),
-                JourneyNotifications.DayBefore(journey.UserId, journey.Id, journey.FromName, journey.ToName, notAsked),
-                journey.Id));
+            if (isPublic == leg.DriverAvailable) continue;
+            leg.DriverAvailable = isPublic;
+            leg.UpdatedAt = now;
+            dirty = true;
         }
         return dirty;
-    }
-
-    private static string? FirstLiveBackup(SavedJourneyLeg leg, Dictionary<Guid, JourneyTaxiInfo> taxis)
-    {
-        foreach (var id in new[] { leg.Backup1TaxiId, leg.Backup2TaxiId })
-            if (id is { } g && taxis.TryGetValue(g, out var t) && t.IsPublic) return t.DriverName;
-        return null;
     }
 }

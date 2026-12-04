@@ -487,7 +487,7 @@ public static class StayHandlers
         Guid id, CreateListingReportRequest request,
         ClaimsPrincipal principal,
         IValidator<CreateListingReportRequest> validator,
-        IUnitOfWork unitOfWork, IRabbitMqPublisher publisher,
+        IUnitOfWork unitOfWork, ApplicationDbContext db, IRabbitMqPublisher publisher,
         IRateLimitService rateLimiter, HttpContext httpContext)
     {
         if (!UsersHandlers.TryGetUserId(principal, out var userId))
@@ -535,6 +535,13 @@ public static class StayHandlers
         };
 
         await unitOfWork.ListingReports.AddAsync(report);
+        var listingTitle = stay.Name ?? "your stay";
+        // The owner hears of the first pending report only: inbox row and push in the report's own transaction.
+        if (isFirstPending)
+        {
+            var notice = InboxPushCopy.ListingReported(stay.UserId, stay.Id, report.Id, ListingKinds.Stay, listingTitle, reason.Name);
+            RentNearBy.Infrastructure.Services.InboxPush.Stage(db, notice.ToEvent(report.CreatedAt), report.CreatedAt, key: notice.Key, data: notice.Data);
+        }
         try
         {
             await unitOfWork.SaveChangesAsync();
@@ -546,12 +553,10 @@ public static class StayHandlers
 
         var message = new ReportFiledMessage
         {
-            OwnerId = stay.UserId,
             ListingId = stay.Id,
             ListingType = ListingKinds.Stay,
             ReasonName = reason.Name,
-            ListingTitle = stay.Name ?? "your stay",
-            NotifyOwner = isFirstPending,
+            ListingTitle = listingTitle,
         };
         try { await publisher.PublishAsync("report.filed", JsonSerializer.Serialize(message)); }
         catch (Exception) { /* best-effort — report row is already saved regardless of push delivery */ }

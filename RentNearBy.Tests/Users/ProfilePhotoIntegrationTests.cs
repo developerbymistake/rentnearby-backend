@@ -144,7 +144,7 @@ public class ProfilePhotoIntegrationTests(TestDatabase db) : IntegrationTestBase
 
         await using (var a = CreateContext())
             Assert.Equal(204, Status(await AdminUserPhotoHandlers.RemoveProfilePhoto(userId, http, new UnitOfWork(a), a, photos,
-                new ServiceCollection().BuildServiceProvider(), new NullHubContext(), new RecordingPublisher())));
+                new ServiceCollection().BuildServiceProvider(), new NullHubContext())));
 
         var row = await ReadAsync(userId);
         Assert.Null(row.ProfilePhotoUrl);
@@ -157,7 +157,7 @@ public class ProfilePhotoIntegrationTests(TestDatabase db) : IntegrationTestBase
 
         await using var b = CreateContext();
         Assert.Equal(404, Status(await AdminUserPhotoHandlers.RemoveProfilePhoto(userId, http, new UnitOfWork(b), b, photos,
-            new ServiceCollection().BuildServiceProvider(), new NullHubContext(), new RecordingPublisher())));
+            new ServiceCollection().BuildServiceProvider(), new NullHubContext())));
     }
 
     [IntegrationFact]

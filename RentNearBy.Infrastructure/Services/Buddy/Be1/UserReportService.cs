@@ -15,7 +15,7 @@ namespace RentNearBy.Infrastructure.Services.Buddy.Be1;
 
 public enum ReportFiled { Filed, InvalidReason, Capped }
 
-// Person report, report reasons, admin social hold and the person-report counts. A report goes to the admin queue only (NotifyOwner = false).
+// Person report, report reasons, admin social hold and the person-report counts. A report goes to the admin queue only.
 public sealed class UserReportService(ApplicationDbContext db, IRabbitMqPublisher publisher, IMemoryCache cache, ILogger<UserReportService> logger)
 {
     public const string ReasonsCacheKey = "report_reasons_user";
@@ -128,12 +128,10 @@ public sealed class UserReportService(ApplicationDbContext db, IRabbitMqPublishe
 
         var message = new ReportFiledMessage
         {
-            OwnerId = him,
             ListingId = him,
             ListingType = ReportScopes.User,
             ReasonName = s.ReasonName,
             ListingTitle = $"{s.TargetName} ({s.TargetUsername})",
-            NotifyOwner = false,
         };
         try
         {
