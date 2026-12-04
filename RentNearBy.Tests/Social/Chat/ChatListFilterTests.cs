@@ -25,7 +25,7 @@ public class ChatListFilterTests
         Assert.Null(ListSearch.Pattern(null));
         Assert.Null(ListSearch.Pattern("   "));
         Assert.Equal("%meera%", ListSearch.Pattern("  meera "));
-        Assert.Equal(@"%50\%\_a\b%", ListSearch.Pattern(@"50%_a\b"));
+        Assert.Equal(@"%50\%\_a\\b%", ListSearch.Pattern(@"50%_a\b"));
         Assert.Equal(ListSearch.MaxLength + 2, ListSearch.Pattern(new string('a', 500))!.Length);
     }
 

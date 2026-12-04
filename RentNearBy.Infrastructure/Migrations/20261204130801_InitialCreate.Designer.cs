@@ -13,7 +13,7 @@ using RentNearBy.Infrastructure.Data;
 namespace RentNearBy.Infrastructure.Migrations
 {
     [DbContext(typeof(ApplicationDbContext))]
-    [Migration("20261204111158_InitialCreate")]
+    [Migration("20261204130801_InitialCreate")]
     partial class InitialCreate
     {
         /// <inheritdoc />
