@@ -32,7 +32,7 @@ public class ProfileIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
     private static SocialOnboardingRequest Onboarding(int birthYear = 1995) => new()
     {
         Gender = SocialGenders.Female, BirthMonth = 5, BirthYear = birthYear, Interests = ["Mountains", "Treks", "Food"],
-        Skills = ["Photographer", "Driver"], Places = ["Manali"], About = "Hills over beaches. Chai at every stop.",
+        Skills = ["Photographer", "Driver"], About = "Hills over beaches. Chai at every stop.",
     };
 
     private async Task<Guid> AccountAsync()
@@ -216,9 +216,9 @@ public class ProfileIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
         await using (var ctx = CreateContext())
         {
             // The same name again (the Edit profile save sends it every time) is not a change.
-            var same = await Profiles(ctx, clock).UpdateProfileAsync(me, new UpdateSocialProfileRequest { Name = "Asha One", About = "Only the about." });
+            var same = await Profiles(ctx, clock).UpdateProfileAsync(me, new UpdateSocialProfileRequest { Name = "Asha One", About = "Only the about line changed." });
             Assert.True(same.Ok, same.ErrorType);
-            Assert.Equal("Only the about.", same.Value!.About);
+            Assert.Equal("Only the about line changed.", same.Value!.About);
             Assert.Equal(t0.AddDays(14), same.Value.NameChangeAllowedAt);
         }
         clock.Utc = t0.AddDays(14);

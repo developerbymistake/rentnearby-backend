@@ -135,7 +135,7 @@ public static class AuthHandlers
         var social = new RentNearBy.Core.DTOs.Social.SocialOnboardingRequest
         {
             Gender = request.Gender, BirthMonth = request.BirthMonth, BirthYear = request.BirthYear, Interests = request.Interests,
-            Skills = request.Skills, Places = request.Places, About = request.About,
+            Skills = request.Skills, About = request.About,
             HomeCityName = request.HomeCityName, HomeStateName = request.HomeStateName,
         };
         RentNearBy.Core.Entities.Social.UserProfile? profile = null;

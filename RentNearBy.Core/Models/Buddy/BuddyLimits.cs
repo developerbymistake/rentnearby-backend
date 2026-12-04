@@ -16,7 +16,7 @@ public static class BuddyLimits
     public const int MaxAmount = 500_000;
     public const int MaxLiveExpenses = 500;
     public const int MinSharers = 1;
-    public const int MaxSharers = OutingLimits.SeatsMax + 1;
+    public const int MaxSharers = 51;
     public const int TitleMax = 60;
     public const int NoteMax = 200;
     public const int ReportNoteMax = 200;

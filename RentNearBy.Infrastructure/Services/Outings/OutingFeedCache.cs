@@ -40,13 +40,15 @@ public sealed record FeedIdPage(IReadOnlyList<Guid> Ids, string? NextCursor)
 // version are the same and it is younger than its reader's age limit.
 public sealed record DestinationMemo(string Counts, string CatalogVersion, long BuiltAtMs, IReadOnlyList<DestinationDto> Items);
 
-// Key family pf:{kind}:{scope}:{who}:{cursor} (kind p | e; scope all | c{cityKey} | n{cityKey} | r{cityKey} | d{districtId}; who x | A | M | F;
+// Key family pf:{kind}:{scope}:{who}:{cursor} (kind p | e; scope all | c{cityKey} | n{cityKey} | r{cityKey} | d{districtId} | latest; who x | A | M | F;
 // cursor 0 for the first page, else the signed cursor). Bounded: a cursor is signed and only depths 1..5 are stored.
 // Mixed pages (plans and events): pf:a:{sort}:{scope}:{eventScope}:{who}:{cursor}. People pools pp:*, destination counts pd:top.
 public static class OutingFeedKeys
 {
     public const string Prefix = "pf:";
     public const string ScopeAll = "all";
+    // Events only, newest created first (pf:e:latest:x:0).
+    public const string ScopeLatest = "latest";
     public const string PeoplePrefix = "pp:";
     public const string PeoplePoolAll = PeoplePrefix + "all";
     public const string DestinationsTop = "pd:top";

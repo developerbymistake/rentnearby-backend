@@ -51,6 +51,10 @@
     "people_near_page.json": {
       "type": "PageDto<PersonCardDto>",
       "role": "response"
+    },
+    "next_up.json": {
+      "type": "NextUpDto",
+      "role": "response"
     }
   },
   "errors": [
@@ -85,6 +89,9 @@
     ],
     "GET /api/v1/trips/people/near": [
       "people_near_page.json"
+    ],
+    "GET /api/v1/trips/next-up": [
+      "next_up.json"
     ]
   }
 }

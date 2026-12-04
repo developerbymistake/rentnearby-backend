@@ -638,6 +638,7 @@ public static class SeekerRouteTable
         "GET /api/v1/trips/happening",
         "GET /api/v1/trips/locked",
         "GET /api/v1/trips/mine",
+        "GET /api/v1/trips/next-up",
         "GET /api/v1/trips/people",
         "GET /api/v1/trips/people/near",
         "GET /api/v1/trips/{id:guid}/banned",

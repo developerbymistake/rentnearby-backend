@@ -21,9 +21,6 @@
       "Driver",
       "Cook"
     ],
-    "places": [
-      "Manali"
-    ],
     "isPrivate": false,
     "messagePolicy": "Everyone",
     "notifyMessages": true,

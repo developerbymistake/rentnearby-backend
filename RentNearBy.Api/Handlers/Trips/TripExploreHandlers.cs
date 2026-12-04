@@ -11,7 +11,7 @@ using static RentNearBy.Api.Extensions.ApiResults;
 
 namespace RentNearBy.Api.Handlers.Trips;
 
-// GET /trips/explore, /trips/destinations?limit&cursor, /trips/happening?cityKey. Seeker only. The feed read counter (60 per user
+// GET /trips/explore, /trips/next-up, /trips/destinations?limit&cursor, /trips/happening?cityKey. Seeker only. The feed read counter (60 per user
 // per minute), a weak ETag over the answer (304 on If-None-Match), errors through SocialHttp.Error.
 public static class TripExploreHandlers
 {
@@ -23,6 +23,15 @@ public static class TripExploreHandlers
         if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
         if (await LimitAsync(http, me, clock) is { } denied) return denied;
         return Answer(http, await reader.HomeAsync(me, ct));
+    }
+
+    // The Home card: per user, never in the shared feed cache.
+    public static async Task<IResult> NextUp(
+        ClaimsPrincipal principal, HttpContext http, NextUpReader reader, TimeProvider clock, CancellationToken ct)
+    {
+        if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
+        if (await LimitAsync(http, me, clock) is { } denied) return denied;
+        return Body(http, await reader.ReadAsync(me, ct));
     }
 
     public static async Task<IResult> Destinations(

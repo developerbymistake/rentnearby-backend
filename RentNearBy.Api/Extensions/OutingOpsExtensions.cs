@@ -30,6 +30,7 @@ public static class OutingOpsExtensions
         services.AddScoped<IOwnDistrict, OwnDistrictResolver>();
         services.AddScoped<IPeopleReader, PeopleReader>();
         services.AddScoped<ExploreReader>();
+        services.AddScoped<NextUpReader>();
         services.AddScoped<OutingHideService>();
         services.AddScoped<SocialReportService>();
         services.AddHostedService<OutingFeedWarmup>();

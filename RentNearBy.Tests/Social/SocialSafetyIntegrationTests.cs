@@ -66,7 +66,7 @@ public class SocialSafetyIntegrationTests(TestDatabase db) : IntegrationTestBase
     {
         var ctx = kit.Ctx;
         var owner = await OutingJoinKit.SeekerAsync(ctx);
-        var trip = await OutingJoinKit.OutingAsync(ctx, owner, OutingVisibilities.InviteOnly, seats: 20);
+        var trip = await OutingJoinKit.OutingAsync(ctx, owner, OutingVisibilities.InviteOnly, seats: OutingLimits.SeatsMax);
         var code = await ctx.Trips.Where(t => t.Id == trip).Select(t => t.InviteCode).SingleAsync();
         var list = new List<Guid>();
         for (var i = 0; i < members; i++)

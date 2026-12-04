@@ -108,17 +108,6 @@ public static class SocialRules
         return clean.All(catalog.Contains) ? clean : null;
     }
 
-    // Places: optional (empty allowed), else 1..3 items, each 2..40 characters, no 7+ digit run, never masked (a masked place is refused).
-    // null = invalid shape; TextNotAllowed is told apart by the caller through PlaceHasContact.
-    public static string[]? Places(IReadOnlyList<string>? values)
-    {
-        if (values is null) return null;
-        var clean = values.Where(v => v != null).Select(v => ContactMask.StripInvisible(v).Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        if (clean.Length == 0) return clean;
-        if (clean.Length < SocialLimits.PlacesMin || clean.Length > SocialLimits.PlacesMax) return null;
-        return clean.All(p => p.Length is >= SocialLimits.PlaceMinLength and <= SocialLimits.PlaceMaxLength) ? clean : null;
-    }
-
     public static bool PlaceHasContact(string place) => ContactMask.HasDigitRun(place) || ContactMask.Apply(place).Masked;
 }
 

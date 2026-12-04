@@ -54,6 +54,8 @@ public static class NotificationTypes
     public const string TripChangeAccepted = "TripChangeAccepted";
     public const string TripNoReply = "TripNoReply";
     public const string TripProblemReported = "TripProblemReported";
+    public const string TripStartsIn15Days = "TripStartsIn15Days";
+    public const string TripStartsIn7Days = "TripStartsIn7Days";
     public const string TripStartsIn3Days = "TripStartsIn3Days";
     public const string TripStartsToday = "TripStartsToday";
     public const string TripMarkComplete = "TripMarkComplete";
@@ -200,6 +202,8 @@ public static class NotificationTypes
         [TripChangeAccepted] = "trip_change_accepted",
         [TripNoReply] = "trip_no_reply",
         [TripProblemReported] = "trip_problem_reported",
+        [TripStartsIn15Days] = "trip_starts_in_15_days",
+        [TripStartsIn7Days] = "trip_starts_in_7_days",
         [TripStartsIn3Days] = "trip_starts_in_3_days",
         [TripStartsToday] = "trip_starts_today",
         [TripMarkComplete] = "trip_mark_complete",

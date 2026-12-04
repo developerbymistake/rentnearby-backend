@@ -51,6 +51,10 @@ public interface IExploreFeed
     // FeedSorts.Start (upcoming). No per-viewer statement.
     Task<IReadOnlyList<Guid>> RailIdsAsync(string sort, EventScope scope, int take, CancellationToken ct = default);
 
+    // The shared first page of public events from anywhere, newest created first: no event scope, no city, no gate. More ids
+    // than the rail shows, because the overlay still drops the viewer's own and blocked ones. No per-viewer statement.
+    Task<IReadOnlyList<Guid>> LatestEventIdsAsync(CancellationToken ct = default);
+
     // ONE overlay statement for all ids: the cards the viewer may see, in the order of ids. An id that fails the overlay is absent.
     Task<IReadOnlyList<OutingCardDto>> CardsAsync(Guid me, IReadOnlyList<Guid> ids, CancellationToken ct = default);
 

@@ -68,6 +68,10 @@
     "expenseCount": 4,
     "adults": 2,
     "children": 0,
-    "hidden": false
+    "hidden": false,
+    "arrange": {
+      "show": true,
+      "canRequestTaxi": true
+    }
   }
 }

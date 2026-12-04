@@ -37,6 +37,29 @@ public class OutingReaderMappingTests
 
     private static string Json(object o) => JsonSerializer.Serialize(o, o.GetType(), Web);
 
+    // The stay and taxi card: owner and joined member learn "show"; only the owner learns whether one taxi can be requested.
+    [Fact]
+    public void Member_block_carries_the_arrange_flag()
+    {
+        var owner = Row();
+        owner.IsOwner = true;
+        var mine = OutingReader.ToPage(owner, Access(owner), Now, Base, null).Member!.Arrange!;
+        Assert.True(mine.Show);
+        Assert.True(mine.CanRequestTaxi);
+        owner.MemberCount = 12;
+        Assert.False(OutingReader.ToPage(owner, Access(owner), Now, Base, null).Member!.Arrange!.CanRequestTaxi);
+        owner.TaxiRequestActive = true;
+        Assert.True(OutingReader.ToPage(owner, Access(owner), Now, Base, null).Member!.Arrange!.CanRequestTaxi);
+
+        var member = Row();
+        member.IsJoined = true;
+        var page = OutingReader.ToPage(member, Access(member), Now, Base, null);
+        Assert.True(page.Member!.Arrange!.Show);
+        Assert.Null(page.Member.Arrange.CanRequestTaxi);
+        Assert.DoesNotContain("canRequestTaxi", Json(page));
+        Assert.DoesNotContain("\"money\"", Json(page));
+    }
+
     [Fact]
     public void Owner_card_has_locked_and_no_readOnly()
     {

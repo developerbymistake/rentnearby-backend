@@ -76,6 +76,7 @@ public sealed class ExploreKit
     public sealed class FakeFeed : IExploreFeed
     {
         public Dictionary<string, List<Guid>> Rails { get; } = new() { [FeedSorts.Popular] = [], [FeedSorts.Start] = [] };
+        public List<Guid> Latest { get; } = [];
         public Dictionary<Guid, OutingCardDto> Cards { get; } = [];
         public HashSet<Guid> HiddenForViewer { get; } = [];
         public List<EventScope> ScopesSeen { get; } = [];
@@ -90,6 +91,9 @@ public sealed class ExploreKit
             ScopesSeen.Add(scope);
             return Task.FromResult<IReadOnlyList<Guid>>(Rails[sort].Take(take).ToList());
         }
+
+        public Task<IReadOnlyList<Guid>> LatestEventIdsAsync(CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyList<Guid>>(Latest.ToList());
 
         public Task<IReadOnlyList<OutingCardDto>> CardsAsync(Guid me, IReadOnlyList<Guid> ids, CancellationToken ct = default)
         {

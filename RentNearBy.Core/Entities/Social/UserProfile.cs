@@ -13,7 +13,6 @@ public class UserProfile
     public string About { get; set; } = string.Empty;
     public string[] Interests { get; set; } = [];
     public string[] Skills { get; set; } = [];
-    public string[] Places { get; set; } = [];
     public string? HomeCityName { get; set; }
     public string? HomeStateName { get; set; }
     // "Friends only": a non-friend sees photo, name and age only.

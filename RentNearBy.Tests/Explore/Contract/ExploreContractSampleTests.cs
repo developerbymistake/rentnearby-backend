@@ -26,6 +26,7 @@ public class ExploreContractSampleTests
         ["PeopleGoingDto"] = typeof(PeopleGoingDto),
         ["HappeningDto"] = typeof(HappeningDto),
         ["PageDto<PersonCardDto>"] = typeof(PageDto<PersonCardDto>),
+        ["NextUpDto"] = typeof(NextUpDto),
     };
 
     private static readonly string[] PersonMembers = ["userId", "name", "photoUrl", "cardPhotoUrl", "initial", "homeCity", "age"];
@@ -75,7 +76,7 @@ public class ExploreContractSampleTests
         var routes = Sample("_index.json")["routes"]!.AsObject();
         Assert.Equal(
             Sorted("GET /api/v1/trips/explore", "GET /api/v1/trips/destinations", "GET /api/v1/trips/feed?kind=all", "GET /api/v1/trips/people",
-                "GET /api/v1/trips/happening", "GET /api/v1/trips/people/near"),
+                "GET /api/v1/trips/happening", "GET /api/v1/trips/people/near", "GET /api/v1/trips/next-up"),
             routes.Select(p => p.Key).OrderBy(k => k, StringComparer.Ordinal).ToArray());
         foreach (var (_, files) in routes)
             foreach (var file in files!.AsArray())
@@ -108,7 +109,7 @@ public class ExploreContractSampleTests
     [Fact]
     public void Members_AreCamelCase_WithTheContractNames()
     {
-        Assert.Equal(Sorted("travellers", "trending", "upcoming", "destinations"), Keys(Sample("explore_home.json")));
+        Assert.Equal(Sorted("travellers", "trending", "latestEvents", "upcoming", "destinations"), Keys(Sample("explore_home.json")));
         Assert.Equal(Sorted("cityKey", "name", "state", "imageUrl", "coverUrl", "activePlans"), Keys(Sample("destinations.json")["items"]![0]));
         Assert.Equal(Sorted("items", "lockedCount", "nextCursor"), Keys(Sample("people_going_free.json")));
         Assert.Equal(Sorted("district", "own", "people", "events"), Keys(Sample("happening_open.json")));
@@ -209,7 +210,7 @@ public class ExploreContractSampleTests
         Assert.Equal(Sorted("State", "Items", "LockedCount", "More"), Names(typeof(NearPeopleDto)));
         Assert.Equal(Sorted("Items", "LockedCount", "NextCursor"), Names(typeof(FriendExploreDto)));
         Assert.Equal(Sorted("District", "Own", "People", "Events"), Names(typeof(HappeningDto)));
-        Assert.Equal(Sorted("Travellers", "Trending", "Upcoming", "Destinations"), Names(typeof(ExploreHomeDto)));
+        Assert.Equal(Sorted("Travellers", "Trending", "LatestEvents", "Upcoming", "Destinations"), Names(typeof(ExploreHomeDto)));
         Assert.Equal(Sorted("Items", "NextCursor"), Names(typeof(DestinationsDto)));
         Assert.Equal(Sorted("CityKey", "Name", "State", "ImageUrl", "CoverUrl", "ActivePlans"), Names(typeof(DestinationDto)));
         Assert.Equal(Sorted("Id", "Name"), Names(typeof(DistrictRefDto)));
@@ -247,6 +248,8 @@ public class ExploreContractSampleTests
         foreach (var file in files)
         {
             var hits = BannedMembers(JsonNode.Parse(File.ReadAllText(file))).ToArray();
+            // The Home card carries the CITY centre of each trip (to open the stay and taxi lists there), never a person's place.
+            if (Path.GetFileName(file) == "next_up.json") hits = hits.Where(h => h is not ("latitude" or "longitude")).ToArray();
             Assert.True(hits.Length == 0, $"{Path.GetFileName(file)}: {string.Join(", ", hits)}");
         }
     }
@@ -322,6 +325,11 @@ public class ExploreContractSampleTests
         Assert.InRange(home["travellers"]!.AsArray().Count, OutingLimits.RecommendedMin, OutingLimits.RecommendedHomeMax);
         Assert.InRange(home["trending"]!.AsArray().Count, 0, OutingLimits.RailMax);
         Assert.InRange(home["upcoming"]!.AsArray().Count, 0, OutingLimits.RailMax);
+        var latest = home["latestEvents"]!.AsArray();
+        Assert.InRange(latest.Count, 1, OutingLimits.LatestEventsMax);
+        Assert.All(latest, e => Assert.Equal("event", (string)e!["kind"]!));
+        var created = latest.Select(e => (DateTime)e!["createdAt"]!.GetValue<DateTime>()).ToArray();
+        Assert.Equal(created.OrderByDescending(c => c).ToArray(), created);
         foreach (var file in new[] { "explore_home.json", "destinations.json" })
         {
             var items = file == "destinations.json" ? Sample(file)["items"]!.AsArray() : Sample(file)["destinations"]!.AsArray();
@@ -329,7 +337,7 @@ public class ExploreContractSampleTests
             var counts = items.Select(d => (int)d!["activePlans"]!).ToArray();
             Assert.Equal(counts.OrderByDescending(c => c).ToArray(), counts);
         }
-        Assert.Equal("{\"travellers\":[],\"trending\":[],\"upcoming\":[],\"destinations\":[]}",
+        Assert.Equal("{\"travellers\":[],\"trending\":[],\"latestEvents\":[],\"upcoming\":[],\"destinations\":[]}",
             JsonSerializer.Serialize(new ExploreHomeDto(), OutingModel.Wire));
         Assert.True(JsonNode.DeepEquals(Sample("explore_home_empty.json"), JsonNode.Parse(JsonSerializer.Serialize(new ExploreHomeDto(), OutingModel.Wire))));
     }

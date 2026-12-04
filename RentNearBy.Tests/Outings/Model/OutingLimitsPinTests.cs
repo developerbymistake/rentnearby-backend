@@ -15,7 +15,7 @@ public class OutingLimitsPinTests
     public void OutingLimits_AreTheContractValues()
     {
         Assert.Equal(1, OutingLimits.SeatsMin);
-        Assert.Equal(50, OutingLimits.SeatsMax);
+        Assert.Equal(11, OutingLimits.SeatsMax);
         Assert.Equal(3, OutingLimits.TitleMin);
         Assert.Equal(60, OutingLimits.TitleMax);
         Assert.Equal(500, OutingLimits.AboutMax);
@@ -158,8 +158,8 @@ public class OutingLimitsPinTests
     public void SharingCaps_FollowTheSeats()
     {
         Assert.Equal(12, BuddyLimits.MaxTravellers);
-        Assert.Equal(50, BuddyLimits.MaxViewers);
-        Assert.Equal(50, BuddyLimits.InviteIdsMax);
+        Assert.Equal(11, BuddyLimits.MaxViewers);
+        Assert.Equal(11, BuddyLimits.InviteIdsMax);
         Assert.Equal(51, BuddyLimits.MaxSharers);
         Assert.Equal(30, BuddyLimits.InvitesPerDay);
         Assert.Equal(200, SocialLimits.JoinNoteMax);

@@ -123,6 +123,7 @@ public class SeekerInviteRulesTests
         NotificationTypes.TripNotAvailable, NotificationTypes.TripOwnerCancelled, NotificationTypes.TripDriverFare,
         NotificationTypes.TripDriverConfirmed, NotificationTypes.TripDriverDenied, NotificationTypes.TripRevisedOffer,
         NotificationTypes.TripChangeAccepted, NotificationTypes.TripNoReply, NotificationTypes.TripStartsIn3Days,
+        NotificationTypes.TripStartsIn15Days, NotificationTypes.TripStartsIn7Days,
         NotificationTypes.TripStartsToday, NotificationTypes.TripMarkComplete, NotificationTypes.TripTravelEve,
         NotificationTypes.TaxiDriverAccepted, NotificationTypes.TaxiSelectionLapsed, NotificationTypes.TaxiBooked,
         NotificationTypes.TaxiRequestEnded, NotificationTypes.TaxiDriverWithdrew, NotificationTypes.TaxiRateDriver,

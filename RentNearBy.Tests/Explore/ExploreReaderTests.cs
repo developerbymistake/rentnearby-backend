@@ -42,13 +42,14 @@ public class ExploreReaderTests
     // ------------------------------------------------------------------ explore home
 
     [Fact]
-    public async Task Every_section_empty_is_four_empty_lists()
+    public async Task Every_section_empty_is_five_empty_lists()
     {
         var kit = Kit();
         var home = (await kit.Reader().HomeAsync(kit.Me)).Value!;
         Assert.Empty(home.Travellers);
         Assert.Empty(home.Trending);
         Assert.Empty(home.Upcoming);
+        Assert.Empty(home.LatestEvents);
         Assert.Empty(home.Destinations);
         Assert.NotNull(home.Travellers);
         Assert.NotNull(home.Destinations);
@@ -104,6 +105,53 @@ public class ExploreReaderTests
         Assert.Equal(trending[0], home.Trending[0].TripId);
         Assert.Equal(5, home.Upcoming.Count);
         Assert.Equal(upcoming, home.Upcoming.Skip(1).Select(c => c.TripId));
+    }
+
+    private static List<Guid> Latest(ExploreKit kit, int n)
+    {
+        var ids = Enumerable.Range(0, n).Select(_ => Guid.NewGuid()).ToList();
+        foreach (var id in ids) kit.Feed.Cards[id] = Card(id, OutingKinds.Event);
+        kit.Feed.Latest.AddRange(ids);
+        return ids;
+    }
+
+    [Fact]
+    public async Task Latest_events_are_the_first_five_the_viewer_may_see_in_page_order()
+    {
+        var kit = Kit();
+        var latest = Latest(kit, 9);
+        kit.Feed.HiddenForViewer.Add(latest[0]);
+        kit.Feed.HiddenForViewer.Add(latest[2]);
+        var home = (await kit.Reader().HomeAsync(kit.Me)).Value!;
+        Assert.Equal([latest[1], latest[3], latest[4], latest[5], latest[6]], home.LatestEvents.Select(c => c.TripId));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Latest_events_need_no_event_city_and_no_travel_mode(bool travelMode)
+    {
+        var kit = Kit();
+        kit.EventCity = null;
+        kit.Limits = LimitsOf(travelMode: travelMode);
+        var latest = Latest(kit, 3);
+        var home = (await kit.Reader().HomeAsync(kit.Me)).Value!;
+        Assert.Equal(latest, home.LatestEvents.Select(c => c.TripId));
+    }
+
+    [Fact]
+    public async Task An_event_may_be_latest_and_upcoming_with_one_overlay_over_the_union()
+    {
+        var kit = Kit();
+        var upcoming = Rail(kit, FeedSorts.Start, 3, OutingKinds.Event);
+        var latest = Latest(kit, 2);
+        kit.Feed.Latest.Add(upcoming[1]);
+        var home = (await kit.Reader().HomeAsync(kit.Me)).Value!;
+
+        Assert.Equal(upcoming, home.Upcoming.Select(c => c.TripId));
+        Assert.Equal([latest[0], latest[1], upcoming[1]], home.LatestEvents.Select(c => c.TripId));
+        Assert.Single(kit.Feed.OverlayIds);
+        Assert.Equal(5, kit.Feed.OverlayIds[0].Count);
     }
 
     [Fact]

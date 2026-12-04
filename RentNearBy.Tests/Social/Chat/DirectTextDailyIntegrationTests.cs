@@ -185,7 +185,7 @@ public class DirectTextDailyIntegrationTests(TestDatabase db) : IntegrationTestB
         var redis = Store(withRedis);
         var kit = new OutingJoinKit(ctx, SocialTestSeams.Limits(4));
         var owner = await OutingJoinKit.SeekerAsync(ctx);
-        var trip = await OutingJoinKit.OutingAsync(ctx, owner, OutingVisibilities.InviteOnly, seats: 50);
+        var trip = await OutingJoinKit.OutingAsync(ctx, owner, OutingVisibilities.InviteOnly, seats: OutingLimits.SeatsMax);
         var code = await ctx.Trips.Where(t => t.Id == trip).Select(t => t.InviteCode).SingleAsync();
         var member = await OutingJoinKit.SeekerAsync(ctx);
         Assert.True((await kit.Links.RedeemAsync(member, new RedeemInviteRequest { Code = code.ToString("N"), ClientRequestId = Guid.NewGuid() })).Ok);

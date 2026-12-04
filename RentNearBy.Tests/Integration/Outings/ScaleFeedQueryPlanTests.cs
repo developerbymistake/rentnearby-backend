@@ -97,6 +97,7 @@ public class ScaleFeedQueryPlanTests(TestDatabase db, ITestOutputHelper output) 
         {
             ("PlansAllSql", "ix_trips_feed_plans", First),
             ("PlansWomenSql", "ix_trips_feed_women", First),
+            ("EventsNewestSql", "ix_trips_feed_new_events", First),
             ("PlansCitySql", "ix_trips_feed_city_plans", First),
             ("EventsCitySql", "ix_trips_feed_city_events",
                 new(First) { ["@at"] = "'0001-01-01T00:00:00Z'::timestamptz", ["@id"] = "'00000000-0000-0000-0000-000000000000'::uuid" }),

@@ -123,6 +123,8 @@ public class SeekerPushDeliveryTests
     }
 
     [Theory]
+    [InlineData(NotificationTypes.TripStartsIn15Days, UserNotificationRoutes.TripPlan, true)]
+    [InlineData(NotificationTypes.TripStartsIn7Days, null, true)]
     [InlineData(NotificationTypes.TripStartsIn3Days, null, true)]
     [InlineData(NotificationTypes.TaxiDriverAccepted, null, true)]
     [InlineData(NotificationTypes.TripInvite, null, true)]

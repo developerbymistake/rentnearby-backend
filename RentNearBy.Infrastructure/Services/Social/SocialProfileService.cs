@@ -43,9 +43,6 @@ public sealed class SocialProfileService(
         if (interests is null) return Invalid("interests");
         var skills = SocialRules.CatalogList(r.Skills ?? [], SocialCatalog.Skills, SocialLimits.SkillsMin, SocialLimits.SkillsMax);
         if (skills is null) return Invalid("skills");
-        var places = SocialRules.Places(r.Places ?? []);
-        if (places is null) return Invalid("places");
-        if (places.Any(SocialRules.PlaceHasContact)) return NotAllowed("places");
         var about = CleanAbout(r.About);
         if (about.Error is { } aboutError) return aboutError;
         var city = CleanHome(r.HomeCityName, SocialLimits.HomeCityMax);
@@ -57,13 +54,13 @@ public sealed class SocialProfileService(
         return new ProfileBuild(new UserProfile
         {
             UserId = userId, Gender = r.Gender, BirthMonth = (short)month, BirthYear = (short)year, About = about.Text!,
-            Interests = interests, Skills = skills, Places = places, HomeCityName = city.Value, HomeStateName = state.Value,
+            Interests = interests, Skills = skills, HomeCityName = city.Value, HomeStateName = state.Value,
             IsPrivate = false, MessagePolicy = MessagePolicies.Everyone, NotifyMessages = true, NotifyFriends = true, NotifyPlanUpdates = true,
             NotifyProfileViews = true, ShowPlusBadge = true,
         }, null, null);
     }
 
-    // The four required onboarding fields present (interests, skills and places are optional now).
+    // The four required onboarding fields present (interests and skills are optional now).
     public static bool HasOnboarding(SocialOnboardingRequest r)
         => r.Gender != null && r.BirthMonth != null && r.BirthYear != null && r.About != null;
 
@@ -74,7 +71,7 @@ public sealed class SocialProfileService(
     private static (string? Text, ProfileBuild? Error) CleanAbout(string? about)
     {
         var text = ContactMask.StripInvisible(about ?? string.Empty).Trim();
-        if (text.Length == 0 || text.Length > SocialLimits.AboutMax) return (null, Invalid("about"));
+        if (text.Length < SocialLimits.AboutMin || text.Length > SocialLimits.AboutMax) return (null, Invalid("about"));
         var (masked, hit) = ContactMask.Apply(text);
         if (hit && ContactMask.IsOnlyMarks(masked)) return (null, NotAllowed("about"));
         if (masked.Length > SocialLimits.AboutMax) masked = masked[..SocialLimits.AboutMax];
@@ -206,7 +203,7 @@ public sealed class SocialProfileService(
         NameChangeAllowedAt = SocialRules.NameChangeAllowedAt(p.NameChangedAt, nowUtc),
         Gender = p.Gender, BirthMonth = p.BirthMonth, BirthYear = p.BirthYear,
         HomeCity = p.HomeCityName, HomeState = p.HomeStateName, About = p.About,
-        Interests = p.Interests.ToList(), Skills = p.Skills.ToList(), Places = p.Places.ToList(),
+        Interests = p.Interests.ToList(), Skills = p.Skills.ToList(),
         IsPrivate = p.IsPrivate, MessagePolicy = p.MessagePolicy,
         NotifyMessages = p.NotifyMessages, NotifyFriends = p.NotifyFriends, NotifyPlanUpdates = p.NotifyPlanUpdates,
         NotifyNearbyTrips = p.NotifyNearbyTrips, NotifyProfileViews = p.NotifyProfileViews,
@@ -231,9 +228,9 @@ public sealed class SocialProfileService(
     // PUT /social/me/onboarding (existing accounts, any role). Insert once; a second call is IdentityLocked. A phone that deleted
     // its account comes back with the same identity, its hold, its blockers and its bans (IReturningAccount), in one transaction.
     internal const string OnboardSql = """
-        INSERT INTO "UserProfiles" ("UserId", "Gender", "BirthMonth", "BirthYear", "About", "Interests", "Skills", "Places",
+        INSERT INTO "UserProfiles" ("UserId", "Gender", "BirthMonth", "BirthYear", "About", "Interests", "Skills",
                                     "HomeCityName", "HomeStateName", "IsPrivate", "MessagePolicy", "NotifyMessages", "CompletedAt", "UpdatedAt")
-        SELECT @me, @gender, @bm, @by, @about, @interests, @skills, @places, @city, @state, FALSE, 'Everyone', TRUE, now(), now()
+        SELECT @me, @gender, @bm, @by, @about, @interests, @skills, @city, @state, FALSE, 'Everyone', TRUE, now(), now()
         WHERE EXISTS (SELECT 1 FROM "Users" u WHERE u."Id" = @me)
         ON CONFLICT ("UserId") DO NOTHING
         """;
@@ -253,7 +250,7 @@ public sealed class SocialProfileService(
             [
                 Uuid("me", me), Text("gender", p.Gender), new NpgsqlParameter("bm", NpgsqlTypes.NpgsqlDbType.Smallint) { Value = p.BirthMonth },
                 new NpgsqlParameter("by", NpgsqlTypes.NpgsqlDbType.Smallint) { Value = p.BirthYear }, Text("about", p.About),
-                Texts("interests", p.Interests), Texts("skills", p.Skills), Texts("places", p.Places),
+                Texts("interests", p.Interests), Texts("skills", p.Skills),
                 NullText("city", p.HomeCityName), NullText("state", p.HomeStateName),
             ], c);
             if (inserted == 0) return SocialErrorTypes.IdentityLocked;
@@ -301,13 +298,6 @@ public sealed class SocialProfileService(
             var v = SocialRules.CatalogList(r.Skills, SocialCatalog.Skills, SocialLimits.SkillsMin, SocialLimits.SkillsMax);
             if (v is null) return Fail("skills");
             profile.Skills = v;
-        }
-        if (r.Places != null)
-        {
-            var v = SocialRules.Places(r.Places);
-            if (v is null) return Fail("places");
-            if (v.Any(SocialRules.PlaceHasContact)) return NotAllowed("places");
-            profile.Places = v;
         }
         if (r.HomeCityName != null)
         {

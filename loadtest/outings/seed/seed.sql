@@ -41,12 +41,12 @@ FROM generate_series(1, :users) AS n
 ON CONFLICT DO NOTHING;
 
 -- 3. Traveller profiles (every third user Female, guidelines accepted).
-INSERT INTO "UserProfiles" ("UserId", "Gender", "BirthMonth", "BirthYear", "About", "Interests", "Skills", "Places",
+INSERT INTO "UserProfiles" ("UserId", "Gender", "BirthMonth", "BirthYear", "About", "Interests", "Skills",
                             "IsPrivate", "MessagePolicy", "NotifyMessages", "NotifyFriends", "NotifyPlanUpdates",
                             "NotifyProfileViews", "NotifyNearbyTrips", "CompletedAt", "UpdatedAt",
                             "GuidelinesAcceptedAt", "GuidelinesVersion", "FriendCount", "ShowPlusBadge")
 SELECT md5('lt-user-' || n)::uuid, CASE WHEN n % 3 = 0 THEN 'Female' ELSE 'Male' END, 1 + n % 12, 1985 + n % 20, '',
-       '{}', '{}', '{}', false, 'Everyone', true, true, true, true, true, now() - interval '30 days',
+       '{}', '{}', false, 'Everyone', true, true, true, true, true, now() - interval '30 days',
        now() - interval '30 days', now() - interval '30 days', 1, 0, true
 FROM generate_series(1, :users) AS n
 ON CONFLICT DO NOTHING;

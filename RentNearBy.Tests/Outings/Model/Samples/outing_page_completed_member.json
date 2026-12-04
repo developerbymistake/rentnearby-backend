@@ -68,6 +68,17 @@
     "expenseCount": 2,
     "adults": null,
     "children": null,
-    "hidden": false
+    "hidden": false,
+    "arrange": {
+      "show": false
+    },
+    "money": {
+      "state": "owe",
+      "amount": 450,
+      "people": 1,
+      "name": "Aman",
+      "frozen": false,
+      "canAdd": false
+    }
   }
 }

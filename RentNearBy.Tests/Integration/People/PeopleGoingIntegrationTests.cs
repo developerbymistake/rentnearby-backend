@@ -165,7 +165,7 @@ public class PeopleGoingIntegrationTests(TestDatabase db) : IntegrationTestBase(
         await using (var ctx = CreateContext())
         {
             goodOwner = await PeopleKit.PersonAsync(ctx);
-            var trip = await PeopleKit.PlanAsync(ctx, goodOwner, city, change: t => t.Seats = 20);
+            var trip = await PeopleKit.PlanAsync(ctx, goodOwner, city, change: t => t.Seats = (short)OutingLimits.SeatsMax);
             var members = new List<Guid>();
             foreach (var (_, seed) in PeopleKit.Hidden)
             {
@@ -658,7 +658,7 @@ public class PeopleGoingIntegrationTests(TestDatabase db) : IntegrationTestBase(
             for (var i = 0; i < 6; i++)
             {
                 var owner = await PeopleKit.PersonAsync(seed);
-                var trip = await PeopleKit.PlanAsync(seed, owner, city, change: t => t.Seats = 20);
+                var trip = await PeopleKit.PlanAsync(seed, owner, city, change: t => t.Seats = (short)OutingLimits.SeatsMax);
                 await BuddySeed.MembersAsync(seed, trip, owner, await PeopleKit.PeopleAsync(seed, 4));
             }
         }
@@ -681,7 +681,7 @@ public class PeopleGoingIntegrationTests(TestDatabase db) : IntegrationTestBase(
             {
                 var owner = await PeopleKit.PersonAsync(seed);
                 owners.Add(owner);
-                var trip = await PeopleKit.PlanAsync(seed, owner, city, startInDays: 5 + i, nights: 1, change: t => t.Seats = 20);
+                var trip = await PeopleKit.PlanAsync(seed, owner, city, startInDays: 5 + i, nights: 1, change: t => t.Seats = (short)OutingLimits.SeatsMax);
                 if (i < 15) await BuddySeed.MembersAsync(seed, trip, owner, await PeopleKit.PeopleAsync(seed, 2));
             }
         }

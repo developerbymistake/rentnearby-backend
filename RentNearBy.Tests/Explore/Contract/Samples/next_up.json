@@ -1,0 +1,67 @@
+{
+  "asOf": "2026-11-27",
+  "items": [
+    {
+      "tripId": "11111111-1111-4111-8111-111111111111",
+      "kind": "plan",
+      "role": "owner",
+      "phase": "upcoming",
+      "title": "Nainital with friends",
+      "cityName": "Nainital",
+      "latitude": 29.38,
+      "longitude": 79.45,
+      "startDate": "2026-12-12",
+      "endDate": "2026-12-14",
+      "daysLeft": 15,
+      "goingCount": 3,
+      "joinRequests": 2,
+      "canRequestTaxi": true,
+      "stay": { "state": "none" },
+      "taxi": { "state": "booked", "source": "request", "requestId": "22222222-2222-4222-8222-222222222222", "name": "Rakesh Singh" }
+    },
+    {
+      "tripId": "33333333-3333-4333-8333-333333333333",
+      "kind": "event",
+      "role": "member",
+      "phase": "upcoming",
+      "title": "Sunset at the boat club",
+      "cityName": "Nainital",
+      "latitude": 29.38,
+      "longitude": 79.45,
+      "startDate": "2026-12-07",
+      "endDate": "2026-12-07",
+      "eventAt": "2026-12-07T12:30:00Z",
+      "daysLeft": 10,
+      "goingCount": 4
+    },
+    {
+      "tripId": "44444444-4444-4444-8444-444444444444",
+      "kind": "plan",
+      "role": "member",
+      "phase": "running",
+      "title": "Manali road trip",
+      "cityName": "Manali",
+      "latitude": 32.24,
+      "longitude": 77.19,
+      "startDate": "2026-11-26",
+      "endDate": "2026-11-28",
+      "dayNumber": 2,
+      "totalDays": 3,
+      "goingCount": 3
+    },
+    {
+      "tripId": "55555555-5555-4555-8555-555555555555",
+      "kind": "plan",
+      "role": "member",
+      "phase": "ended",
+      "title": "Rishikesh",
+      "cityName": "Rishikesh",
+      "latitude": 30.09,
+      "longitude": 78.27,
+      "startDate": "2026-11-20",
+      "endDate": "2026-11-22",
+      "goingCount": 3,
+      "money": { "state": "owe", "amount": 450, "people": 1, "name": "Aman", "frozen": false, "canAdd": false }
+    }
+  ]
+}

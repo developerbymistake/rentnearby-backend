@@ -239,6 +239,24 @@ public class MixedFeedShapeTests
         Assert.Equal(new[] { "pf:a:s:all:ea:x:0", "pf:a:s:all:e0:x:0", "pf:a:p:all:ea:x:0", "pf:a:p:all:e0:x:0" }, keys);
     }
 
+    // Explore home "Latest Events": events from anywhere, newest created first; no city, scope or gender term; its own key
+    // under pf: (never the plans first page).
+    [Fact]
+    public void Latest_events_are_every_live_public_event_newest_created_first_under_their_own_key()
+    {
+        var sql = Sql("EventsNewestSql");
+        Assert.Contains(OutingSql.LivePublic("t"), sql);
+        Assert.Contains("t.\"Kind\" = 'E'", sql);
+        Assert.Contains("ORDER BY t.\"CreatedAt\" DESC, t.\"Id\" DESC LIMIT @take", sql);
+        foreach (var term in new[] { "CityKey", "DistrictId", "JoinGender", "@who" }) Assert.DoesNotContain(term, sql);
+
+        var spec = FeedPageSpec.LatestEvents;
+        Assert.Equal("pf:e:latest:x:0", spec.Key(FeedKinds.WireAll, null, null, OutingLimits.PageDefault));
+        var now = DateTime.UtcNow;
+        Assert.True(OutingFeedReader.FirstAt(spec.Shape, now) > now.AddYears(100));
+        Assert.Equal(OutingFeedReader.FirstId(FeedShape.PlansAll), OutingFeedReader.FirstId(spec.Shape));
+    }
+
     [Fact]
     public void Destination_statements_count_live_public_plans_only()
     {

@@ -1,6 +1,6 @@
 {
   "seatsMin": 1,
-  "seatsMax": 50,
+  "seatsMax": 11,
   "titleMin": 3,
   "titleMax": 60,
   "aboutMax": 500,

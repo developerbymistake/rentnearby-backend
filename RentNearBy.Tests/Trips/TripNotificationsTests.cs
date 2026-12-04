@@ -33,6 +33,8 @@ public class TripNotificationsTests
         (NotificationTypes.TripChangeAccepted, "trip_change_accepted"),
         (NotificationTypes.TripNoReply, "trip_no_reply"),
         (NotificationTypes.TripProblemReported, "trip_problem_reported"),
+        (NotificationTypes.TripStartsIn15Days, "trip_starts_in_15_days"),
+        (NotificationTypes.TripStartsIn7Days, "trip_starts_in_7_days"),
         (NotificationTypes.TripStartsIn3Days, "trip_starts_in_3_days"),
         (NotificationTypes.TripStartsToday, "trip_starts_today"),
         (NotificationTypes.TripMarkComplete, "trip_mark_complete"),
@@ -535,6 +537,10 @@ public class TripNotificationsTests
         TripReminderNotifications.StartsToday(Traveller, TripId, "Pickup 8:30 am. Tap for the driver's number."),
         TripReminderNotifications.MarkComplete(Traveller, TripId, "Nainital"),
         TripReminderNotifications.TravelEve(Traveller, TripId, "Tomorrow: Haridwar → Badrinath", "No driver booked yet. Open the trip."),
+        TripReminderNotifications.HeadsUp(Traveller, TripId, NotificationTypes.TripStartsIn15Days,
+            TripReminderNotifications.FirstTitle(false, 15), "Find your stay and taxi."),
+        TripReminderNotifications.HeadsUp(Traveller, TripId, NotificationTypes.TripStartsIn7Days,
+            TripReminderNotifications.SecondTitle(7), "Taxi not picked yet."),
     ];
 
 

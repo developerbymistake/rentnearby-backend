@@ -87,6 +87,183 @@
       "createdAt": "2026-12-01T09:00:00Z"
     }
   ],
+  "latestEvents": [
+    {
+      "tripId": "e1e1e1e1-e1e1-4e1e-8e1e-e1e1e1e1e1e1",
+      "kind": "event",
+      "title": "Night market walk",
+      "city": {
+        "key": 210000042,
+        "name": "Manali",
+        "state": "Himachal Pradesh"
+      },
+      "when": {
+        "mode": "at",
+        "eventAt": "2026-12-12T13:00:00Z"
+      },
+      "placeName": "Mall Road gate",
+      "seats": 10,
+      "seatsLeft": 7,
+      "goingCount": 4,
+      "joinGender": "A",
+      "visibility": "public",
+      "owner": {
+        "userId": "11111111-1111-4111-8111-111111111111",
+        "name": "Aman Rawat",
+        "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/aman.jpg",
+        "initial": "A",
+        "age": 27,
+        "homeCity": "Dehradun",
+        "level": 2,
+        "plus": true,
+        "activeLine": "active today"
+      },
+      "myState": "none",
+      "status": "upcoming",
+      "readOnly": false,
+      "createdAt": "2026-12-04T15:40:00Z"
+    },
+    {
+      "tripId": "e2e2e2e2-e2e2-4e2e-8e2e-e2e2e2e2e2e2",
+      "kind": "event",
+      "title": "Morning birding by the lake",
+      "city": {
+        "key": 210000001,
+        "name": "Nainital",
+        "state": "Uttarakhand"
+      },
+      "when": {
+        "mode": "at",
+        "eventAt": "2026-12-09T01:30:00Z"
+      },
+      "placeName": "Mallital boat stand",
+      "seats": 10,
+      "seatsLeft": 7,
+      "goingCount": 4,
+      "joinGender": "A",
+      "visibility": "public",
+      "owner": {
+        "userId": "11111111-1111-4111-8111-111111111111",
+        "name": "Aman Rawat",
+        "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/aman.jpg",
+        "initial": "A",
+        "age": 27,
+        "homeCity": "Dehradun",
+        "level": 2,
+        "plus": true,
+        "activeLine": "active today"
+      },
+      "myState": "none",
+      "status": "upcoming",
+      "readOnly": false,
+      "createdAt": "2026-12-04T11:05:00Z"
+    },
+    {
+      "tripId": "e3e3e3e3-e3e3-4e3e-8e3e-e3e3e3e3e3e3",
+      "kind": "event",
+      "title": "Cafe meet for solo travellers",
+      "city": {
+        "key": 210000043,
+        "name": "Shimla",
+        "state": "Himachal Pradesh"
+      },
+      "when": {
+        "mode": "at",
+        "eventAt": "2026-12-20T11:00:00Z"
+      },
+      "placeName": "The Ridge",
+      "seats": 10,
+      "seatsLeft": 7,
+      "goingCount": 4,
+      "joinGender": "A",
+      "visibility": "public",
+      "owner": {
+        "userId": "11111111-1111-4111-8111-111111111111",
+        "name": "Aman Rawat",
+        "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/aman.jpg",
+        "initial": "A",
+        "age": 27,
+        "homeCity": "Dehradun",
+        "level": 2,
+        "plus": true,
+        "activeLine": "active today"
+      },
+      "myState": "none",
+      "status": "upcoming",
+      "readOnly": false,
+      "createdAt": "2026-12-03T16:20:00Z"
+    },
+    {
+      "tripId": "e4e4e4e4-e4e4-4e4e-8e4e-e4e4e4e4e4e4",
+      "kind": "event",
+      "title": "Old town photo walk",
+      "city": {
+        "key": 210000044,
+        "name": "Dehradun",
+        "state": "Uttarakhand"
+      },
+      "when": {
+        "mode": "at",
+        "eventAt": "2026-12-14T04:00:00Z"
+      },
+      "placeName": "Clock Tower",
+      "seats": 10,
+      "seatsLeft": 7,
+      "goingCount": 4,
+      "joinGender": "F",
+      "visibility": "public",
+      "owner": {
+        "userId": "11111111-1111-4111-8111-111111111111",
+        "name": "Aman Rawat",
+        "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/aman.jpg",
+        "initial": "A",
+        "age": 27,
+        "homeCity": "Dehradun",
+        "level": 2,
+        "plus": true,
+        "activeLine": "active today"
+      },
+      "myState": "none",
+      "status": "upcoming",
+      "readOnly": false,
+      "createdAt": "2026-12-03T08:00:00Z"
+    },
+    {
+      "tripId": "e5e5e5e5-e5e5-4e5e-8e5e-e5e5e5e5e5e5",
+      "kind": "event",
+      "title": "Bonfire and songs",
+      "city": {
+        "key": 210000042,
+        "name": "Manali",
+        "state": "Himachal Pradesh"
+      },
+      "when": {
+        "mode": "at",
+        "eventAt": "2026-12-26T14:30:00Z"
+      },
+      "placeName": "Old Manali bridge",
+      "seats": 10,
+      "seatsLeft": 7,
+      "goingCount": 4,
+      "joinGender": "A",
+      "visibility": "public",
+      "owner": {
+        "userId": "11111111-1111-4111-8111-111111111111",
+        "name": "Aman Rawat",
+        "photoUrl": "https://res.cloudinary.com/demo/image/upload/c_fill,g_face,w_160,h_160,q_auto,f_auto/u/aman.jpg",
+        "initial": "A",
+        "age": 27,
+        "homeCity": "Dehradun",
+        "level": 2,
+        "plus": true,
+        "activeLine": "active today"
+      },
+      "myState": "none",
+      "status": "upcoming",
+      "readOnly": false,
+      "createdAt": "2026-12-02T18:45:00Z"
+    }
+  ],
   "upcoming": [
     {
       "tripId": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",

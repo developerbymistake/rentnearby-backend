@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using RentNearBy.Core.DTOs.Buddy;
 using RentNearBy.Core.DTOs.Outings;
+using RentNearBy.Core.Interfaces.Buddy;
 using RentNearBy.Core.Interfaces.Outings;
 using RentNearBy.Core.Interfaces.Social;
 using RentNearBy.Core.Models;
@@ -9,8 +10,10 @@ using RentNearBy.Core.Models.Buddy;
 using RentNearBy.Core.Models.Friends;
 using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.Social;
+using RentNearBy.Core.Models.TaxiRequests;
 using RentNearBy.Core.Utils;
 using RentNearBy.Infrastructure.Data;
+using Microsoft.Extensions.Logging.Abstractions;
 using static RentNearBy.Infrastructure.Services.Outings.OutingParams;
 
 namespace RentNearBy.Infrastructure.Services.Outings;
@@ -90,6 +93,10 @@ public sealed class OutingPageRow : OutingCardRow
     public int PlacesCount { get; set; }
     // TripExpenseState.ExpenseCount, the same fact ITripMoneyCards reads.
     public int ExpenseCount { get; set; }
+    // The owner holds a live stay or taxi enquiry, an active taxi request or a booking (read for the owner only).
+    public bool OwnerHasAny { get; set; }
+    // The owner's taxi request is running (read for the owner only).
+    public bool TaxiRequestActive { get; set; }
     public string[] Faces { get; set; } = [];
 
     public OutingAccessFacts Facts() => new()
@@ -102,7 +109,9 @@ public sealed class OutingPageRow : OutingCardRow
 
 // Reads of one outing and of the caller's lists (mine, joined, past, locked). One statement per read; keyset paging only.
 // Mine and ById are re-homed from the old public post reader (RR-1) onto the outing row.
-public sealed class OutingReader(ApplicationDbContext db, ISeekerLimits seekerLimits, IConfiguration configuration, TimeProvider clock)
+public sealed class OutingReader(
+    ApplicationDbContext db, ISeekerLimits seekerLimits, IConfiguration configuration, TimeProvider clock,
+    ITripLedger? ledger = null, ITripAccess? tripAccess = null)
 {
     private const char FaceSep = '\u001f';
 
@@ -136,6 +145,22 @@ public sealed class OutingReader(ApplicationDbContext db, ISeekerLimits seekerLi
         NOT EXISTS (SELECT 1 FROM "UserBlocks" xb WHERE (xb."BlockerId" = @me AND xb."BlockedId" = {0}) OR (xb."BlockerId" = {0} AND xb."BlockedId" = @me))
         """;
 
+    // The statuses are the ones TripArrangeRules counts as asked, offered or booked.
+    private static readonly string OwnerHasAnySql = $"""
+        (COALESCE(t."OwnerUserId" = @me, false) AND (
+          EXISTS (SELECT 1 FROM "TripEnquiries" oe WHERE oe."TripId" = t."Id" AND oe."TravellerUserId" = t."OwnerUserId"
+                    AND oe."Status" IN {TripEnquiryStatuses.OpenSqlList})
+          OR EXISTS (SELECT 1 FROM "TaxiRequests" oq WHERE oq."TravellerUserId" = t."OwnerUserId" AND oq."TripId" = t."Id"
+                    AND oq."Status" IN ({RequestStates.ActiveSqlList}))
+          OR EXISTS (SELECT 1 FROM "TaxiBookings" ob WHERE ob."TravellerUserId" = t."OwnerUserId" AND ob."TripId" = t."Id"
+                    AND ob."Status" <> '{BookingStates.Cancelled}')))
+        """;
+
+    private static readonly string TaxiRequestActiveSql = $"""
+        (COALESCE(t."OwnerUserId" = @me, false) AND EXISTS (SELECT 1 FROM "TaxiRequests" aq
+           WHERE aq."TravellerUserId" = t."OwnerUserId" AND aq."TripId" = t."Id" AND aq."Status" IN ({RequestStates.ActiveSqlList})))
+        """;
+
     private static readonly string PageSql = $"""
         SELECT {OutingAccessGate.FactsColumns}, {CardColumns}, NULL::timestamptz AS "SortAt",
           vp."Gender" AS "ViewerGender", (vp."GenderReviewAt" IS NOT NULL) AS "ViewerUnderReview",
@@ -156,6 +181,8 @@ public sealed class OutingReader(ApplicationDbContext db, ISeekerLimits seekerLi
           (SELECT c."Id" FROM "ChatRooms" c WHERE c."TripId" = t."Id" AND c."Kind" = '{ChatKinds.Trip}' LIMIT 1) AS "ChatRoomId",
           (SELECT count(*)::int FROM "TripPlaces" p WHERE p."TripId" = t."Id") AS "PlacesCount",
           COALESCE((SELECT st."ExpenseCount" FROM "TripExpenseState" st WHERE st."TripId" = t."Id"), 0) AS "ExpenseCount",
+          {OwnerHasAnySql} AS "OwnerHasAny",
+          {TaxiRequestActiveSql} AS "TaxiRequestActive",
           ARRAY(SELECT COALESCE(gu."Name", '') || chr(31) || COALESCE(gu."ProfilePhotoUrl", '')
                 FROM "TripMembers" gm JOIN "Users" gu ON gu."Id" = gm."UserId"
                 WHERE gm."TripId" = t."Id" AND gm."Status" = '{TripMemberStatuses.Joined}'
@@ -266,7 +293,32 @@ public sealed class OutingReader(ApplicationDbContext db, ISeekerLimits seekerLi
         var access = OutingAccessGate.Decide(row.Facts());
         if (!access.CanSee) return null;
         var lockReason = await LockReasonAsync(me, access.Role == OutingRole.Owner && row.Locked, ct);
-        return ToPage(row, access, Now, ShareBase, lockReason);
+        var page = ToPage(row, access, Now, ShareBase, lockReason);
+        if (page.Member is { } member)
+            member.Money = await MoneyAsync(me, row, access.Role == OutingRole.Owner, ct);
+        return page;
+    }
+
+    // The money block of a plan that has ended (completed, or past its end date). The ledger is read only when it has expenses.
+    private async Task<TripMoneyStateDto?> MoneyAsync(Guid me, OutingPageRow row, bool owner, CancellationToken ct)
+    {
+        var today = IstTime.TodayIst(Now);
+        if (row.Kind != OutingKinds.Plan) return null;
+        if (row.State != OutingStates.Completed && !TripExpenseRules.TripEnded(row.EndDate, today)) return null;
+        var frozen = TripExpenseRules.Frozen(row.EndDate, row.CompletedAt, today);
+        var canAdd = owner && !frozen;
+        var names = new Dictionary<Guid, string>();
+        var standing = new MoneyStanding(MoneyStates.None, 0, []);
+        if (row.ExpenseCount > 0)
+        {
+            // The same order as the settle up screen, so the amounts agree.
+            var travellers = await (tripAccess ?? new Buddy.TripAccess(db)).GetTravellersAsync(row.TripId, includeFormer: true, ct);
+            var reader = ledger ?? new Buddy.TripLedger(db, NullLogger<Buddy.TripLedger>.Instance);
+            var snapshot = await reader.LoadAsync(row.TripId, MoneyPeople.CanonicalOrder(travellers, []), ct);
+            standing = MoneyStateRules.Of(snapshot, me);
+            foreach (var t in travellers) names.TryAdd(t.UserId, t.Name);
+        }
+        return MoneyStateRules.Dto(standing, names, frozen, canAdd);
     }
 
     // tab: mine | joined | past | requested. Bad cursor = null (the handler answers 400).
@@ -454,10 +506,19 @@ public sealed class OutingReader(ApplicationDbContext db, ISeekerLimits seekerLi
                 Adults = r.Adults,
                 Children = r.Children,
                 Hidden = r.Hidden,
+                Arrange = Arrange(r, access.Role == OutingRole.Owner, nowUtc),
             }
             : null;
         return page;
     }
+
+    // The stay and taxi card (TripArrangeRules). A member learns only whether to show it.
+    private static OutingArrangeDto Arrange(OutingPageRow r, bool owner, DateTime nowUtc) => new()
+    {
+        Show = TripArrangeRules.Shown(r.Kind, r.DateMode, r.StartDate, r.EndDate, r.State == OutingStates.Completed,
+            IstTime.TodayIst(nowUtc), owner, r.OwnerHasAny),
+        CanRequestTaxi = owner ? TripArrangeRules.CanRequestTaxi(OutingFields.GoingCount(r.MemberCount), r.TaxiRequestActive) : null,
+    };
 
     public static string ShareUrl(string baseUrl, Guid tripId) => $"{baseUrl.Trim().TrimEnd('/')}/go/o/{tripId}";
 

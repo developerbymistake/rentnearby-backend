@@ -29,8 +29,10 @@ namespace RentNearBy.Infrastructure.Services;
 //   9. Date reminders of exact plans and of events: 3 days before (d3, 48 h window) and the start day (d0, until that day ends), to
 //      the owner (unless muted) and the Joined members; claimed once per trip and date (TripPushLog).
 // Pass 9 reads keyset pages of only un-done work (key not logged) until exhausted.
+//  10. Heads up (TripHeadsUpRunner), 09:00-12:00 IST: 15 days before (owner d15, members d15m) and 7 days before (owner d7, only
+//      what is still missing). The 3 day owner body of pass 9 names what is missing too.
 //  12. Stay nudges (TripStayNudgeRunner): Quiet and ended pushes to the traveller, host ladder; held 22:00-07:00 IST.
-// Order: 1, 2, 12, 7, 8, 9, 3, 4. Skipped while the trip bookings setting is off.
+// Order: 1, 2, 12, 7, 8, 9, 10, 3, 4. Skipped while the trip bookings setting is off.
 // Outing completion sweep (NOT behind the bookings setting): every 10 min and once after 00:05 IST, active outings whose
 // EndsAt passed become Completed in batches of 200 (ix_trips_active_ends), Waiting requests close set-based; it never touches
 // a lock (locks are sticky). Under a job-pool advisory lock.
@@ -103,15 +105,16 @@ public class TripTimerService(
             ("closed", ShortlistClosePassAsync),
             ("bookedsilence", BookedSilencePassAsync),
             ("dates", DateReminderPassAsync),
+            ("heads", HeadsUpPassAsync),
             ("urgent", (sp, _) => UrgentPassAsync(sp)),
             ("purged", DailyStampIfDueAsync),
         ], scopeFactory, logger, ct);
         var (offers, enquiries, nudges, leads, closed) = (c[0], c[1], c[2], c[3], c[4]);
-        var (bookedSilence, dates, urgent, purged) = (c[5], c[6], c[7], c[8]);
+        var (bookedSilence, dates, heads, urgent, purged) = (c[5], c[6], c[7], c[8], c[9]);
         if (c.Sum() > 0)
             logger.LogInformation(
-                "Trip timer: offers={Offers} enquiries={Enquiries} nudges={Nudges} urgent={Urgent} purged={Purged} leads={Leads} closed={Closed} bookedsilence={BookedSilence} dates={Dates}",
-                offers, enquiries, nudges, urgent, purged, leads, closed, bookedSilence, dates);
+                "Trip timer: offers={Offers} enquiries={Enquiries} nudges={Nudges} urgent={Urgent} purged={Purged} leads={Leads} closed={Closed} bookedsilence={BookedSilence} dates={Dates} heads={Heads}",
+                offers, enquiries, nudges, urgent, purged, leads, closed, bookedSilence, dates, heads);
     }
 
     // Every 10 min, and once on the first tick after 00:05 IST (the midnight cliff of the IST day ends).
@@ -391,6 +394,14 @@ public class TripTimerService(
         return await TripLeadSilence.RemindBookedAsync(db, unitOfWork.TripEnquiries, notifier, DateTime.UtcNow, Batch, logger, ct);
     }
 
+    private Task<int> HeadsUpPassAsync(IServiceProvider sp, CancellationToken ct)
+    {
+        var db = sp.GetRequiredService<ApplicationDbContext>();
+        var unitOfWork = sp.GetRequiredService<IUnitOfWork>();
+        var notifier = sp.GetRequiredService<ITripNotifier>();
+        return TripHeadsUpRunner.RunAsync(db, unitOfWork, notifier, sp.GetService<IOutboxSignal>(), DateTime.UtcNow, Batch, logger, ct);
+    }
+
     private async Task<int> DateReminderPassAsync(IServiceProvider sp, CancellationToken ct)
     {
         var db = sp.GetRequiredService<ApplicationDbContext>();
@@ -421,10 +432,12 @@ public class TripTimerService(
     {
         if (trips.Count == 0) return 0;
         ILookup<Guid, TripEnquiry> enquiries;
+        Dictionary<Guid, TripTaxiRequestSummary> taxis;
         try
         {
             enquiries = (await unitOfWork.TripEnquiries.GetByTripsAsync(trips.Select(t => t.Id).ToList()))
                 .Where(e => e.TripId != null).ToLookup(e => e.TripId!.Value);
+            taxis = await TripTaxiRequestReads.ReadManyAsync(db, trips, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -445,7 +458,8 @@ public class TripTimerService(
                     var title = eventKind ? EventReminderTitle : ReminderTitle;
                     done += await SendDateReminderAsync(db, unitOfWork, notifier, signal, trip.Id,
                         TripReminderRules.StartsInKey(trip.Id, start), TripReminderRules.StartsInMembersKey(trip.Id, start),
-                        () => TripReminderNotifications.StartsIn(owner, trip.Id, title, days, StartsInBody),
+                        () => TripReminderNotifications.StartsIn(
+                            owner, trip.Id, title, days, OwnerStartsInBody(eventKind, owner, enquiries[trip.Id], taxis.GetValueOrDefault(trip.Id))),
                         member => TripReminderNotifications.StartsIn(
                             member, trip.Id, title, days, TripReminderNotifications.MemberStartsInBody(eventKind)),
                         now, ct);
@@ -457,7 +471,8 @@ public class TripTimerService(
                     done += await SendDateReminderAsync(db, unitOfWork, notifier, signal, trip.Id,
                         TripReminderRules.TodayKey(trip.Id, start), TripReminderRules.TodayMembersKey(trip.Id, start),
                         () => TripReminderNotifications.StartsToday(
-                            owner, trip.Id, TripReminderRules.TodayBody(enquiries[trip.Id].ToList(), start), title),
+                            owner, trip.Id, TripReminderRules.TodayBody(enquiries[trip.Id].ToList(), start)
+                                + (eventKind ? string.Empty : TripReminderNotifications.TodayExpensesLine), title),
                         member => TripReminderNotifications.StartsToday(
                             member, trip.Id, TripReminderNotifications.MemberTodayBody(eventKind), title),
                         now, ct);
@@ -520,6 +535,16 @@ public class TripTimerService(
     private const string ReminderTitle = "Your plan";
     private const string EventReminderTitle = "Your event";
     private const string StartsInBody = "Check your taxi and stay.";
+    private const string EventStartsInBody = "Check your taxi.";
+
+    // The owner's 3 day body: what is still missing (an event: taxi only), else the old line.
+    internal static string OwnerStartsInBody(
+        bool eventKind, Guid owner, IEnumerable<TripEnquiry> enquiries, TripTaxiRequestSummary? request)
+    {
+        var own = enquiries.Where(e => e.TravellerUserId == owner).ToList();
+        return TripReminderNotifications.StillMissingBody(eventKind ? null : TripArrangeRules.Stay(own), TripArrangeRules.Taxi(own, request))
+            ?? (eventKind ? EventStartsInBody : StartsInBody);
+    }
 
     private static async Task<int> UrgentPassAsync(IServiceProvider sp)
     {

@@ -14,7 +14,6 @@ public class PhoneOnboardingRequest
     public int? BirthYear { get; set; }
     public List<string>? Interests { get; set; }
     public List<string>? Skills { get; set; }
-    public List<string>? Places { get; set; }
     public string? About { get; set; }
     public string? HomeCityName { get; set; }
     public string? HomeStateName { get; set; }

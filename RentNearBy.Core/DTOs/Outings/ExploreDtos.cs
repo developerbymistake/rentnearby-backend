@@ -23,11 +23,12 @@ public class DistrictRefDto
     public string Name { get; set; } = string.Empty;
 }
 
-// GET /trips/explore. travellers = 0 or 4..10 people.
+// GET /trips/explore. travellers = 0 or 4..10 people. latestEvents = the newest created public events from anywhere (at most 5).
 public class ExploreHomeDto
 {
     public IReadOnlyList<PersonCardDto> Travellers { get; set; } = [];
     public IReadOnlyList<OutingCardDto> Trending { get; set; } = [];
+    public IReadOnlyList<OutingCardDto> LatestEvents { get; set; } = [];
     public IReadOnlyList<OutingCardDto> Upcoming { get; set; } = [];
     public IReadOnlyList<DestinationDto> Destinations { get; set; } = [];
 }

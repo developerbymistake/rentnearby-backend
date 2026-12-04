@@ -45,7 +45,7 @@ public class TripReminderIntegrationTests(TestDatabase db) : IntegrationTestBase
         var id = Guid.NewGuid();
         ctx.Trips.Add(new Trip
         {
-            Id = id, OwnerUserId = owner, CityKey = 210000001, CityName = "Nainital", Title = "Nainital", State = status, DateMode = "X",
+            Id = id, OwnerUserId = owner, CityKey = 210000001, CityName = "Nainital", Title = "Nainital", State = status, DateMode = "X", Seats = 4,
             StartDate = start ?? Today.AddDays(30), EndDate = (start ?? Today.AddDays(30)).AddDays(2), EndsAt = DateTime.UtcNow.AddDays(40), MutedAt = mutedAt, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow,
             CompletedAt = status == RentNearBy.Core.Models.Outings.OutingStates.Completed ? DateTime.UtcNow : null,
             DeletedAt = status == RentNearBy.Core.Models.Outings.OutingStates.Deleted ? DateTime.UtcNow : null,

@@ -29,7 +29,8 @@ public sealed class ExploreReader(
 
         var trendingIds = await feed.RailIdsAsync(FeedSorts.Popular, scope, OutingLimits.RailMax, ct);
         var upcomingIds = await feed.RailIdsAsync(FeedSorts.Start, scope, OutingLimits.RailMax, ct);
-        var cards = await feed.CardsAsync(me, trendingIds.Concat(upcomingIds).Distinct().ToList(), ct);
+        var latestIds = await feed.LatestEventIdsAsync(ct);
+        var cards = await feed.CardsAsync(me, trendingIds.Concat(upcomingIds).Concat(latestIds).Distinct().ToList(), ct);
         var byId = new Dictionary<Guid, OutingCardDto>(cards.Count);
         foreach (var card in cards) byId.TryAdd(card.TripId, card);
 
@@ -40,6 +41,7 @@ public sealed class ExploreReader(
         {
             Travellers = travellers,
             Trending = InOrder(trendingIds, byId),
+            LatestEvents = InOrder(latestIds, byId).Take(OutingLimits.LatestEventsMax).ToList(),
             Upcoming = InOrder(upcomingIds, byId),
             Destinations = top,
         });

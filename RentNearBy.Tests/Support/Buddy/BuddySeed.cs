@@ -32,12 +32,12 @@ public static class BuddySeed
         return ids;
     }
 
-    // An exact-date plan of the owner (private, 12 seats): days = calendar days, so nights = days - 1.
+    // An exact-date plan of the owner (private, every seat): days = calendar days, so nights = days - 1.
     public static Task<Guid> TripAsync(ApplicationDbContext db, Guid owner, int days = 3, DateOnly? start = null, string title = "Uttarakhand Hills Trip")
     {
         var today = IstTime.TodayIst(DateTime.UtcNow);
         var first = start ?? today.AddDays(10);
-        return OutingSeed.PlanAsync(db, owner, OutingVisibilities.InviteOnly, seats: 12, startInDays: first.DayNumber - today.DayNumber,
+        return OutingSeed.PlanAsync(db, owner, OutingVisibilities.InviteOnly, seats: OutingLimits.SeatsMax, startInDays: first.DayNumber - today.DayNumber,
             nights: days - 1, title: title);
     }
 

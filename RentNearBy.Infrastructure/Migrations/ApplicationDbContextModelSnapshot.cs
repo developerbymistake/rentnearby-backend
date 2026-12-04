@@ -4225,10 +4225,6 @@ namespace RentNearBy.Infrastructure.Migrations
                     b.Property<DateTime?>("OwnDistrictSetAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.PrimitiveCollection<string[]>("Places")
-                        .IsRequired()
-                        .HasColumnType("text[]");
-
                     b.Property<bool>("ShowPlusBadge")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -6307,6 +6303,12 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "DistrictId", "EventAt", "Id" }, "ix_trips_feed_district_events"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats" });
 
+                    b.HasIndex(new[] { "CreatedAt", "Id" }, "ix_trips_feed_new_events")
+                        .IsDescending()
+                        .HasFilter("\"Kind\" = 'E' AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "CreatedAt", "Id" }, "ix_trips_feed_new_events"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats" });
+
                     b.HasIndex(new[] { "CreatedAt", "Id" }, "ix_trips_feed_plans")
                         .IsDescending()
                         .HasFilter("\"Kind\" = 'P' AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL");
@@ -6381,7 +6383,7 @@ namespace RentNearBy.Infrastructure.Migrations
 
                             t.HasCheckConstraint("ck_trips_plan_dates", "\"Kind\" <> 'P' OR (\"EventAt\" IS NULL AND \"PlaceName\" IS NULL AND \"PlaceLatitude\" IS NULL AND \"PlaceLongitude\" IS NULL AND ((\"DateMode\" = 'X' AND \"StartDate\" IS NOT NULL AND \"EndDate\" IS NOT NULL AND \"EndDate\" - \"StartDate\" BETWEEN 0 AND 5 AND \"WindowMonths\" IS NULL AND \"WindowUntil\" IS NULL) OR (\"DateMode\" = 'R' AND \"StartDate\" IS NULL AND \"EndDate\" IS NULL AND \"WindowMonths\" BETWEEN 1 AND 6 AND \"WindowUntil\" IS NOT NULL)))");
 
-                            t.HasCheckConstraint("ck_trips_seats", "\"Seats\" BETWEEN 1 AND 50");
+                            t.HasCheckConstraint("ck_trips_seats", "\"Seats\" BETWEEN 1 AND 11");
 
                             t.HasCheckConstraint("ck_trips_state", "\"State\" IN ('A', 'C', 'D')");
 

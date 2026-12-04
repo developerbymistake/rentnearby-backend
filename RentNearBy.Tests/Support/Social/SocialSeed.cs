@@ -16,7 +16,7 @@ public static class SocialSeed
         db.Set<UserProfile>().Add(new UserProfile
         {
             UserId = userId, Gender = gender, BirthMonth = 5, BirthYear = 1995, About = "Weekend trekker.",
-            Interests = ["Treks", "Food", "Culture"], Skills = ["Driver"], Places = ["Manali"], IsPrivate = isPrivate,
+            Interests = ["Treks", "Food", "Culture"], Skills = ["Driver"], IsPrivate = isPrivate,
             MessagePolicy = messagePolicy, NotifyMessages = notifyMessages, NotifyFriends = notifyFriends,
             NotifyPlanUpdates = notifyPlanUpdates, NotifyProfileViews = notifyProfileViews, ShowPlusBadge = showPlusBadge,
             EventCityKey = eventCityKey, EventCitySetAt = eventCityKey is null ? null : now.AddDays(-1),

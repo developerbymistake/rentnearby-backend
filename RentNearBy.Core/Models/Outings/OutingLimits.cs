@@ -5,7 +5,7 @@ namespace RentNearBy.Core.Models.Outings;
 public static class OutingLimits
 {
     public const int SeatsMin = 1;
-    public const int SeatsMax = 50;
+    public const int SeatsMax = 11;
     public const int TitleMin = 3;
     public const int TitleMax = 60;
     public const int AboutMax = 500;
@@ -63,6 +63,9 @@ public static class OutingLimits
 
     // Explore, What's Happening and the people lists.
     public const int RailMax = 10;
+
+    // "Latest Events" of Explore home.
+    public const int LatestEventsMax = 5;
     public const int RecommendedMin = 1;
     public const int RecommendedHomeMax = 5;
     public const int RecommendedPoolMax = 200;

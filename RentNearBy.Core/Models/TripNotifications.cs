@@ -478,6 +478,46 @@ public static class TripReminderNotifications
 
     public static string MemberTodayBody(bool eventKind) => eventKind ? "An event you joined starts today." : "A plan you joined starts today.";
 
+    // The 15 and 7 day pushes and the owner's 3 day body (trip reminders contract 3.3). Like every date reminder they name no
+    // title, city or date of the plan. stay is null for an event (events have no stay).
+    public static NotificationEvent HeadsUp(Guid userId, Guid tripId, string type, string title, string body) =>
+        Build(userId, type, title, body, tripId);
+
+    // daysLeft is always the real number of days, so a late run never says a stale "in 15 days".
+    public static string FirstTitle(bool eventKind, int daysLeft) => $"Your {(eventKind ? "event" : "trip")} is in {daysLeft} days";
+
+    public static string SecondTitle(int daysLeft) => $"{daysLeft} days to go";
+
+    // A member is told to find his own, whatever anyone else has done.
+    public static string MemberFirstBody(bool eventKind) => eventKind ? "Find your taxi." : "Find your stay and taxi.";
+
+    // The owner's 15 day body; null when nothing is missing.
+    public static string? FirstOwnerBody(Outings.ArrangePart? stay, Outings.ArrangePart taxi) => Missing(stay, taxi, x => $"Find your {x}.");
+
+    // The owner's 7 and 3 day body; null when nothing is missing.
+    public static string? StillMissingBody(Outings.ArrangePart? stay, Outings.ArrangePart taxi)
+        => Missing(stay, taxi, x => $"{char.ToUpperInvariant(x[0])}{x[1..]} not picked yet.");
+
+    private static string? Missing(Outings.ArrangePart? stay, Outings.ArrangePart taxi, Func<string, string> notPicked)
+    {
+        string? Words(Func<string, bool> state)
+        {
+            var hasStay = stay is not null && state(stay.State);
+            var hasTaxi = state(taxi.State);
+            return hasStay && hasTaxi ? "stay and taxi" : hasStay ? "stay" : hasTaxi ? "taxi" : null;
+        }
+
+        var none = Words(s => s == Outings.ArrangeStates.None);
+        var waiting = Words(s => s is Outings.ArrangeStates.Asked or Outings.ArrangeStates.Offered);
+        var parts = new List<string>(2);
+        if (none is not null) parts.Add(notPicked(none));
+        if (waiting is not null) parts.Add($"Waiting for your {waiting}.");
+        return parts.Count == 0 ? null : string.Join(" ", parts);
+    }
+
+    // Added to the plan owner's start day body, after the pickup line.
+    public const string TodayExpensesLine = " Add your expenses as you go.";
+
     public static NotificationEvent MarkComplete(Guid userId, Guid tripId, string city) =>
         Build(userId, NotificationTypes.TripMarkComplete, $"How was {City(city)}?", "Mark the trip complete.", tripId);
 

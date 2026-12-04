@@ -26,6 +26,8 @@ public static class TravellerOnly
         global::RentNearBy.Core.Models.NotificationTypes.TripRevisedOffer,
         global::RentNearBy.Core.Models.NotificationTypes.TripChangeAccepted,
         global::RentNearBy.Core.Models.NotificationTypes.TripNoReply,
+        global::RentNearBy.Core.Models.NotificationTypes.TripStartsIn15Days,
+        global::RentNearBy.Core.Models.NotificationTypes.TripStartsIn7Days,
         global::RentNearBy.Core.Models.NotificationTypes.TripStartsIn3Days,
         global::RentNearBy.Core.Models.NotificationTypes.TripStartsToday,
         global::RentNearBy.Core.Models.NotificationTypes.TripMarkComplete,

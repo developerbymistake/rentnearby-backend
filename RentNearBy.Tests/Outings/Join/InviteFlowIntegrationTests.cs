@@ -217,11 +217,9 @@ public class InviteFlowIntegrationTests(TestDatabase db) : IntegrationTestBase(d
             for (var i = 0; i < 5; i++) first.Add(await OutingJoinKit.SeekerAsync(ctx));
             for (var i = 0; i < 5; i++) second.Add(await OutingJoinKit.SeekerAsync(ctx));
             await FriendSeed.FriendsAsync(ctx, owner, [.. earlier, .. first, .. second]);
-            var z = await OutingJoinKit.OutingAsync(ctx, owner, OutingVisibilities.InviteOnly, seats: 30);
             x = await OutingJoinKit.OutingAsync(ctx, owner, OutingVisibilities.InviteOnly);
             y = await OutingJoinKit.OutingAsync(ctx, owner, OutingVisibilities.InviteOnly);
-            var seeded = await new OutingJoinKit(ctx).Invites.InviteAsync(z, owner, earlier);
-            Assert.True(seeded.Ok, seeded.ErrorType);
+            await InviteAcrossAsync(ctx, owner, earlier);
         }
 
         var batches = new[] { (Trip: x, Ids: first), (Trip: y, Ids: second) };
@@ -244,13 +242,23 @@ public class InviteFlowIntegrationTests(TestDatabase db) : IntegrationTestBase(d
         var friends = new List<Guid>();
         for (var i = 0; i < 31; i++) friends.Add(await OutingJoinKit.SeekerAsync(ctx));
         await FriendSeed.FriendsAsync(ctx, owner, friends);
-        var a = await OutingJoinKit.OutingAsync(ctx, owner, OutingVisibilities.InviteOnly, seats: 30);
         var b = await OutingJoinKit.OutingAsync(ctx, owner, OutingVisibilities.InviteOnly);
         var kit = new OutingJoinKit(ctx);
 
-        Assert.True((await kit.Invites.InviteAsync(a, owner, friends.Take(30).ToList())).Ok);
+        await InviteAcrossAsync(ctx, owner, friends.Take(30).ToList());
         Assert.Equal(SocialErrorTypes.TooManyRequests, (await kit.Invites.InviteAsync(b, owner, [friends[30]])).ErrorType);
         Assert.Equal(OutingLimits.InvitesPerDay, await SentTodayAsync(ctx, owner));
+    }
+
+    // One outing holds at most SeatsMax invites, so a day's invites are spread over several.
+    private static async Task InviteAcrossAsync(RentNearBy.Infrastructure.Data.ApplicationDbContext ctx, Guid owner, List<Guid> ids)
+    {
+        foreach (var batch in ids.Chunk(OutingLimits.SeatsMax))
+        {
+            var trip = await OutingJoinKit.OutingAsync(ctx, owner, OutingVisibilities.InviteOnly, seats: OutingLimits.SeatsMax);
+            var sent = await new OutingJoinKit(ctx).Invites.InviteAsync(trip, owner, batch);
+            Assert.True(sent.Ok, sent.ErrorType);
+        }
     }
 
     private static Task<int> SentTodayAsync(RentNearBy.Infrastructure.Data.ApplicationDbContext ctx, Guid owner)

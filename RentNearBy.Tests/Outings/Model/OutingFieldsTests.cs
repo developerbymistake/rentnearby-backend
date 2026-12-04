@@ -103,9 +103,9 @@ public class OutingFieldsTests
     [Theory]
     [InlineData(0, false)]
     [InlineData(1, true)]
-    [InlineData(50, true)]
-    [InlineData(51, false)]
-    public void Seats_Are1To50(int seats, bool ok) => Assert.Equal(ok, OutingFields.IsValidSeats(seats));
+    [InlineData(11, true)]
+    [InlineData(12, false)]
+    public void Seats_Are1To11(int seats, bool ok) => Assert.Equal(ok, OutingFields.IsValidSeats(seats));
 
     [Theory]
     [InlineData("plan", true)]

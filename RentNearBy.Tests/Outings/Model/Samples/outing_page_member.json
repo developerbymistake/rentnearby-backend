@@ -67,6 +67,9 @@
     "expenseCount": 0,
     "adults": null,
     "children": null,
-    "hidden": false
+    "hidden": false,
+    "arrange": {
+      "show": true
+    }
   }
 }

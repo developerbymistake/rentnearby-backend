@@ -22,7 +22,7 @@ using RentNearBy.Tests.Support.Social;
 namespace RentNearBy.Tests.Explore;
 
 // EXPLORE_ARCH 11 against Postgres, with the REAL services of the composition (resolved from AddApplicationServices, so the
-// readers of XB-FEED and XB-PPL are the ones that ship): /trips/explore warm 4 / cold <= 8, /trips/destinations warm 1 /
+// readers of XB-FEED and XB-PPL are the ones that ship): /trips/explore warm 4 / cold <= 9, /trips/destinations warm 1 /
 // cold 2, /trips/happening switch on warm 3 / cold 5, switch off warm 2 / cold 4, whatever the number of cards. Process
 // memos (payment config, plan catalog, the 1 hour district memo) are primed first; the district memo miss is pinned apart.
 // Needs RENTNEARBY_TEST_DB.
@@ -138,13 +138,13 @@ public class ExploreStatementCountTests(TestDatabase db) : IntegrationTestBase(d
     [IntegrationTheory]
     [InlineData(2)]
     [InlineData(12)]
-    public async Task Explore_is_four_statements_warm_and_at_most_eight_cold(int plans)
+    public async Task Explore_is_four_statements_warm_and_at_most_nine_cold(int plans)
     {
         var (viewer, city) = await SeedAsync(plans);
         await using var rig = new Rig(Db.ConnectionString!, CityInfo(city));
 
         var cold = await rig.CountAsync(r => r.HomeAsync(viewer));
-        Assert.True(cold <= 8, $"cold explore ran {cold} statements: {string.Join(" | ", rig.Counter.Commands)}");
+        Assert.True(cold <= 9, $"cold explore ran {cold} statements: {string.Join(" | ", rig.Counter.Commands)}");
         var warm = await rig.CountAsync(r => r.HomeAsync(viewer));
         Assert.True(warm <= 4, $"warm explore ran {warm} statements: {string.Join(" | ", rig.Counter.Commands)}");
     }

@@ -38,6 +38,18 @@ public class ExploreRouteTests
     }
 
     [Fact]
+    public async Task The_next_up_route_is_seeker_only()
+    {
+        const string key = "GET /api/v1/trips/next-up";
+        Assert.Contains(key, Seeker);
+        var route = Route(key);
+        Assert.True(route.Policies.SequenceEqual([AuthPolicies.SeekerOnly]), key);
+        Assert.False(route.AllowAnonymous);
+        Assert.False(await AllowsAsync(route, User(UserRoles.StayOwner)));
+        Assert.True(await AllowsAsync(route, User(UserRoles.Seeker)));
+    }
+
+    [Fact]
     public async Task A_non_seeker_is_refused_and_a_seeker_passes()
     {
         foreach (var key in Five)

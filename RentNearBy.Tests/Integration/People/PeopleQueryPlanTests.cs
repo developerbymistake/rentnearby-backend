@@ -125,7 +125,7 @@ public class PeopleQueryPlanTests(TestDatabase db, ITestOutputHelper output) : I
             """;
         await ctx.Database.ExecuteSqlRawAsync(blocks);
 
-        var plan = TripBuilder.Plan(template, DateTime.UtcNow).With(t => { t.CityKey = CityBase; t.Seats = 50; }).Build();
+        var plan = TripBuilder.Plan(template, DateTime.UtcNow).With(t => { t.CityKey = CityBase; t.Seats = (short)OutingLimits.SeatsMax; }).Build();
         ctx.Trips.Add(plan);
         await ctx.SaveChangesAsync();
         await CloneAsync<Trip>(ctx, "Trips", $"t.\"Id\" = '{plan.Id}'", 1, TripRows, new()

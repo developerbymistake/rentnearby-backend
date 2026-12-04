@@ -35,8 +35,11 @@ public class OutingDtoPrivacyGuardTests
         Assert.Equal(typeof(OutingCardDto), typeof(OutingPageDto).BaseType);
         Assert.Equal(Sorted("Role", "CanRequest", "CanJoin", "CanCancelRequest", "NotOpenReason", "AvailableAt", "RequestId", "InviteMemberId"),
             Names(typeof(OutingViewerDto)));
-        Assert.Equal(Sorted("ChatRoomId", "ChatOpenUntil", "WaitingRequests", "PlacesCount", "PlacesVersion", "ExpenseCount", "Adults", "Children", "Hidden"),
+        Assert.Equal(Sorted("ChatRoomId", "ChatOpenUntil", "WaitingRequests", "PlacesCount", "PlacesVersion", "ExpenseCount", "Adults", "Children", "Hidden",
+            "Arrange", "Money"),
             Names(typeof(OutingMemberBlockDto)));
+        Assert.Equal(Sorted("Show", "CanRequestTaxi"), Names(typeof(OutingArrangeDto)));
+        Assert.Equal(Sorted("State", "Amount", "People", "Name", "Frozen", "CanAdd"), Names(typeof(TripMoneyStateDto)));
     }
 
     // A visitor learns faces only: no id, no name.

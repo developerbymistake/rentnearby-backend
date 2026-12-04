@@ -1857,7 +1857,7 @@ namespace RentNearBy.Infrastructure.Migrations
                     table.CheckConstraint("ck_trips_owner", "\"OwnerUserId\" IS NOT NULL OR \"State\" = 'D'");
                     table.CheckConstraint("ck_trips_party", "(\"Adults\" IS NULL AND \"Children\" IS NULL) OR (\"Adults\" >= 1 AND \"Children\" BETWEEN 0 AND 11 AND \"Adults\" + \"Children\" <= 12)");
                     table.CheckConstraint("ck_trips_plan_dates", "\"Kind\" <> 'P' OR (\"EventAt\" IS NULL AND \"PlaceName\" IS NULL AND \"PlaceLatitude\" IS NULL AND \"PlaceLongitude\" IS NULL AND ((\"DateMode\" = 'X' AND \"StartDate\" IS NOT NULL AND \"EndDate\" IS NOT NULL AND \"EndDate\" - \"StartDate\" BETWEEN 0 AND 5 AND \"WindowMonths\" IS NULL AND \"WindowUntil\" IS NULL) OR (\"DateMode\" = 'R' AND \"StartDate\" IS NULL AND \"EndDate\" IS NULL AND \"WindowMonths\" BETWEEN 1 AND 6 AND \"WindowUntil\" IS NOT NULL)))");
-                    table.CheckConstraint("ck_trips_seats", "\"Seats\" BETWEEN 1 AND 50");
+                    table.CheckConstraint("ck_trips_seats", "\"Seats\" BETWEEN 1 AND 11");
                     table.CheckConstraint("ck_trips_state", "\"State\" IN ('A', 'C', 'D')");
                     table.CheckConstraint("ck_trips_state_times", "(\"State\" <> 'D' OR \"DeletedAt\" IS NOT NULL) AND (\"State\" <> 'C' OR \"CompletedAt\" IS NOT NULL)");
                     table.CheckConstraint("ck_trips_title", "char_length(btrim(\"Title\")) BETWEEN 3 AND 60");
@@ -1940,7 +1940,6 @@ namespace RentNearBy.Infrastructure.Migrations
                     About = table.Column<string>(type: "character varying(150)", maxLength: 150, nullable: false),
                     Interests = table.Column<string[]>(type: "text[]", nullable: false),
                     Skills = table.Column<string[]>(type: "text[]", nullable: false),
-                    Places = table.Column<string[]>(type: "text[]", nullable: false),
                     HomeCityName = table.Column<string>(type: "character varying(80)", maxLength: 80, nullable: true),
                     HomeStateName = table.Column<string>(type: "character varying(60)", maxLength: 60, nullable: true),
                     IsPrivate = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
@@ -5089,6 +5088,14 @@ namespace RentNearBy.Infrastructure.Migrations
                 table: "Trips",
                 columns: new[] { "DistrictId", "EventAt", "Id" },
                 filter: "\"Kind\" = 'E' AND \"DistrictId\" IS NOT NULL AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL")
+                .Annotation("Npgsql:IndexInclude", new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats" });
+
+            migrationBuilder.CreateIndex(
+                name: "ix_trips_feed_new_events",
+                table: "Trips",
+                columns: new[] { "CreatedAt", "Id" },
+                descending: new bool[0],
+                filter: "\"Kind\" = 'E' AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL")
                 .Annotation("Npgsql:IndexInclude", new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats" });
 
             migrationBuilder.CreateIndex(

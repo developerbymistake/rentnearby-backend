@@ -5,16 +5,13 @@ namespace RentNearBy.Core.Models.Social;
 // Field rules and fixed numbers of the social feature.
 public static class SocialLimits
 {
+    public const int AboutMin = 20;
     public const int AboutMax = 150;
-    // Owner 2026-11-28 (I-10): interests and skills 2..3, places visited 1..3.
+    // Owner 2026-11-28 (I-10): interests and skills 2..3.
     public const int InterestsMin = 2;
     public const int InterestsMax = 3;
     public const int SkillsMin = 2;
     public const int SkillsMax = 3;
-    public const int PlacesMin = 1;
-    public const int PlacesMax = 3;
-    public const int PlaceMinLength = 2;
-    public const int PlaceMaxLength = 40;
     public const int HomeCityMax = 80;
     public const int HomeStateMax = 60;
     public const int AdultMonths = 216;

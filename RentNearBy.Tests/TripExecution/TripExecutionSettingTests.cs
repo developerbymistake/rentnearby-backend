@@ -219,11 +219,11 @@ public class TripExecutionSettingTests
         Assert.Equal(0, scopes.Scopes);
     }
 
-    // The completion sweep (one scope) runs before the switch read and also while it is off; the nine execution passes
+    // The completion sweep (one scope) runs before the switch read and also while it is off; the ten execution passes
     // (one scope each) run only while it is on.
     [Theory]
     [InlineData(false, 1)]
-    [InlineData(true, 10)]
+    [InlineData(true, 11)]
     public async Task Completion_sweep_runs_while_off_and_the_nine_passes_do_not(bool enabled, int scopesOpened)
     {
         var scopes = new CountingScopeFactory();

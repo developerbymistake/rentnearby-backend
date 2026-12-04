@@ -8,11 +8,10 @@ namespace RentNearBy.Api.Validators.Social;
 
 // Shape checks only: field rules with their typed answers (InvalidProfile / InvalidPost {field}, TextNotAllowed, TextTooLong)
 // live in the social services so the app gets one error type per field.
-// Coarse body-size guards only, far above the real field rules (SocialLimits.AboutMax / PlacesMax) that the services answer.
+// Coarse body-size guards only, far above the real field rules (SocialLimits.AboutMax) that the services answer.
 internal static class SocialShapeGuards
 {
     public const int AboutMax = 1000;
-    public const int PlacesMax = 100;
     // Far above OutingLimits.FeedbackMax: the service answers TextTooLong {field, max} for 2001..8000.
     public const int FeedbackMax = 8000;
 }
@@ -22,7 +21,6 @@ public class SocialOnboardingRequestValidator : AbstractValidator<SocialOnboardi
     public SocialOnboardingRequestValidator()
     {
         RuleFor(x => x.About).MaximumLength(SocialShapeGuards.AboutMax).WithMessage("About is too long.");
-        RuleFor(x => x.Places).Must(p => p is null || p.Count <= SocialShapeGuards.PlacesMax).WithMessage("Too many places.");
     }
 }
 
@@ -31,7 +29,6 @@ public class UpdateSocialProfileRequestValidator : AbstractValidator<UpdateSocia
     public UpdateSocialProfileRequestValidator()
     {
         RuleFor(x => x.About).MaximumLength(SocialShapeGuards.AboutMax).WithMessage("About is too long.");
-        RuleFor(x => x.Places).Must(p => p is null || p.Count <= SocialShapeGuards.PlacesMax).WithMessage("Too many places.");
     }
 }
 

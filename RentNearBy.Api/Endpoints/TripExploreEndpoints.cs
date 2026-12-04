@@ -9,6 +9,7 @@ public static class TripExploreEndpoints
     public static RouteGroupBuilder MapTripExploreEndpoints(this RouteGroupBuilder trips)
     {
         trips.MapGet("/explore", TripExploreHandlers.Home).SeekerOnly();
+        trips.MapGet("/next-up", TripExploreHandlers.NextUp).SeekerOnly();
         trips.MapGet("/destinations", TripExploreHandlers.Destinations).SeekerOnly();
         trips.MapGet("/happening", TripExploreHandlers.Happening).SeekerOnly();
         trips.MapGet("/people", TripPeopleHandlers.Going).SeekerOnly();

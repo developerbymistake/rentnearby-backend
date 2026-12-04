@@ -227,6 +227,37 @@ public class OutingMemberBlockDto
     public int? Adults { get; set; }
     public int? Children { get; set; }
     public bool Hidden { get; set; }
+
+    // Whether the stay and taxi card is shown (owner and joined member).
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OutingArrangeDto? Arrange { get; set; }
+
+    // The money of a plan that has ended, as the caller sees it.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TripMoneyStateDto? Money { get; set; }
+}
+
+public class OutingArrangeDto
+{
+    public bool Show { get; set; }
+
+    // Owner only: false = too many are going for one taxi request.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CanRequestTaxi { get; set; }
+}
+
+// state: owe | confirm | owed | settled | none. amount and people only while something is open; name only for one counterpart.
+public class TripMoneyStateDto
+{
+    public string State { get; set; } = string.Empty;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Amount { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? People { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Name { get; set; }
+    public bool Frozen { get; set; }
+    public bool CanAdd { get; set; }
 }
 
 // GET /trips/{id}. point = the city centre (plan) or the event venue. shareUrl: public and friends = /go/o/{tripId};

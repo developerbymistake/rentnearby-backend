@@ -29,7 +29,6 @@ public static class SocialFeatureModel
             e.Property(x => x.About).HasMaxLength(SocialLimits.AboutMax).IsRequired();
             e.Property(x => x.Interests).HasColumnType("text[]").IsRequired();
             e.Property(x => x.Skills).HasColumnType("text[]").IsRequired();
-            e.Property(x => x.Places).HasColumnType("text[]").IsRequired();
             e.Property(x => x.HomeCityName).HasMaxLength(SocialLimits.HomeCityMax);
             e.Property(x => x.HomeStateName).HasMaxLength(SocialLimits.HomeStateMax);
             e.Property(x => x.IsPrivate).HasDefaultValue(false);

@@ -90,6 +90,15 @@ public sealed class OutingFeedReader(
         ORDER BY x."SortAt", x."Id" LIMIT @take
         """;
 
+    // Explore home "Latest Events": events from anywhere, newest created first (ix_trips_feed_new_events). No city, scope or
+    // gender term: the overlay decides what the viewer sees, like on every other list.
+    private static readonly string EventsNewestSql = $"""
+        SELECT t."Id", t."CreatedAt" AS "SortAt" FROM "Trips" t
+        WHERE t."Kind" = '{OutingKinds.Event}' AND {FeedRow}
+          AND (t."CreatedAt", t."Id") < (@at, @id)
+        ORDER BY t."CreatedAt" DESC, t."Id" DESC LIMIT @take
+        """;
+
     // Warm-up: the cities with the most live public events.
     private static readonly string TopEventCitiesSql = $"""
         SELECT t."CityKey" AS "Value" FROM "Trips" t
@@ -344,6 +353,14 @@ public sealed class OutingFeedReader(
         return page.Ids.Take(Math.Max(0, take)).ToList();
     }
 
+    public async Task<IReadOnlyList<Guid>> LatestEventIdsAsync(CancellationToken ct = default)
+    {
+        var spec = FeedPageSpec.LatestEvents;
+        var page = await cache.GetAsync(spec.Key(FeedKinds.WireAll, null, null, OutingLimits.PageDefault), true,
+            _ => LoadPageAsync(spec, null, 1, OutingLimits.PageDefault), ct);
+        return page.Ids;
+    }
+
     public async Task<IReadOnlyList<OutingCardDto>> CardsAsync(Guid me, IReadOnlyList<Guid> ids, CancellationToken ct = default)
     {
         if (ids.Count == 0) return [];
@@ -419,8 +436,8 @@ public sealed class OutingFeedReader(
             : null;
 
     // Before the instance reports ready: the plans "all" first page, the events first page of the busiest cities, the mixed
-    // first pages (soonest and popular, all events and plans only), the events first page of the busiest districts and the
-    // destination counts.
+    // first pages (soonest and popular, all events and plans only), the newest events page, the events first page of the busiest
+    // districts and the destination counts.
     public async Task WarmAsync(int topCities, CancellationToken ct)
     {
         var plans = new FeedQuery(OutingKinds.Plan, null, null, false, null, null, OutingLimits.PageDefault);
@@ -437,6 +454,9 @@ public sealed class OutingFeedReader(
         foreach (var spec in WarmMixedSpecs) // batch-loop: four first pages, once at startup
             await cache.WarmAsync(spec.Key(FeedKinds.WireAll, null, null, OutingLimits.PageDefault),
                 _ => LoadPageAsync(spec, null, 1, OutingLimits.PageDefault), ct);
+
+        await cache.WarmAsync(FeedPageSpec.LatestEvents.Key(FeedKinds.WireAll, null, null, OutingLimits.PageDefault),
+            _ => LoadPageAsync(FeedPageSpec.LatestEvents, null, 1, OutingLimits.PageDefault), ct);
 
         var districts = await db.Database.SqlQueryRaw<Guid>(TopEventDistrictsSql, Int("take", topCities)).ToListAsync(ct);
         foreach (var district in districts) // batch-loop: at most topCities (20) first pages, once at startup
@@ -498,6 +518,7 @@ public sealed class OutingFeedReader(
             FeedShape.AllAround => spec.HasDates ? AllKeysDatesSql : AllKeysSql,
             FeedShape.AllCity => spec.HasDates ? AllCityDatesSql : AllCitySql,
             FeedShape.EventsDistrict => EventsDistrictSql,
+            FeedShape.EventsNewest => EventsNewestSql,
             _ => PlansAllSql,
         };
         // Shared by every waiting viewer: its own context, never cancelled by the request that happened to start it.
@@ -524,13 +545,15 @@ public sealed class OutingFeedReader(
     // Newest-first shapes start above every row; soonest-first shapes below every row, AllByStart at 00:00 IST today.
     public static DateTime FirstAt(FeedShape shape, DateTime nowUtc) => shape switch
     {
-        FeedShape.PlansAll or FeedShape.PlansWomen or FeedShape.PlansCity or FeedShape.PlansNear => NewestAt,
+        FeedShape.PlansAll or FeedShape.PlansWomen or FeedShape.PlansCity or FeedShape.PlansNear or FeedShape.EventsNewest => NewestAt,
         FeedShape.AllByStart => IstTime.IstMidnightUtc(IstTime.TodayIst(nowUtc)),
         _ => OldestAt,
     };
 
     public static Guid FirstId(FeedShape shape)
-        => shape is FeedShape.PlansAll or FeedShape.PlansWomen or FeedShape.PlansCity or FeedShape.PlansNear ? NewestId : Guid.Empty;
+        => shape is FeedShape.PlansAll or FeedShape.PlansWomen or FeedShape.PlansCity or FeedShape.PlansNear or FeedShape.EventsNewest
+            ? NewestId
+            : Guid.Empty;
 
     // Catalog cities within the near radius of the centre city (the nearest NearKeysMax, the centre included). Null = catalog down.
     private async Task<IReadOnlyList<long>?> NearKeysAsync(long center, string kind, CancellationToken ct)
@@ -730,10 +753,11 @@ public enum FeedShape
     AllCity,
     EventsDistrict,
     AllAround,
+    EventsNewest,
 }
 
 // Which statement serves the page and the cache scope it is stored under ("all", "c{cityKey}", "n{cityKey}", "r{cityKey}",
-// "d{districtId}"). EventKeys = the cities whose events an around page carries.
+// "d{districtId}", "latest"). EventKeys = the cities whose events an around page carries.
 // Events = the event scope of a mixed shape; From / To = the dates of a city search (such a page is never stored).
 public sealed record FeedPageSpec(
     FeedShape Shape, string Scope, long? CityKey, IReadOnlyList<long> Keys, string? WhoResidual,
@@ -750,6 +774,9 @@ public sealed record FeedPageSpec(
 
     public static FeedPageSpec District(Guid districtId, string? who)
         => new(FeedShape.EventsDistrict, OutingFeedKeys.DistrictScope(districtId), null, [], who, null, districtId);
+
+    // The newest events from anywhere: one page, the same for every viewer.
+    public static readonly FeedPageSpec LatestEvents = new(FeedShape.EventsNewest, OutingFeedKeys.ScopeLatest, null, [], null);
 
     // "Near <City>": the viewer's event scope cut down to the cities inside the events radius. The scope in the key is the
     // EFFECTIVE one (none when his event city is not near), so equal pages share one key.
@@ -785,7 +812,7 @@ public sealed record FeedPageSpec(
         FeedShape.AllByStart => OutingFeedKeys.Mixed(FeedSorts.Start, Scope, Events!.KeyPart, who, cursor, limit),
         FeedShape.AllPopular => OutingFeedKeys.Mixed(FeedSorts.Popular, Scope, Events!.KeyPart, who, cursor, limit),
         FeedShape.AllCity or FeedShape.AllAround => OutingFeedKeys.Mixed(FeedSorts.Start, Scope, Events!.KeyPart, who, cursor, limit) + DatesPart,
-        FeedShape.EventsDistrict => OutingFeedKeys.Page(OutingKinds.Event, Scope, who, cursor, limit),
+        FeedShape.EventsDistrict or FeedShape.EventsNewest => OutingFeedKeys.Page(OutingKinds.Event, Scope, who, cursor, limit),
         _ => OutingFeedKeys.Page(kind, Scope, who, cursor, limit),
     };
 

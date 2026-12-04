@@ -116,6 +116,11 @@ public static class OutingFeatureModel
              .IsDescending(true, true)
              .IncludeProperties(t => new { t.EndsAt, t.JoinGender, t.OwnerUserId, t.MemberCount, t.Seats })
              .HasFilter($"\"Kind\" = '{P}' AND {feed}");
+            // Explore home "Latest Events": events from anywhere, newest created first.
+            e.HasIndex(t => new { t.CreatedAt, t.Id }, "ix_trips_feed_new_events")
+             .IsDescending(true, true)
+             .IncludeProperties(t => new { t.EndsAt, t.JoinGender, t.OwnerUserId, t.MemberCount, t.Seats })
+             .HasFilter($"\"Kind\" = '{E}' AND {feed}");
             e.HasIndex(t => new { t.CityKey, t.EventAt, t.Id }, "ix_trips_feed_city_events")
              .IncludeProperties(t => new { t.EndsAt, t.JoinGender, t.OwnerUserId, t.MemberCount, t.Seats })
              .HasFilter($"\"Kind\" = '{E}' AND {feed}");

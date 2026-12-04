@@ -105,7 +105,6 @@ public class MyProfileDto
     public string About { get; set; } = string.Empty;
     public List<string> Interests { get; set; } = [];
     public List<string> Skills { get; set; } = [];
-    public List<string> Places { get; set; } = [];
     public bool IsPrivate { get; set; }
     public string MessagePolicy { get; set; } = string.Empty;
     public bool NotifyMessages { get; set; }
@@ -165,7 +164,6 @@ public class SocialOnboardingRequest
     public int? BirthYear { get; set; }
     public List<string>? Interests { get; set; }
     public List<string>? Skills { get; set; }
-    public List<string>? Places { get; set; }
     public string? About { get; set; }
     public string? HomeCityName { get; set; }
     public string? HomeStateName { get; set; }
@@ -178,7 +176,6 @@ public class UpdateSocialProfileRequest
     public string? About { get; set; }
     public List<string>? Interests { get; set; }
     public List<string>? Skills { get; set; }
-    public List<string>? Places { get; set; }
     public string? HomeCityName { get; set; }
     public string? HomeStateName { get; set; }
     public string? Gender { get; set; }

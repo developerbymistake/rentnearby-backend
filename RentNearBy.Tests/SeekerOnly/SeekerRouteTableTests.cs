@@ -26,11 +26,11 @@ public class SeekerRouteTableTests
     }
 
     [Fact]
-    public void Gate_total_is_125()
+    public void Gate_total_is_126()
     {
-        Assert.Equal(125, Seeker.Length);
-        Assert.Equal(125, Seeker.Distinct().Count());
-        Assert.Equal(125, Routes.Values.Count(r => r.Policies.Contains(AuthPolicies.SeekerOnly)));
+        Assert.Equal(126, Seeker.Length);
+        Assert.Equal(126, Seeker.Distinct().Count());
+        Assert.Equal(126, Routes.Values.Count(r => r.Policies.Contains(AuthPolicies.SeekerOnly)));
     }
 
     [Fact]

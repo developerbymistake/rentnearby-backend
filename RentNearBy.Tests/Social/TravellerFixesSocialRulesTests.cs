@@ -12,9 +12,8 @@ public class TravellerFixesSocialRulesTests
     private static readonly DateOnly Today = new(2026, 11, 28);
 
     [Fact]
-    public void Profile_limits_are_two_to_three_interests_and_skills_and_one_to_three_places()
-        => Assert.Equal((2, 3, 2, 3, 1, 3), (SocialLimits.InterestsMin, SocialLimits.InterestsMax, SocialLimits.SkillsMin, SocialLimits.SkillsMax,
-            SocialLimits.PlacesMin, SocialLimits.PlacesMax));
+    public void Profile_limits_are_two_to_three_interests_and_skills()
+        => Assert.Equal((2, 3, 2, 3), (SocialLimits.InterestsMin, SocialLimits.InterestsMax, SocialLimits.SkillsMin, SocialLimits.SkillsMax));
 
     [Fact]
     public void Interest_catalog_is_the_eight_owner_options()
@@ -32,36 +31,27 @@ public class TravellerFixesSocialRulesTests
     }
 
     [Fact]
-    public void Places_visited_are_one_to_three()
-    {
-        Assert.Empty(SocialRules.Places([])!);
-        Assert.NotNull(SocialRules.Places(["Manali", "Shimla", "Kasol"]));
-        Assert.Null(SocialRules.Places(["Manali", "Shimla", "Kasol", "Leh"]));
-    }
-
-    [Fact]
-    public void Interests_skills_and_places_are_optional_but_keep_their_limits_when_sent()
+    public void Interests_and_skills_are_optional_but_keep_their_limits_when_sent()
     {
         Assert.Empty(SocialRules.CatalogList([], SocialCatalog.Interests, SocialLimits.InterestsMin, SocialLimits.InterestsMax)!);
         Assert.Empty(SocialRules.CatalogList([], SocialCatalog.Skills, SocialLimits.SkillsMin, SocialLimits.SkillsMax)!);
     }
 
     [Fact]
-    public void Onboarding_without_interests_skills_and_places_builds_a_profile()
+    public void Onboarding_without_interests_and_skills_builds_a_profile()
     {
-        var r = new SocialOnboardingRequest { Gender = "Male", BirthMonth = 1, BirthYear = 1995, About = "Love the hills" };
+        var r = new SocialOnboardingRequest { Gender = "Male", BirthMonth = 1, BirthYear = 1995, About = "Love the hills and long walks" };
         Assert.True(SocialProfileService.HasOnboarding(r));
         var built = SocialProfileService.Build(Guid.NewGuid(), r, Today);
         Assert.NotNull(built.Profile);
         Assert.Empty(built.Profile!.Interests);
         Assert.Empty(built.Profile.Skills);
-        Assert.Empty(built.Profile.Places);
     }
 
     [Fact]
     public void Onboarding_with_one_interest_is_still_refused()
     {
-        var r = new SocialOnboardingRequest { Gender = "Male", BirthMonth = 1, BirthYear = 1995, About = "Hi", Interests = ["Treks"] };
+        var r = new SocialOnboardingRequest { Gender = "Male", BirthMonth = 1, BirthYear = 1995, About = "Hi, I love the quiet hills", Interests = ["Treks"] };
         Assert.Null(SocialProfileService.Build(Guid.NewGuid(), r, Today).Profile);
     }
 
