@@ -21,6 +21,11 @@ public static class SocialReportHandlers
         if (!validation.IsValid) return SocialHttp.Invalid(validation);
         if (await SocialHttp.AttemptAsync(limiter, http, me) is { } tooMany) return tooMany;
         return await BuddyHttp.ActionLimitAsync(limiter, http, SocialRateLimits.Report(me),
-            async () => SocialHttp.From(await reports.ReportAsync(me, request, ct)));
+            async () =>
+            {
+                var result = await reports.ReportAsync(me, request, ct);
+                SocialHttp.StampWait(http, result.ErrorData);
+                return SocialHttp.From(result);
+            });
     }
 }

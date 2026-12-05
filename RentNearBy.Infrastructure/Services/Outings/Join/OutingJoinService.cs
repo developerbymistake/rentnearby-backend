@@ -194,7 +194,10 @@ public sealed class OutingJoinService(
         {
             if (s.Waiting) return new(SocialErrorTypes.AlreadyRequested, null, JoinPath.None);
             if (s.DeclinedAt is { } declined && Utc(declined) + SocialLimits.AskAgainAfter > nowUtc)
-                return new(SocialErrorTypes.AskAgainLater, new { availableAt = Utc(declined) + SocialLimits.AskAgainAfter }, JoinPath.None);
+            {
+                var availableAt = Utc(declined) + SocialLimits.AskAgainAfter;
+                return new(SocialErrorTypes.AskAgainLater, new { availableAt, retryAfterSeconds = RateLimitRetry.Seconds(availableAt, nowUtc) }, JoinPath.None);
+            }
         }
         if (s.MemberCount >= s.Seats) return new(SocialErrorTypes.TripFull, null, JoinPath.None);
         if (path == JoinPath.Request && s.Pending >= OutingLimits.PendingRequestsMax) return new(SocialErrorTypes.TripRequestsFull, null, JoinPath.None);

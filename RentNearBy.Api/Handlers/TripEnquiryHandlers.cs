@@ -1858,7 +1858,7 @@ public static class TripEnquiryHandlers
     {
         http.Response.Headers["Retry-After"] = ((int)Math.Ceiling(retryAfter.TotalSeconds)).ToString();
         return ErrorResponse(429, $"Up to {TripExecutionRules.EnquiriesPerHour} asks an hour and {TripExecutionRules.EnquiriesPerDay} a day.",
-            TripEnquiryErrorTypes.EnquiryLimitReached);
+            TripEnquiryErrorTypes.EnquiryLimitReached, new { retryAfterSeconds = RateLimitRetry.Seconds(retryAfter) });
     }
 
     internal static async Task<IResult?> RateLimitedAsync(
@@ -1867,7 +1867,7 @@ public static class TripEnquiryHandlers
         var rl = await rateLimiter.CheckAsync(key, max, window);
         if (rl.IsAllowed) return null;
         http.Response.Headers["Retry-After"] = ((int)(rl.RetryAfter ?? window).TotalSeconds).ToString();
-        return TooManyRequestsResponse();
+        return TooManyRequestsResponse(http);
     }
 
     private static string IsoDate(DateOnly? d) => d?.ToString("yyyy-MM-dd") ?? string.Empty;

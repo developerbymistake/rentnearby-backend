@@ -110,7 +110,7 @@ public static class TaxiAckHandlers
         if (!limit.IsAllowed)
         {
             http.Response.Headers["Retry-After"] = ((int)Math.Ceiling((limit.RetryAfter ?? Minute).TotalSeconds)).ToString();
-            return TooManyRequestsResponse();
+            return TooManyRequestsResponse(http);
         }
 
         // A bad token never opens a transaction; the stored ack and its counter reset commit together.

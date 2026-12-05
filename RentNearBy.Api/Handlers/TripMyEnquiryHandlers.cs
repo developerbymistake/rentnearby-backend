@@ -107,7 +107,7 @@ public static class TripMyEnquiryHandlers
         if (!rl.IsAllowed)
         {
             httpContext.Response.Headers["Retry-After"] = ((int)Math.Ceiling((rl.RetryAfter ?? SimilarRateWindow).TotalSeconds)).ToString();
-            return TooManyRequestsResponse();
+            return TooManyRequestsResponse(httpContext);
         }
 
         var trip = await db.Trips.AsNoTracking()

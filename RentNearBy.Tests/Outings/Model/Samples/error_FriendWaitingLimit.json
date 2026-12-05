@@ -5,6 +5,7 @@
     "waiting": 20,
     "max": 20,
     "availableAt": "2026-12-10T08:00:00Z",
-    "serverNow": "2026-12-02T06:15:00Z"
+    "serverNow": "2026-12-02T06:15:00Z",
+    "retryAfterSeconds": 697500
   }
 }

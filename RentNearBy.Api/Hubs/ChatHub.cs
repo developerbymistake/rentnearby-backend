@@ -68,7 +68,8 @@ public class ChatHub(HubConnectionRegistry registry, EdgeMetrics? metrics = null
         // Same permit rule as the REST twin (BuddyHttp.ActionLimitAsync): a send that wrote nothing gives its permit back.
         var limit = SocialRateLimits.ChatSend(me);
         var lease = new RateLimitPermits(limiter);
-        if (!(await lease.TakeAsync(limit.Key, limit.Max, limit.Window)).IsAllowed) return Fail(SocialErrorTypes.TooManyRequests);
+        var taken = await lease.TakeAsync(limit.Key, limit.Max, limit.Window);
+        if (!taken.IsAllowed) return Fail(SocialErrorTypes.TooManyRequests, RateLimitRetry.Data(taken.RetryAfter, limit.Window));
         BuddyResult<ChatMessageDto> result;
         try
         {

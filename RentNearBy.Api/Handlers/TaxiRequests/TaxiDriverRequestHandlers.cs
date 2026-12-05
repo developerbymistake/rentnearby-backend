@@ -263,7 +263,7 @@ public static class TaxiDriverRequestHandlers
         var limit = await rateLimiter.CheckAsync(key, perHour, Hour);
         if (limit.IsAllowed) return null;
         http.Response.Headers["Retry-After"] = ((int)Math.Ceiling((limit.RetryAfter ?? Hour).TotalSeconds)).ToString();
-        return TooManyRequestsResponse();
+        return TooManyRequestsResponse(http);
     }
 
     // Contract 10.1: the ring shape with kind taxi_ring_test, offerId empty and expiresAt 30 seconds ahead.

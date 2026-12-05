@@ -2,6 +2,7 @@
   "type": "SocialOnHold",
   "status": 403,
   "data": {
-    "until": "2026-12-02T17:44:00Z"
+    "until": "2026-12-02T17:44:00Z",
+    "retryAfterSeconds": 41340
   }
 }

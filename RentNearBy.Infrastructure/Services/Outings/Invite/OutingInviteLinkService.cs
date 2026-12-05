@@ -74,8 +74,13 @@ public sealed class OutingInviteLinkService(
         var read = (await db.Database.SqlQueryRaw<LinkRow>(LinkSql, Uuid("trip", tripId), Uuid("me", me)).ToListAsync(ct)).FirstOrDefault();
         if (read is null) return Fail<InviteLinkDto>(SocialErrorTypes.TripNotFound);
         if (read.Visibility == OutingVisibilities.Public) return Fail<InviteLinkDto>(SocialErrorTypes.UseJoinRequest, new { tripId });
-        return Fail<InviteLinkDto>(SocialErrorTypes.TripCompleted);
+        var trip = await db.Trips.AsNoTracking().Where(t => t.Id == tripId).Select(t => new { t.State, t.HiddenByAdminAt }).FirstOrDefaultAsync(ct);
+        return Fail<InviteLinkDto>(SocialErrorTypes.TripCompleted, new { state = RotateRefusalState(trip?.State, trip?.HiddenByAdminAt) });
     }
+
+    // Why an active-only write did not happen. A hidden item reads as readOnly, so nothing about the hide is told.
+    internal static string RotateRefusalState(string? state, DateTime? hiddenByAdminAt)
+        => state != OutingStates.Active ? "ended" : hiddenByAdminAt is not null ? "readOnly" : "locked";
 
     // A link-joined member was removed (owner Remove or owner block): the code rotates inside the caller's transaction, which
     // already holds the trip row, so he cannot simply come back.
@@ -136,7 +141,7 @@ public sealed class OutingInviteLinkService(
         if (!TryCode(code, out var c)) return Fail<InvitePreviewDto>(SocialErrorTypes.TripNotFound);
         var s = await CodeStateAsync(me, c, ct);
         var d = Decide(s, me);
-        if (d.Joined) return Fail<InvitePreviewDto>(SocialErrorTypes.AlreadyMember);
+        if (d.Joined) return Fail<InvitePreviewDto>(SocialErrorTypes.AlreadyMember, new { tripId = s!.TripId });
         if (d.Error is not null) return Fail<InvitePreviewDto>(d.Error, d.Data);
         var mode = OutingGenderRule.LinkJoinsDirectly(s!.JoinGender) ? InviteRedeemModes.Join : InviteRedeemModes.Request;
         if ((await cards.CardsAsync(me, [s.TripId], ct)).GetValueOrDefault(s.TripId) is not { } card) return Fail<InvitePreviewDto>(SocialErrorTypes.TripNotFound);
@@ -163,7 +168,7 @@ public sealed class OutingInviteLinkService(
         if (!s.CodeLive) return new(SocialErrorTypes.TripNotFound, null, null);
         if (s.State != OutingStates.Active || !s.NotEnded) return new(SocialErrorTypes.TripNotFound, null, null);
         if (s.Visibility == OutingVisibilities.Public) return new(SocialErrorTypes.UseJoinRequest, new { tripId = s.TripId }, null);
-        if (s.OwnerUserId == me || s.MyMember == TripMemberStatuses.Joined) return new(SocialErrorTypes.AlreadyMember, null, null);
+        if (s.OwnerUserId == me || s.MyMember == TripMemberStatuses.Joined) return new(SocialErrorTypes.AlreadyMember, new { tripId = s.TripId }, null);
         if (s.MyWaiting) return new(null, null, ReasonRequested);
         if (!OutingGenderRule.CanJoin(s.JoinGender, s.MyGender, s.GenderReview)) return new(null, null, ReasonGender);
         if (s.LockedAt is not null) return new(null, null, ReasonClosed);
@@ -269,7 +274,8 @@ public sealed class OutingInviteLinkService(
         ReasonGender => Fail<JoinResultDto>(SocialErrorTypes.TripGenderMismatch),
         ReasonFull => Fail<JoinResultDto>(OutingGenderRule.LinkJoinsDirectly(s.JoinGender) ? SocialErrorTypes.TripFull : SocialErrorTypes.TripRequestsFull),
         ReasonRequested => Fail<JoinResultDto>(SocialErrorTypes.AlreadyRequested),
-        _ when s.LockedAt is null && s.AskAgainAt is { } at => Fail<JoinResultDto>(SocialErrorTypes.AskAgainLater, new { availableAt = Utc(at) }),
+        _ when s.LockedAt is null && s.AskAgainAt is { } at => Fail<JoinResultDto>(SocialErrorTypes.AskAgainLater,
+            new { availableAt = Utc(at), retryAfterSeconds = RateLimitRetry.Seconds(Utc(at), DateTime.UtcNow) }),
         _ => Fail<JoinResultDto>(SocialErrorTypes.OutingReadOnly),
     };
 

@@ -118,6 +118,8 @@ public class JoinRulesTests
         Assert.Equal(SocialErrorTypes.AlreadyMember, OutingInviteLinkService.Decide(Code(s => { s.MyMember = TripMemberStatuses.Joined; s.OwnerUserId = Me; }), Me).Error);
         Assert.Equal(SocialErrorTypes.UseJoinRequest,
             OutingInviteLinkService.Decide(Code(s => { s.MyMember = TripMemberStatuses.Joined; s.Visibility = OutingVisibilities.Public; }), Me).Error);
+        Assert.Contains("tripId", JsonSerializer.Serialize(
+            OutingInviteLinkService.Decide(Code(s => s.OwnerUserId = Me), Me).Data));
         Assert.Null(OutingInviteLinkService.Decide(Code(), Me).Reason);
         Assert.Equal(OutingInviteLinkService.ReasonGender, OutingInviteLinkService.Decide(Code(s => s.JoinGender = JoinGenders.Men), Me).Reason);
         Assert.Equal(OutingInviteLinkService.ReasonFull, OutingInviteLinkService.Decide(Code(s => s.MemberCount = 6), Me).Reason);
@@ -304,6 +306,7 @@ public class JoinRulesTests
         var data = JsonSerializer.SerializeToElement(SocialChatService.NewChatLimitData(3, 3, true, now.AddHours(-20), now));
         Assert.Equal(now.AddHours(4), data.GetProperty("availableAt").GetDateTime());
         Assert.Equal(now, data.GetProperty("serverNow").GetDateTime());
+        Assert.Equal(4 * 3600, data.GetProperty("retryAfterSeconds").GetInt32());
     }
 
     // One payload object handed to every member = one Groups call (a 51-member line is one SignalR send).

@@ -327,7 +327,11 @@ public sealed class SocialProfileService(
                 await LockTimeout.SetAsync(db, c);
                 var stamp = await NameChangeStamp.TryAsync(db, me, now, c);
                 if (stamp.Outcome == NameStamp.TooSoon)
-                    return BuddyResult<MyProfileDto>.Fail(SocialErrorTypes.NameChangeTooSoon, new { nextAllowedAt = stamp.NextAllowedAt });
+                    return BuddyResult<MyProfileDto>.Fail(SocialErrorTypes.NameChangeTooSoon, new
+                    {
+                        nextAllowedAt = stamp.NextAllowedAt,
+                        retryAfterSeconds = stamp.NextAllowedAt is { } next ? RateLimitRetry.Seconds(next, now) : (int?)null,
+                    });
                 user!.Name = name;
                 user.UpdatedAt = now;
                 await db.SaveChangesAsync(c);

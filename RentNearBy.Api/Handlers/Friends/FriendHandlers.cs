@@ -63,6 +63,7 @@ public static class FriendHandlers
             {
                 var source = FriendRequestSources.FromWire(request.Source) ?? FriendRequestSources.Search;
                 var result = await requests.SendAsync(me, request.ToUserId, source, request.ClientRequestId, ct);
+                SocialHttp.StampWait(http, result.ErrorData);
                 if (!result.Ok) return BuddyHttp.Error(result.ErrorType!, result.ErrorData);
                 var outcome = result.Value!;
                 return outcome.Kind switch

@@ -75,12 +75,13 @@ public static class TripJoinHandlers
             : OkResponse(result.Value);
     }
 
-    // A lock wait past 1 s or a hot-outing gate: 429 with Retry-After 2 (never a 500).
+    // A lock wait past 1 s or a hot-outing gate: 429 with Retry-After 2 (never a 500). A cap names its own wait or none.
     public static IResult WithRetryAfter<T>(HttpContext http, BuddyResult<T> result)
     {
         if (result.Ok) return OkResponse(result.Value!);
         if (result.ErrorType == SocialErrorTypes.TooManyRequests)
             http.Response.Headers.RetryAfter = OutingRateLimits.LockTimeoutRetryAfterSeconds.ToString();
+        SocialHttp.StampWait(http, result.ErrorData);
         return SocialHttp.Error(result.ErrorType!, result.ErrorData);
     }
 

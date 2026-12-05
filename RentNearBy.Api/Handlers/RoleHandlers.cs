@@ -311,7 +311,7 @@ public static class RoleHandlers
         if (!rl.IsAllowed)
         {
             httpContext.Response.Headers["Retry-After"] = ((int)rl.RetryAfter!.Value.TotalSeconds).ToString();
-            return TooManyRequestsResponse();
+            return TooManyRequestsResponse(httpContext);
         }
 
         var user = await unitOfWork.Users.GetByIdAsync(userId);
@@ -343,7 +343,8 @@ public static class RoleHandlers
             return ConflictResponse(RoleRequestPendingMessage, RoleRequestPendingType);
 
         if (RoleChangeRules.NextRequestAllowedAt(latest?.Status, latest?.ReviewedAt, DateTime.UtcNow) is DateTime nextAllowedAt)
-            return ConflictResponse(RoleChangeRules.CooldownMessage(nextAllowedAt), "RoleRequestCooldown");
+            return ErrorResponse(409, RoleChangeRules.CooldownMessage(nextAllowedAt), "RoleRequestCooldown",
+                new { retryAfterSeconds = RateLimitRetry.Seconds(nextAllowedAt, DateTime.UtcNow) });
 
         if (leftKind != null && await guard.GetBlockingCountAsync(userId, leftKind) > 0)
             return ConflictResponse(RoleChangeRules.LiveListingBlockedMessage(leftKind), RoleChangeRules.LiveListingErrorType);

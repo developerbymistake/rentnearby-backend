@@ -55,7 +55,7 @@ public static class AuthHandlers
         if (!phoneLimitRl.IsAllowed)
         {
             httpContext.Response.Headers["Retry-After"] = ((int)phoneLimitRl.RetryAfter!.Value.TotalSeconds).ToString();
-            return TooManyRequestsResponse();
+            return TooManyRequestsResponse(httpContext);
         }
 
         var sent = await otpService.SendOtpAsync(request.PhoneNumber, PhoneLoginNamespace);
@@ -89,11 +89,11 @@ public static class AuthHandlers
         if (!rl.IsAllowed)
         {
             httpContext.Response.Headers["Retry-After"] = ((int)rl.RetryAfter!.Value.TotalSeconds).ToString();
-            return TooManyRequestsResponse();
+            return TooManyRequestsResponse(httpContext);
         }
 
         if (!await otpService.VerifyOtpAsync(request.PhoneNumber, request.Otp, PhoneLoginNamespace))
-            return BadRequestResponse("Invalid OTP", "InvalidOtp");
+            return await InvalidOtpAsync(otpService, request.PhoneNumber, PhoneLoginNamespace);
 
         // Check if phone is already registered
         var existingUser = await unitOfWork.Users.GetByVerifiedPhoneAsync(request.PhoneNumber);
@@ -159,7 +159,7 @@ public static class AuthHandlers
                 if (!limit.IsAllowed)
                 {
                     httpContext.Response.Headers["Retry-After"] = ((int)Math.Ceiling(limit.RetryAfter!.Value.TotalSeconds)).ToString();
-                    return TooManyRequestsResponse();
+                    return TooManyRequestsResponse(httpContext);
                 }
             }
 
@@ -215,6 +215,11 @@ public static class AuthHandlers
 
         return await CreateSessionAndRespond(newUser, unitOfWork, jwtService, cache, usernames, sessionCache);
     }
+
+    private static async Task<IResult> InvalidOtpAsync(IOtpService otpService, string phoneNumber, string keyNamespace)
+        => await otpService.HasOtpAsync(phoneNumber, keyNamespace)
+            ? BadRequestResponse("Invalid OTP", "InvalidOtp")
+            : ErrorResponse(400, "Invalid OTP", "InvalidOtp", new { reason = "expired" });
 
     private static async Task<IResult> CreateSessionAndRespond(User user, IUnitOfWork unitOfWork, IJwtService jwtService, IMemoryCache cache,
         IUsernameService usernames, ISessionCache? sessionCache = null)
@@ -274,14 +279,14 @@ public static class AuthHandlers
         if (!phoneLimitRl.IsAllowed)
         {
             httpContext.Response.Headers["Retry-After"] = ((int)phoneLimitRl.RetryAfter!.Value.TotalSeconds).ToString();
-            return TooManyRequestsResponse();
+            return TooManyRequestsResponse(httpContext);
         }
 
         var userDailyRl = await sends.TakeAsync($"otp:send:user:{userId}", OtpUserDailySendMax, OtpUserDailyWindow);
         if (!userDailyRl.IsAllowed)
         {
             httpContext.Response.Headers["Retry-After"] = ((int)userDailyRl.RetryAfter!.Value.TotalSeconds).ToString();
-            return TooManyRequestsResponse();
+            return TooManyRequestsResponse(httpContext);
         }
 
         var sent = await otpService.SendOtpAsync(request.PhoneNumber);
@@ -316,11 +321,11 @@ public static class AuthHandlers
         if (!rl.IsAllowed)
         {
             httpContext.Response.Headers["Retry-After"] = ((int)rl.RetryAfter!.Value.TotalSeconds).ToString();
-            return TooManyRequestsResponse();
+            return TooManyRequestsResponse(httpContext);
         }
 
         if (!await otpService.VerifyOtpAsync(request.PhoneNumber, request.Otp))
-            return BadRequestResponse("Invalid OTP", "InvalidOtp");
+            return await InvalidOtpAsync(otpService, request.PhoneNumber, "user");
 
         var user = await unitOfWork.Users.GetByIdAsync(userId);
         if (user == null) return NotFoundResponse("User not found");

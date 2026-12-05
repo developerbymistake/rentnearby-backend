@@ -156,5 +156,11 @@ public class LockTimeoutSourceGuardTests
         var ok = new DefaultHttpContext().Response;
         LockTimeoutMiddleware.DefaultRetryAfter(ok);
         Assert.False(ok.Headers.ContainsKey("Retry-After"));
+
+        var capped = new DefaultHttpContext();
+        capped.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        capped.Items[LockTimeoutMiddleware.NoDefaultRetryKey] = true;
+        LockTimeoutMiddleware.DefaultRetryAfter(capped.Response);
+        Assert.False(capped.Response.Headers.ContainsKey("Retry-After"));
     }
 }

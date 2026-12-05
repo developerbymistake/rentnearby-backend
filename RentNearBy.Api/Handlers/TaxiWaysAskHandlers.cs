@@ -415,6 +415,6 @@ public static class TaxiWaysAskHandlers
     private static IResult Limited(HttpContext http, RateLimitResult rl, TimeSpan window)
     {
         http.Response.Headers["Retry-After"] = ((int)(rl.RetryAfter ?? window).TotalSeconds).ToString();
-        return TooManyRequestsResponse();
+        return TooManyRequestsResponse(http);
     }
 }

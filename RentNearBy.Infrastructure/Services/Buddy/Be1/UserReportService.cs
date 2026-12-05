@@ -101,6 +101,22 @@ public sealed class UserReportService(ApplicationDbContext db, IRabbitMqPublishe
                   AND q."Status" = '{FriendRequestStatuses.Accepted}')::int AS "RequestsAccepted7d"
         """;
 
+    // Seconds until the daily report cap has a free slot again.
+    private static readonly string CapWaitSql = $"""
+        SELECT CEIL(EXTRACT(EPOCH FROM (c."CreatedAt" + interval '24 hours' - now())))::int AS "Value"
+        FROM "ListingReports" c WHERE c."ReporterUserId" = @me AND c."CreatedAt" > now() - interval '24 hours'
+        ORDER BY c."CreatedAt" DESC OFFSET {OutingLimits.ReportsPerDay - 1} LIMIT 1
+        """;
+
+    // Data of a daily-cap refusal; null = the reporter is not at the cap (the refusal was something else).
+    internal static async Task<object?> CapDataAsync(ApplicationDbContext db, Guid me, CancellationToken ct)
+    {
+        var left = await db.Database.SqlQueryRaw<int>(CapWaitSql, FriendDb.Uuid("me", me)).ToListAsync(ct);
+        return left.Count == 0 ? null : new { scope = "daily", retryAfterSeconds = Math.Max(1, left[0]) };
+    }
+
+    public Task<object?> DailyCapDataAsync(Guid me, CancellationToken ct = default) => CapDataAsync(db, me, ct);
+
     public async Task<ReportFiled> ReportAsync(Guid me, Guid him, Guid reasonId, string? note, string? context, CancellationToken ct = default)
     {
         var s = (await db.Database.SqlQueryRaw<ReportState>(ReportStateSql,

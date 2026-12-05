@@ -55,6 +55,7 @@ public static class TripItemHandlers
             async () =>
             {
                 var result = await outings.CreateAsync(me, head, request, ct);
+                SocialHttp.StampWait(http, result.ErrorData);
                 return OutingHttp.From(result, result.Value is { } page ? $"/api/v1/trips/{page.TripId}" : null);
             }, attemptTaken: true);
     }

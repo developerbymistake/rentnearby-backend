@@ -1,3 +1,4 @@
+using RentNearBy.Api.Middleware;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.TaxiRequests;
@@ -46,7 +47,7 @@ public static class TaxiRateLimits
 
     private static IResult Denied(HttpContext http, RateLimitResult limit)
     {
-        http.Response.Headers["Retry-After"] = ((int)Math.Ceiling((limit.RetryAfter ?? Window).TotalSeconds)).ToString();
-        return TooManyRequestsResponse();
+        LockTimeoutMiddleware.StampRetryAfter(http, limit.RetryAfter);
+        return TooManyRequestsResponse(http);
     }
 }

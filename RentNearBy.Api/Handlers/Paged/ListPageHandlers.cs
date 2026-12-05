@@ -28,7 +28,7 @@ public static class ListPageHandlers
         if (rl.IsAllowed) return null;
         http.Response.Headers["Retry-After"] =
             ((int)(rl.RetryAfter ?? ReadWindow).TotalSeconds).ToString(CultureInfo.InvariantCulture);
-        return TooManyRequestsResponse();
+        return TooManyRequestsResponse(http);
     }
 
     // A time carried in a signed cursor as UTC ticks.

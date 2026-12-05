@@ -56,6 +56,7 @@ public sealed class FriendRelationReader(ApplicationDbContext db) : IFriendRelat
         {
             State = rel.State, RequestId = rel.RequestId,
             AvailableAt = rel.AvailableAt is { } at ? DateTime.SpecifyKind(at, DateTimeKind.Utc) : null,
+            RetryAfterSeconds = rel.AvailableAt is { } until ? RentNearBy.Core.Models.RateLimitRetry.Seconds(until, now) : null,
         };
     }
 

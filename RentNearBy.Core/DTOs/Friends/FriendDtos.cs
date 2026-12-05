@@ -16,6 +16,9 @@ public class FriendStateDto
     public Guid? RequestId { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DateTime? AvailableAt { get; set; }
+    // Seconds from the server's now to availableAt.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? RetryAfterSeconds { get; set; }
 }
 
 // GET /friends/quota. max = the plan key SeekerFriendRequestsPerDay; used = requests sent in the rolling 24 h;

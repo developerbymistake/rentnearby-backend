@@ -91,8 +91,9 @@ public static class ProfileHandlers
             .HitAsync(OutingRateLimits.ProfileDayKey(me, today), OutingLimits.ProfileOpensPerDay, OutingRateLimits.ProfileDayTtl);
         if (hit.IsAllowed) return null;
         var wait = IstTime.IstMidnightUtc(today.AddDays(1)) - nowUtc;
-        http.Response.Headers["Retry-After"] = Math.Max(1, (int)Math.Ceiling(wait.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
-        return SocialHttp.Error(SocialErrorTypes.TooManyRequests);
+        var seconds = RateLimitRetry.Seconds(wait);
+        http.Response.Headers["Retry-After"] = seconds.ToString(CultureInfo.InvariantCulture);
+        return SocialHttp.Error(SocialErrorTypes.TooManyRequests, new { scope = "daily", retryAfterSeconds = seconds });
     }
 
     // The rate-limit key needs the caller id before the wrapper runs; an unauthenticated call is refused by the wrapper.

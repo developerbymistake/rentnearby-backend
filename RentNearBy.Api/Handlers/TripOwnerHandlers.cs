@@ -340,7 +340,7 @@ public static class TripOwnerHandlers
         if (!rl.IsAllowed)
         {
             if (rl.RetryAfter is { } retry) httpContext.Response.Headers["Retry-After"] = ((int)Math.Ceiling(retry.TotalSeconds)).ToString();
-            return TooManyRequestsResponse();
+            return TooManyRequestsResponse(httpContext);
         }
 
         var e = await unitOfWork.TripEnquiries.GetByIdTrackedAsync(id);
@@ -693,7 +693,7 @@ public static class TripOwnerHandlers
         if (!rl.IsAllowed)
         {
             if (rl.RetryAfter is { } retry) httpContext.Response.Headers["Retry-After"] = ((int)retry.TotalSeconds).ToString();
-            return (TooManyRequestsResponse(), null, callerId);
+            return (TooManyRequestsResponse(httpContext), null, callerId);
         }
 
         var e = await unitOfWork.TripEnquiries.GetByIdTrackedAsync(id);

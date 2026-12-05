@@ -32,7 +32,12 @@ public static class UserReportHandlers
         {
             var filed = await reports.ReportAsync(me, userId, request.ReasonId, request.Note, request.Context, ct);
             if (filed == ReportFiled.InvalidReason) return BuddyHttp.Error(BuddyErrorTypes.InvalidReason);
-            if (filed == ReportFiled.Capped) return BuddyHttp.Error(BuddyErrorTypes.TooManyRequests);
+            if (filed == ReportFiled.Capped)
+            {
+                var data = await reports.DailyCapDataAsync(me, ct);
+                RentNearBy.Api.Handlers.Social.SocialHttp.StampWait(http, data);
+                return BuddyHttp.Error(BuddyErrorTypes.TooManyRequests, data);
+            }
             // A person reported from a chat: the newest messages of their direct room go with the report (contract 2.7).
             if (request.Context == UserReportContexts.Chat) await socialReports.AttachChatSnapshotAsync(me, userId, ct);
             if (request.AlsoBlock)

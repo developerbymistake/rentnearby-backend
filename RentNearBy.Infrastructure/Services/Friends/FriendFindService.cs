@@ -51,7 +51,11 @@ public sealed class FriendFindService(ApplicationDbContext db, PlusPlans plusPla
             {
                 // The caller typed the username: it is no secret to him.
                 Person = FriendDb.Person(r, IstTime.TodayIst(now), r.Username),
-                Friend = new FriendStateDto { State = relation.State, RequestId = relation.RequestId, AvailableAt = relation.AvailableAt },
+                Friend = new FriendStateDto
+                {
+                    State = relation.State, RequestId = relation.RequestId, AvailableAt = relation.AvailableAt,
+                    RetryAfterSeconds = relation.AvailableAt is { } until ? RentNearBy.Core.Models.RateLimitRetry.Seconds(until, now) : null,
+                },
             },
         };
     }

@@ -83,6 +83,9 @@ public sealed class WhatsAppOtpService : IOtpService, IOtpOnceService
         return true;
     }
 
+    public async Task<bool> HasOtpAsync(string phoneNumber, string keyNamespace = "user")
+        => await GetOtpAsync(phoneNumber, keyNamespace) is not null;
+
     public async Task<OtpTake> TakeOtpAsync(string phoneNumber, string otp, string keyNamespace)
     {
         var stored = await TakeStoredAsync(phoneNumber, keyNamespace);

@@ -24,7 +24,7 @@ public static class TripMapPackHandlers
         if (!rl.IsAllowed)
         {
             httpContext.Response.Headers["Retry-After"] = ((int)(rl.RetryAfter ?? PackWindow).TotalSeconds).ToString();
-            return TooManyRequestsResponse();
+            return TooManyRequestsResponse(httpContext);
         }
 
         if (!TripMapPackKeys.IsVersion(version)) return BadRequestResponse("Invalid map version", "BadRequest");

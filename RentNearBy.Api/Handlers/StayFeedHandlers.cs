@@ -25,7 +25,7 @@ public static class StayFeedHandlers
             if (!rl.IsAllowed)
             {
                 http.Response.Headers["Retry-After"] = ((int)(rl.RetryAfter ?? DistrictWindow).TotalSeconds).ToString(CultureInfo.InvariantCulture);
-                return TooManyRequestsResponse();
+                return TooManyRequestsResponse(http);
             }
         }
         var bad = NearbyFeedShared.TryParse(lat, lng, pageSize, pageToken, out var args);

@@ -20,7 +20,7 @@ public static class PopularRouteHandlers
         if (!rl.IsAllowed)
         {
             http.Response.Headers["Retry-After"] = Math.Max(1, (int)Math.Ceiling((rl.RetryAfter ?? Window).TotalSeconds)).ToString(CultureInfo.InvariantCulture);
-            return TooManyRequestsResponse();
+            return TooManyRequestsResponse(http);
         }
         return OkResponse(await reader.ReadAsync(ct));
     }

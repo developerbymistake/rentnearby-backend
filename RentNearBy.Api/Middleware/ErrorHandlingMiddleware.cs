@@ -43,7 +43,6 @@ public class ErrorHandlingMiddleware(RequestDelegate next, ILogger<ErrorHandling
             // Every upload shares the decode gate: a full gate past its wait answers 503 with Retry-After, never a 500.
             PhotoBusyException => (HttpStatusCode.ServiceUnavailable, "PhotoBusy", PhotoBusyException.UserMessage),
             ArgumentNullException or ArgumentException => (HttpStatusCode.BadRequest, "ValidationException", $"Invalid request. Ref {id}"),
-            UnauthorizedAccessException => (HttpStatusCode.Unauthorized, "UnauthorizedException", exception.Message),
             KeyNotFoundException or FileNotFoundException => (HttpStatusCode.NotFound, "NotFoundException", exception.Message),
             _ => (HttpStatusCode.InternalServerError, "InternalServerError",
                 $"An error occurred while processing your request. Ref {id}")

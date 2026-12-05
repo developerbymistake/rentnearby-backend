@@ -189,7 +189,7 @@ public sealed class OutingService(
 
         // Early refusal from the head; the deciding check runs again under the owner lock (InsertAsync).
         if (visibility == OutingVisibilities.Public && PublicBrake(head, kind, now) is { } until)
-            return OutingResult<OutingPageDto>.Fail(SocialErrorTypes.SocialOnHold, new { until });
+            return OutingResult<OutingPageDto>.Fail(SocialErrorTypes.SocialOnHold, new { until, retryAfterSeconds = RateLimitRetry.Seconds(until, now) });
 
         OutingResult<OutingPageDto>? refused;
         try
@@ -222,14 +222,18 @@ public sealed class OutingService(
             var created = (await db.Database.SqlQueryRaw<int>(PublicCreatedSql, Uuid("me", me), Text("kind", trip.Kind)).ToListAsync(ct))[0];
             if (trip.Kind == OutingKinds.Event) head.PublicEvents = created;
             else head.PublicPlans = created;
-            if (PublicBrake(head, trip.Kind, Now) is { } until) return OutingResult<OutingPageDto>.Fail(SocialErrorTypes.SocialOnHold, new { until });
+            if (PublicBrake(head, trip.Kind, Now) is { } until)
+                return OutingResult<OutingPageDto>.Fail(SocialErrorTypes.SocialOnHold, new { until, retryAfterSeconds = RateLimitRetry.Seconds(until, Now) });
         }
         if (await limitGuard.RefusalUnderLockAsync(me, trip.Kind, trip.JoinGender, ct) is { } limit)
             return OutingResult<OutingPageDto>.Fail(limit.ErrorType, limit.Data);
         var creates = (await db.Database.SqlQueryRaw<CreatesRow>(CreatesSql, Uuid("me", me), Text("kind", trip.Kind)).ToListAsync(ct))[0];
         if (creates.Used >= OutingLimits.CreatesPerDay)
+        {
+            var nextAllowedAt = Utc(creates.Oldest ?? Now).AddHours(24);
             return OutingResult<OutingPageDto>.Fail(SocialErrorTypes.CreateLimit,
-                new { nextAllowedAt = Utc(creates.Oldest ?? Now).AddHours(24) });
+                new { nextAllowedAt, retryAfterSeconds = RateLimitRetry.Seconds(nextAllowedAt, Now) });
+        }
         db.Trips.Add(trip);
         await db.SaveChangesAsync(ct);
         await groupChat.OnOutingCreatedAsync(trip.Id, me, ct);

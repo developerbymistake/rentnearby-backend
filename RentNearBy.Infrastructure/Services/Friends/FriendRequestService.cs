@@ -169,7 +169,8 @@ public sealed class FriendRequestService(
                     : BuddyResult<SendOutcome>.Fail(SocialErrorTypes.InvalidPlan, new { field = "clientRequestId" });
             if (s.TargetId is null || s.Blocked) return BuddyResult<SendOutcome>.Fail(FriendErrorTypes.PersonNotFound);
             if (s.HeldUntil is { } held && held > s.Now)
-                return BuddyResult<SendOutcome>.Fail(FriendErrorTypes.FriendRequestsOnHold, new { until = Utc(held) });
+                return BuddyResult<SendOutcome>.Fail(FriendErrorTypes.FriendRequestsOnHold,
+                    new { until = Utc(held), retryAfterSeconds = RateLimitRetry.Seconds(held, s.Now) });
             if (s.AreFriends) return BuddyResult<SendOutcome>.Fail(FriendErrorTypes.AlreadyFriends);
 
             var mine = s.ReqId is { } reqId
@@ -194,20 +195,25 @@ public sealed class FriendRequestService(
             }
 
             if (FriendRules.CooldownUntil(mine, now) is { } until)
-                return BuddyResult<SendOutcome>.Fail(FriendErrorTypes.FriendResendCooldown, new { availableAt = Utc(until), serverNow = now });
+                return BuddyResult<SendOutcome>.Fail(FriendErrorTypes.FriendResendCooldown,
+                    new { availableAt = Utc(until), serverNow = now, retryAfterSeconds = RateLimitRetry.Seconds(until, now) });
             var dailyMax = FriendRules.DailyMax(limits.FriendRequestsPerDay, s.MyCreatedAt, now);
             if (s.Used >= dailyMax)
+            {
+                var availableAt = FriendRules.DailyAvailableAt(s.Used, dailyMax, s.OldestUsed is { } o ? Utc(o) : null, now);
                 return BuddyResult<SendOutcome>.Fail(FriendErrorTypes.FriendDailyLimit, new
                 {
-                    used = s.Used, max = dailyMax,
-                    availableAt = FriendRules.DailyAvailableAt(s.Used, dailyMax, s.OldestUsed is { } o ? Utc(o) : null, now),
+                    used = s.Used, max = dailyMax, availableAt,
                     serverNow = now, canUpgrade = limits.CanUpgrade,
+                    retryAfterSeconds = availableAt is { } a ? RateLimitRetry.Seconds(a, now) : (int?)null,
                 });
+            }
             if (s.Waiting >= FriendLimits.MaxWaitingSent)
                 return BuddyResult<SendOutcome>.Fail(FriendErrorTypes.FriendWaitingLimit, new
                 {
                     waiting = s.Waiting, max = FriendLimits.MaxWaitingSent,
                     availableAt = s.OldestWaitingEnds is { } w ? Utc(w) : (DateTime?)null, serverNow = now,
+                    retryAfterSeconds = s.OldestWaitingEnds is { } ends ? RateLimitRetry.Seconds(ends, now) : (int?)null,
                 });
             if (s.MyFriends >= FriendLimits.MaxFriends)
                 return BuddyResult<SendOutcome>.Fail(FriendErrorTypes.FriendLimit, new { max = FriendLimits.MaxFriends });

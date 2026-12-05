@@ -318,7 +318,7 @@ public static class TaxiHandlers
         if (!reportRl.IsAllowed)
         {
             httpContext.Response.Headers["Retry-After"] = ((int)reportRl.RetryAfter!.Value.TotalSeconds).ToString();
-            return TooManyRequestsResponse();
+            return TooManyRequestsResponse(httpContext);
         }
 
         var validation = await validator.ValidateAsync(request);

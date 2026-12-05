@@ -113,6 +113,14 @@ public sealed class TripInviteService(
         FOR NO KEY UPDATE OF t
         """;
 
+    // Seconds until enough of the owner's invites of the last 24 h have aged out for this batch.
+    private static readonly string InviteSlotWaitSql = $"""
+        SELECT CEIL(EXTRACT(EPOCH FROM (s."InvitedAt" + interval '24 hours' - now())))::int AS "Value"
+        FROM "TripMembers" s WHERE s."InvitedByUserId" = @owner AND s."InvitedAt" > now() - interval '24 hours'
+          AND s."JoinedVia" = '{TripJoinedVia.Invite}'
+        ORDER BY s."InvitedAt" OFFSET @skip LIMIT 1
+        """;
+
     // One row per asked id: may this person be invited now.
     private static readonly string TargetsSql = $"""
         SELECT x.id AS "UserId",
@@ -169,7 +177,13 @@ public sealed class TripInviteService(
             var toInvite = ids.Where(id => outcomes.GetValueOrDefault(id, InviteOutcomes.NotBuddy) == InviteOutcomes.Invited).ToArray();
             var seatsLeft = Math.Max(0, trip.Seats - trip.MemberCount - trip.LiveInvites);
             if (toInvite.Length > seatsLeft) return Fail<TripInviteResultDto>(SocialErrorTypes.TripFull);
-            if (trip.SentToday + toInvite.Length > OutingLimits.InvitesPerDay) return Fail<TripInviteResultDto>(SocialErrorTypes.TooManyRequests);
+            if (trip.SentToday + toInvite.Length > OutingLimits.InvitesPerDay)
+            {
+                var skip = trip.SentToday + toInvite.Length - OutingLimits.InvitesPerDay - 1;
+                var left = await db.Database.SqlQueryRaw<int>(InviteSlotWaitSql, Uuid("owner", ownerId), Int("skip", skip)).ToListAsync(c);
+                return Fail<TripInviteResultDto>(SocialErrorTypes.TooManyRequests,
+                    left.Count == 0 ? null : new { scope = "daily", retryAfterSeconds = Math.Max(1, left[0]) });
+            }
 
             var written = new Dictionary<Guid, (Guid MemberId, int Version)>();
             if (toInvite.Length > 0)

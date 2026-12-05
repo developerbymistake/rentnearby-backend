@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using RentNearBy.Core.DTOs.Responses;
+using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Buddy;
 using RentNearBy.Core.Models.Outings;
 using RentNearBy.Infrastructure.Services;
@@ -38,10 +39,20 @@ public class LockTimeoutMiddleware(RequestDelegate next, ILogger<LockTimeoutMidd
         }
     }
 
+    // Set by a handler whose 429 is a cap with no known end, so no wait is invented for it.
+    public const string NoDefaultRetryKey = "retry-after.none";
+
+    public static void StampRetryAfter(HttpContext http, TimeSpan? wait)
+    {
+        if (wait is { } known) http.Response.Headers["Retry-After"] = RateLimitRetry.Seconds(known).ToString();
+        else http.Items[NoDefaultRetryKey] = true;
+    }
+
     // A 429 that names no wait of its own is a lock wait a service answered as TooManyRequests: the app retries after 2 s.
     public static void DefaultRetryAfter(HttpResponse response)
     {
-        if (response.StatusCode == StatusCodes.Status429TooManyRequests && !response.Headers.ContainsKey("Retry-After"))
+        if (response.StatusCode == StatusCodes.Status429TooManyRequests && !response.Headers.ContainsKey("Retry-After")
+            && !response.HttpContext.Items.ContainsKey(NoDefaultRetryKey))
             response.Headers.RetryAfter = OutingRateLimits.LockTimeoutRetryAfterSeconds.ToString();
     }
 

@@ -148,6 +148,7 @@ public sealed class SocialReportService(ApplicationDbContext db, IOutingAccess a
         var info = (await db.Database.SqlQueryRaw<ReporterRow>(ReporterSql, Uuid("reason", r.ReasonId), Uuid("me", me), Uuid("him", him)).ToListAsync(ct))[0];
         if (info.ReasonName is null) return BuddyResult<SocialReportedDto>.Fail(BuddyErrorTypes.InvalidReason);
 
+        var capped = false;
         var refused = await LockTimeout.RunAsync(() => PgRetry.OnceAsync(db, async c =>
         {
             await using var tx = await db.Database.BeginTransactionAsync(c);
@@ -158,13 +159,16 @@ public sealed class SocialReportService(ApplicationDbContext db, IOutingAccess a
                 Text("targetMobile", info.TargetMobile ?? string.Empty), Uuid("reason", r.ReasonId),
                 Text("details", RentNearBy.Core.Models.Friends.FriendRules.ReportDetails(r.ReasonId, r.Note)), NullText("username", info.TargetUsername),
                 new NpgsqlParameter("seq", NpgsqlDbType.Bigint) { Value = (object?)seq ?? DBNull.Value }).ToListAsync(c)).First();
-            if (inserted.Capped) return true;
+            capped = inserted.Capped;
+            if (capped) return true;
             if (inserted.ReportId is { } reportId && seq is { } anchor) await SnapshotAsync(reportId, listing, me, him, anchor, c);
             if (r.ReasonId == SocialReportReasons.WrongGenderId) await ApplyWrongGenderAsync(me, him, c);
             await tx.CommitAsync(c);
             return false;
         }, ct, logger), true);
-        if (refused) return BuddyResult<SocialReportedDto>.Fail(SocialErrorTypes.TooManyRequests);
+        if (refused)
+            return BuddyResult<SocialReportedDto>.Fail(SocialErrorTypes.TooManyRequests,
+                capped ? await RentNearBy.Infrastructure.Services.Buddy.Be1.UserReportService.CapDataAsync(db, me, ct) : null);
 
         var blocked = false;
         if (r.AlsoBlock)

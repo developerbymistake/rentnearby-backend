@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using RentNearBy.Api.Middleware;
 using RentNearBy.Core.DTOs.Owner;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Models;
@@ -109,7 +110,8 @@ public static class OwnerHttp
 
     public static IResult Denied(HttpContext http, RateLimitResult limit, TimeSpan window)
     {
-        http.Response.Headers["Retry-After"] = Math.Max(1, (int)Math.Ceiling((limit.RetryAfter ?? window).TotalSeconds)).ToString();
-        return ErrorResponse(429, OwnerErrorTypes.MessageOf(OwnerErrorTypes.TooManyRequests), OwnerErrorTypes.TooManyRequests);
+        LockTimeoutMiddleware.StampRetryAfter(http, limit.RetryAfter);
+        return ErrorResponse(429, OwnerErrorTypes.MessageOf(OwnerErrorTypes.TooManyRequests), OwnerErrorTypes.TooManyRequests,
+            RateLimitRetry.Data(limit.RetryAfter, window));
     }
 }

@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using RentNearBy.Api.Middleware;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Buddy;
@@ -102,7 +103,8 @@ public static class BuddyHttp
 
     private static IResult Denied(HttpContext http, RateLimitResult limit, TimeSpan window)
     {
-        http.Response.Headers["Retry-After"] = Math.Max(1, (int)Math.Ceiling((limit.RetryAfter ?? window).TotalSeconds)).ToString();
-        return ErrorResponse(429, BuddyErrorTypes.MessageOf(BuddyErrorTypes.TooManyRequests), BuddyErrorTypes.TooManyRequests);
+        LockTimeoutMiddleware.StampRetryAfter(http, limit.RetryAfter);
+        return ErrorResponse(429, BuddyErrorTypes.MessageOf(BuddyErrorTypes.TooManyRequests), BuddyErrorTypes.TooManyRequests,
+            RateLimitRetry.Data(limit.RetryAfter, window));
     }
 }

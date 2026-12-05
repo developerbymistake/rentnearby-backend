@@ -69,6 +69,7 @@ public static class SocialChatHandlers
             : result.ErrorType == SocialErrorTypes.GuidelinesNotAccepted
               || SocialErrorTypes.StatusOf(result.ErrorType!) is not (401 or 403 or 404);
         if (giveBack) await lease.ReleaseAllAsync();
+        SocialHttp.StampWait(http, result.ErrorData);
         return SocialHttp.From(result);
     }
 
@@ -101,6 +102,7 @@ public static class SocialChatHandlers
         }
         // Same permit rule as the hub twin: a send that stored nothing gives its permit back (PlusRequired keeps costing).
         if (!result.Ok && SocialRateLimits.ChatSendGivesBack(result.ErrorType!)) await lease.ReleaseAllAsync();
+        SocialHttp.StampWait(http, result.ErrorData);
         return SocialHttp.From(result);
     }
 

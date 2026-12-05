@@ -1,3 +1,4 @@
+using RentNearBy.Api.Middleware;
 using System.Security.Claims;
 using RentNearBy.Api.Handlers.Buddy;
 using RentNearBy.Core.Interfaces;
@@ -48,7 +49,7 @@ public static class SocialHttp
     {
         var reads = http.RequestServices.GetRequiredService<IReadLimiter>();
         var hit = await reads.HitAsync(windowKey, max, ReadWindow);
-        return hit.IsAllowed ? null : Denied(http, hit.RetryAfter ?? ReadWindow);
+        return hit.IsAllowed ? null : Denied(http, hit.RetryAfter, ReadWindow);
     }
 
     // touchesOther = join send, room create, public create, friend request: the social hold applies (403 SocialOnHold {until}).
@@ -97,7 +98,7 @@ public static class SocialHttp
     {
         var limit = ipQuota(ClientIp(http));
         var taken = await limiter.CheckAsync(limit.Key, limit.Max, limit.Window);
-        return taken.IsAllowed ? null : Denied(http, taken.RetryAfter ?? limit.Window);
+        return taken.IsAllowed ? null : Denied(http, taken.RetryAfter, limit.Window);
     }
 
     // The non-refundable attempt permit: a probe that ends in 400 / 404 / 409 still costs it.
@@ -105,7 +106,7 @@ public static class SocialHttp
     {
         var attempt = OutingRateLimits.Attempt(userId);
         var taken = await limiter.CheckAsync(attempt.Key, attempt.Max, attempt.Window);
-        return taken.IsAllowed ? null : Denied(http, taken.RetryAfter ?? attempt.Window);
+        return taken.IsAllowed ? null : Denied(http, taken.RetryAfter, attempt.Window);
     }
 
     // The address after the trusted proxy hop (ForwardedHeaders with Proxy:TrustedNetworks, ForwardLimit 1).
@@ -114,9 +115,18 @@ public static class SocialHttp
     public static IResult Invalid(FluentValidation.Results.ValidationResult validation)
         => BadRequestResponse(validation.Errors.FirstOrDefault()?.ErrorMessage ?? "Invalid request.");
 
-    private static IResult Denied(HttpContext http, TimeSpan retryAfter)
+    // A refusal that names its own wait sends it as Retry-After too. A refusal with data but no wait has no known end,
+    // so the lock-wait default must not stand there either.
+    public static void StampWait(HttpContext http, object? data)
     {
-        http.Response.Headers["Retry-After"] = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds)).ToString();
-        return Error(SocialErrorTypes.TooManyRequests);
+        if (data is null) return;
+        if (RateLimitRetry.Of(data) is { } seconds) http.Response.Headers["Retry-After"] = seconds.ToString();
+        else http.Items[LockTimeoutMiddleware.NoDefaultRetryKey] = true;
+    }
+
+    private static IResult Denied(HttpContext http, TimeSpan? retryAfter, TimeSpan window)
+    {
+        LockTimeoutMiddleware.StampRetryAfter(http, retryAfter);
+        return Error(SocialErrorTypes.TooManyRequests, RateLimitRetry.Data(retryAfter, window));
     }
 }

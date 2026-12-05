@@ -26,7 +26,7 @@ public static class TripPlaceIndexHandlers
         if (!rl.IsAllowed)
         {
             http.Response.Headers["Retry-After"] = Math.Max(1, (int)Math.Ceiling((rl.RetryAfter ?? Window).TotalSeconds)).ToString();
-            return TooManyRequestsResponse();
+            return TooManyRequestsResponse(http);
         }
 
         var list = await packs.ListAsync(http.RequestAborted);

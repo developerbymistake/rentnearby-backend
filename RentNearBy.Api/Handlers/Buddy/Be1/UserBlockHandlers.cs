@@ -34,13 +34,20 @@ public static class UserBlockHandlers
 
         return await BuddyHttp.ActionLimitAsync(limiter, http, FriendRateLimitKeys.Block(me), async () =>
         {
-            if (request.AlsoReport is { } report
-                && await reports.ReportAsync(me, userId, report.ReasonId, report.Note, request.Context, ct) == ReportFiled.InvalidReason)
-                return BuddyHttp.Error(BuddyErrorTypes.InvalidReason);
+            var reportCapped = false;
+            if (request.AlsoReport is { } report)
+            {
+                var filed = await reports.ReportAsync(me, userId, report.ReasonId, report.Note, request.Context, ct);
+                if (filed == ReportFiled.InvalidReason) return BuddyHttp.Error(BuddyErrorTypes.InvalidReason);
+                reportCapped = filed == ReportFiled.Capped;
+            }
             var outcome = await blocks.BlockAsync(me, userId, ct);
             if (outcome.Result == BlockResult.TooManyBlocks) return BuddyHttp.Error(BuddyErrorTypes.TooManyBlocks);
             await PushConversationStatusAsync(hub, outcome.FlippedConversationIds, Blocked, userId, me);
-            return NoContentResponse();
+            if (!reportCapped) return NoContentResponse();
+            // The block is done; only the report was refused by the daily cap.
+            var wait = RentNearBy.Core.Models.RateLimitRetry.Of(await reports.DailyCapDataAsync(me, ct));
+            return OkResponse(new { reportSent = false, retryAfterSeconds = wait });
         });
     }
 

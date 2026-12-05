@@ -29,7 +29,7 @@ public class ErrorHandlingMiddlewareTests
         { new ArgumentException("secret"), 400, "ValidationException", "Invalid request." },
         { new ArgumentNullException("p", "secret"), 400, "ValidationException", "Invalid request." },
         { new ArgumentOutOfRangeException("year", "secret"), 400, "ValidationException", "Invalid request." },
-        { new UnauthorizedAccessException("nope"), 401, "UnauthorizedException", "nope" },
+        { new UnauthorizedAccessException("secret"), 500, "InternalServerError", GenericMessage },
         { new KeyNotFoundException("gone"), 404, "NotFoundException", "gone" },
         { new FileNotFoundException("file"), 404, "NotFoundException", "file" },
         { new InvalidOperationException("secret"), 500, "InternalServerError", GenericMessage },

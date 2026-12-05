@@ -281,7 +281,7 @@ public static class TaxiFeedHandlers
         var rl = await limiter.CheckAsync(key, max, FeedWindow);
         if (rl.IsAllowed) return null;
         http.Response.Headers["Retry-After"] = ((int)(rl.RetryAfter ?? FeedWindow).TotalSeconds).ToString(CultureInfo.InvariantCulture);
-        return TooManyRequestsResponse();
+        return TooManyRequestsResponse(http);
     }
 
     private static string Caller(ClaimsPrincipal principal, HttpContext http) =>

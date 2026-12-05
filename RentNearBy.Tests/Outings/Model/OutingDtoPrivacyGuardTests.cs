@@ -76,7 +76,7 @@ public class OutingDtoPrivacyGuardTests
     [Fact]
     public void Friends_AllowedProperties()
     {
-        Assert.Equal(Sorted("State", "RequestId", "AvailableAt"), Names(typeof(FriendStateDto)));
+        Assert.Equal(Sorted("State", "RequestId", "AvailableAt", "RetryAfterSeconds"), Names(typeof(FriendStateDto)));
         Assert.Equal(Sorted("Used", "Max", "AvailableAt", "Waiting", "WaitingMax", "WaitingFreesAt", "CanUpgrade", "HeldUntil", "ServerNow"),
             Names(typeof(FriendQuotaDto)));
         Assert.Equal(Sorted("Person", "Since"), Names(typeof(FriendItemDto)));

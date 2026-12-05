@@ -31,7 +31,9 @@ public static class TaxiRequestHandlers
     {
         if (retryAfter is { } wait && http is not null)
             http.Response.Headers["Retry-After"] = ((int)Math.Ceiling(wait.TotalSeconds)).ToString();
-        return ErrorResponse(e.Status, e.Message, e.Type, e.Data);
+        var data = (object?)e.Data;
+        if (data is null && retryAfter is { } left) data = new { retryAfterSeconds = RentNearBy.Core.Models.RateLimitRetry.Seconds(left) };
+        return ErrorResponse(e.Status, e.Message, e.Type, data);
     }
 
     // Validation errors carry the contract error type in the FluentValidation error code; any other rule is a plain BadRequest.

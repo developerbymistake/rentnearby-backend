@@ -85,7 +85,8 @@ public static class SocialSql
         var g = (await db.Database.SqlQueryRaw<GuardRow>(GuardSql, Uuid("me", me)).ToListAsync(ct))[0];
         if (!g.HasProfile) return new GuardFail(SocialErrorTypes.ProfileRequired, null);
         if (touchesOther && g.HeldUntil is { } until && until > g.Now)
-            return new GuardFail(SocialErrorTypes.SocialOnHold, new { until = DateTime.SpecifyKind(until, DateTimeKind.Utc) });
+            return new GuardFail(SocialErrorTypes.SocialOnHold,
+                new { until = DateTime.SpecifyKind(until, DateTimeKind.Utc), retryAfterSeconds = RateLimitRetry.Seconds(until, g.Now) });
         return null;
     }
 

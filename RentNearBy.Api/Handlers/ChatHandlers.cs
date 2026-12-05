@@ -138,7 +138,7 @@ public static class ChatHandlers
                 case 409: return ConflictResponse(message, result.ErrorType ?? "Conflict");
                 case 429:
                     if (result.RetryAfterSeconds is { } retry) httpContext.Response.Headers["Retry-After"] = retry.ToString();
-                    return TooManyRequestsResponse();
+                    return TooManyRequestsResponse(httpContext);
                 default: return ErrorResponse(result.Status, message, result.ErrorType ?? "Error");
             }
         }
@@ -236,7 +236,7 @@ public static class ChatHandlers
         if (!rl.IsAllowed)
         {
             httpContext.Response.Headers["Retry-After"] = ((int)rl.RetryAfter!.Value.TotalSeconds).ToString();
-            return TooManyRequestsResponse();
+            return TooManyRequestsResponse(httpContext);
         }
 
         if (request.RespondsToMessageId.HasValue)
@@ -340,7 +340,7 @@ public static class ChatHandlers
         if (!rl.IsAllowed)
         {
             httpContext.Response.Headers["Retry-After"] = ((int)rl.RetryAfter!.Value.TotalSeconds).ToString();
-            return TooManyRequestsResponse();
+            return TooManyRequestsResponse(httpContext);
         }
 
         await unitOfWork.Messages.MarkReadBulkAsync(conversationId, callerId);
@@ -422,7 +422,7 @@ public static class ChatHandlers
         if (!rl.IsAllowed)
         {
             httpContext.Response.Headers["Retry-After"] = ((int)rl.RetryAfter!.Value.TotalSeconds).ToString();
-            return TooManyRequestsResponse();
+            return TooManyRequestsResponse(httpContext);
         }
 
         var responder = await unitOfWork.Users.GetByIdAsync(callerId);
@@ -511,7 +511,7 @@ public static class ChatHandlers
         if (!rl.IsAllowed)
         {
             httpContext.Response.Headers["Retry-After"] = ((int)rl.RetryAfter!.Value.TotalSeconds).ToString();
-            return TooManyRequestsResponse();
+            return TooManyRequestsResponse(httpContext);
         }
 
         if (request.Action == "counter")

@@ -297,7 +297,7 @@ public static class AdminHandlers
         if (!rl.IsAllowed)
         {
             httpContext.Response.Headers["Retry-After"] = Math.Max(1, (int)Math.Ceiling((rl.RetryAfter ?? window).TotalSeconds)).ToString();
-            return TooManyRequestsResponse();
+            return TooManyRequestsResponse(httpContext);
         }
 
         var take = Math.Clamp(limit ?? AdminCityPageDefault, 1, AdminCityPageMax);

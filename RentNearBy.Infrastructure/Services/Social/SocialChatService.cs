@@ -209,7 +209,11 @@ public sealed class SocialChatService(
     };
 
     private BuddyResult<ChatMessageDto> DirectTextSpent(DateTime resetsAtUtc) => BuddyResult<ChatMessageDto>.Fail(SocialErrorTypes.PlusRequired,
-        new { limit = SocialLimits.FreeDirectTextsPerDay, availableAt = resetsAtUtc, serverNow = Utc(Now) });
+        new
+        {
+            limit = SocialLimits.FreeDirectTextsPerDay, availableAt = resetsAtUtc, serverNow = Utc(Now),
+            retryAfterSeconds = RateLimitRetry.Seconds(resetsAtUtc, Utc(Now)),
+        });
 
     private async Task<DirectTextSlot?> TakeDirectAsync(Guid me, Guid clientMessageId, SeekerLimits limits, CancellationToken ct)
         => DirectFree(limits) ? null : await directQuota.TakeAsync(me, clientMessageId, ct);
@@ -352,6 +356,7 @@ public sealed class SocialChatService(
         canUpgrade,
         availableAt = (oldestChargedUtc is { } oldest ? Utc(oldest) : nowUtc) + NewChatWindow,
         serverNow = nowUtc,
+        retryAfterSeconds = RateLimitRetry.Seconds((oldestChargedUtc is { } first ? Utc(first) : nowUtc) + NewChatWindow, nowUtc),
     };
 
     // Free chat (no charge, no request box): a friend, or a co-member of an active outing.
@@ -532,6 +537,7 @@ public sealed class SocialChatService(
     internal static readonly string StateSql = $"""
         SELECT r."Status", r."RequestedByUserId", r."LastSeq", r."Kind", {OwnerOnlySql} AS "OwnerOnlyBlocks",
                {TripReadOnlySql} AS "ReadOnly", {HeldSql} AS "Held",
+               (SELECT su."FriendRequestsHeldUntil" FROM "Users" su WHERE su."Id" = @me) AS "HeldUntil", now() AS "Now",
                t."Kind" AS "TripKind", t."HiddenByAdminAt" AS "TripHiddenAt", t."State" AS "TripState"
         FROM "ChatRooms" r LEFT JOIN "Trips" t ON t."Id" = r."TripId"
         WHERE r."Id" = @room AND {MemberOf("r.\"Id\"")}
@@ -612,12 +618,19 @@ public sealed class SocialChatService(
         // Trip rooms: the flood gates (per sender, per room) before any transaction; no network call inside it.
         var pre = (await db.Database.SqlQueryRaw<StateRow>(StateSql, Uuid("me", me), Uuid("room", roomId)).ToListAsync(ct)).FirstOrDefault();
         if (pre is null) return BuddyResult<ChatMessageDto>.Fail(SocialErrorTypes.RoomNotFound);
-        if (Refusal(pre) is { } refused) return BuddyResult<ChatMessageDto>.Fail(refused);
+        if (Refusal(pre) is { } refused) return BuddyResult<ChatMessageDto>.Fail(refused, RefusalData(refused, pre));
         if (pre.Kind == ChatKinds.Trip)
         {
-            foreach (var gate in new[] { OutingRateLimits.TripRoomSend(me, roomId), OutingRateLimits.TripRoomFlood(roomId) }) // batch-loop: two gates
-                if (!(await limiter.CheckAsync(gate.Key, gate.Max, gate.Window)).IsAllowed)
-                    return BuddyResult<ChatMessageDto>.Fail(SocialErrorTypes.TooManyRequests);
+            var flood = OutingRateLimits.TripRoomFlood(roomId);
+            foreach (var gate in new[] { OutingRateLimits.TripRoomSend(me, roomId), flood }) // batch-loop: two gates
+            {
+                var taken = await limiter.CheckAsync(gate.Key, gate.Max, gate.Window);
+                if (taken.IsAllowed) continue;
+                var data = gate.Key == flood.Key && taken.RetryAfter is { } wait
+                    ? new { scope = "room", retryAfterSeconds = RateLimitRetry.Seconds(wait) }
+                    : RateLimitRetry.Data(taken.RetryAfter, gate.Window);
+                return BuddyResult<ChatMessageDto>.Fail(SocialErrorTypes.TooManyRequests, data);
+            }
         }
         var limits = await seekerLimits.GetAsync(me, ct);
         var myName = await MyNameAsync(me, ct);
@@ -691,6 +704,11 @@ public sealed class SocialChatService(
         afterCommit.AddRange(rows.Where(x => x.UserId != reader).Select(x => new SocialHubEvent(x.UserId, SocialHubEventNames.DmRead, payload)));
     }
 
+    private static object? RefusalData(string type, StateRow s)
+        => type == SocialErrorTypes.SocialOnHold && s.HeldUntil is { } until
+            ? new { until = DateTime.SpecifyKind(until, DateTimeKind.Utc), retryAfterSeconds = RateLimitRetry.Seconds(until, s.Now) }
+            : null;
+
     // Why a send into this room is refused before the statement runs (the statement itself re-checks every one of them).
     private static string? Refusal(StateRow s)
     {
@@ -727,7 +745,7 @@ public sealed class SocialChatService(
         {
             // One re-read tells the cases apart: not a member (or no longer a seeker) vs a starter waiting for a reply.
             var state = (await db.Database.SqlQueryRaw<StateRow>(StateSql, Uuid("me", me), Uuid("room", roomId)).ToListAsync(c)).FirstOrDefault();
-            if (state is not null && Refusal(state) is { } refused) return BuddyResult<ChatMessageDto>.Fail(refused);
+            if (state is not null && Refusal(state) is { } refused) return BuddyResult<ChatMessageDto>.Fail(refused, RefusalData(refused, state));
             if (state is { OwnerOnlyBlocks: true }) return BuddyResult<ChatMessageDto>.Fail(SocialErrorTypes.OnlyOwnerSends);
             if (state is null || state.RequestedByUserId != me || state.Status is not (ChatRoomStatuses.Request or ChatRoomStatuses.Declined))
                 return BuddyResult<ChatMessageDto>.Fail(SocialErrorTypes.RoomNotFound);
@@ -1104,6 +1122,8 @@ public sealed class SocialChatService(
         public bool OwnerOnlyBlocks { get; set; }
         public bool ReadOnly { get; set; }
         public bool Held { get; set; }
+        public DateTime? HeldUntil { get; set; }
+        public DateTime Now { get; set; }
         public string? TripKind { get; set; }
         public DateTime? TripHiddenAt { get; set; }
         public string? TripState { get; set; }

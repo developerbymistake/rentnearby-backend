@@ -132,7 +132,7 @@ public static class TripHandlers
         var rl = await rateLimiter.CheckAsync($"trip:cities:{userId}", CitiesMaxPerWindow, CitiesWindow);
         if (rl.IsAllowed) return null;
         httpContext.Response.Headers["Retry-After"] = ((int)(rl.RetryAfter ?? CitiesWindow).TotalSeconds).ToString();
-        return TooManyRequestsResponse();
+        return TooManyRequestsResponse(httpContext);
     }
 
     public static async Task<IResult> GetCitySpots(
@@ -238,7 +238,7 @@ public static class TripHandlers
         var rl = await rateLimiter.CheckAsync($"trip:spot:{userId}", SpotMaxPerWindow, SpotWindow);
         if (rl.IsAllowed) return null;
         httpContext.Response.Headers["Retry-After"] = ((int)(rl.RetryAfter ?? SpotWindow).TotalSeconds).ToString();
-        return TooManyRequestsResponse();
+        return TooManyRequestsResponse(httpContext);
     }
 
     // Stays accepting guests and day-rate drivers whose own nearest city is this city (same rule and same lists as the stay and taxi
@@ -253,7 +253,7 @@ public static class TripHandlers
         if (!rl.IsAllowed)
         {
             httpContext.Response.Headers["Retry-After"] = ((int)(rl.RetryAfter ?? SupplyWindow).TotalSeconds).ToString();
-            return TooManyRequestsResponse();
+            return TooManyRequestsResponse(httpContext);
         }
         if (cityKey <= 0) return CityNotFound();
 
@@ -291,7 +291,7 @@ public static class TripHandlers
         if (!rl.IsAllowed)
         {
             httpContext.Response.Headers["Retry-After"] = ((int)(rl.RetryAfter ?? SupplyWindow).TotalSeconds).ToString();
-            return TooManyRequestsResponse();
+            return TooManyRequestsResponse(httpContext);
         }
 
         var pin = await resolver.ResolveAsync(request.Latitude, request.Longitude);
@@ -313,7 +313,7 @@ public static class TripHandlers
         if (!rl.IsAllowed)
         {
             httpContext.Response.Headers["Retry-After"] = ((int)(rl.RetryAfter ?? SupplyWindow).TotalSeconds).ToString();
-            return TooManyRequestsResponse();
+            return TooManyRequestsResponse(httpContext);
         }
 
         var answer = await rule.OfPointAsync(request.Latitude, request.Longitude, httpContext.RequestAborted);

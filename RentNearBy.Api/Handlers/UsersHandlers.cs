@@ -55,7 +55,8 @@ public static class UsersHandlers
         // Spec 23.9: an account with a traveller profile keeps the 14-day name rule on this route too.
         if (SocialRules.IsNameChange(user.Name, request.Name!.Trim()) && await nameGate.TryStampAsync(userId) is { } nextAllowedAt)
             return ErrorResponse(SocialErrorTypes.StatusOf(SocialErrorTypes.NameChangeTooSoon),
-                SocialErrorTypes.MessageOf(SocialErrorTypes.NameChangeTooSoon), SocialErrorTypes.NameChangeTooSoon, new { nextAllowedAt });
+                SocialErrorTypes.MessageOf(SocialErrorTypes.NameChangeTooSoon), SocialErrorTypes.NameChangeTooSoon,
+                new { nextAllowedAt, retryAfterSeconds = RateLimitRetry.Seconds(nextAllowedAt, DateTime.UtcNow) });
 
         user.Name = request.Name!;
         user.UpdatedAt = DateTime.UtcNow;

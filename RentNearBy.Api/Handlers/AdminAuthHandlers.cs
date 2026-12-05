@@ -278,7 +278,7 @@ public static class AdminAuthHandlers
         var rl = await rateLimiter.CheckAsync(key, max, window);
         if (rl.IsAllowed) return null;
         httpContext.Response.Headers["Retry-After"] = Math.Max(1, (int)Math.Ceiling((rl.RetryAfter ?? window).TotalSeconds)).ToString();
-        return TooManyRequestsResponse();
+        return TooManyRequestsResponse(httpContext);
     }
 
     private static IResult Locked(HttpContext httpContext, Admin admin, DateTime now)

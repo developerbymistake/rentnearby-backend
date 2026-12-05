@@ -23,7 +23,7 @@ public static class TaxiWaysHandlers
         var rl = await rateLimiter.CheckAsync($"taxi:ways:{scope}:{userId}", maxPerMinute, SearchWindow);
         if (rl.IsAllowed) return null;
         httpContext.Response.Headers["Retry-After"] = ((int)(rl.RetryAfter ?? SearchWindow).TotalSeconds).ToString(CultureInfo.InvariantCulture);
-        return TooManyRequestsResponse();
+        return TooManyRequestsResponse(httpContext);
     }
 
     private static bool PeopleValid(int? people, TaxiWaysOptions o, out int value)

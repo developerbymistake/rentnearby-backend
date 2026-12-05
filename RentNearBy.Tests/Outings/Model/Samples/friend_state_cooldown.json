@@ -1,4 +1,5 @@
 {
   "state": "cooldown",
-  "availableAt": "2026-12-30T06:15:00Z"
+  "availableAt": "2026-12-30T06:15:00Z",
+  "retryAfterSeconds": 2419200
 }

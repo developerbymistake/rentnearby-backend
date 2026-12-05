@@ -106,6 +106,6 @@ public static class StayRingHandlers
         var limit = await rateLimiter.CheckAsync(key, perHour, Hour);
         if (limit.IsAllowed) return null;
         http.Response.Headers["Retry-After"] = ((int)Math.Ceiling((limit.RetryAfter ?? Hour).TotalSeconds)).ToString();
-        return TooManyRequestsResponse();
+        return TooManyRequestsResponse(http);
     }
 }

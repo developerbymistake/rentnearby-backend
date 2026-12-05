@@ -237,7 +237,7 @@ public static class StayHandlers
         var rl = await rateLimiter.CheckAsync($"{prefix}:{ip}", max, NearestRateLimitWindow);
         if (rl.IsAllowed) return null;
         httpContext.Response.Headers["Retry-After"] = ((int)rl.RetryAfter!.Value.TotalSeconds).ToString();
-        return TooManyRequestsResponse();
+        return TooManyRequestsResponse(httpContext);
     }
 
     // No district, no city: every approved stay inside the radius (cached per ~110 m cell, one global generation).
@@ -506,7 +506,7 @@ public static class StayHandlers
         if (!reportRl.IsAllowed)
         {
             httpContext.Response.Headers["Retry-After"] = ((int)reportRl.RetryAfter!.Value.TotalSeconds).ToString();
-            return TooManyRequestsResponse();
+            return TooManyRequestsResponse(httpContext);
         }
 
         var validation = await validator.ValidateAsync(request);
