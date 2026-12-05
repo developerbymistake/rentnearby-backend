@@ -1144,6 +1144,33 @@ namespace RentNearBy.Infrastructure.Migrations
                 });
 
             migrationBuilder.CreateTable(
+                name: "FriendPostSends",
+                columns: table => new
+                {
+                    RecipientId = table.Column<Guid>(type: "uuid", nullable: false),
+                    CreatorId = table.Column<Guid>(type: "uuid", nullable: false),
+                    DayIst = table.Column<DateOnly>(type: "date", nullable: false),
+                    TripId = table.Column<Guid>(type: "uuid", nullable: false),
+                    CreatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false, defaultValueSql: "now()")
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_FriendPostSends", x => new { x.RecipientId, x.CreatorId, x.DayIst });
+                    table.ForeignKey(
+                        name: "FK_FriendPostSends_Users_CreatorId",
+                        column: x => x.CreatorId,
+                        principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                    table.ForeignKey(
+                        name: "FK_FriendPostSends_Users_RecipientId",
+                        column: x => x.RecipientId,
+                        principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
                 name: "FriendRequests",
                 columns: table => new
                 {
@@ -1836,6 +1863,7 @@ namespace RentNearBy.Infrastructure.Migrations
                     LockedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
                     HiddenByAdminAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
                     NearbyNotifiedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    FriendsNotifiedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
                     CompletedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
                     DeletedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
                     CompletionCountedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
@@ -1921,7 +1949,7 @@ namespace RentNearBy.Infrastructure.Migrations
                 {
                     table.PrimaryKey("PK_UserNotices", x => x.Id);
                     table.CheckConstraint("ck_usernotices_count", "\"Count\" >= 1");
-                    table.CheckConstraint("ck_usernotices_kind", "\"Kind\" IN ('FriendRequest', 'FriendAccepted', 'PlanInvite', 'PlanJoined', 'MemberRemoved', 'PlanUpdated', 'PlanDeleted', 'PlanHidden', 'LinkJoined', 'FriendJoined', 'PaymentSaidPaid', 'SettleReminder', 'PaymentNotReceived', 'ExpensesChanged', 'ExpenseAdded', 'ShareChanged', 'StayEditApproved', 'StayEditRejected', 'FestivalReminder', 'PlanLimitsChanged', 'PlansStarting', 'JoinRequest', 'JoinAccepted', 'JoinDeclined', 'NearbyPosted', 'ProfileViewsDaily', 'FriendReqWaiting', 'JoinSeatsFull')");
+                    table.CheckConstraint("ck_usernotices_kind", "\"Kind\" IN ('FriendRequest', 'FriendAccepted', 'PlanInvite', 'PlanJoined', 'MemberRemoved', 'PlanUpdated', 'PlanDeleted', 'PlanHidden', 'LinkJoined', 'FriendJoined', 'PaymentSaidPaid', 'SettleReminder', 'PaymentNotReceived', 'ExpensesChanged', 'ExpenseAdded', 'ShareChanged', 'StayEditApproved', 'StayEditRejected', 'FestivalReminder', 'PlanLimitsChanged', 'PlansStarting', 'JoinRequest', 'JoinAccepted', 'JoinDeclined', 'NearbyPosted', 'ProfileViewsDaily', 'FriendReqWaiting', 'JoinSeatsFull', 'FriendPosted')");
                     table.ForeignKey(
                         name: "FK_UserNotices_Users_UserId",
                         column: x => x.UserId,
@@ -3612,6 +3640,16 @@ namespace RentNearBy.Infrastructure.Migrations
                 column: "FestivalDateId");
 
             migrationBuilder.CreateIndex(
+                name: "ix_friendpostsends_creator",
+                table: "FriendPostSends",
+                column: "CreatorId");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_friendpostsends_day",
+                table: "FriendPostSends",
+                column: "DayIst");
+
+            migrationBuilder.CreateIndex(
                 name: "ix_friendrequests_ended",
                 table: "FriendRequests",
                 column: "EndedAt",
@@ -5061,14 +5099,14 @@ namespace RentNearBy.Infrastructure.Migrations
                 table: "Trips",
                 columns: new[] { "FeedAt", "Id" },
                 filter: "\"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL")
-                .Annotation("Npgsql:IndexInclude", new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil" });
+                .Annotation("Npgsql:IndexInclude", new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil", "DistrictId" });
 
             migrationBuilder.CreateIndex(
                 name: "ix_trips_feed_city_at",
                 table: "Trips",
                 columns: new[] { "CityKey", "FeedAt", "Id" },
                 filter: "\"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL")
-                .Annotation("Npgsql:IndexInclude", new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats", "Kind", "DateMode", "StartDate", "EndDate", "WindowUntil" });
+                .Annotation("Npgsql:IndexInclude", new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats", "Kind", "DateMode", "StartDate", "EndDate", "WindowUntil", "DistrictId" });
 
             migrationBuilder.CreateIndex(
                 name: "ix_trips_feed_city_events",
@@ -5093,12 +5131,20 @@ namespace RentNearBy.Infrastructure.Migrations
                 .Annotation("Npgsql:IndexInclude", new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats" });
 
             migrationBuilder.CreateIndex(
+                name: "ix_trips_feed_district_new_events",
+                table: "Trips",
+                columns: new[] { "DistrictId", "CreatedAt", "Id" },
+                descending: new[] { false, true, true },
+                filter: "\"Kind\" = 'E' AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL")
+                .Annotation("Npgsql:IndexInclude", new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats" });
+
+            migrationBuilder.CreateIndex(
                 name: "ix_trips_feed_new",
                 table: "Trips",
                 columns: new[] { "CreatedAt", "Id" },
                 descending: new bool[0],
                 filter: "\"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL AND \"MemberCount\" = 0")
-                .Annotation("Npgsql:IndexInclude", new[] { "EndsAt", "JoinGender", "OwnerUserId", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil" });
+                .Annotation("Npgsql:IndexInclude", new[] { "EndsAt", "JoinGender", "OwnerUserId", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil", "DistrictId" });
 
             migrationBuilder.CreateIndex(
                 name: "ix_trips_feed_new_events",
@@ -5122,7 +5168,7 @@ namespace RentNearBy.Infrastructure.Migrations
                 columns: new[] { "MemberCount", "FeedAt", "Id" },
                 descending: new[] { true, false, false },
                 filter: "\"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL AND \"MemberCount\" > 0")
-                .Annotation("Npgsql:IndexInclude", new[] { "EndsAt", "JoinGender", "OwnerUserId", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil" });
+                .Annotation("Npgsql:IndexInclude", new[] { "EndsAt", "JoinGender", "OwnerUserId", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil", "DistrictId" });
 
             migrationBuilder.CreateIndex(
                 name: "ix_trips_feed_women",
@@ -5131,6 +5177,19 @@ namespace RentNearBy.Infrastructure.Migrations
                 descending: new bool[0],
                 filter: "\"Kind\" = 'P' AND \"JoinGender\" = 'F' AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL")
                 .Annotation("Npgsql:IndexInclude", new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats" });
+
+            migrationBuilder.CreateIndex(
+                name: "ix_trips_friend_notify_pending",
+                table: "Trips",
+                column: "CreatedAt",
+                filter: "\"FriendsNotifiedAt\" IS NULL AND \"Visibility\" IN ('P','F')");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_trips_friends_open",
+                table: "Trips",
+                column: "OwnerUserId",
+                filter: "\"State\" = 'A' AND \"Visibility\" <> 'P' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL")
+                .Annotation("Npgsql:IndexInclude", new[] { "Kind", "Visibility", "FeedAt", "CreatedAt", "EventAt", "CityKey", "DistrictId", "MemberCount", "JoinGender", "EndsAt", "DateMode" });
 
             migrationBuilder.CreateIndex(
                 name: "ix_trips_locked_owner",
@@ -5496,6 +5555,9 @@ namespace RentNearBy.Infrastructure.Migrations
 
             migrationBuilder.DropTable(
                 name: "FestivalReminderSent");
+
+            migrationBuilder.DropTable(
+                name: "FriendPostSends");
 
             migrationBuilder.DropTable(
                 name: "FriendRequests");

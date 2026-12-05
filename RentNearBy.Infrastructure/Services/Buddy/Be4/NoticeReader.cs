@@ -39,6 +39,12 @@ public sealed class NoticeReader(ApplicationDbContext db, IPaymentFeatureReader?
                                                      OR (ab."BlockerId" = n."ActorUserId" AND ab."BlockedId" = @user))
         """;
 
+    // The place a FriendPosted row names: the spot of a spot outing, else its city.
+    internal static string PlaceOf(string a) => $"""
+        NULLIF(CASE WHEN starts_with({a}."PlaceRef", '{OutingFields.SpotRefPrefix}') THEN COALESCE(NULLIF({a}."PlaceName", ''), {a}."CityName")
+                    ELSE {a}."CityName" END, '')
+        """;
+
     // One statement: the page, then live trip title, actor name, expense title and traveller count joined to it (the count is
     // one grouped read over the page's PlanJoined outings).
     private static string PageSql(string keyset) => $"""
@@ -55,7 +61,8 @@ public sealed class NoticeReader(ApplicationDbContext db, IPaymentFeatureReader?
         SELECT n."Id", n."Kind", n."TripId",
                CASE WHEN t."Id" IS NOT NULL THEN t."Title" WHEN jt."Id" IS NOT NULL THEN jt."Title" END AS "TripTitle",
                CASE WHEN n."Kind" IN ('{NoticeKinds.JoinRequest}', '{NoticeKinds.JoinAccepted}', '{NoticeKinds.JoinDeclined}', '{NoticeKinds.NearbyPosted}')
-                    THEN NULLIF(COALESCE(jt."CityName", t."CityName"), '') END AS "TripCity",
+                    THEN NULLIF(COALESCE(jt."CityName", t."CityName"), '')
+                    WHEN n."Kind" = '{NoticeKinds.FriendPosted}' THEN {PlaceOf("t")} END AS "TripCity",
                CASE WHEN {ActorShown} THEN n."ActorUserId" END AS "ActorUserId",
                CASE WHEN {ActorShown} THEN a."Name" END AS "ActorName",
                CASE WHEN {ActorShown} THEN a."ProfilePhotoUrl" END AS "ActorPhotoUrl",
@@ -224,6 +231,7 @@ public sealed class NoticeReader(ApplicationDbContext db, IPaymentFeatureReader?
                          AND NOT {RentNearBy.Infrastructure.Services.Social.SocialSql.BlockedEitherWay("@user", "fr.\"FromUserId\"")})
                     ELSE n."Amount" END AS "Amount",
                t."Title" AS "TripTitle",
+               CASE WHEN n."Kind" = '{NoticeKinds.FriendPosted}' THEN {PlaceOf("t")} END AS "PlaceName",
                CASE WHEN n."Kind" = '{NoticeKinds.PlanLimitsChanged}' THEN
                       (SELECT CASE WHEN bool_and(l."Kind" = '{OutingKinds.Event}') THEN '{OutingKinds.Event}' ELSE '{OutingKinds.Plan}' END
                        FROM "Trips" l WHERE l."OwnerUserId" = @user AND l."LockedAt" IS NOT NULL AND l."State" <> '{OutingStates.Deleted}')
@@ -234,7 +242,7 @@ public sealed class NoticeReader(ApplicationDbContext db, IPaymentFeatureReader?
                {OutingPeople.Columns("a", "ap")}
         FROM p n
         LEFT JOIN "Trips" t ON t."Id" = (CASE WHEN n."Kind" = '{NoticeKinds.JoinRequest}' THEN n."RefId" ELSE n."TripId" END) AND {Sees("t")}
-        LEFT JOIN "Trips" k ON k."Id" = n."TripId" AND n."Kind" IN ('{NoticeKinds.PlanDeleted}', '{NoticeKinds.PlanHidden}')
+        LEFT JOIN "Trips" k ON k."Id" = n."TripId" AND n."Kind" IN ('{NoticeKinds.PlanDeleted}', '{NoticeKinds.PlanHidden}', '{NoticeKinds.FriendPosted}')
         LEFT JOIN "Users" a ON a."Id" = n."ActorUserId"
         LEFT JOIN "UserProfiles" ap ON ap."UserId" = a."Id"
         ORDER BY n."UpdatedAt" DESC, n."Id" DESC
@@ -280,6 +288,7 @@ public sealed class NoticeReader(ApplicationDbContext db, IPaymentFeatureReader?
             : NoticeKinds.Outing.Contains(r.Kind) && r.Slot != NoticeKinds.NoTrip ? r.Slot : null,
         TripTitle = r.TripTitle,
         TripKind = r.TripKind is { } kind ? OutingKinds.ToWire(kind) : null,
+        PlaceName = r.PlaceName,
         CreatedAt = DateTime.SpecifyKind(r.UpdatedAt, DateTimeKind.Utc),
         Read = r.ReadAt != null,
         Count = r.Kind is NoticeKinds.ProfileViewsDaily or NoticeKinds.FriendReqWaiting ? r.Amount : null,
@@ -296,6 +305,7 @@ public sealed class NoticeReader(ApplicationDbContext db, IPaymentFeatureReader?
         public int? Amount { get; set; }
         public string? TripTitle { get; set; }
         public string? TripKind { get; set; }
+        public string? PlaceName { get; set; }
         public bool HasActor { get; set; }
     }
 

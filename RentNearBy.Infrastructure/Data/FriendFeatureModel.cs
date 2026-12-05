@@ -64,5 +64,19 @@ public static class FriendFeatureModel
             e.HasIndex(x => x.FriendUserId, "ix_friendships_friend");
             e.HasIndex(x => x.UserId, "ix_friendships_user_unseen").HasFilter("\"SeenAt\" IS NULL");
         });
+
+        modelBuilder.Entity<FriendPostSend>(e =>
+        {
+            e.ToTable("FriendPostSends");
+            e.HasKey(x => new { x.RecipientId, x.CreatorId, x.DayIst });
+            e.Property(x => x.DayIst).HasColumnType("date");
+            e.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
+
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.RecipientId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.CreatorId).OnDelete(DeleteBehavior.Cascade);
+
+            e.HasIndex(x => x.CreatorId, "ix_friendpostsends_creator");
+            e.HasIndex(x => x.DayIst, "ix_friendpostsends_day");
+        });
     }
 }

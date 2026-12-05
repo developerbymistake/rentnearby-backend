@@ -305,12 +305,20 @@ public class PerfLaneATests
         var text = File.ReadAllText(Path.Combine(OutingModel.Root, "RentNearBy.Infrastructure", "Services", "Outings", "OutingFeedReader.cs"));
         var feed = text[text.IndexOf("public async Task<FeedOutcome> FeedAsync", StringComparison.Ordinal)..text.IndexOf("private async Task<FeedOutcome> NewShapeAsync", StringComparison.Ordinal)];
         var gate = feed.IndexOf("if (query.Kind == OutingKinds.Event)", StringComparison.Ordinal);
-        var load = feed.IndexOf("cache.GetAsync(", StringComparison.Ordinal);
-        var overlay = feed.IndexOf("OverlayRowsAsync(", StringComparison.Ordinal);
-        Assert.True(gate > 0 && gate < load && load < overlay);
+        var load = feed.IndexOf("PageCardsAsync(", StringComparison.Ordinal);
+        Assert.True(gate > 0 && gate < load);
         Assert.Equal(gate, feed.LastIndexOf("if (query.Kind == OutingKinds.Event)", StringComparison.Ordinal));
         var block = feed[gate..load];
-        Assert.Contains("FeedOutcome.Fail(SocialErrorTypes.LocationRequired)", block);
-        Assert.Contains("FeedOutcome.Plus(PlusFeatures.TravelMode, limits)", block);
+        Assert.Contains("await EventAreaAsync(me", block);
+        Assert.Contains("if (refused is not null) return refused;", block);
+
+        var area = text[text.IndexOf("EventAreaAsync(Guid me, long cityKey", StringComparison.Ordinal)..text.IndexOf("private async Task<FeedOutcome> NewShapeAsync", StringComparison.Ordinal)];
+        Assert.Contains("FeedOutcome.Fail(SocialErrorTypes.LocationRequired)", area);
+        Assert.Contains("FeedOutcome.Plus(PlusFeatures.TravelMode, limits)", area);
+        Assert.DoesNotContain("cache.GetAsync(", area);
+
+        // The only shared page read is behind PageCardsAsync, before the overlay.
+        var cards = text[text.IndexOf("> PageCardsAsync(", StringComparison.Ordinal)..];
+        Assert.True(cards.IndexOf("MergedAsync(", StringComparison.Ordinal) < cards.IndexOf("OverlayRowsAsync(", StringComparison.Ordinal));
     }
 }

@@ -15,13 +15,21 @@ using RentNearBy.Tests.Support.Social;
 
 namespace RentNearBy.Tests.Outings.Feed;
 
-// The new feed shapes on a real database (EXPLORE_ARCH 4.2, Z3, Z5): event scope none / city / all on every mixed shape, the
-// date window of a city search, the order by FeedAt, popular by members, friends and invite-only outings never in a new shape,
-// the district gate from the SERVER-written own district (never LastDistrictId), the cursor round trip on FeedAt. City lists use a city
-// key of their own; the all-cities shapes seed rows that sort first. Needs RENTNEARBY_TEST_DB.
 public class MixedFeedIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
 {
     private static DateOnly Today => IstTime.TodayIst(DateTime.UtcNow);
+
+    // The district resolver of this test: the districts HomeAsync registered.
+    private readonly FeedKit.Districts _districts = new();
+
+    // A district of its own that the city stands for.
+    private async Task<Guid> HomeAsync(long city)
+    {
+        await using var ctx = CreateContext();
+        var district = await FeedKit.DistrictRowAsync(ctx);
+        _districts.With(city, district);
+        return district.Id;
+    }
 
     private async Task<(Guid Viewer, Guid Owner)> PeopleAsync(long? viewerEventCity = null, Guid? viewerDistrict = null)
     {
@@ -35,7 +43,7 @@ public class MixedFeedIntegrationTests(TestDatabase db) : IntegrationTestBase(db
     private async Task<FeedOutcome> FeedAsync(Guid viewer, FeedQuery query, bool plus = false, FeedKit.Districts? districts = null)
     {
         await using var ctx = CreateContext();
-        return await FeedKit.Reader(Db, ctx, SocialTestSeams.Limits(4, plus), districts: districts).FeedAsync(viewer, query);
+        return await FeedKit.Reader(Db, ctx, SocialTestSeams.Limits(4, plus), districts: districts ?? _districts).FeedAsync(viewer, query);
     }
 
     private async Task<List<Guid>> IdsAsync(Guid viewer, FeedQuery query, bool plus = false)
@@ -68,26 +76,23 @@ public class MixedFeedIntegrationTests(TestDatabase db) : IntegrationTestBase(db
     }
 
     private static async Task<Guid> DistrictAsync(ApplicationDbContext ctx, bool active = true)
-    {
-        var d = new District { Id = Guid.NewGuid(), Name = "Test district", StateName = "Uttarakhand", IsActive = active, CreatedAt = DateTime.UtcNow };
-        ctx.Set<District>().Add(d);
-        await ctx.SaveChangesAsync();
-        return d.Id;
-    }
+        => (await FeedKit.DistrictRowAsync(ctx, active)).Id;
 
     // ---------------------------------------------------------------- event scope
 
     [IntegrationFact]
-    public async Task A_city_list_has_events_only_for_the_own_event_city_or_travel_mode()
+    public async Task A_city_list_has_public_events_only_of_the_own_district_or_with_travel_mode()
     {
         var city = FeedKit.NewCity();
         var other = FeedKit.NewCity();
-        var (own, owner) = await PeopleAsync(viewerEventCity: city);
-        var (elsewhere, _) = await PeopleAsync(viewerEventCity: other);
+        var here = await HomeAsync(city);
+        var there = await HomeAsync(other);
+        var (own, owner) = await PeopleAsync(viewerEventCity: city, viewerDistrict: here);
+        var (elsewhere, _) = await PeopleAsync(viewerEventCity: other, viewerDistrict: there);
         var (nowhere, _) = await PeopleAsync();
         await using var ctx = CreateContext();
         var plan = await FeedKit.PlanAsync(ctx, owner, city);
-        var ev = await FeedKit.EventAsync(ctx, owner, city);
+        var ev = await FeedKit.EventAsync(ctx, owner, city, t => t.DistrictId = here);
 
         Assert.Equal(new[] { ev, plan }.Order(), (await IdsAsync(own, FeedKit.All(city))).Order());
         Assert.Equal(new[] { plan }, await IdsAsync(elsewhere, FeedKit.All(city)));
@@ -114,13 +119,15 @@ public class MixedFeedIntegrationTests(TestDatabase db) : IntegrationTestBase(db
     {
         var city = FeedKit.NewCity();
         var other = FeedKit.NewCity();
-        var (inCity, owner) = await PeopleAsync(viewerEventCity: city);
+        var here = await HomeAsync(city);
+        var there = await HomeAsync(other);
+        var (inCity, owner) = await PeopleAsync(viewerEventCity: city, viewerDistrict: here);
         var (nowhere, _) = await PeopleAsync();
         await using var ctx = CreateContext();
         var soon = DateTime.UtcNow.AddMinutes(30);
         var plan = await FeedKit.PlanAsync(ctx, owner, city, change: t => Exact(t, Today, Today));
-        var evHere = await FeedKit.EventAsync(ctx, owner, city, t => At(t, soon));
-        var evThere = await FeedKit.EventAsync(ctx, owner, other, t => At(t, soon.AddMinutes(1)));
+        var evHere = await FeedKit.EventAsync(ctx, owner, city, t => { t.DistrictId = here; At(t, soon); });
+        var evThere = await FeedKit.EventAsync(ctx, owner, other, t => { t.DistrictId = there; At(t, soon.AddMinutes(1)); });
         var query = FeedKit.All() with { Limit = OutingLimits.PageMax };
 
         var cityView = await IdsAsync(inCity, query);
@@ -155,16 +162,17 @@ public class MixedFeedIntegrationTests(TestDatabase db) : IntegrationTestBase(db
     public async Task A_city_list_is_ordered_by_feed_at()
     {
         var city = FeedKit.NewCity();
-        var (viewer, owner) = await PeopleAsync(viewerEventCity: city);
+        var here = await HomeAsync(city);
+        var (viewer, owner) = await PeopleAsync(viewerEventCity: city, viewerDistrict: here);
         await using var ctx = CreateContext();
         var d = Today.AddDays(5);
-        var late = await FeedKit.EventAsync(ctx, owner, city, t => At(t, IstTime.AtUtc(d, 18)));
-        var early = await FeedKit.EventAsync(ctx, owner, city, t => At(t, IstTime.AtUtc(d, 9)));
+        var late = await FeedKit.EventAsync(ctx, owner, city, t => { t.DistrictId = here; At(t, IstTime.AtUtc(d, 18)); });
+        var early = await FeedKit.EventAsync(ctx, owner, city, t => { t.DistrictId = here; At(t, IstTime.AtUtc(d, 9)); });
         var plan = await FeedKit.PlanAsync(ctx, owner, city, change: t => Exact(t, d, d.AddDays(1)));
         var w = Today.AddDays(20);
         var rough = await FeedKit.RoughAsync(ctx, owner, city, t => Rough(t, w));
-        var beforeRough = await FeedKit.EventAsync(ctx, owner, city, t => At(t, IstTime.AtUtc(w.AddDays(-1), 12)));
-        var afterRough = await FeedKit.EventAsync(ctx, owner, city, t => At(t, IstTime.AtUtc(w.AddDays(1), 12)));
+        var beforeRough = await FeedKit.EventAsync(ctx, owner, city, t => { t.DistrictId = here; At(t, IstTime.AtUtc(w.AddDays(-1), 12)); });
+        var afterRough = await FeedKit.EventAsync(ctx, owner, city, t => { t.DistrictId = here; At(t, IstTime.AtUtc(w.AddDays(1), 12)); });
 
         Assert.Equal(new[] { plan, early, late, beforeRough, rough, afterRough }, await IdsAsync(viewer, FeedKit.All(city)));
     }
@@ -271,20 +279,23 @@ public class MixedFeedIntegrationTests(TestDatabase db) : IntegrationTestBase(db
     public async Task Near_a_city_is_free_leaves_the_city_out_and_keeps_the_event_rule()
     {
         var (centre, near, mid, catalog) = Area();
-        var (viewer, owner) = await PeopleAsync(viewerEventCity: near);
+        var nearDistrict = await HomeAsync(near);
+        var midDistrict = await HomeAsync(mid);
+        var (viewer, owner) = await PeopleAsync(viewerEventCity: near, viewerDistrict: nearDistrict);
         var (stranger, _) = await PeopleAsync();
         await using var ctx = CreateContext();
         var here = await FeedKit.PlanAsync(ctx, owner, centre, change: t => Exact(t, Today.AddDays(1), Today.AddDays(1)));
         var a = await FeedKit.PlanAsync(ctx, owner, near, change: t => Exact(t, Today.AddDays(2), Today.AddDays(2)));
         var b = await FeedKit.PlanAsync(ctx, owner, mid, change: t => Exact(t, Today.AddDays(3), Today.AddDays(3)));
-        var ev = await FeedKit.EventAsync(ctx, owner, near, t => At(t, IstTime.AtUtc(Today.AddDays(4), 12)));
-        var farEvent = await FeedKit.EventAsync(ctx, owner, mid, t => At(t, IstTime.AtUtc(Today.AddDays(4), 13)));
+        var ev = await FeedKit.EventAsync(ctx, owner, near, t => { t.DistrictId = nearDistrict; At(t, IstTime.AtUtc(Today.AddDays(4), 12)); });
+        var farEvent = await FeedKit.EventAsync(ctx, owner, mid, t => { t.DistrictId = midDistrict; At(t, IstTime.AtUtc(Today.AddDays(4), 13)); });
         var query = FeedKit.All(centre) with { Around = true };
 
         async Task<List<Guid>> Ids(Guid who, bool plus = false)
         {
             await using var read = CreateContext();
-            var outcome = await FeedKit.Reader(Db, read, SocialTestSeams.Limits(4, plus), catalog: catalog).FeedAsync(who, query);
+            var outcome = await FeedKit.Reader(Db, read, SocialTestSeams.Limits(4, plus), catalog: catalog, districts: _districts)
+                .FeedAsync(who, query);
             Assert.True(outcome.Ok, outcome.ErrorType);
             return outcome.Page!.Items.Select(i => i.TripId).ToList();
         }
@@ -336,13 +347,14 @@ public class MixedFeedIntegrationTests(TestDatabase db) : IntegrationTestBase(db
     // ---------------------------------------------------------------- card cover
 
     [IntegrationFact]
-    public async Task A_card_shows_its_first_place_photo_else_the_city_cover()
+    public async Task A_card_shows_the_photo_of_its_own_spot_else_the_city_cover()
     {
         var city = FeedKit.NewCity();
         var (viewer, owner) = await PeopleAsync();
         await using var ctx = CreateContext();
         const string host = "https://res.cloudinary.com/x/image/upload/";
-        var withPhoto = await FeedKit.PlanAsync(ctx, owner, city, change: t => Exact(t, Today.AddDays(1), Today.AddDays(1)));
+        var withPhoto = await FeedKit.PlanAsync(ctx, owner, city,
+            change: t => { Exact(t, Today.AddDays(1), Today.AddDays(1)); t.PlaceRef = "spot:s3"; });
         var without = await FeedKit.PlanAsync(ctx, owner, city, change: t => Exact(t, Today.AddDays(2), Today.AddDays(2)));
         TripPlace Place(short position, string? image) => new()
         {
@@ -355,7 +367,7 @@ public class MixedFeedIntegrationTests(TestDatabase db) : IntegrationTestBase(db
 
         await using var read = CreateContext();
         var page = (await FeedKit.Reader(Db, read, catalog: catalog).FeedAsync(viewer, FeedKit.All(city))).Page!;
-        Assert.Equal(CloudinaryThumb.Apply(host + "second.jpg", CloudinaryThumb.SpotCard), page.Items.Single(c => c.TripId == withPhoto).CoverUrl);
+        Assert.Equal(CloudinaryThumb.Apply(host + "third.jpg", CloudinaryThumb.SpotCard), page.Items.Single(c => c.TripId == withPhoto).CoverUrl);
         Assert.Equal(host + "city.jpg", page.Items.Single(c => c.TripId == without).CoverUrl);
 
         await using var plain = CreateContext();
@@ -369,7 +381,8 @@ public class MixedFeedIntegrationTests(TestDatabase db) : IntegrationTestBase(db
     public async Task The_date_window_keeps_overlapping_plans_open_windows_and_events_on_a_day_inside()
     {
         var city = FeedKit.NewCity();
-        var (viewer, owner) = await PeopleAsync(viewerEventCity: city);
+        var here = await HomeAsync(city);
+        var (viewer, owner) = await PeopleAsync(viewerEventCity: city, viewerDistrict: here);
         await using var ctx = CreateContext();
         var from = Today.AddDays(10);
         var to = Today.AddDays(12);
@@ -379,10 +392,10 @@ public class MixedFeedIntegrationTests(TestDatabase db) : IntegrationTestBase(db
         var startsAfter = await FeedKit.PlanAsync(ctx, owner, city, change: t => Exact(t, to.AddDays(1), to.AddDays(2)));
         var roughOpen = await FeedKit.RoughAsync(ctx, owner, city, t => Rough(t, from));
         var roughClosed = await FeedKit.RoughAsync(ctx, owner, city, t => Rough(t, from.AddDays(-1)));
-        var eventFirstDay = await FeedKit.EventAsync(ctx, owner, city, t => At(t, IstTime.AtUtc(from, 0, 5)));
-        var eventLastDay = await FeedKit.EventAsync(ctx, owner, city, t => At(t, IstTime.AtUtc(to, 23, 55)));
-        var eventDayBefore = await FeedKit.EventAsync(ctx, owner, city, t => At(t, IstTime.AtUtc(from.AddDays(-1), 23, 55)));
-        var eventDayAfter = await FeedKit.EventAsync(ctx, owner, city, t => At(t, IstTime.AtUtc(to.AddDays(1), 0, 5)));
+        var eventFirstDay = await FeedKit.EventAsync(ctx, owner, city, t => { t.DistrictId = here; At(t, IstTime.AtUtc(from, 0, 5)); });
+        var eventLastDay = await FeedKit.EventAsync(ctx, owner, city, t => { t.DistrictId = here; At(t, IstTime.AtUtc(to, 23, 55)); });
+        var eventDayBefore = await FeedKit.EventAsync(ctx, owner, city, t => { t.DistrictId = here; At(t, IstTime.AtUtc(from.AddDays(-1), 23, 55)); });
+        var eventDayAfter = await FeedKit.EventAsync(ctx, owner, city, t => { t.DistrictId = here; At(t, IstTime.AtUtc(to.AddDays(1), 0, 5)); });
 
         var ids = await IdsAsync(viewer, FeedKit.All(city, from: from, to: to));
         Assert.Equal(new[] { endsOnFrom, startsOnTo, roughOpen, eventFirstDay, eventLastDay }.Order(), ids.Order());
@@ -408,7 +421,7 @@ public class MixedFeedIntegrationTests(TestDatabase db) : IntegrationTestBase(db
     // ---------------------------------------------------------------- privacy
 
     [IntegrationFact]
-    public async Task Friends_and_invite_only_outings_are_never_in_a_new_shape()
+    public async Task Friends_and_invite_only_outings_are_never_in_a_new_shape_of_a_stranger()
     {
         var city = FeedKit.NewCity();
         var (viewer, owner) = await PeopleAsync(viewerEventCity: city);
@@ -440,6 +453,7 @@ public class MixedFeedIntegrationTests(TestDatabase db) : IntegrationTestBase(db
         await using (var seed = CreateContext()) district = await DistrictAsync(seed);
         var (viewer, owner) = await PeopleAsync(viewerDistrict: district);
         await using var ctx = CreateContext();
+
         var early = await FeedKit.EventAsync(ctx, owner, city, t => { t.DistrictId = district; At(t, DateTime.UtcNow.AddDays(1)); });
         var late = await FeedKit.EventAsync(ctx, owner, city, t => { t.DistrictId = district; At(t, DateTime.UtcNow.AddDays(2)); });
         await FeedKit.PlanAsync(ctx, owner, city, change: t => t.DistrictId = district);

@@ -13,7 +13,7 @@ using RentNearBy.Infrastructure.Data;
 namespace RentNearBy.Infrastructure.Migrations
 {
     [DbContext(typeof(ApplicationDbContext))]
-    [Migration("20261205113215_InitialCreate")]
+    [Migration("20261205184535_InitialCreate")]
     partial class InitialCreate
     {
         /// <inheritdoc />
@@ -886,7 +886,7 @@ namespace RentNearBy.Infrastructure.Migrations
                         {
                             t.HasCheckConstraint("ck_usernotices_count", "\"Count\" >= 1");
 
-                            t.HasCheckConstraint("ck_usernotices_kind", "\"Kind\" IN ('FriendRequest', 'FriendAccepted', 'PlanInvite', 'PlanJoined', 'MemberRemoved', 'PlanUpdated', 'PlanDeleted', 'PlanHidden', 'LinkJoined', 'FriendJoined', 'PaymentSaidPaid', 'SettleReminder', 'PaymentNotReceived', 'ExpensesChanged', 'ExpenseAdded', 'ShareChanged', 'StayEditApproved', 'StayEditRejected', 'FestivalReminder', 'PlanLimitsChanged', 'PlansStarting', 'JoinRequest', 'JoinAccepted', 'JoinDeclined', 'NearbyPosted', 'ProfileViewsDaily', 'FriendReqWaiting', 'JoinSeatsFull')");
+                            t.HasCheckConstraint("ck_usernotices_kind", "\"Kind\" IN ('FriendRequest', 'FriendAccepted', 'PlanInvite', 'PlanJoined', 'MemberRemoved', 'PlanUpdated', 'PlanDeleted', 'PlanHidden', 'LinkJoined', 'FriendJoined', 'PaymentSaidPaid', 'SettleReminder', 'PaymentNotReceived', 'ExpensesChanged', 'ExpenseAdded', 'ShareChanged', 'StayEditApproved', 'StayEditRejected', 'FestivalReminder', 'PlanLimitsChanged', 'PlansStarting', 'JoinRequest', 'JoinAccepted', 'JoinDeclined', 'NearbyPosted', 'ProfileViewsDaily', 'FriendReqWaiting', 'JoinSeatsFull', 'FriendPosted')");
                         });
 
                     b.HasAnnotation("Npgsql:StorageParameter:autovacuum_vacuum_scale_factor", 0.02);
@@ -1385,6 +1385,34 @@ namespace RentNearBy.Infrastructure.Migrations
                         .IsUnique();
 
                     b.ToTable("DistrictBanners");
+                });
+
+            modelBuilder.Entity("RentNearBy.Core.Entities.FriendPostSend", b =>
+                {
+                    b.Property<Guid>("RecipientId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CreatorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly>("DayIst")
+                        .HasColumnType("date");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid>("TripId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("RecipientId", "CreatorId", "DayIst");
+
+                    b.HasIndex(new[] { "CreatorId" }, "ix_friendpostsends_creator");
+
+                    b.HasIndex(new[] { "DayIst" }, "ix_friendpostsends_day");
+
+                    b.ToTable("FriendPostSends", (string)null);
                 });
 
             modelBuilder.Entity("RentNearBy.Core.Entities.Friends.FriendRequest", b =>
@@ -6170,6 +6198,9 @@ namespace RentNearBy.Infrastructure.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasComputedColumnSql("COALESCE(\"EventAt\", timezone('Asia/Kolkata', \"StartDate\"::timestamp), timezone('Asia/Kolkata', \"WindowUntil\"::timestamp))", true);
 
+                    b.Property<DateTime?>("FriendsNotifiedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime?>("HiddenByAdminAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -6291,12 +6322,12 @@ namespace RentNearBy.Infrastructure.Migrations
                     b.HasIndex(new[] { "FeedAt", "Id" }, "ix_trips_feed_at")
                         .HasFilter("\"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL");
 
-                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "FeedAt", "Id" }, "ix_trips_feed_at"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil" });
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "FeedAt", "Id" }, "ix_trips_feed_at"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil", "DistrictId" });
 
                     b.HasIndex(new[] { "CityKey", "FeedAt", "Id" }, "ix_trips_feed_city_at")
                         .HasFilter("\"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL");
 
-                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "CityKey", "FeedAt", "Id" }, "ix_trips_feed_city_at"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats", "Kind", "DateMode", "StartDate", "EndDate", "WindowUntil" });
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "CityKey", "FeedAt", "Id" }, "ix_trips_feed_city_at"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats", "Kind", "DateMode", "StartDate", "EndDate", "WindowUntil", "DistrictId" });
 
                     b.HasIndex(new[] { "CityKey", "EventAt", "Id" }, "ix_trips_feed_city_events")
                         .HasFilter("\"Kind\" = 'E' AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL");
@@ -6314,11 +6345,17 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "DistrictId", "EventAt", "Id" }, "ix_trips_feed_district_events"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats" });
 
+                    b.HasIndex(new[] { "DistrictId", "CreatedAt", "Id" }, "ix_trips_feed_district_new_events")
+                        .IsDescending(false, true, true)
+                        .HasFilter("\"Kind\" = 'E' AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "DistrictId", "CreatedAt", "Id" }, "ix_trips_feed_district_new_events"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats" });
+
                     b.HasIndex(new[] { "CreatedAt", "Id" }, "ix_trips_feed_new")
                         .IsDescending()
                         .HasFilter("\"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL AND \"MemberCount\" = 0");
 
-                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "CreatedAt", "Id" }, "ix_trips_feed_new"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil" });
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "CreatedAt", "Id" }, "ix_trips_feed_new"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil", "DistrictId" });
 
                     b.HasIndex(new[] { "CreatedAt", "Id" }, "ix_trips_feed_new_events")
                         .IsDescending()
@@ -6336,13 +6373,21 @@ namespace RentNearBy.Infrastructure.Migrations
                         .IsDescending(true, false, false)
                         .HasFilter("\"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL AND \"MemberCount\" > 0");
 
-                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "MemberCount", "FeedAt", "Id" }, "ix_trips_feed_popular"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil" });
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "MemberCount", "FeedAt", "Id" }, "ix_trips_feed_popular"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil", "DistrictId" });
 
                     b.HasIndex(new[] { "CreatedAt", "Id" }, "ix_trips_feed_women")
                         .IsDescending()
                         .HasFilter("\"Kind\" = 'P' AND \"JoinGender\" = 'F' AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL");
 
                     NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "CreatedAt", "Id" }, "ix_trips_feed_women"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats" });
+
+                    b.HasIndex(new[] { "CreatedAt" }, "ix_trips_friend_notify_pending")
+                        .HasFilter("\"FriendsNotifiedAt\" IS NULL AND \"Visibility\" IN ('P','F')");
+
+                    b.HasIndex(new[] { "OwnerUserId" }, "ix_trips_friends_open")
+                        .HasFilter("\"State\" = 'A' AND \"Visibility\" <> 'P' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "OwnerUserId" }, "ix_trips_friends_open"), new[] { "Kind", "Visibility", "FeedAt", "CreatedAt", "EventAt", "CityKey", "DistrictId", "MemberCount", "JoinGender", "EndsAt", "DateMode" });
 
                     b.HasIndex(new[] { "OwnerUserId" }, "ix_trips_locked_owner")
                         .HasFilter("\"LockedAt\" IS NOT NULL");
@@ -7568,6 +7613,21 @@ namespace RentNearBy.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("District");
+                });
+
+            modelBuilder.Entity("RentNearBy.Core.Entities.FriendPostSend", b =>
+                {
+                    b.HasOne("RentNearBy.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("CreatorId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("RentNearBy.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("RecipientId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("RentNearBy.Core.Entities.Friends.FriendRequest", b =>

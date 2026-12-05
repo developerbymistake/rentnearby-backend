@@ -99,8 +99,8 @@ public class ScaleFeedQueryPlanTests(TestDatabase db, ITestOutputHelper output) 
             ("PlansWomenSql", "ix_trips_feed_women", First),
             ("EventsNewestSql", "ix_trips_feed_new_events", First),
             ("PlansCitySql", "ix_trips_feed_city_plans", First),
-            ("EventsCitySql", "ix_trips_feed_city_events",
-                new(First) { ["@at"] = "'0001-01-01T00:00:00Z'::timestamptz", ["@id"] = "'00000000-0000-0000-0000-000000000000'::uuid" }),
+            ("EventsNewestDistrictSql", "ix_trips_feed_district_new_events",
+                new(First) { ["@district"] = "'5ca1e000-0000-4000-8000-00000000d157'::uuid" }),
         };
         foreach (var (field, index, args) in cases)
         {

@@ -199,27 +199,18 @@ public class ExploreModelPinTests
     // ------------------------------------------------------------------------------------------------------ event scope
 
     [Fact]
-    public void Event_scope_is_none_own_city_or_all()
+    public void Event_scope_is_none_own_district_or_all()
     {
+        var district = new Guid("fdd36ed4-90b2-547c-a735-ba175ca0e511");
         Assert.Equal(EventScope.None, EventScope.Of(null, travelMode: false));
-        Assert.Equal(EventScope.City(210000001), EventScope.Of(210000001, travelMode: false));
-        Assert.Equal(EventScope.All, EventScope.Of(210000001, travelMode: true));
+        Assert.Equal(EventScope.InDistrict(district), EventScope.Of(district, travelMode: false));
+        Assert.Equal(EventScope.All, EventScope.Of(district, travelMode: true));
         Assert.Equal(EventScope.All, EventScope.Of(null, travelMode: true));
         Assert.Equal("e0", EventScope.None.KeyPart);
-        Assert.Equal("ec210000001", EventScope.City(210000001).KeyPart);
+        Assert.Equal("edfdd36ed490b2547ca735ba175ca0e511", EventScope.InDistrict(district).KeyPart);
         Assert.Equal("ea", EventScope.All.KeyPart);
         Assert.False(EventScope.None.AllEvents);
-        Assert.Null(EventScope.None.EventCity);
-    }
-
-    // A list of ONE city: events on for the viewer's own event city or with Travel mode, else plans only.
-    [Fact]
-    public void Event_scope_of_a_city_list()
-    {
-        Assert.Equal(EventScope.All, EventScope.City(210000001).ForCity(210000001));
-        Assert.Equal(EventScope.None, EventScope.City(210000001).ForCity(210000042));
-        Assert.Equal(EventScope.None, EventScope.None.ForCity(210000001));
-        Assert.Equal(EventScope.All, EventScope.All.ForCity(210000042));
+        Assert.Null(EventScope.None.District);
     }
 
     // ----------------------------------------------------------------------------------------------- destinations rail

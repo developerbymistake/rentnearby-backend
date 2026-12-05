@@ -5,6 +5,8 @@ using RentNearBy.Core.Models.Outings;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Services.Outings;
 using RentNearBy.Tests.Data;
+using RentNearBy.Tests.Support.Buddy;
+using RentNearBy.Tests.Support.Friends;
 
 namespace RentNearBy.Tests.Integration.Outings;
 
@@ -48,14 +50,14 @@ public class ExploreFeedQueryPlanTests(TestDatabase db, ITestOutputHelper output
 
     private static string At(DateTime utc) => $"'{utc:yyyy-MM-ddTHH:mm:ss}Z'::timestamptz";
 
-    private static Dictionary<string, string> Args(bool allEvents, long? eventCity = null)
+    private static Dictionary<string, string> Args(bool allEvents, Guid? eventDistrict = null)
     {
         var today = IstTime.TodayIst(DateTime.UtcNow);
         return new Dictionary<string, string>
         {
             ["@at"] = At(IstTime.IstMidnightUtc(today)), ["@id"] = "'00000000-0000-0000-0000-000000000000'::uuid", ["@take"] = "21",
             ["@who"] = "NULL", ["@city"] = (CityBase + 7).ToString(CultureInfo.InvariantCulture),
-            ["@allEvents"] = allEvents ? "true" : "false", ["@eventCity"] = eventCity is { } c ? c.ToString(CultureInfo.InvariantCulture) : "NULL::bigint",
+            ["@allEvents"] = allEvents ? "true" : "false", ["@eventDistrict"] = eventDistrict is { } d ? $"'{d}'::uuid" : "NULL::uuid",
             ["@district"] = $"'{ScaleDistrict}'::uuid",
             ["@from"] = $"'{today.AddDays(5):yyyy-MM-dd}'::date", ["@to"] = $"'{today.AddDays(20):yyyy-MM-dd}'::date",
             ["@fromAt"] = At(IstTime.IstMidnightUtc(today.AddDays(5))), ["@toAt"] = At(IstTime.IstMidnightUtc(today.AddDays(21))),
@@ -77,7 +79,7 @@ public class ExploreFeedQueryPlanTests(TestDatabase db, ITestOutputHelper output
         var cases = new (string Field, string Index, Dictionary<string, string> Args)[]
         {
             ("AllByStartSql", "ix_trips_feed_at", Args(true)),
-            ("AllByStartSql", "ix_trips_feed_at", Args(false, CityBase + 7)),
+            ("AllByStartSql", "ix_trips_feed_at", Args(false, ScaleDistrict)),
             ("AllPopularSql", "ix_trips_feed_popular", Args(true)),
             ("AllPopularSql", "ix_trips_feed_popular", Args(false)),
             ("AllPopularSql", "ix_trips_feed_new", Args(false)),
@@ -87,6 +89,7 @@ public class ExploreFeedQueryPlanTests(TestDatabase db, ITestOutputHelper output
             ("AllCitySql", "ix_trips_feed_city_at", oldest),
             ("AllCityDatesSql", "ix_trips_feed_city_at", new(oldest) { ["@allEvents"] = "true" }),
             ("EventsDistrictSql", "ix_trips_feed_district_events", oldest),
+            ("EventsNewestDistrictSql", "ix_trips_feed_district_new_events", new(Args(false)) { ["@at"] = At(DateTime.UtcNow.AddDays(1)) }),
         };
         foreach (var (field, index, args) in cases)
         {
@@ -130,6 +133,42 @@ public class ExploreFeedQueryPlanTests(TestDatabase db, ITestOutputHelper output
             new Dictionary<string, string>(Args(true)) { ["@at"] = "'0001-01-01T00:00:00Z'::timestamptz" });
         Assert.Contains("ix_trips_feed_at", plan);
         Assert.InRange(ScaleFeedQueryPlanTests.TopBuffers(plan), 0, ScaleFeedQueryPlanTests.BufferBudget);
+    }
+
+    // The viewer's own statement of every list: friends, own and joined rows are reached by their owner or member keys.
+    [IntegrationFact]
+    public async Task The_personal_statements_never_scan_trips()
+    {
+        await using var ctx = await SeededAsync();
+        var viewer = (await BuddySeed.UsersAsync(ctx, 1))[0];
+        var owners = await ctx.Database.SqlQueryRaw<Guid>(
+            $"""SELECT DISTINCT t."OwnerUserId" AS "Value" FROM "Trips" t WHERE t."CityKey" = {CityBase + 7} LIMIT 10""").ToListAsync();
+        await FriendSeed.FriendsAsync(ctx, viewer, owners);
+
+        var keys = $"ARRAY[{CityBase + 7},{CityBase + 8}]::bigint[]";
+        var args = new Dictionary<string, string>(Args(false, ScaleDistrict))
+        {
+            ["@me"] = $"'{viewer}'::uuid", ["@m"] = "NULL::smallint", ["@keys"] = keys, ["@eventKeys"] = keys,
+            ["@until"] = At(DateTime.UtcNow.AddDays(20)),
+        };
+        var newest = new Dictionary<string, string>(args) { ["@at"] = At(DateTime.UtcNow.AddDays(1)) };
+        var shapes = new (FeedShape Shape, bool Dates, int? Days, Dictionary<string, string> Args)[]
+        {
+            (FeedShape.PlansAll, false, null, newest), (FeedShape.EventsNewest, false, null, newest),
+            (FeedShape.EventsDistrict, false, null, args), (FeedShape.AllByStart, false, null, args),
+            (FeedShape.AllByStart, false, 7, args), (FeedShape.AllPopular, false, null, args),
+            (FeedShape.AllCity, false, null, args), (FeedShape.AllCity, true, null, args),
+            (FeedShape.AllAround, false, null, args), (FeedShape.AllAround, true, null, args),
+        };
+        foreach (var (shape, dates, days, bound) in shapes)
+        {
+            var spec = new FeedPageSpec(shape, "plan", null, [], null, From: dates ? default(DateOnly) : null,
+                To: dates ? default(DateOnly) : null, Days: days);
+            var sql = OutingFeedReader.PersonalSql(spec);
+            var plan = await ScaleSupport.ExplainAnalyzeAsync(ctx, ScaleFeedQueryPlanTests.Bind(sql, bound));
+            output.WriteLine($"{shape}:\n{plan}");
+            Assert.DoesNotContain("Seq Scan on \"Trips\"", plan);
+        }
     }
 
     [IntegrationFact]

@@ -109,6 +109,8 @@ public static class NotificationTypes
     // The Sunday "friend requests are waiting" push, and a waiting join request closed because the seats filled.
     public const string FriendRequestsWaiting = "FriendRequestsWaiting";
     public const string JoinSeatsFull = "JoinSeatsFull";
+    // A friend created a trip or an event (NotifyPlanUpdates), at most one per creator per IST day.
+    public const string FriendNewOuting = "FriendNewOuting";
     // Travel levels (spec C): Notifications inbox row + outbox push, once per reached level (key levelup:{user}:{level}).
     public const string TravelLevelUp = "TravelLevelUp";
     // Owner roles (contract 5.3, R-0): outbox pushes with NotificationId null; the stored ones live in UserNotices.
@@ -154,7 +156,7 @@ public static class NotificationTypes
         TripPaymentWithdrawn, TripPaymentNotReceived,
         SocialJoinRequest, SocialJoinAccepted, SocialChatMessage,
         SocialTripChatMessage, SocialNearbyTrips, SocialJoinRequestsFull, PlanHidden, LinkJoined, FriendJoined, ProfileViewed,
-        FriendRequestsWaiting, JoinSeatsFull,
+        FriendRequestsWaiting, JoinSeatsFull, FriendNewOuting,
     ];
 
     // The lowercase-snake value sent as the FCM data payload's "notification_type" key — kept
@@ -253,6 +255,7 @@ public static class NotificationTypes
         [ProfileViewed] = "profile_viewed",
         [FriendRequestsWaiting] = "friend_requests_waiting",
         [JoinSeatsFull] = "join_seats_full",
+        [FriendNewOuting] = "friend_new_outing",
         [TravelLevelUp] = "travel_level_up",
         [StayEditApproved] = "stay_edit_approved",
         [StayEditRejected] = "stay_edit_rejected",

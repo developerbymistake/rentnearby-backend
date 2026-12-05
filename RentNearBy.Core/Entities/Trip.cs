@@ -58,6 +58,8 @@ public class Trip
     public DateTime? LockedAt { get; set; }
     public DateTime? HiddenByAdminAt { get; set; }
     public DateTime? NearbyNotifiedAt { get; set; }
+    // Null = the friend notice job has not looked at this row yet.
+    public DateTime? FriendsNotifiedAt { get; set; }
     public DateTime? CompletedAt { get; set; }
     public DateTime? DeletedAt { get; set; }
     // Set once when this trip raised the owner's CompletedTripsCount (TripCompletionCounter).

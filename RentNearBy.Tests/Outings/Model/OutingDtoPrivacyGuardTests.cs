@@ -89,15 +89,15 @@ public class OutingDtoPrivacyGuardTests
     public void InboxAndNotices_AllowedProperties()
     {
         Assert.Equal(Sorted("Kind", "Id", "Person", "TripId", "TripTitle", "TripKind", "Note", "CreatedAt"), Names(typeof(RequestInboxRowDto)));
-        Assert.Equal(Sorted("Id", "Kind", "Actor", "TripId", "TripTitle", "TripKind", "CreatedAt", "Read", "Count"), Names(typeof(NoticeRowDto)));
+        Assert.Equal(Sorted("Id", "Kind", "Actor", "TripId", "TripTitle", "TripKind", "CreatedAt", "Read", "Count", "PlaceName"), Names(typeof(NoticeRowDto)));
         Assert.Equal(Sorted("TripId", "Scope"), Names(typeof(PlanChangedDto)));
     }
 
-    // /social/me: limits, counts, plus, eventCity, serverNow; no friend quota and no static catalog.
+    // /social/me: limits, counts, plus, eventCity, eventDistrict, serverNow; no friend quota and no static catalog.
     [Fact]
     public void SocialMe_AllowedProperties()
     {
-        Assert.Equal(Sorted("GuidelinesAccepted", "Profile", "Limits", "Counts", "Plus", "EventCity", "ServerNow"), Names(typeof(SocialMeDto)));
+        Assert.Equal(Sorted("GuidelinesAccepted", "Profile", "Limits", "Counts", "Plus", "EventCity", "EventDistrict", "ServerNow"), Names(typeof(SocialMeDto)));
         Assert.Equal(Sorted("Plans", "Events", "JoinRequests", "PlanState", "GenderOnlyTrips", "WomenOnlyOpen", "NearMe", "TravelMode", "ProfileViews", "GroupChat",
             "PeopleSearch", "CanUpgrade"),
             Names(typeof(SocialLimitsDto)));

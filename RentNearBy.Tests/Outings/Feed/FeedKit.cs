@@ -102,6 +102,15 @@ public static class FeedKit
             => Task.FromResult(Active.GetValueOrDefault(districtId));
     }
 
+    // An active district row without a boundary (the list rule compares district ids only) and its ref.
+    public static async Task<DistrictRefDto> DistrictRowAsync(ApplicationDbContext db, bool active = true)
+    {
+        var district = Districts.New("District " + Guid.NewGuid().ToString("N")[..8]);
+        await db.Database.ExecuteSqlAsync(
+            $"INSERT INTO \"Districts\" (\"Id\", \"Name\", \"StateName\", \"IsActive\") VALUES ({district.Id}, {district.Name}, 'Test', {active})");
+        return district;
+    }
+
     public static OutingFeedReader Reader(
         TestDatabase db, ApplicationDbContext ctx, ISeekerLimits? limits = null, IFeedPageStore? store = null, ITripCityCatalog? catalog = null,
         Func<ApplicationDbContext>? pageContext = null, OutingMetrics? metrics = null, IOwnDistrict? districts = null, TimeProvider? clock = null)

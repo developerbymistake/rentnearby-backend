@@ -171,6 +171,8 @@ public sealed class SocialProfileService(
             dto.Profile = MyProfileOf(head.UserId, head.Name, head.Username, head.PhotoUrl, head.CompletedTripsCount, profile, Now);
             if (profile.EventCityKey is { } key && (await cities.FindAsync(key)).City is { } city)
                 dto.EventCity = new CityKeyNameDto { Key = city.CityKey, Name = city.Name };
+            // Memoised per district: no statement once warm.
+            dto.EventDistrict = (await ownDistrict.OfViewerAsync(profile.OwnDistrictId, ct)).District;
         }
         return dto;
     }

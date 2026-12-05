@@ -25,11 +25,12 @@ public sealed class ExploreReader(
         var head = await facts.HeadAsync(me, ct);
         if (head is null) return ExploreOutcome<ExploreHomeDto>.Fail(NoUser);
         var limits = seekerLimits.ComputeFrom(head);
-        var scope = EventScope.Of(head.Profile?.EventCityKey, limits.TravelMode);
+        var mine = await ownDistrict.OfViewerAsync(head.Profile?.OwnDistrictId, ct);
+        var scope = EventScope.Of(mine.District?.Id, limits.TravelMode);
 
-        var trendingIds = await feed.RailIdsAsync(FeedSorts.Popular, scope, OutingLimits.RailMax, ct);
-        var upcomingIds = await feed.RailIdsAsync(FeedSorts.Start, scope, OutingLimits.RailMax, ct);
-        var latestIds = await feed.LatestEventIdsAsync(ct);
+        var trendingIds = await feed.RailIdsAsync(me, FeedSorts.Popular, scope, OutingLimits.RailMax, ct);
+        var upcomingIds = await feed.RailIdsAsync(me, FeedSorts.Start, scope, OutingLimits.RailMax, ct);
+        var latestIds = await feed.LatestEventIdsAsync(me, scope, ct);
         var cards = await feed.CardsAsync(me, trendingIds.Concat(upcomingIds).Concat(latestIds).Distinct().ToList(), ct);
         var byId = new Dictionary<Guid, OutingCardDto>(cards.Count);
         foreach (var card in cards) byId.TryAdd(card.TripId, card);

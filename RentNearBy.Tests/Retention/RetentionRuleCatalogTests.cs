@@ -10,7 +10,7 @@ public class RetentionRuleCatalogTests
     private static readonly string[] ExpectedNames =
     {
         "NotificationEvents", "NotificationLogs", "TripPushLogs", "DeviceTokens", "AdminDeviceTokens", "Chat",
-        "OutboxMessages", "TripReminderRuns", "TripShortlistItems", "TripOffers", "TripEnquiries", "TripEnquiryOrphans",
+        "OutboxMessages", "TripReminderRuns", "FriendPostSends", "TripShortlistItems", "TripOffers", "TripEnquiries", "TripEnquiryOrphans",
         "Sessions", "AdminSessions", "StayJobs", "BannerDismissals",
         "DueActions", "TaxiRequests",
         "FriendRequests", "UserNotices", "TripPaymentsEnded", "TripMemberInvites",
@@ -101,7 +101,7 @@ public class RetentionRuleCatalogTests
 
     [Fact]
     public void Exempt_rules_are_exactly_the_rolling_ones()
-        => Assert.Equal(new[] { "DueActions", "OutboxMessages", "TaxiDayOffs", "TripReminderRuns", "TripShortlistItems", "UserNotices" },
+        => Assert.Equal(new[] { "DueActions", "FriendPostSends", "OutboxMessages", "TaxiDayOffs", "TripReminderRuns", "TripShortlistItems", "UserNotices" },
             Rules().Where(r => r.GuardExempt).Select(r => r.Name).OrderBy(x => x));
 
     [Fact]

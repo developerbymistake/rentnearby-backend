@@ -10,13 +10,23 @@ using StackExchange.Redis;
 
 namespace RentNearBy.Infrastructure.Services.Outings;
 
+// The sort key of one id of a feed page: SortAt in ticks and, on the most-members list only, the member count.
+public readonly record struct FeedSortKey(long Ticks, int Members);
+
 // One id page of the feed: up to 20 ids in feed order and the signed cursor of the next page (null at the end).
 public sealed record FeedIdPage(IReadOnlyList<Guid> Ids, string? NextCursor)
 {
     public static readonly FeedIdPage Empty = new([], null);
 
-    // "next|id,id,...": ids in N format; an empty next is the end.
-    public string Serialize() => (NextCursor ?? string.Empty) + "|" + string.Join(',', Ids.Select(i => i.ToString("N")));
+    public IReadOnlyList<FeedSortKey>? Keys { get; init; }
+
+    // "next|id,id,...": ids in N format; an empty next is the end. A keyed page writes id:ticks:members per id.
+    public string Serialize() => (NextCursor ?? string.Empty) + "|" + string.Join(',', Ids.Select(Part));
+
+    private string Part(Guid id, int i)
+        => Keys is { } keys
+            ? string.Create(CultureInfo.InvariantCulture, $"{id:N}:{keys[i].Ticks}:{keys[i].Members}")
+            : id.ToString("N");
 
     public static FeedIdPage? Parse(string? value)
     {
@@ -27,12 +37,21 @@ public sealed record FeedIdPage(IReadOnlyList<Guid> Ids, string? NextCursor)
         var body = value[(bar + 1)..];
         if (body.Length == 0) return new FeedIdPage([], next);
         var ids = new List<Guid>();
+        List<FeedSortKey>? keys = null;
         foreach (var part in body.Split(','))
         {
-            if (!Guid.TryParseExact(part, "N", out var id)) return null;
+            var fields = part.Split(':');
+            if (fields.Length is not (1 or 3) || !Guid.TryParseExact(fields[0], "N", out var id)) return null;
+            if (fields.Length == 3)
+            {
+                if (!long.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out var ticks)
+                    || !int.TryParse(fields[2], NumberStyles.None, CultureInfo.InvariantCulture, out var members)) return null;
+                (keys ??= []).Add(new FeedSortKey(ticks, members));
+            }
             ids.Add(id);
+            if (keys is not null && keys.Count != ids.Count) return null;
         }
-        return new FeedIdPage(ids, next);
+        return new FeedIdPage(ids, next) { Keys = keys };
     }
 }
 
@@ -40,14 +59,16 @@ public sealed record FeedIdPage(IReadOnlyList<Guid> Ids, string? NextCursor)
 // version are the same and it is younger than its reader's age limit.
 public sealed record DestinationMemo(string Counts, string CatalogVersion, long BuiltAtMs, IReadOnlyList<DestinationDto> Items);
 
-// Key family pf:{kind}:{scope}:{who}:{cursor} (kind p | e; scope all | c{cityKey} | n{cityKey} | r{cityKey} | d{districtId} | latest; who x | A | M | F;
-// cursor 0 for the first page, else the signed cursor). Bounded: a cursor is signed and only depths 1..5 are stored.
-// Mixed pages (plans and events): pf:a:{sort}:{scope}:{eventScope}:{who}:{cursor}. People pools pp:*, destination counts pd:top.
+// Key family pf2:{kind}:{scope}:{who}:{cursor} (kind p | e; scope all | c{cityKey} | n{cityKey}[:d{districtId}] | r{cityKey} |
+// d{districtId} | latest:{eventScope}; who x | A | M | F; cursor 0 for the first page, else the signed cursor). Bounded: a
+// cursor is signed and only depths 1..5 are stored. Mixed pages (plans and events): pf2:a:{sort}:{scope}:{eventScope}:{who}:{cursor}.
+// People pools pp:*, destination counts pd:top.
 public static class OutingFeedKeys
 {
-    public const string Prefix = "pf:";
+    // Shared pages hold public rows only; a viewer's own, friends' or invited rows never enter the cache.
+    public const string Prefix = "pf2:";
     public const string ScopeAll = "all";
-    // Events only, newest created first (pf:e:latest:x:0).
+    // Events only, newest created first (pf2:e:latest:ea:x:0).
     public const string ScopeLatest = "latest";
     public const string PeoplePrefix = "pp:";
     public const string PeoplePoolAll = PeoplePrefix + "all";
@@ -59,13 +80,15 @@ public static class OutingFeedKeys
 
     public static string DistrictScope(Guid districtId) => "d" + districtId.ToString("N");
 
+    public static string LatestScope(string eventScope) => ScopeLatest + ":" + eventScope;
+
     // "Near <City>": the other catalog cities around one city.
     public static string AroundScope(long cityKey) => "r" + cityKey.ToString(CultureInfo.InvariantCulture);
 
     // The cursor scope of the most-members list (KeysetCursor.SignList), the same for the parser and the page loader.
     public static string PopularList(string? who) => "popular:" + (string.IsNullOrEmpty(who) ? "x" : who);
 
-    // sort = FeedSorts.Start | Popular; scope = ScopeAll | CityScope; eventScope = EventScope.KeyPart (e0 | ec{city} | ea).
+    // sort = FeedSorts.Start | Popular; scope = ScopeAll | CityScope; eventScope = EventScope.KeyPart (e0 | ed{district} | ea).
     public static string Mixed(string sort, string scope, string eventScope, string? who, string? cursor, int limit)
     {
         var w = string.IsNullOrEmpty(who) ? "x" : who;

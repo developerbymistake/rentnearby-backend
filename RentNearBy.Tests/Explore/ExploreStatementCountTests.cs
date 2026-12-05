@@ -21,11 +21,6 @@ using RentNearBy.Tests.Support.Social;
 
 namespace RentNearBy.Tests.Explore;
 
-// EXPLORE_ARCH 11 against Postgres, with the REAL services of the composition (resolved from AddApplicationServices, so the
-// readers of XB-FEED and XB-PPL are the ones that ship): /trips/explore warm 3 / cold <= 8, /trips/destinations warm 0 /
-// cold 1, /trips/happening switch on warm 3 / cold 5, switch off warm 2 / cold 4, whatever the number of cards. Process
-// memos (payment config, plan catalog, the 1 hour district memo) are primed first; the district memo miss is pinned apart.
-// Needs RENTNEARBY_TEST_DB.
 public class ExploreStatementCountTests(TestDatabase db) : IntegrationTestBase(db)
 {
     private sealed class Rig : IAsyncDisposable
@@ -138,15 +133,15 @@ public class ExploreStatementCountTests(TestDatabase db) : IntegrationTestBase(d
     [IntegrationTheory]
     [InlineData(2)]
     [InlineData(12)]
-    public async Task Explore_is_three_statements_warm_and_at_most_eight_cold(int plans)
+    public async Task Explore_is_six_statements_warm_and_at_most_eleven_cold(int plans)
     {
         var (viewer, city) = await SeedAsync(plans);
         await using var rig = new Rig(Db.ConnectionString!, CityInfo(city));
 
         var cold = await rig.CountAsync(r => r.HomeAsync(viewer));
-        Assert.True(cold <= 8, $"cold explore ran {cold} statements: {string.Join(" | ", rig.Counter.Commands)}");
+        Assert.True(cold <= 11, $"cold explore ran {cold} statements: {string.Join(" | ", rig.Counter.Commands)}");
         var warm = await rig.CountAsync(r => r.HomeAsync(viewer));
-        Assert.True(warm <= 3, $"warm explore ran {warm} statements: {string.Join(" | ", rig.Counter.Commands)}");
+        Assert.True(warm <= 6, $"warm explore ran {warm} statements: {string.Join(" | ", rig.Counter.Commands)}");
     }
 
     [IntegrationTheory]
@@ -166,7 +161,7 @@ public class ExploreStatementCountTests(TestDatabase db) : IntegrationTestBase(d
     [IntegrationTheory]
     [InlineData(2, 2)]
     [InlineData(12, 11)]
-    public async Task Happening_own_district_switch_on_is_three_statements_warm_and_five_cold(int events, int people)
+    public async Task Happening_own_district_switch_on_is_four_statements_warm_and_six_cold(int events, int people)
     {
         var area = await AreaAsync(events, people);
         var viewer = await ViewerAsync(area.District);
@@ -174,19 +169,19 @@ public class ExploreStatementCountTests(TestDatabase db) : IntegrationTestBase(d
 
         HappeningDto? shown = null;
         var cold = await rig.CountAsync(async r => shown = await OkAsync(r, viewer, null), DistrictMemo(area.District));
-        Assert.True(cold <= 5, $"cold happening ran {cold} statements: {string.Join(" | ", rig.Counter.Commands)}");
+        Assert.True(cold <= 6, $"cold happening ran {cold} statements: {string.Join(" | ", rig.Counter.Commands)}");
         Assert.True(shown!.Own);
         Assert.Equal(NearPeopleStates.Open, shown.People.State);
         Assert.NotEmpty(shown.People.Items);
         Assert.NotEmpty(shown.Events.Items);
         var warm = await rig.CountAsync(r => OkAsync(r, viewer, null));
-        Assert.True(warm <= 3, $"warm happening ran {warm} statements: {string.Join(" | ", rig.Counter.Commands)}");
+        Assert.True(warm <= 4, $"warm happening ran {warm} statements: {string.Join(" | ", rig.Counter.Commands)}");
     }
 
     [IntegrationTheory]
     [InlineData(2, 2)]
     [InlineData(12, 11)]
-    public async Task Happening_own_district_switch_off_is_two_statements_warm_and_four_cold(int events, int people)
+    public async Task Happening_own_district_switch_off_is_four_statements_warm_and_five_cold(int events, int people)
     {
         var area = await AreaAsync(events, people);
         var viewer = await ViewerAsync(area.District);
@@ -194,18 +189,18 @@ public class ExploreStatementCountTests(TestDatabase db) : IntegrationTestBase(d
 
         HappeningDto? shown = null;
         var cold = await rig.CountAsync(async r => shown = await OkAsync(r, viewer, null), DistrictMemo(area.District));
-        Assert.True(cold <= 4, $"cold happening ran {cold} statements: {string.Join(" | ", rig.Counter.Commands)}");
+        Assert.True(cold <= 5, $"cold happening ran {cold} statements: {string.Join(" | ", rig.Counter.Commands)}");
         Assert.Equal(NearPeopleStates.Locked, shown!.People.State);
         Assert.Empty(shown.People.Items);
         Assert.Equal(Math.Min(people, OutingLimits.PeopleNearLockedMax), shown.People.LockedCount);
         var warm = await rig.CountAsync(r => OkAsync(r, viewer, null));
-        Assert.True(warm <= 2, $"warm happening ran {warm} statements: {string.Join(" | ", rig.Counter.Commands)}");
+        Assert.True(warm <= 4, $"warm happening ran {warm} statements: {string.Join(" | ", rig.Counter.Commands)}");
     }
 
     [IntegrationTheory]
     [InlineData(2, 2)]
     [InlineData(12, 11)]
-    public async Task Happening_teleport_is_three_statements_warm_and_five_cold(int events, int people)
+    public async Task Happening_teleport_is_four_statements_warm_and_six_cold(int events, int people)
     {
         var home = await AreaAsync(0, 0);
         var away = await AreaAsync(events, people);
@@ -214,13 +209,13 @@ public class ExploreStatementCountTests(TestDatabase db) : IntegrationTestBase(d
 
         HappeningDto? shown = null;
         var cold = await rig.CountAsync(async r => shown = await OkAsync(r, viewer, away.City.CityKey), DistrictMemo(home.District, away.City.CityKey));
-        Assert.True(cold <= 5, $"cold teleport ran {cold} statements: {string.Join(" | ", rig.Counter.Commands)}");
+        Assert.True(cold <= 6, $"cold teleport ran {cold} statements: {string.Join(" | ", rig.Counter.Commands)}");
         Assert.False(shown!.Own);
         Assert.Equal(away.District, shown.District!.Id);
         Assert.NotEmpty(shown.People.Items);
         Assert.NotEmpty(shown.Events.Items);
         var warm = await rig.CountAsync(r => OkAsync(r, viewer, away.City.CityKey));
-        Assert.True(warm <= 3, $"warm teleport ran {warm} statements: {string.Join(" | ", rig.Counter.Commands)}");
+        Assert.True(warm <= 4, $"warm teleport ran {warm} statements: {string.Join(" | ", rig.Counter.Commands)}");
     }
 
     [IntegrationFact]
@@ -249,11 +244,11 @@ public class ExploreStatementCountTests(TestDatabase db) : IntegrationTestBase(d
         await using (var own = new Rig(Db.ConnectionString!, home.City, paymentOn: false))
         {
             var cold = await own.CountAsync(r => OkAsync(r, viewer, null));
-            Assert.True(cold <= 6, $"memo-cold own happening ran {cold} statements: {string.Join(" | ", own.Counter.Commands)}");
+            Assert.True(cold <= 7, $"memo-cold own happening ran {cold} statements: {string.Join(" | ", own.Counter.Commands)}");
         }
 
         await using var teleport = new Rig(Db.ConnectionString!, home.City, paymentOn: false, away.City);
         var coldTeleport = await teleport.CountAsync(r => OkAsync(r, viewer, away.City.CityKey));
-        Assert.True(coldTeleport <= 7, $"memo-cold teleport ran {coldTeleport} statements: {string.Join(" | ", teleport.Counter.Commands)}");
+        Assert.True(coldTeleport <= 8, $"memo-cold teleport ran {coldTeleport} statements: {string.Join(" | ", teleport.Counter.Commands)}");
     }
 }

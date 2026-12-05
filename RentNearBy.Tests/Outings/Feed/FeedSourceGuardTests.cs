@@ -17,6 +17,7 @@ public class FeedSourceGuardTests
     [
         "RentNearBy.Infrastructure/Services/Outings/OutingFeedReader.cs",
         "RentNearBy.Infrastructure/Services/Outings/OutingFeedCache.cs",
+        "RentNearBy.Infrastructure/Services/Outings/FeedMerge.cs",
         "RentNearBy.Infrastructure/Services/Outings/DestinationCounts.cs",
         "RentNearBy.Infrastructure/Services/Outings/OwnDistrictResolver.cs",
         "RentNearBy.Infrastructure/Services/Outings/OutingHideService.cs",

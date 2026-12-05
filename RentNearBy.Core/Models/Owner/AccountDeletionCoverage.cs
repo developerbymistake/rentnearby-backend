@@ -62,6 +62,7 @@ public static class AccountDeletionCoverage
         new(FriendSql.FriendshipsTable, DeletionModes.Cascade | DeletionModes.Participant,
             "Users cascade on both ends; FriendAccountDeletion runs first and lowers the other side's FriendCount."),
         new(FriendSql.FriendRequestsTable, DeletionModes.Cascade | DeletionModes.Participant, "Users cascade on both ends; FriendAccountDeletion runs first."),
+        new("FriendPostSends", DeletionModes.Cascade, "Users cascade on both RecipientId and CreatorId; ids and a day only."),
         new("TripMembers", DeletionModes.Cascade | DeletionModes.Participant, "Users cascade on UserId; OutingDeletionParticipant tells the members."),
 
         new("DeletedAccountRecords", DeletionModes.Anonymised,

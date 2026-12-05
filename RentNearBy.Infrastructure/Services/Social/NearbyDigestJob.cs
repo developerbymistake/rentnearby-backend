@@ -6,6 +6,7 @@ using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Interfaces.Buddy;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Buddy;
+using RentNearBy.Core.Models.Friends;
 using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Data;
@@ -61,7 +62,7 @@ public sealed class NearbyDigestJob(
     // the cost per outing is bounded by constants, never by the number of users.
     internal static readonly string ChunkSql = $"""
         WITH posts AS MATERIALIZED (
-          SELECT t."Id", t."OwnerUserId", t."JoinGender", t."DistrictId",
+          SELECT t."Id", t."OwnerUserId", t."JoinGender", t."DistrictId", t."FriendsNotifiedAt",
                  ST_SetSRID(ST_MakePoint(t."CityLongitude", t."CityLatitude"), 4326)::geography AS g
           FROM "Trips" t
           JOIN "Users" o ON o."Id" = t."OwnerUserId" AND {SeekerActive}
@@ -107,6 +108,10 @@ public sealed class NearbyDigestJob(
                                  OR (ub."BlockerId" = p."OwnerUserId" AND ub."BlockedId" = s."UserId"))
               AND NOT EXISTS (SELECT 1 FROM "UserNotices" x WHERE x."UserId" = s."UserId" AND x."TripId" = p."Id"
                               AND x."Kind" = '{NoticeKinds.NearbyPosted}')
+              AND NOT EXISTS (SELECT 1 FROM "UserNotices" fx WHERE fx."UserId" = s."UserId" AND fx."TripId" = p."Id"
+                              AND fx."Kind" = '{NoticeKinds.FriendPosted}')
+              -- a friend the friend notice job has not looked at yet is left to that job
+              AND NOT (p."FriendsNotifiedAt" IS NULL AND {FriendSql.AreFriends("p.\"OwnerUserId\"", "s.\"UserId\"")})
               AND NOT EXISTS (SELECT 1 FROM "TripMembers" m WHERE m."TripId" = p."Id" AND m."UserId" = s."UserId")
               AND NOT EXISTS (SELECT 1 FROM "TripJoinRequests" r WHERE r."RequesterId" = s."UserId" AND r."TripId" = p."Id")
               AND {NearMeSql("s")}

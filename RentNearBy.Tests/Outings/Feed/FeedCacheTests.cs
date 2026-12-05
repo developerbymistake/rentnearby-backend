@@ -8,7 +8,7 @@ namespace RentNearBy.Tests.Outings.Feed;
 // stored, a down store still answers with a bounded number of page queries, a held lock serves the stale copy.
 public class FeedCacheTests
 {
-    private const string Key = "pf:p:all:x:0";
+    private const string Key = "pf2:p:all:x:0";
 
     public sealed class MemoryStore : IFeedPageStore
     {
@@ -82,7 +82,7 @@ public class FeedCacheTests
     {
         var store = new MemoryStore();
         var loads = 0;
-        await Cache(store).GetAsync("pf:p:all:x:deep", cacheable: false, Loader(() => Interlocked.Increment(ref loads)), default);
+        await Cache(store).GetAsync("pf2:p:all:x:deep", cacheable: false, Loader(() => Interlocked.Increment(ref loads)), default);
         Assert.Equal(1, loads);
         Assert.Empty(store.Values);
     }
@@ -104,7 +104,7 @@ public class FeedCacheTests
             Interlocked.Decrement(ref running);
             return new FeedIdPage([Guid.NewGuid()], null);
         };
-        await Task.WhenAll(Enumerable.Range(0, 200).Select(i => Task.Run(() => cache.GetAsync($"pf:p:c{i % 8}:x:0", true, load, default))));
+        await Task.WhenAll(Enumerable.Range(0, 200).Select(i => Task.Run(() => cache.GetAsync($"pf2:p:c{i % 8}:x:0", true, load, default))));
         Assert.InRange(peak, 1, OutingFeedCache.PageQueries);
         Assert.InRange(loads, 1, 200);
     }
@@ -165,7 +165,7 @@ public class FeedCacheTests
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = 0;
         var held = Enumerable.Range(0, OutingFeedCache.UncachedQueries)
-            .Select(i => cache.GetAsync($"pf:a:s:c{i}:e0:x:dated", cacheable: false, async _ =>
+            .Select(i => cache.GetAsync($"pf2:a:s:c{i}:e0:x:dated", cacheable: false, async _ =>
             {
                 Interlocked.Increment(ref started);
                 await gate.Task;
@@ -205,7 +205,7 @@ public class FeedCacheTests
 
         var loads = 0;
         await Assert.ThrowsAsync<FeedBusyException>(() =>
-            cache.GetAsync("pf:a:s:c9:e0:x:dated", cacheable: false, Loader(() => Interlocked.Increment(ref loads), 1), default));
+            cache.GetAsync("pf2:a:s:c9:e0:x:dated", cacheable: false, Loader(() => Interlocked.Increment(ref loads), 1), default));
         Assert.Equal(0, loads);
         gate.SetResult();
         await Task.WhenAll(held);
@@ -220,12 +220,12 @@ public class FeedCacheTests
         var cancelledLoads = 0;
         using var cts = new CancellationTokenSource(50);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            cache.GetAsync("pf:a:s:c8:e0:x:dated", cacheable: false, Loader(() => Interlocked.Increment(ref cancelledLoads), 1), cts.Token));
+            cache.GetAsync("pf2:a:s:c8:e0:x:dated", cacheable: false, Loader(() => Interlocked.Increment(ref cancelledLoads), 1), cts.Token));
 
         gate.SetResult();
         await Task.WhenAll(held);
         var nextLoads = 0;
-        await cache.GetAsync("pf:a:s:c8:e0:x:dated", cacheable: false, Loader(() => Interlocked.Increment(ref nextLoads), 1), default);
+        await cache.GetAsync("pf2:a:s:c8:e0:x:dated", cacheable: false, Loader(() => Interlocked.Increment(ref nextLoads), 1), default);
         Assert.Equal(0, cancelledLoads);
         Assert.Equal(1, nextLoads);
     }
@@ -236,8 +236,8 @@ public class FeedCacheTests
         var cache = Cache(new MemoryStore());
         var loads = 0;
         using var cts = new CancellationTokenSource(20);
-        var first = cache.GetAsync("pf:a:s:c7:e0:x:dated", cacheable: false, Loader(() => Interlocked.Increment(ref loads), 200), cts.Token);
-        var second = cache.GetAsync("pf:a:s:c7:e0:x:dated", cacheable: false, Loader(() => Interlocked.Increment(ref loads), 200), default);
+        var first = cache.GetAsync("pf2:a:s:c7:e0:x:dated", cacheable: false, Loader(() => Interlocked.Increment(ref loads), 200), cts.Token);
+        var second = cache.GetAsync("pf2:a:s:c7:e0:x:dated", cacheable: false, Loader(() => Interlocked.Increment(ref loads), 200), default);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
         var page = await second;
         Assert.Single(page.Ids);

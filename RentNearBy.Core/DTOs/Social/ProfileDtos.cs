@@ -129,6 +129,9 @@ public class SocialMeDto
     public PlusStateDto Plus { get; set; } = new();
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CityKeyNameDto? EventCity { get; set; }
+    // The viewer's own district (an active one): the area of the events he sees.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DistrictRefDto? EventDistrict { get; set; }
     public DateTime ServerNow { get; set; }
 }
 

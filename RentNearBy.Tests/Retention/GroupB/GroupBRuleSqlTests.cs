@@ -15,9 +15,9 @@ public class GroupBRuleSqlTests
     public void Rules_run_in_contract_order_with_defaults()
     {
         Assert.Equal(
-            ["OutboxMessages", "TripReminderRuns", "TripShortlistItems", "TripOffers", "TripEnquiries", "TripEnquiryOrphans", "DeletedPlans"],
+            ["OutboxMessages", "TripReminderRuns", "FriendPostSends", "TripShortlistItems", "TripOffers", "TripEnquiries", "TripEnquiryOrphans", "DeletedPlans"],
             GroupBRetentionRules.Definitions.Select(d => d.Name));
-        Assert.Equal([3, 30, 30, 90, 90, 180, OutingLimits.DeletedKeepDays], GroupBRetentionRules.Definitions.Select(d => d.DefaultDays));
+        Assert.Equal([3, 30, 7, 30, 90, 90, 180, OutingLimits.DeletedKeepDays], GroupBRetentionRules.Definitions.Select(d => d.DefaultDays));
         Assert.Equal(30, OutingLimits.DeletedKeepDays);
         Assert.All(GroupBRetentionRules.Definitions, d => Assert.True(d.DefaultEnabled));
     }
@@ -26,10 +26,10 @@ public class GroupBRuleSqlTests
     public void Housekeeping_rules_are_guard_exempt_and_enquiry_and_tombstone_rules_are_not()
     {
         Assert.Equal(
-            [true, true, true, false, false, false, false],
+            [true, true, true, true, false, false, false, false],
             GroupBRetentionRules.Definitions.Select(d => d.GuardExempt));
-        Assert.All(GroupBRetentionRules.Definitions.Take(3), d => Assert.Equal(RetentionGroups.TripHousekeeping, d.Group));
-        Assert.All(GroupBRetentionRules.Definitions.Skip(3).Take(3), d => Assert.Equal(RetentionGroups.TripEnquiries, d.Group));
+        Assert.All(GroupBRetentionRules.Definitions.Take(4), d => Assert.Equal(RetentionGroups.TripHousekeeping, d.Group));
+        Assert.All(GroupBRetentionRules.Definitions.Skip(4).Take(3), d => Assert.Equal(RetentionGroups.TripEnquiries, d.Group));
         Assert.Equal(RetentionGroups.TripHousekeeping, Rule("DeletedPlans").Group);
     }
 

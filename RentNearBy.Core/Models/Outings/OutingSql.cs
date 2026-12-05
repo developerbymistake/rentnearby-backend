@@ -37,7 +37,7 @@ public static partial class OutingSql
         return $"({t}.\"State\" = '{OutingStates.Active}' AND {t}.\"EndsAt\" > now() AND {t}.\"LockedAt\" IS NULL)";
     }
 
-    // Feed, near-me digest and public join requests use ONLY this one.
+    // Shared feed pages, destination counts, the near-me digest and public join requests use ONLY this one.
     public static string LivePublic(string alias)
     {
         var t = Alias(alias);
@@ -86,11 +86,18 @@ public static partial class OutingSql
                + $" OR {IsOwner(t, me)} OR {IsJoined(t, me)} OR {IsInvitee(t, me)})";
     }
 
+    [GeneratedRegex("^[a-z][a-z0-9_]{0,15}\\.\"[A-Za-z][A-Za-z0-9]{0,40}\"$")]
+    private static partial Regex ColumnRx();
+
+    // A parameter name, or a qualified column for set-based statements (s."UserId"). Never a value.
+    private static string Operand(string value)
+        => ParamRx().IsMatch(value) || ColumnRx().IsMatch(value) ? value : throw new ArgumentException("Not a parameter name or a column.", nameof(value));
+
     // No block either way between the caller and the owner.
     public static string NotBlocked(string alias, string meParam)
     {
         var t = Alias(alias);
-        var me = Param(meParam);
+        var me = Operand(meParam);
         return "NOT EXISTS (SELECT 1 FROM \"UserBlocks\" ob WHERE"
                + $" (ob.\"BlockerId\" = {me} AND ob.\"BlockedId\" = {t}.\"OwnerUserId\")"
                + $" OR (ob.\"BlockerId\" = {t}.\"OwnerUserId\" AND ob.\"BlockedId\" = {me}))";
@@ -100,10 +107,64 @@ public static partial class OutingSql
     public static string NoBlockWithMembers(string alias, string meParam)
     {
         var t = Alias(alias);
-        var me = Param(meParam);
+        var me = Operand(meParam);
         return "NOT EXISTS (SELECT 1 FROM \"TripMembers\" bm JOIN \"UserBlocks\" mb"
                + $" ON (mb.\"BlockerId\" = {me} AND mb.\"BlockedId\" = bm.\"UserId\") OR (mb.\"BlockerId\" = bm.\"UserId\" AND mb.\"BlockedId\" = {me})"
                + $" WHERE bm.\"TripId\" = {t}.\"Id\" AND bm.\"Status\" = '{TripMemberStatuses.Joined}')";
+    }
+
+    // The list rule of every plan and event list; stricter than the page rule (listed implies openable).
+    public static string ListOpen(string alias)
+    {
+        var t = Alias(alias);
+        return $"({t}.\"State\" = '{OutingStates.Active}' AND {t}.\"EndsAt\" > now() AND {t}.\"LockedAt\" IS NULL"
+               + $" AND {t}.\"HiddenByAdminAt\" IS NULL)";
+    }
+
+    // The non-public rows the caller may see in a list.
+    public static string ListPersonal(string alias, string meParam)
+    {
+        var t = Alias(alias);
+        var me = Param(meParam);
+        return $"({t}.\"Visibility\" <> '{OutingVisibilities.Public}'"
+               + $" AND (({t}.\"Visibility\" = '{OutingVisibilities.Friends}' AND {FriendSql.AreFriends($"{t}.\"OwnerUserId\"", me)})"
+               + $" OR {IsOwner(t, me)} OR {IsJoined(t, me)} OR {IsInvitee(t, me)}))";
+    }
+
+    public static string ListVisible(string alias, string meParam)
+    {
+        var t = Alias(alias);
+        return $"({ListOpen(t)} AND ({t}.\"Visibility\" = '{OutingVisibilities.Public}' OR {ListPersonal(t, meParam)}))";
+    }
+
+    public static string PersonalCandidates(string meParam, string filter, string? ownPublic = null, string? friendPublic = null)
+    {
+        var me = Param(meParam);
+        const string columns = "t.\"Id\", t.\"OwnerUserId\", t.\"FeedAt\", t.\"CreatedAt\", t.\"MemberCount\"";
+        var open = ListOpen("t");
+        var nonPublic = $"t.\"Visibility\" <> '{OutingVisibilities.Public}'";
+        var own = ownPublic is null ? nonPublic : $"({nonPublic} OR ({ownPublic}))";
+        // A friend's public rows the shared page of this list leaves out (served by ix_trips_owner_active).
+        var theirs = friendPublic is null
+            ? string.Empty
+            : $"""
+
+            SELECT {columns} FROM "Friendships" pf JOIN "Trips" t ON t."OwnerUserId" = pf."FriendUserId"
+              WHERE pf."UserId" = {me} AND t."Visibility" = '{OutingVisibilities.Public}' AND ({friendPublic}) AND {open} AND {filter}
+            UNION
+            """;
+        return $"""
+            (SELECT {columns} FROM "Friendships" pf JOIN "Trips" t ON t."OwnerUserId" = pf."FriendUserId"
+              WHERE pf."UserId" = {me} AND t."Visibility" = '{OutingVisibilities.Friends}' AND {nonPublic} AND {open} AND {filter}
+            UNION{theirs}
+            SELECT {columns} FROM "Trips" t
+              WHERE t."OwnerUserId" = {me} AND {open} AND {own} AND {filter}
+            UNION
+            SELECT {columns} FROM "TripMembers" pm JOIN "Trips" t ON t."Id" = pm."TripId"
+              WHERE pm."UserId" = {me} AND (pm."Status" = '{TripMemberStatuses.Joined}'
+                  OR (pm."Status" = '{TripMemberStatuses.Invited}' AND pm."InviteExpiresAt" > now()))
+                AND {nonPublic} AND {open} AND {filter})
+            """;
     }
 
     // Every lock of a Trips row: child inserts take FOR KEY SHARE on the parent, FOR UPDATE would block them.

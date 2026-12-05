@@ -17,6 +17,11 @@ public sealed class GroupBRetentionRules : IRetentionRuleSource
             """t."RunDate" < @cutoffDate""",
             """t."RunDate" """, 30, GuardExempt: true),
 
+        // The one-friend-notice-per-day keys (ix_friendpostsends_day); only the current days matter.
+        new("FriendPostSends", RetentionGroups.TripHousekeeping, "FriendPostSends", "RecipientId",
+            """t."DayIst" < @cutoffDate""",
+            """t."DayIst" """, 7, GuardExempt: true, KeyColumns: ["RecipientId", "CreatorId", "DayIst"]),
+
         new("TripShortlistItems", RetentionGroups.TripHousekeeping, "TripShortlistItems", "Id",
             $"""((t."State" IN ('Closed','Booked') AND t."ClosedAt" < @cutoff) OR (t."State" = 'Sent' AND t."ClosesAt" < @cutoff)) AND {TripRetentionSql.TripNotRunning("t.\"TripId\"")}""",
             """COALESCE(t."ClosedAt", t."ClosesAt")""", 30, GuardExempt: true),

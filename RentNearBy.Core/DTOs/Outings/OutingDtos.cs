@@ -495,6 +495,9 @@ public class NoticeRowDto
     public string? TripTitle { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? TripKind { get; set; }
+    // FriendPosted only: the spot, else the city; null when the caller can no longer see the outing.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PlaceName { get; set; }
     public DateTime CreatedAt { get; set; }
     public bool Read { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

@@ -71,6 +71,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<TripShortlistItem> TripShortlistItems { get; set; }
     public DbSet<OutboxMessage> OutboxMessages { get; set; }
     public DbSet<TripReminderRun> TripReminderRuns { get; set; }
+    public DbSet<FriendPostSend> FriendPostSends { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

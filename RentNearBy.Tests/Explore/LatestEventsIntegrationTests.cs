@@ -1,3 +1,4 @@
+using RentNearBy.Core.Interfaces.Outings;
 using Microsoft.EntityFrameworkCore;
 using RentNearBy.Core.DTOs.Outings;
 using RentNearBy.Core.Entities.Social;
@@ -36,7 +37,7 @@ public class LatestEventsIntegrationTests(TestDatabase db) : IntegrationTestBase
     {
         await using var ctx = CreateContext();
         var reader = FeedKit.Reader(Db, ctx);
-        var cards = await reader.CardsAsync(viewer, await reader.LatestEventIdsAsync());
+        var cards = await reader.CardsAsync(viewer, await reader.LatestEventIdsAsync(viewer, EventScope.All));
         return cards.Take(OutingLimits.LatestEventsMax).ToList();
     }
 

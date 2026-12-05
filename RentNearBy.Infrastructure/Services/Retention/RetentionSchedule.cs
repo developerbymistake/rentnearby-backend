@@ -24,7 +24,7 @@ public static class RetentionSchedule
     public static IReadOnlyList<string> RuleOrder { get; } = new[]
     {
         "NotificationEvents", "UserNotices", "NotificationLogs", "TripPushLogs",
-        "OutboxMessages", "TripReminderRuns", "TripShortlistItems",
+        "OutboxMessages", "TripReminderRuns", "FriendPostSends", "TripShortlistItems",
         FriendSql.FriendRequestsTable, "TripMemberInvites", "TripPaymentsEnded", "ProfileViews", "ProfileViewDays", "UserFeedback",
         // Trip compaction (UPDATE of old finished trips) runs after the quick housekeeping deletes above.
         "TripCompaction",

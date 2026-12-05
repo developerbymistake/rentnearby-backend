@@ -66,8 +66,19 @@ internal static class FriendDb
         SELECT d."UserId" AS "Value" FROM d
         """;
 
-    public static Task<List<Guid>> DeletePairAsync(ApplicationDbContext db, Guid a, Guid b, CancellationToken ct)
-        => db.Database.SqlQueryRaw<Guid>(DeletePairSql, Uuid("a", a), Uuid("b", b)).ToListAsync(ct);
+    // A separate statement after the pair delete on purpose: only a later snapshot sees rows the friend notice job just wrote.
+    public static readonly string DeletePairNoticesSql = $"""
+        DELETE FROM "UserNotices"
+        WHERE "Kind" = '{NoticeKinds.FriendPosted}'
+          AND (("UserId" = @a AND "ActorUserId" = @b) OR ("UserId" = @b AND "ActorUserId" = @a))
+        """;
+
+    public static async Task<List<Guid>> DeletePairAsync(ApplicationDbContext db, Guid a, Guid b, CancellationToken ct)
+    {
+        var gone = await db.Database.SqlQueryRaw<Guid>(DeletePairSql, Uuid("a", a), Uuid("b", b)).ToListAsync(ct);
+        await db.Database.ExecuteSqlRawAsync(DeletePairNoticesSql, [Uuid("a", a), Uuid("b", b)], ct);
+        return gone;
+    }
 
     // ------------------------------------------------------------------ person columns (PersonLiteDto)
 

@@ -22,7 +22,7 @@ public static class NoticeRoutes
             NoticeKinds.JoinSeatsFull => new(OutingRoutes.Outing, Args(("tripId", trip))),
             NoticeKinds.PlanInvite => new(OutingRoutes.Outing, Args(("tripId", trip), ("memberId", refId?.ToString() ?? string.Empty))),
             NoticeKinds.PlanJoined or NoticeKinds.LinkJoined or NoticeKinds.FriendJoined or NoticeKinds.PlanUpdated
-                or NoticeKinds.JoinAccepted or NoticeKinds.NearbyPosted
+                or NoticeKinds.JoinAccepted or NoticeKinds.NearbyPosted or NoticeKinds.FriendPosted
                 => new(OutingRoutes.Outing, Args(("tripId", trip))),
             NoticeKinds.JoinRequest => new(OutingRoutes.Outing, Args(("tripId", refId?.ToString() ?? string.Empty), ("openRequests", "true"))),
             NoticeKinds.JoinDeclined or NoticeKinds.MemberRemoved or NoticeKinds.PlanDeleted or NoticeKinds.PlanHidden

@@ -86,14 +86,17 @@ public sealed class ExploreKit
         public int OverlayCalls { get; private set; }
         public int EventCalls { get; private set; }
 
-        public Task<IReadOnlyList<Guid>> RailIdsAsync(string sort, EventScope scope, int take, CancellationToken ct = default)
+        public Task<IReadOnlyList<Guid>> RailIdsAsync(Guid me, string sort, EventScope scope, int take, CancellationToken ct = default)
         {
             ScopesSeen.Add(scope);
             return Task.FromResult<IReadOnlyList<Guid>>(Rails[sort].Take(take).ToList());
         }
 
-        public Task<IReadOnlyList<Guid>> LatestEventIdsAsync(CancellationToken ct = default)
-            => Task.FromResult<IReadOnlyList<Guid>>(Latest.ToList());
+        public Task<IReadOnlyList<Guid>> LatestEventIdsAsync(Guid me, EventScope scope, CancellationToken ct = default)
+        {
+            ScopesSeen.Add(scope);
+            return Task.FromResult<IReadOnlyList<Guid>>(Latest.ToList());
+        }
 
         public Task<IReadOnlyList<OutingCardDto>> CardsAsync(Guid me, IReadOnlyList<Guid> ids, CancellationToken ct = default)
         {

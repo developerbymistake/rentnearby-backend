@@ -20,7 +20,7 @@ public class FeedCardTests
             StateName = "Uttarakhand", DateMode = OutingDateModes.Exact, StartDate = Today.AddDays(10), EndDate = Today.AddDays(12),
             Seats = 6, MemberCount = 2, JoinGender = JoinGenders.Anyone, State = OutingStates.Active, CreatedAt = Now.AddHours(-1),
             OwnerId = Guid.NewGuid(), OwnerName = "aman Rawat", OwnerTrips = 3, OwnerHomeCity = "Dehradun", OwnerBirthYear = 1999,
-            OwnerBirthMonth = 5, OwnerLastActive = Today, OwnerPlus = true,
+            OwnerBirthMonth = 5, OwnerLastActive = Today, OwnerPlus = true, Visibility = OutingVisibilities.Public,
         };
         change?.Invoke(r);
         return r;
@@ -43,8 +43,20 @@ public class FeedCardTests
         => Assert.Equal(sent ? url : null, OutingFeedReader.OwnPhoto(url));
 
     [Fact]
-    public void The_overlay_reads_the_first_place_photo_in_the_same_statement()
-        => Assert.Contains("FROM \"TripPlaces\" p WHERE p.\"TripId\" = t.\"Id\" AND p.\"ImageUrl\" IS NOT NULL", OutingFeedReader.OverlaySql);
+    public void The_overlay_reads_the_spots_own_photo_only_in_the_same_statement()
+    {
+        Assert.Contains("FROM \"TripPlaces\" p WHERE p.\"TripId\" = t.\"Id\"", OutingFeedReader.OverlaySql);
+        Assert.Contains("AND t.\"PlaceRef\" = 'spot:' || p.\"SpotId\" LIMIT 1) AS \"PlaceImage\"", OutingFeedReader.OverlaySql);
+        Assert.DoesNotContain("p.\"Position\"", OutingFeedReader.OverlaySql);
+    }
+
+    [Theory]
+    [InlineData("P", "public")]
+    [InlineData("F", "friends")]
+    [InlineData("I", "private")]
+    [InlineData(null, "private")]
+    public void A_card_says_the_real_visibility_of_its_row(string? stored, string wire)
+        => Assert.Equal(wire, OutingFeedReader.Card(Plan(r => r.Visibility = stored), Viewer(), true, Now, Today).Visibility);
 
     [Fact]
     public void Card_seat_rule_and_non_owner_fields()

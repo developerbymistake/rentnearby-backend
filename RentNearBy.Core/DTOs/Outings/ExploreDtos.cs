@@ -20,14 +20,21 @@ public class DestinationDto
     public bool Popular { get; set; }
 }
 
-// The district a What's Happening answer shows. The only place a district id leaves the server: it names a place, not a person.
+// A district shown to the app (What's Happening, the event feed header, social/me). A district id names a place, not a person.
 public class DistrictRefDto
 {
     public Guid Id { get; set; }
     public string Name { get; set; } = string.Empty;
 }
 
-// GET /trips/explore. travellers = 0 or 4..10 people. latestEvents = the newest created public events from anywhere (at most 5).
+// GET /trips/feed?kind=event: the page plus the district it lists (null = the asked city or the viewer lies in no district).
+public class EventFeedPageDto : PageDto<OutingCardDto>
+{
+    public DistrictRefDto? District { get; set; }
+}
+
+// GET /trips/explore. travellers = 0 or 4..10 people. latestEvents = the newest created events the viewer may see (public ones
+// of his district, or all with Travel mode; his friends', invited and own ones from anywhere), at most 5.
 public class ExploreHomeDto
 {
     public IReadOnlyList<PersonCardDto> Travellers { get; set; } = [];

@@ -10,24 +10,22 @@ using RentNearBy.Tests.Support.Social;
 
 namespace RentNearBy.Tests.Outings.Feed;
 
-// The public feed on a real database: only LivePublic outings of other people, no block with the owner or any member, never
-// friends-only or private (not even for a friend), never locked, hidden or ended; who filter; events need the caller's event
-// city or travel mode; a stale cached page drops an outing that went away. Needs RENTNEARBY_TEST_DB.
 public class FeedIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
 {
-    private async Task<(Guid Viewer, Guid Owner)> PeopleAsync(long? viewerEventCity = null, string viewerGender = SocialGenders.Male)
+    private async Task<(Guid Viewer, Guid Owner)> PeopleAsync(
+        long? viewerEventCity = null, string viewerGender = SocialGenders.Male, Guid? viewerDistrict = null)
     {
         await using var ctx = CreateContext();
         var ids = await BuddySeed.UsersAsync(ctx, 2);
-        await SocialSeed.ProfileAsync(ctx, ids[0], viewerGender, eventCityKey: viewerEventCity);
+        await SocialSeed.ProfileAsync(ctx, ids[0], viewerGender, eventCityKey: viewerEventCity, ownDistrictId: viewerDistrict);
         await SocialSeed.ProfileAsync(ctx, ids[1], SocialGenders.Female);
         return (ids[0], ids[1]);
     }
 
-    private async Task<List<Guid>> FeedIdsAsync(Guid viewer, FeedQuery query, bool plus = false)
+    private async Task<List<Guid>> FeedIdsAsync(Guid viewer, FeedQuery query, bool plus = false, FeedKit.Districts? districts = null)
     {
         await using var ctx = CreateContext();
-        var outcome = await FeedKit.Reader(Db, ctx, SocialTestSeams.Limits(4, plus)).FeedAsync(viewer, query);
+        var outcome = await FeedKit.Reader(Db, ctx, SocialTestSeams.Limits(4, plus), districts: districts).FeedAsync(viewer, query);
         Assert.True(outcome.Ok, outcome.ErrorType);
         return outcome.Page!.Items.Select(i => i.TripId).ToList();
     }
@@ -88,14 +86,16 @@ public class FeedIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
     }
 
     [IntegrationFact]
-    public async Task No_friends_outing_in_feed_even_for_a_friend()
+    public async Task A_friends_outing_is_in_the_feed_of_a_friend_only()
     {
         var city = FeedKit.NewCity();
         var (viewer, owner) = await PeopleAsync();
+        var (stranger, _) = await PeopleAsync();
         await using var ctx = CreateContext();
         await FriendSeed.FriendsAsync(ctx, owner, [viewer]);
-        await FeedKit.PlanAsync(ctx, owner, city, OutingVisibilities.Friends);
-        Assert.Empty(await FeedIdsAsync(viewer, FeedKit.Plans(city)));
+        var trip = await FeedKit.PlanAsync(ctx, owner, city, OutingVisibilities.Friends);
+        Assert.Equal(new[] { trip }, await FeedIdsAsync(viewer, FeedKit.Plans(city)));
+        Assert.Empty(await FeedIdsAsync(stranger, FeedKit.Plans(city)));
     }
 
     [IntegrationFact]
@@ -172,10 +172,12 @@ public class FeedIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
     public async Task Events_of_my_event_city_are_free()
     {
         var city = FeedKit.NewCity();
-        var (viewer, owner) = await PeopleAsync(viewerEventCity: city);
         await using var ctx = CreateContext();
-        var ev = await FeedKit.EventAsync(ctx, owner, city);
-        Assert.Equal(new[] { ev }, await FeedIdsAsync(viewer, FeedKit.Events(city)));
+        var district = await FeedKit.DistrictRowAsync(ctx);
+        var (viewer, owner) = await PeopleAsync(viewerEventCity: city, viewerDistrict: district.Id);
+        var ev = await FeedKit.EventAsync(ctx, owner, city, t => t.DistrictId = district.Id);
+        var districts = new FeedKit.Districts().With(city, district);
+        Assert.Equal(new[] { ev }, await FeedIdsAsync(viewer, FeedKit.Events(city), districts: districts));
     }
 
     [IntegrationFact]
@@ -183,13 +185,16 @@ public class FeedIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
     {
         var home = FeedKit.NewCity();
         var away = FeedKit.NewCity();
-        var (viewer, owner) = await PeopleAsync(viewerEventCity: home);
         await using var ctx = CreateContext();
-        var ev = await FeedKit.EventAsync(ctx, owner, away);
-        var refused = await FeedKit.Reader(Db, ctx).FeedAsync(viewer, FeedKit.Events(away));
+        var mine = await FeedKit.DistrictRowAsync(ctx);
+        var theirs = await FeedKit.DistrictRowAsync(ctx);
+        var (viewer, owner) = await PeopleAsync(viewerEventCity: home, viewerDistrict: mine.Id);
+        var ev = await FeedKit.EventAsync(ctx, owner, away, t => t.DistrictId = theirs.Id);
+        var districts = new FeedKit.Districts().With(home, mine).With(away, theirs);
+        var refused = await FeedKit.Reader(Db, ctx, districts: districts).FeedAsync(viewer, FeedKit.Events(away));
         Assert.Equal(SocialErrorTypes.PlusRequired, refused.ErrorType);
         Assert.Contains(PlusFeatures.TravelMode, System.Text.Json.JsonSerializer.Serialize(refused.ErrorData));
-        Assert.Equal(new[] { ev }, await FeedIdsAsync(viewer, FeedKit.Events(away), plus: true));
+        Assert.Equal(new[] { ev }, await FeedIdsAsync(viewer, FeedKit.Events(away), plus: true, districts: districts));
     }
 
     [IntegrationFact]

@@ -87,10 +87,10 @@ public class RetentionScheduleTests
         Assert.True(o.ToList().IndexOf("TripEnquiries") < o.ToList().IndexOf("Chat"));
         Assert.Equal(new[] { "OwnerCalendarEntries", "StayBlockedRanges", "StaySpecialPrices", "FestivalReminderSent", "OwnerReminderRuns", "OwnerWeeklyStats", "TaxiDayOffs", "StayQuoteIssues" },
             o.Skip(o.ToList().IndexOf("Chat") + 1));
-        // 34 ordered names: ProfileViews, ProfileViewDays and UserFeedback came in, DiscoverHides went out. A rule with no place
+        // 35 ordered names: ProfileViews, ProfileViewDays, UserFeedback and FriendPostSends came in, DiscoverHides went out. A rule with no place
         // here (DeletedPlans, TripJoinRequests, MessageSnapshots, DirectChatRooms) runs after the ordered rules of its slot.
-        Assert.Equal(34, o.Count);
-        Assert.Equal(34, o.Distinct().Count());
+        Assert.Equal(35, o.Count);
+        Assert.Equal(35, o.Distinct().Count());
         Assert.Equal(new[] { "ProfileViews", "ProfileViewDays", "UserFeedback", "TripCompaction", "Sessions" }, o.Skip(o.ToList().IndexOf("ProfileViews")).Take(5));
         Assert.DoesNotContain("DiscoverHides", o);
         Assert.Equal(o.Count, RetentionSchedule.OrderOf("DeletedPlans"));

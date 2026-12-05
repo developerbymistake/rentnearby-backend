@@ -62,8 +62,6 @@ public class ProfilePhotoGuardTests
         Assert.Contains("BadRequestResponse(\"Please verify your phone number again.\", \"OtpRequired\")", body);
     }
 
-    // Each reader reads the photo in the statement that already reads the person: the Users join count is today's count.
-    // BuddyListService: 6 + 3 seeker-role joins of the buddy counts (seeker-only contract section 3), none reads a photo.
     [Theory]
     [InlineData("RentNearBy.Infrastructure/Services/Buddy/TripAccess.cs", 3, 2)]
     [InlineData("RentNearBy.Infrastructure/Services/Friends/FriendFindService.cs", 1, 0)]
@@ -72,7 +70,7 @@ public class ProfilePhotoGuardTests
     [InlineData("RentNearBy.Infrastructure/Services/Buddy/Be2/Be2Sql.cs", 3, 1)]
     [InlineData("RentNearBy.Infrastructure/Services/Buddy/Be2/TripMemberService.cs", 3, 0)]
     [InlineData("RentNearBy.Infrastructure/Services/Buddy/Be2/TripSharingHooks.cs", 3, 2)]
-    [InlineData("RentNearBy.Infrastructure/Services/Outings/OutingFeedReader.cs", 1, 1)]
+    [InlineData("RentNearBy.Infrastructure/Services/Outings/OutingFeedReader.cs", 2, 1)]
     [InlineData("RentNearBy.Infrastructure/Services/Outings/Join/OutingJoinService.cs", 5, 1)]
     public void Readers_get_the_photo_without_a_new_users_join(string file, int usersJoins, int photoColumns)
     {

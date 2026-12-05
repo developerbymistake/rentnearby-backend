@@ -135,20 +135,20 @@ public static class OutingFeatureModel
             e.HasIndex(t => new { t.FeedAt, t.Id }, "ix_trips_feed_at")
              .IncludeProperties(t => new
              {
-                 t.EndsAt, t.JoinGender, t.OwnerUserId, t.MemberCount, t.Seats, t.Kind, t.CityKey, t.DateMode, t.StartDate, t.EndDate, t.WindowUntil,
+                 t.EndsAt, t.JoinGender, t.OwnerUserId, t.MemberCount, t.Seats, t.Kind, t.CityKey, t.DateMode, t.StartDate, t.EndDate, t.WindowUntil, t.DistrictId,
              })
              .HasFilter(feed);
             e.HasIndex(t => new { t.CityKey, t.FeedAt, t.Id }, "ix_trips_feed_city_at")
              .IncludeProperties(t => new
              {
-                 t.EndsAt, t.JoinGender, t.OwnerUserId, t.MemberCount, t.Seats, t.Kind, t.DateMode, t.StartDate, t.EndDate, t.WindowUntil,
+                 t.EndsAt, t.JoinGender, t.OwnerUserId, t.MemberCount, t.Seats, t.Kind, t.DateMode, t.StartDate, t.EndDate, t.WindowUntil, t.DistrictId,
              })
              .HasFilter(feed);
             e.HasIndex(t => new { t.MemberCount, t.FeedAt, t.Id }, "ix_trips_feed_popular")
              .IsDescending(true, false, false)
              .IncludeProperties(t => new
              {
-                 t.EndsAt, t.JoinGender, t.OwnerUserId, t.Seats, t.Kind, t.CityKey, t.DateMode, t.StartDate, t.EndDate, t.WindowUntil,
+                 t.EndsAt, t.JoinGender, t.OwnerUserId, t.Seats, t.Kind, t.CityKey, t.DateMode, t.StartDate, t.EndDate, t.WindowUntil, t.DistrictId,
              })
              .HasFilter($"{feed} AND \"MemberCount\" > 0");
             // The second part of the most-members list: outings nobody joined yet, newest first.
@@ -156,12 +156,24 @@ public static class OutingFeatureModel
              .IsDescending(true, true)
              .IncludeProperties(t => new
              {
-                 t.EndsAt, t.JoinGender, t.OwnerUserId, t.Seats, t.Kind, t.CityKey, t.DateMode, t.StartDate, t.EndDate, t.WindowUntil,
+                 t.EndsAt, t.JoinGender, t.OwnerUserId, t.Seats, t.Kind, t.CityKey, t.DateMode, t.StartDate, t.EndDate, t.WindowUntil, t.DistrictId,
              })
              .HasFilter($"{feed} AND \"MemberCount\" = 0");
             e.HasIndex(t => new { t.DistrictId, t.EventAt, t.Id }, "ix_trips_feed_district_events")
              .IncludeProperties(t => new { t.EndsAt, t.JoinGender, t.OwnerUserId, t.MemberCount, t.Seats })
              .HasFilter($"\"Kind\" = '{E}' AND \"DistrictId\" IS NOT NULL AND {feed}");
+            // Home "Latest Events" of one district, newest created first.
+            e.HasIndex(t => new { t.DistrictId, t.CreatedAt, t.Id }, "ix_trips_feed_district_new_events")
+             .IsDescending(false, true, true)
+             .IncludeProperties(t => new { t.EndsAt, t.JoinGender, t.OwnerUserId, t.MemberCount, t.Seats })
+             .HasFilter($"\"Kind\" = '{E}' AND {feed}");
+            // The friends branch of the per-viewer candidate read: one owner's non-public open rows.
+            e.HasIndex(t => t.OwnerUserId, "ix_trips_friends_open")
+             .IncludeProperties(t => new
+             {
+                 t.Kind, t.Visibility, t.FeedAt, t.CreatedAt, t.EventAt, t.CityKey, t.DistrictId, t.MemberCount, t.JoinGender, t.EndsAt, t.DateMode,
+             })
+             .HasFilter($"\"State\" = '{A}' AND \"Visibility\" <> '{Pub}' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL");
             // The FK index of DistrictId stays plain: the filtered events index above does not serve the Restrict check.
             e.HasIndex(t => t.DistrictId, "IX_Trips_DistrictId");
 
@@ -187,6 +199,8 @@ public static class OutingFeatureModel
             e.HasIndex(t => t.StartDate, "ix_trips_startdate").HasFilter($"\"StartDate\" IS NOT NULL AND \"State\" = '{A}'");
             e.HasIndex(t => t.CreatedAt, "ix_trips_nearby_pending")
              .HasFilter($"\"Visibility\" = '{Pub}' AND \"State\" = '{A}' AND \"NearbyNotifiedAt\" IS NULL");
+            e.HasIndex(t => t.CreatedAt, "ix_trips_friend_notify_pending")
+             .HasFilter($"\"FriendsNotifiedAt\" IS NULL AND \"Visibility\" IN ('{Pub}','{OutingVisibilities.Friends}')");
 
             e.HasIndex(t => t.InviteCode, "ux_trips_invite_code").IsUnique();
             // Idempotent create: a retry with the same client id finds this row instead of inserting a second one.

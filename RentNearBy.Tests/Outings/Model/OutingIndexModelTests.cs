@@ -17,7 +17,7 @@ public class OutingIndexModelTests
     private const string Feed = "\"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL";
     private static readonly string[] FeedInclude = ["EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats"];
     private static readonly string[] MixedInclude =
-        ["EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil"];
+        ["EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil", "DistrictId"];
 
     // ------------------------------------------------------------------------------------------------------------ Trips
 
@@ -27,9 +27,9 @@ public class OutingIndexModelTests
         string[] expected =
         [
             "ix_trips_active_ends", "ix_trips_compaction", "ix_trips_deleted", "ix_trips_feed_at", "ix_trips_feed_city_at",
-            "ix_trips_feed_city_events", "ix_trips_feed_city_plans", "ix_trips_feed_district_events", "ix_trips_feed_new", "ix_trips_feed_new_events",
-            "ix_trips_feed_plans",
-            "ix_trips_feed_popular", "ix_trips_feed_women", "ix_trips_locked_owner", "ix_trips_nearby_pending", "ix_trips_owner_active",
+            "ix_trips_feed_city_events", "ix_trips_feed_city_plans", "ix_trips_feed_district_events", "ix_trips_feed_district_new_events",
+            "ix_trips_feed_new", "ix_trips_feed_new_events", "ix_trips_feed_plans",
+            "ix_trips_feed_popular", "ix_trips_feed_women", "ix_trips_friend_notify_pending", "ix_trips_friends_open", "ix_trips_locked_owner", "ix_trips_nearby_pending", "ix_trips_owner_active",
             "ix_trips_owner_client", "ix_trips_owner_created", "ix_trips_owner_list", "ix_trips_owner_past", "ix_trips_startdate",
             "ux_trips_invite_code",
         ];
@@ -83,6 +83,29 @@ public class OutingIndexModelTests
         Assert.Equal(new[] { false, false, false }, Descending(ix));
         Assert.Equal($"\"Kind\" = 'E' AND {Feed}", ix.GetFilter());
         Assert.Equal(FeedInclude, Include(ix));
+    }
+
+    [Fact]
+    public void FeedDistrictNewEvents_IsDistrictThenNewest_EventsOnly()
+    {
+        var ix = Index<Trip>("ix_trips_feed_district_new_events");
+        Assert.Equal(new[] { "DistrictId", "CreatedAt", "Id" }, Columns(ix));
+        Assert.Equal(new[] { false, true, true }, Descending(ix));
+        Assert.Equal($"\"Kind\" = 'E' AND {Feed}", ix.GetFilter());
+        Assert.Equal(FeedInclude, Include(ix));
+    }
+
+    [Fact]
+    public void FriendsOpen_IsByOwner_NonPublicOpenRowsOnly()
+    {
+        var ix = Index<Trip>("ix_trips_friends_open");
+        Assert.Equal(new[] { "OwnerUserId" }, Columns(ix));
+        Assert.Equal("\"State\" = 'A' AND \"Visibility\" <> 'P' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL", ix.GetFilter());
+        Assert.Equal(new[] { "Kind", "Visibility", "FeedAt", "CreatedAt", "EventAt", "CityKey", "DistrictId", "MemberCount", "JoinGender", "EndsAt", "DateMode" },
+            Include(ix));
+        var pending = Index<Trip>("ix_trips_friend_notify_pending");
+        Assert.Equal(new[] { "CreatedAt" }, Columns(pending));
+        Assert.Equal("\"FriendsNotifiedAt\" IS NULL AND \"Visibility\" IN ('P','F')", pending.GetFilter());
     }
 
     [Fact]
@@ -311,7 +334,7 @@ public class OutingIndexModelTests
             "PlaceName", "PlaceDetail", "PlaceRef", "PlaceLatitude", "PlaceLongitude", "EndsAt", "FeedAt", "Seats", "MemberCount", "Adults",
             "Children",
             "InviteCode", "InviteCodeExpiresAt", "InviteLinkUses", "ClientTripId", "EditVersion", "PlacesVersion", "LockedAt",
-            "HiddenByAdminAt", "NearbyNotifiedAt", "CompletedAt", "DeletedAt", "CompletionCountedAt", "MutedAt", "ArchivedAt", "SummaryJson",
+            "HiddenByAdminAt", "NearbyNotifiedAt", "FriendsNotifiedAt", "CompletedAt", "DeletedAt", "CompletionCountedAt", "MutedAt", "ArchivedAt", "SummaryJson",
             "CreatedAt", "UpdatedAt",
         ];
         Assert.Equal(expected.OrderBy(c => c, StringComparer.Ordinal).ToArray(), columns.OrderBy(c => c, StringComparer.Ordinal).ToArray());

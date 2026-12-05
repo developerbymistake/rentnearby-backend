@@ -94,6 +94,23 @@ public class SocialMeStatementCountTests(TestDatabase db) : IntegrationTestBase(
             Assert.True((await new ProfileKit(ctx).Service.GetMeAsync(me)).Limits.WomenOnlyOpen);
     }
 
+    [IntegrationFact]
+    public async Task Event_district_is_the_own_district_only_while_it_is_active()
+    {
+        var me = await SeekerAsync();
+        await using var ctx = CreateContext();
+        Assert.Null((await new ProfileKit(ctx).Service.GetMeAsync(me)).EventDistrict);
+        var active = await RentNearBy.Tests.Outings.Feed.FeedKit.DistrictRowAsync(ctx);
+        var off = await RentNearBy.Tests.Outings.Feed.FeedKit.DistrictRowAsync(ctx, active: false);
+        foreach (var (district, expected) in new (Guid, Guid?)[] { (active.Id, active.Id), (off.Id, null) })
+        {
+            await ctx.Set<UserProfile>().Where(x => x.UserId == me)
+                .ExecuteUpdateAsync(x => x.SetProperty(u => u.OwnDistrictId, (Guid?)district));
+            await using var read = CreateContext();
+            Assert.Equal(expected, (await new ProfileKit(read).Service.GetMeAsync(me)).EventDistrict?.Id);
+        }
+    }
+
     // Payment off: the server grants Near me to everyone while plus.isPlus stays false; the flag is what the app reads.
     [Fact]
     public void Near_me_follows_the_granted_key_not_the_plus_state()

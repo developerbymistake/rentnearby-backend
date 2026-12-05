@@ -103,7 +103,7 @@ public class DiscoveryTests
     // The spot's own photo covers the card, not the first of the Places.
     [Fact]
     public void The_feed_cover_prefers_the_spot_of_the_plan()
-        => Assert.Contains("ORDER BY COALESCE(t.\"PlaceRef\" = 'spot:' || p.\"SpotId\", false) DESC, p.\"Position\"", OutingFeedReader.OverlaySql);
+        => Assert.Contains("AND t.\"PlaceRef\" = 'spot:' || p.\"SpotId\" LIMIT 1) AS \"PlaceImage\"", OutingFeedReader.OverlaySql);
 }
 
 // The same on a real database. Needs RENTNEARBY_TEST_DB.

@@ -2,6 +2,7 @@ using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using RentNearBy.Core.Entities.Friends;
+using RentNearBy.Core.Interfaces.Outings;
 using RentNearBy.Core.Models.Friends;
 using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.Social;
@@ -50,7 +51,8 @@ public class PerfLaneAIntegrationTests(TestDatabase db) : IntegrationTestBase(db
         return (ids[0], ids[1]);
     }
 
-    private async Task<(FeedOutcome Outcome, int PageLoads, List<string> Commands)> EventFeedAsync(Guid viewer, long city, bool plus = false)
+    private async Task<(FeedOutcome Outcome, int PageLoads, List<string> Commands)> EventFeedAsync(Guid viewer, long city, bool plus = false,
+        IOwnDistrict? districts = null)
     {
         var commands = new Commands();
         var pageLoads = 0;
@@ -59,7 +61,7 @@ public class PerfLaneAIntegrationTests(TestDatabase db) : IntegrationTestBase(db
         {
             Interlocked.Increment(ref pageLoads);
             return Db.CreateContext();
-        });
+        }, districts: districts);
         var outcome = await reader.FeedAsync(viewer, FeedKit.Events(city));
         return (outcome, pageLoads, commands.Texts);
     }
@@ -87,9 +89,15 @@ public class PerfLaneAIntegrationTests(TestDatabase db) : IntegrationTestBase(db
         var away = FeedKit.NewCity();
         var (viewer, owner) = await PeopleAsync(viewerEventCity: home);
         Guid ev;
-        await using (var seed = CreateContext()) ev = await FeedKit.EventAsync(seed, owner, away);
+        var districts = new FeedKit.Districts();
+        await using (var seed = CreateContext())
+        {
+            var awayDistrict = await FeedKit.DistrictRowAsync(seed);
+            districts.With(away, awayDistrict);
+            ev = await FeedKit.EventAsync(seed, owner, away, t => t.DistrictId = awayDistrict.Id);
+        }
 
-        var (refused, pageLoads, commands) = await EventFeedAsync(viewer, away);
+        var (refused, pageLoads, commands) = await EventFeedAsync(viewer, away, districts: districts);
 
         Assert.Equal(SocialErrorTypes.PlusRequired, refused.ErrorType);
         Assert.Contains(PlusFeatures.TravelMode, System.Text.Json.JsonSerializer.Serialize(refused.ErrorData));
@@ -98,7 +106,7 @@ public class PerfLaneAIntegrationTests(TestDatabase db) : IntegrationTestBase(db
         Assert.DoesNotContain(commands, c => c.Contains("unnest(@ids)", StringComparison.Ordinal));
 
         // Travel mode on: the page loads and the event is served.
-        var (served, loads, _) = await EventFeedAsync(viewer, away, plus: true);
+        var (served, loads, _) = await EventFeedAsync(viewer, away, plus: true, districts: districts);
         Assert.True(served.Ok, served.ErrorType);
         Assert.Equal(new[] { ev }, served.Page!.Items.Select(i => i.TripId));
         Assert.True(loads >= 1);

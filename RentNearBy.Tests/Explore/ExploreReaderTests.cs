@@ -165,11 +165,12 @@ public class ExploreReaderTests
     }
 
     [Fact]
-    public async Task Without_travel_mode_the_rails_carry_the_events_of_the_own_event_city_only()
+    public async Task Without_travel_mode_the_rails_and_latest_events_carry_the_public_events_of_the_own_district_only()
     {
         var kit = Kit();
         await kit.Reader().HomeAsync(kit.Me);
-        Assert.All(kit.Feed.ScopesSeen, s => Assert.Equal(EventScope.City(OwnCity), s));
+        Assert.Equal(3, kit.Feed.ScopesSeen.Count);
+        Assert.All(kit.Feed.ScopesSeen, s => Assert.Equal(EventScope.InDistrict(DistrictA), s));
     }
 
     [Fact]
@@ -182,10 +183,10 @@ public class ExploreReaderTests
     }
 
     [Fact]
-    public async Task Without_an_event_city_and_travel_mode_the_rails_carry_plans_only()
+    public async Task Without_an_own_district_and_travel_mode_no_public_event_of_others_is_asked_for()
     {
         var kit = Kit();
-        kit.EventCity = null;
+        kit.OwnDistrict = null;
         await kit.Reader().HomeAsync(kit.Me);
         Assert.All(kit.Feed.ScopesSeen, s => Assert.Equal(EventScope.None, s));
     }

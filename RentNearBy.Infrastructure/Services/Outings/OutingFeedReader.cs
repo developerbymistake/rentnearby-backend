@@ -18,14 +18,6 @@ using RentNearBy.Infrastructure.Data;
 
 namespace RentNearBy.Infrastructure.Services.Outings;
 
-// GET /trips/feed?kind&sort&cityKey&districtId&from&to&who&near&around&cursor&limit. Shared id pages (OutingFeedCache, the same for every
-// viewer) + ONE statement per page: cards joined to the owner and the viewer overlay (my member row, my latest request, no block
-// with the owner or any member, LivePublic re-checked, the viewer's gender and event city). Only OutingSql.LivePublic rows ever
-// enter a page, so a friends or private outing is never in a feed. No server text search; near me = catalog city keys.
-// The viewer's own outings are in the lists too, as owner cards.
-// Mixed pages (kind=all) carry plans for everybody and the events of the viewer's event scope; the scope is part of the key.
-// Every card gets one cover URL (its first chosen place photo, else the city cover): one subquery of the overlay statement
-// and in-process catalog reads, no statement per card.
 public sealed class OutingFeedReader(
     ApplicationDbContext db, IServiceScopeFactory scopes, OutingFeedCache cache, ITripCityCatalog catalog, ISeekerLimits seekerLimits,
     IPaymentFeatureReader payment, OutingMetrics metrics, TimeProvider clock, IOutingLimitFacts facts, IOwnDistrict ownDistrict) : IExploreFeed
@@ -73,26 +65,17 @@ public sealed class OutingFeedReader(
         ORDER BY x."SortAt" DESC, x."Id" DESC LIMIT @take
         """;
 
-    // Events: soonest first (ix_trips_feed_city_events).
-    private static readonly string EventsCitySql = $"""
-        SELECT t."Id", t."EventAt" AS "SortAt" FROM "Trips" t
-        WHERE t."Kind" = '{OutingKinds.Event}' AND t."CityKey" = @city AND {FeedRow}
-          AND (@who::text IS NULL OR t."JoinGender" = @who) AND (t."EventAt", t."Id") > (@at, @id)
-        ORDER BY t."EventAt", t."Id" LIMIT @take
-        """;
-
+    // Events near a city, soonest first (ix_trips_feed_city_events).
     private static readonly string EventsNearSql = $"""
         SELECT x."Id", x."SortAt" FROM unnest(@keys) AS k(key)
         CROSS JOIN LATERAL (
           SELECT t."Id", t."EventAt" AS "SortAt" FROM "Trips" t
-          WHERE t."Kind" = '{OutingKinds.Event}' AND t."CityKey" = k.key AND {FeedRow}
+          WHERE t."Kind" = '{OutingKinds.Event}' AND t."CityKey" = k.key AND t."DistrictId" = @district AND {FeedRow}
             AND (@who::text IS NULL OR t."JoinGender" = @who) AND (t."EventAt", t."Id") > (@at, @id)
           ORDER BY t."EventAt", t."Id" LIMIT @take) x
         ORDER BY x."SortAt", x."Id" LIMIT @take
         """;
 
-    // Explore home "Latest Events": events from anywhere, newest created first (ix_trips_feed_new_events). No city, scope or
-    // gender term: the overlay decides what the viewer sees, like on every other list.
     private static readonly string EventsNewestSql = $"""
         SELECT t."Id", t."CreatedAt" AS "SortAt" FROM "Trips" t
         WHERE t."Kind" = '{OutingKinds.Event}' AND {FeedRow}
@@ -100,17 +83,17 @@ public sealed class OutingFeedReader(
         ORDER BY t."CreatedAt" DESC, t."Id" DESC LIMIT @take
         """;
 
-    // Warm-up: the cities with the most live public events.
-    private static readonly string TopEventCitiesSql = $"""
-        SELECT t."CityKey" AS "Value" FROM "Trips" t
-        WHERE t."Kind" = '{OutingKinds.Event}' AND {FeedRow}
-        GROUP BY t."CityKey" ORDER BY count(*) DESC, t."CityKey" LIMIT @take
+    private static readonly string EventsNewestDistrictSql = $"""
+        SELECT t."Id", t."CreatedAt" AS "SortAt" FROM "Trips" t
+        WHERE t."Kind" = '{OutingKinds.Event}' AND t."DistrictId" = @district AND t."DistrictId" IS NOT NULL AND {FeedRow}
+          AND (t."CreatedAt", t."Id") < (@at, @id)
+        ORDER BY t."CreatedAt" DESC, t."Id" DESC LIMIT @take
         """;
 
     // ---------------------------------------------------------------- mixed pages (plans and events by FeedAt)
 
-    // Plans for everybody; events of the viewer's event scope (none, one city, all).
-    private const string EventScopeSql = "(t.\"Kind\" = 'P' OR @allEvents OR t.\"CityKey\" = @eventCity)";
+    // Plans for everybody; public events of the viewer's event scope (none, one district, all).
+    private const string EventScopeSql = "(t.\"Kind\" = 'P' OR @allEvents OR t.\"DistrictId\" = @eventDistrict)";
 
     // Soonest first from the start of the IST day (@at, @id = that instant and the empty id on the first page; ix_trips_feed_at).
     private static readonly string AllByStartSql = $"""
@@ -189,14 +172,12 @@ public sealed class OutingFeedReader(
         ORDER BY t."CreatedAt" DESC, t."Id" DESC LIMIT @take
         """;
 
-    // "Near <City>": one bounded range of ix_trips_feed_city_at per other city around it, merged. Plans of every key, events
-    // only of the keys in @eventKeys (the viewer's event scope inside the events radius).
     private static readonly string AllKeysSql = $"""
         SELECT x."Id", x."SortAt" FROM unnest(@keys) AS k(key)
         CROSS JOIN LATERAL (
           SELECT t."Id", t."FeedAt" AS "SortAt" FROM "Trips" t
           WHERE t."CityKey" = k.key AND {FeedRow}
-            AND (t."Kind" = '{OutingKinds.Plan}' OR k.key = ANY(@eventKeys))
+            AND (t."Kind" = '{OutingKinds.Plan}' OR (k.key = ANY(@eventKeys) AND (@allEvents OR t."DistrictId" = @eventDistrict)))
             AND (@who::text IS NULL OR t."JoinGender" = @who) AND (t."FeedAt", t."Id") > (@at, @id)
           ORDER BY t."FeedAt", t."Id" LIMIT @take) x
         ORDER BY x."SortAt", x."Id" LIMIT @take
@@ -208,7 +189,7 @@ public sealed class OutingFeedReader(
         CROSS JOIN LATERAL (
           SELECT t."Id", t."FeedAt" AS "SortAt" FROM "Trips" t
           WHERE t."CityKey" = k.key AND {FeedRow}
-            AND (t."Kind" = '{OutingKinds.Plan}' OR k.key = ANY(@eventKeys))
+            AND (t."Kind" = '{OutingKinds.Plan}' OR (k.key = ANY(@eventKeys) AND (@allEvents OR t."DistrictId" = @eventDistrict)))
             AND (@who::text IS NULL OR t."JoinGender" = @who) AND (t."FeedAt", t."Id") > (@at, @id)
             AND ((t."Kind" = '{OutingKinds.Plan}' AND t."DateMode" = '{OutingDateModes.Exact}' AND t."StartDate" <= @to AND t."EndDate" >= @from)
               OR (t."Kind" = '{OutingKinds.Plan}' AND t."DateMode" = '{OutingDateModes.Rough}' AND t."WindowUntil" >= @from)
@@ -252,6 +233,88 @@ public sealed class OutingFeedReader(
         GROUP BY t."DistrictId" ORDER BY count(*) DESC, t."DistrictId" LIMIT @take
         """;
 
+    // ---------------------------------------------------------------- the viewer's own rows of a list (never cached)
+
+    private const string Who = "(@who::text IS NULL OR t.\"JoinGender\" = @who)";
+
+    private static readonly string IsPlan = $"t.\"Kind\" = '{OutingKinds.Plan}'";
+    private static readonly string IsEvent = $"t.\"Kind\" = '{OutingKinds.Event}'";
+
+    // PUBLIC events that the public page of a scoped list leaves out (the complement of EventScopeSql). The viewer's own are
+    // added to every scoped list; a friend's to Home and its see-all only.
+    private static readonly string OwnOutsideScope =
+        $"{IsEvent} AND NOT @allEvents AND NOT COALESCE(t.\"DistrictId\" = @eventDistrict, false)";
+
+    private static readonly string DateRange = $"""
+        ((t."Kind" = '{OutingKinds.Plan}' AND t."DateMode" = '{OutingDateModes.Exact}' AND t."StartDate" <= @to AND t."EndDate" >= @from)
+          OR (t."Kind" = '{OutingKinds.Plan}' AND t."DateMode" = '{OutingDateModes.Rough}' AND t."WindowUntil" >= @from)
+          OR (t."Kind" = '{OutingKinds.Event}' AND t."FeedAt" >= @fromAt AND t."FeedAt" < @toAt))
+        """;
+
+    private static readonly string AroundArea = $"t.\"CityKey\" = ANY(@keys) AND ({IsPlan} OR t.\"CityKey\" = ANY(@eventKeys))";
+
+    // The candidates with the same owner and block rule as the overlay, so a row the overlay would drop never takes a slot.
+    private static string MineFrom(string filter, string? ownPublic, string? friendPublic = null) => $"""
+        FROM {OutingSql.PersonalCandidates("@me", filter, ownPublic, friendPublic)} c
+        JOIN "Users" o ON o."Id" = c."OwnerUserId" AND o."IsActive" AND o."RoleId" = {TravellerOnly.SeekerRoleSql}
+        WHERE ({OutingSql.IsOwner("c", "@me")} OR ({OutingSql.NotBlocked("c", "@me")} AND {OutingSql.NoBlockWithMembers("c", "@me")}))
+        """;
+
+    private static string MineNewest(string filter, string? ownPublic = null, string? friendPublic = null) => $"""
+        SELECT c."Id", c."CreatedAt" AS "SortAt", 0::smallint AS "Members"
+        {MineFrom(filter, ownPublic, friendPublic)} AND (c."CreatedAt", c."Id") < (@at, @id)
+        ORDER BY c."CreatedAt" DESC, c."Id" DESC LIMIT @take
+        """;
+
+    private static string MineSoonest(string filter, string? ownPublic = null, string? friendPublic = null) => $"""
+        SELECT c."Id", c."FeedAt" AS "SortAt", 0::smallint AS "Members"
+        {MineFrom(filter, ownPublic, friendPublic)} AND (c."FeedAt", c."Id") > (@at, @id)
+        ORDER BY c."FeedAt", c."Id" LIMIT @take
+        """;
+
+    private static readonly string MinePlansAll = MineNewest($"{IsPlan} AND {Who}");
+    private static readonly string MinePlansWomen = MineNewest($"{IsPlan} AND t.\"JoinGender\" = '{JoinGenders.Women}'");
+    private static readonly string MinePlansCity = MineNewest($"{IsPlan} AND t.\"CityKey\" = @city AND {Who}");
+    private static readonly string MinePlansNear = MineNewest($"{IsPlan} AND t.\"CityKey\" = ANY(@keys) AND {Who}");
+    private static readonly string MineEventsNear = MineSoonest(
+        $"{IsEvent} AND t.\"CityKey\" = ANY(@keys) AND t.\"DistrictId\" = @district AND {Who}");
+    private static readonly string MineEventsDistrict = MineSoonest($"{IsEvent} AND t.\"DistrictId\" = @district AND {Who}");
+    private static readonly string MineEventsNewest = MineNewest(IsEvent, OwnOutsideScope, OwnOutsideScope);
+    private static readonly string MineByStart = MineSoonest(Who, OwnOutsideScope, OwnOutsideScope);
+    private static readonly string MineByStartWithin = MineSoonest(
+        $"{Who} AND t.\"FeedAt\" < @until AND t.\"DateMode\" IS DISTINCT FROM '{OutingDateModes.Rough}'", OwnOutsideScope, OwnOutsideScope);
+    private static readonly string MineCity = MineSoonest($"t.\"CityKey\" = @city AND {Who}", OwnOutsideScope);
+    private static readonly string MineCityDates = MineSoonest($"t.\"CityKey\" = @city AND {Who} AND {DateRange}", OwnOutsideScope);
+    private static readonly string MineAround = MineSoonest($"{AroundArea} AND {Who}", OwnOutsideScope);
+    private static readonly string MineAroundDates = MineSoonest($"{AroundArea} AND {Who} AND {DateRange}", OwnOutsideScope);
+
+    // The same two parts and order as the public most-members list. @m null = the first page.
+    private static readonly string MinePopular = $"""
+        SELECT x."Id", x."SortAt", x."Members" FROM (
+          SELECT c."Id", CASE WHEN c."MemberCount" > 0 THEN c."FeedAt" ELSE c."CreatedAt" END AS "SortAt", c."MemberCount" AS "Members"
+          {MineFrom(Who, OwnOutsideScope, OwnOutsideScope)}) x
+        WHERE @m::smallint IS NULL
+           OR (@m::smallint > 0 AND ((x."Members" = @m::smallint AND (x."SortAt", x."Id") > (@at, @id)) OR x."Members" < @m::smallint))
+           OR (@m::smallint = 0 AND x."Members" = 0 AND (x."SortAt", x."Id") < (@at, @id))
+        {PopularOrder}
+        """;
+
+    public static string PersonalSql(FeedPageSpec spec) => spec.Shape switch
+    {
+        FeedShape.PlansAll => MinePlansAll,
+        FeedShape.PlansWomen => MinePlansWomen,
+        FeedShape.PlansCity => MinePlansCity,
+        FeedShape.PlansNear => MinePlansNear,
+        FeedShape.EventsNear => MineEventsNear,
+        FeedShape.EventsDistrict => MineEventsDistrict,
+        FeedShape.EventsNewest => MineEventsNewest,
+        FeedShape.AllByStart => spec.Days is null ? MineByStart : MineByStartWithin,
+        FeedShape.AllPopular => MinePopular,
+        FeedShape.AllCity => spec.HasDates ? MineCityDates : MineCity,
+        FeedShape.AllAround => spec.HasDates ? MineAroundDates : MineAround,
+        _ => throw new ArgumentOutOfRangeException(nameof(spec), spec.Shape, "No personal rows for this shape."),
+    };
+
     // ---------------------------------------------------------------- the one statement per page
 
     // Always one row: the viewer columns, then the card columns (all null when no id survives the overlay).
@@ -264,10 +327,9 @@ public sealed class OutingFeedReader(
         LEFT JOIN LATERAL (
           SELECT i.ord AS "Ord", t."Id" AS "TripId", t."Kind", t."Title", t."CityKey", t."CityName", t."StateName", t."DateMode",
                  t."StartDate", t."EndDate", t."WindowMonths", t."WindowUntil", t."EventAt", t."PlaceName", t."Seats", t."MemberCount",
-                 t."JoinGender", t."State", t."CreatedAt",
-                 (SELECT p."ImageUrl" FROM "TripPlaces" p WHERE p."TripId" = t."Id" AND p."ImageUrl" IS NOT NULL
-                   ORDER BY COALESCE(t."PlaceRef" = '{OutingFields.SpotRefPrefix}' || p."SpotId", false) DESC, p."Position", p."Id"
-                   LIMIT 1) AS "PlaceImage",
+                 t."JoinGender", t."State", t."CreatedAt", t."Visibility",
+                 (SELECT p."ImageUrl" FROM "TripPlaces" p WHERE p."TripId" = t."Id"
+                     AND t."PlaceRef" = '{OutingFields.SpotRefPrefix}' || p."SpotId" LIMIT 1) AS "PlaceImage",
                  t."PlaceRef", COALESCE({OutingSql.IsOwner("t", "@me")}, false) AS "IsOwner",
                  o."Id" AS "OwnerId", COALESCE(o."Name", '') AS "OwnerName", o."ProfilePhotoUrl" AS "OwnerPhoto",
                  o."CompletedTripsCount" AS "OwnerTrips", op."HomeCityName" AS "OwnerHomeCity", op."BirthYear" AS "OwnerBirthYear",
@@ -286,7 +348,7 @@ public sealed class OutingFeedReader(
           LEFT JOIN LATERAL (
             SELECT r."Status", r."DecidedAt" FROM "TripJoinRequests" r
             WHERE r."TripId" = t."Id" AND r."RequesterId" = @me ORDER BY r."CreatedAt" DESC LIMIT 1) rq ON TRUE
-          WHERE {OutingSql.LivePublic("t")}
+          WHERE {OutingSql.ListVisible("t", "@me")}
             AND ({OutingSql.IsOwner("t", "@me")}
               OR ({OutingSql.NotBlocked("t", "@me")} AND {OutingSql.NoBlockWithMembers("t", "@me")}))
         ) c ON TRUE
@@ -298,9 +360,6 @@ public sealed class OutingFeedReader(
         if (query.Kind == FeedKinds.WireAll || query.DistrictId is not null) return await NewShapeAsync(me, query, ct);
 
         var started = clock.GetTimestamp();
-        var cursor = query.Cursor;
-        var depth = cursor?.Depth ?? 1;
-        var limit = query.Limit;
 
         IReadOnlyList<long> nearKeys = [];
         if (query.Near)
@@ -313,39 +372,54 @@ public sealed class OutingFeedReader(
         }
 
         // The event gate is decided before any page load: a refused viewer costs the head statement only.
+        DistrictRefDto? district = null;
+        FeedPageSpec spec;
         if (query.Kind == OutingKinds.Event)
         {
-            var head = await facts.HeadAsync(me, ct);
-            if (head?.Profile?.EventCityKey is not { } home) return FeedOutcome.Fail(SocialErrorTypes.LocationRequired);
-            if (home != query.CityKey)
-            {
-                var limits = seekerLimits.ComputeFrom(head);
-                if (!limits.TravelMode) return FeedOutcome.Plus(PlusFeatures.TravelMode, limits);
-            }
+            var (refused, area) = await EventAreaAsync(me, query.CityKey!.Value, ct);
+            if (refused is not null) return refused;
+            district = area;
+            // A city (or the viewer's own point) outside every district has no events.
+            if (area is null) return FeedOutcome.Success(new PageDto<OutingCardDto>());
+            spec = query.Near ? FeedPageSpec.EventsNear(query, nearKeys, area.Id) : FeedPageSpec.District(area.Id, query.Who);
+        }
+        else
+        {
+            spec = FeedPageSpec.Of(query, nearKeys);
         }
 
-        var spec = FeedPageSpec.Of(query, nearKeys);
-        var cacheable = depth <= OutingLimits.CachedFeedPages && limit == OutingLimits.PageDefault;
-        var key = OutingFeedKeys.Page(query.Kind, spec.Scope, query.Who, query.CursorText, limit);
-        var page = await cache.GetAsync(key, cacheable, _ => LoadPageAsync(spec, cursor, depth, limit), ct);
-
-        var rows = await OverlayRowsAsync(me, page.Ids, ct);
-        var viewer = rows.Count > 0 ? rows[0] : new OverlayRow();
-
-        var items = await CardsOfAsync(rows, viewer);
+        var (items, page) = await PageCardsAsync(me, spec, query.Kind, query.Who, query.Cursor, query.CursorText, query.Position, query.Limit, ct);
         metrics.FeedServed(clock.GetElapsedTime(started), items.Count, page.Ids.Count);
-        return FeedOutcome.Success(new PageDto<OutingCardDto> { Items = items, NextCursor = page.NextCursor });
+        return FeedOutcome.Success(new PageDto<OutingCardDto> { Items = items, NextCursor = page.NextCursor }, district);
     }
 
-    // kind=all (AllByStart, AllPopular, AllCity) and kind=event&districtId (EventsDistrict). A mixed list never refuses: the
-    // viewer's event scope only decides which events it carries. The viewer row is the ONE head statement of the request.
+    private async Task<(FeedOutcome? Refused, DistrictRefDto? District)> EventAreaAsync(Guid me, long cityKey, CancellationToken ct)
+    {
+        var head = await facts.HeadAsync(me, ct);
+        if (head?.Profile?.EventCityKey is not { } home) return (FeedOutcome.Fail(SocialErrorTypes.LocationRequired), null);
+        if (home == cityKey) return (null, (await ownDistrict.OfViewerAsync(head?.Profile?.OwnDistrictId, ct)).District);
+
+        var target = await ownDistrict.OfCityAsync(cityKey, ct);
+        if (target.State == DistrictLookup.UnknownCity)
+            return (FeedOutcome.Fail(SocialErrorTypes.InvalidPlan, new { field = "cityKey" }), null);
+        if (target.State == DistrictLookup.CatalogUnavailable) return (FeedOutcome.Fail(SocialErrorTypes.CityCatalogUnavailable), null);
+        if (!(target.Found && target.District!.Id == head.Profile.OwnDistrictId))
+        {
+            var limits = seekerLimits.ComputeFrom(head);
+            if (!limits.TravelMode) return (FeedOutcome.Plus(PlusFeatures.TravelMode, limits), null);
+        }
+        return (null, target.District);
+    }
+
     private async Task<FeedOutcome> NewShapeAsync(Guid me, FeedQuery query, CancellationToken ct)
     {
         var started = clock.GetTimestamp();
+        DistrictRefDto? district = null;
         FeedPageSpec spec;
         if (query.DistrictId is { } districtId)
         {
             if (await DistrictGateAsync(me, districtId, ct) is { } refused) return refused;
+            district = await ownDistrict.FindActiveAsync(districtId, ct);
             spec = FeedPageSpec.District(districtId, query.Who);
         }
         else if (query.Around)
@@ -361,17 +435,19 @@ public sealed class OutingFeedReader(
         {
             spec = FeedPageSpec.Mixed(query, await ViewerEventsAsync(me, ct));
         }
-        var (items, page) = await PageCardsAsync(me, spec, query.Who, query.Cursor, query.CursorText, query.Limit, ct);
+        var (items, page) = await PageCardsAsync(me, spec, FeedKinds.WireAll, query.Who, query.Cursor, query.CursorText, query.Position,
+            query.Limit, ct);
         metrics.FeedServed(clock.GetElapsedTime(started), items.Count, page.Ids.Count);
-        return FeedOutcome.Success(new PageDto<OutingCardDto> { Items = items, NextCursor = page.NextCursor });
+        return FeedOutcome.Success(new PageDto<OutingCardDto> { Items = items, NextCursor = page.NextCursor }, district);
     }
 
-    // The events the viewer may see (the one head statement of a mixed request).
+    // The public events of others the viewer may see: those of his own district, or all with Travel mode.
     private async Task<EventScope> ViewerEventsAsync(Guid me, CancellationToken ct)
     {
         var head = await facts.HeadAsync(me, ct);
         var travelMode = head is not null && seekerLimits.ComputeFrom(head).TravelMode;
-        return EventScope.Of(head?.Profile?.EventCityKey, travelMode);
+        var own = await ownDistrict.OfViewerAsync(head?.Profile?.OwnDistrictId, ct);
+        return EventScope.Of(own.District?.Id, travelMode);
     }
 
     // Own district (the SERVER-written UserProfiles.OwnDistrictId, never the phone-sent one) = open; another one needs Travel mode.
@@ -389,7 +465,7 @@ public sealed class OutingFeedReader(
 
     // ---------------------------------------------------------------- IExploreFeed (Explore and What's Happening)
 
-    public async Task<IReadOnlyList<Guid>> RailIdsAsync(string sort, EventScope scope, int take, CancellationToken ct = default)
+    public async Task<IReadOnlyList<Guid>> RailIdsAsync(Guid me, string sort, EventScope scope, int take, CancellationToken ct = default)
     {
         var spec = sort switch
         {
@@ -397,16 +473,13 @@ public sealed class OutingFeedReader(
             FeedSorts.Start => FeedPageSpec.ByStart(scope, null, OutingLimits.UpcomingDays),
             _ => throw new ArgumentOutOfRangeException(nameof(sort), sort, "A rail is popular or start."),
         };
-        var page = await cache.GetAsync(spec.Key(FeedKinds.WireAll, null, null, OutingLimits.PageDefault), true,
-            _ => LoadPageAsync(spec, null, 1, OutingLimits.PageDefault), ct);
+        var page = await MergedAsync(me, spec, FeedKinds.WireAll, null, null, null, null, OutingLimits.PageDefault, ct);
         return page.Ids.Take(Math.Max(0, take)).ToList();
     }
 
-    public async Task<IReadOnlyList<Guid>> LatestEventIdsAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<Guid>> LatestEventIdsAsync(Guid me, EventScope scope, CancellationToken ct = default)
     {
-        var spec = FeedPageSpec.LatestEvents;
-        var page = await cache.GetAsync(spec.Key(FeedKinds.WireAll, null, null, OutingLimits.PageDefault), true,
-            _ => LoadPageAsync(spec, null, 1, OutingLimits.PageDefault), ct);
+        var page = await MergedAsync(me, FeedPageSpec.LatestEvents(scope), FeedKinds.WireAll, null, null, null, null, OutingLimits.PageDefault, ct);
         return page.Ids;
     }
 
@@ -419,28 +492,142 @@ public sealed class OutingFeedReader(
 
     public async Task<PageDto<OutingCardDto>> DistrictEventsAsync(Guid me, Guid districtId, string? cursor, int limit, CancellationToken ct = default)
     {
-        FeedCursor? c = null;
-        if (!string.IsNullOrEmpty(cursor))
-        {
-            if (!KeysetCursor.TryRead(cursor, out var at, out var id, out var depth)) throw new ArgumentException("Not a feed cursor.", nameof(cursor));
-            c = new FeedCursor(at, id, depth);
-        }
-        var (items, page) = await PageCardsAsync(me, FeedPageSpec.District(districtId, null), null, c, c is null ? null : cursor, limit, ct);
+        FeedCursor? shared = null, position = null;
+        string? sharedText = null;
+        if (!string.IsNullOrEmpty(cursor) && !TryReadCursors(cursor, false, null, out shared, out sharedText, out position))
+            throw new ArgumentException("Not a feed cursor.", nameof(cursor));
+        var (items, page) = await PageCardsAsync(me, FeedPageSpec.District(districtId, null), FeedKinds.WireAll, null, shared, sharedText,
+            position, limit, ct);
         return new PageDto<OutingCardDto> { Items = items, NextCursor = page.NextCursor };
     }
 
-    // Shared id page (a dated page: single flight only, never stored) + ONE overlay statement (none for an empty page).
+    // ---------------------------------------------------------------- one page: shared ids + the viewer's own, then cards
+
     private async Task<(List<OutingCardDto> Items, FeedIdPage Page)> PageCardsAsync(
-        Guid me, FeedPageSpec spec, string? who, FeedCursor? cursor, string? cursorText, int limit, CancellationToken ct)
+        Guid me, FeedPageSpec spec, string kind, string? who, FeedCursor? cursor, string? cursorText, FeedCursor? position, int limit,
+        CancellationToken ct)
     {
-        var depth = cursor?.Depth ?? 1;
         // The see-all of the popular rail and "Near <City>" serve 20 at most whatever was asked.
         if (spec.Shape is FeedShape.AllPopular or FeedShape.AllAround) limit = ListPaging.Size(limit);
-        var key = spec.Key(FeedKinds.WireAll, who, cursorText, limit);
-        var page = await cache.GetAsync(key, Cacheable(spec, depth, limit), _ => LoadPageAsync(spec, cursor, depth, limit), ct);
+        var page = await MergedAsync(me, spec, kind, who, cursor, cursorText, position, limit, ct);
         if (page.Ids.Count == 0) return ([], page);
         var rows = await OverlayRowsAsync(me, page.Ids, ct);
         return (await CardsOfAsync(rows, rows.Count > 0 ? rows[0] : new OverlayRow()), page);
+    }
+
+    private async Task<FeedIdPage> MergedAsync(
+        Guid me, FeedPageSpec spec, string kind, string? who, FeedCursor? cursor, string? cursorText, FeedCursor? position, int limit,
+        CancellationToken ct)
+    {
+        var order = OrderOf(spec.Shape);
+        var at = position ?? cursor;
+        var first = await SharedAsync(spec, kind, who, cursor, cursorText, limit, ct);
+        var mine = await PersonalAsync(me, spec, at, limit, ct);
+        return await FeedMerge.MergeAsync(order, at is null ? null : RankOf(at), cursorText ?? string.Empty, first, mine, limit,
+            next => TryReadCursor(next, order == FeedOrder.Popular, spec.WhoResidual, out var following)
+                ? SharedAsync(spec, kind, who, following, next, limit, ct)
+                : Task.FromResult(FeedIdPage.Empty),
+            rank => Sign(order, spec.WhoResidual, rank, (at?.Depth ?? 1) + 1));
+    }
+
+    // The public page every viewer shares (a dated page: single flight only, never stored).
+    private Task<FeedIdPage> SharedAsync(
+        FeedPageSpec spec, string kind, string? who, FeedCursor? cursor, string? cursorText, int limit, CancellationToken ct)
+    {
+        // A viewer with no district and no Travel mode sees no public events of other people.
+        if (spec.Shape == FeedShape.EventsNewest && spec.Events == EventScope.None) return Task.FromResult(FeedIdPage.Empty);
+        var depth = cursor?.Depth ?? 1;
+        return cache.GetAsync(spec.Key(kind, who, cursorText, limit), Cacheable(spec, depth, limit), _ => LoadPageAsync(spec, cursor, depth, limit), ct);
+    }
+
+    private async Task<List<FeedRank>> PersonalAsync(Guid me, FeedPageSpec spec, FeedCursor? at, int limit, CancellationToken ct)
+    {
+        var ps = Parameters(spec, at, limit, spec.NearEventKeys);
+        ps.Add(Uuid("me", me));
+        if (spec.Shape == FeedShape.AllPopular)
+            ps.Add(new NpgsqlParameter("m", NpgsqlDbType.Smallint) { Value = at?.Members is { } m ? (short)m : DBNull.Value });
+        var rows = await db.Database.SqlQueryRaw<PopularRow>(PersonalSql(spec), ps.ToArray()).ToListAsync(ct);
+        return rows.Select(r => new FeedRank(DateTime.SpecifyKind(r.SortAt, DateTimeKind.Utc).Ticks, r.Id, r.Members)).ToList();
+    }
+
+    // The parameters a public and a personal statement of one list share. eventKeys = the around cities that may carry events.
+    private List<NpgsqlParameter> Parameters(FeedPageSpec spec, FeedCursor? cursor, int limit, IReadOnlyList<long>? eventKeys)
+    {
+        var now = clock.GetUtcNow().UtcDateTime;
+        List<NpgsqlParameter> ps =
+        [
+            At("at", cursor?.At ?? FirstAt(spec.Shape, now)), Uuid("id", cursor?.Id ?? FirstId(spec.Shape)), Int("take", limit + 1),
+            new("who", NpgsqlDbType.Text) { Value = (object?)spec.WhoResidual ?? DBNull.Value },
+        ];
+        if (spec.CityKey is { } city) ps.Add(new NpgsqlParameter("city", NpgsqlDbType.Bigint) { Value = city });
+        if (spec.Keys.Count > 0) ps.Add(new NpgsqlParameter("keys", NpgsqlDbType.Array | NpgsqlDbType.Bigint) { Value = spec.Keys.ToArray() });
+        if (eventKeys is not null)
+            ps.Add(new NpgsqlParameter("eventKeys", NpgsqlDbType.Array | NpgsqlDbType.Bigint) { Value = eventKeys.ToArray() });
+        if (spec.Events is { } events)
+        {
+            ps.Add(new NpgsqlParameter("allEvents", NpgsqlDbType.Boolean) { Value = events.AllEvents });
+            ps.Add(new NpgsqlParameter("eventDistrict", NpgsqlDbType.Uuid) { Value = (object?)events.District ?? DBNull.Value });
+        }
+        if (spec.DistrictId is { } district) ps.Add(Uuid("district", district));
+        if (spec.Days is { } days) ps.Add(At("until", IstTime.IstMidnightUtc(IstTime.TodayIst(now).AddDays(days))));
+        if (spec.From is { } from && spec.To is { } to)
+        {
+            ps.Add(new NpgsqlParameter("from", NpgsqlDbType.Date) { Value = from });
+            ps.Add(new NpgsqlParameter("to", NpgsqlDbType.Date) { Value = to });
+            ps.Add(At("fromAt", IstTime.IstMidnightUtc(from)));
+            ps.Add(At("toAt", IstTime.IstMidnightUtc(to.AddDays(1))));
+        }
+        return ps;
+    }
+
+    public static FeedOrder OrderOf(FeedShape shape) => shape switch
+    {
+        FeedShape.PlansAll or FeedShape.PlansWomen or FeedShape.PlansCity or FeedShape.PlansNear or FeedShape.EventsNewest => FeedOrder.Newest,
+        FeedShape.AllPopular => FeedOrder.Popular,
+        _ => FeedOrder.Soonest,
+    };
+
+    private static FeedRank RankOf(FeedCursor c) => new(c.At.Ticks, c.Id, c.Members ?? 0);
+
+    private static string Sign(FeedOrder order, string? who, FeedRank rank, int depth)
+        => order == FeedOrder.Popular
+            ? KeysetCursor.SignList(OutingFeedKeys.PopularList(who), rank.Members, rank.Ticks, rank.Id, depth)
+            : KeysetCursor.Sign(new DateTime(rank.Ticks, DateTimeKind.Utc), rank.Id, depth);
+
+    // One signed cursor: the list cursor of the most-members list, else the (time, id) one.
+    public static bool TryReadCursor(string text, bool popular, string? who, out FeedCursor? cursor)
+    {
+        cursor = null;
+        if (popular)
+        {
+            if (!KeysetCursor.TryReadList(text, OutingFeedKeys.PopularList(who), out var members, out var ticks, out var id, out var depth)
+                || members is < 0 or > short.MaxValue || ticks < 0 || ticks > DateTime.MaxValue.Ticks)
+                return false;
+            cursor = new FeedCursor(new DateTime(ticks, DateTimeKind.Utc), id, depth, (int)members);
+            return true;
+        }
+        if (!KeysetCursor.TryRead(text, out var at, out var after, out var page)) return false;
+        cursor = new FeedCursor(at, after, page);
+        return true;
+    }
+
+    public static bool TryReadCursors(
+        string raw, bool popular, string? who, out FeedCursor? shared, out string? sharedText, out FeedCursor? position)
+    {
+        shared = null;
+        sharedText = null;
+        position = null;
+        if (!FeedMerge.TrySplit(raw, out var page, out var at))
+        {
+            if (!TryReadCursor(raw, popular, who, out shared)) return false;
+            sharedText = raw;
+            return true;
+        }
+        if (!TryReadCursor(at, popular, who, out position)) return false;
+        if (page.Length == 0) return true;
+        if (!TryReadCursor(page, popular, who, out shared)) return false;
+        sharedText = page;
+        return true;
     }
 
     // A popular page of any limit is a bounded key of its own (signed cursors only, depths 1..CachedFeedPages).
@@ -493,92 +680,56 @@ public sealed class OutingFeedReader(
             ? url
             : null;
 
-    // Before the instance reports ready: the plans "all" first page, the events first page of the busiest cities, the mixed
-    // first pages (soonest and popular, all events and plans only), the newest events page, the events first page of the busiest
-    // districts and the destination counts.
-    public async Task WarmAsync(int topCities, CancellationToken ct)
+    public async Task WarmAsync(int topDistricts, CancellationToken ct)
     {
         var plans = new FeedQuery(OutingKinds.Plan, null, null, false, null, null, OutingLimits.PageDefault);
         await cache.WarmAsync(OutingFeedKeys.Page(OutingKinds.Plan, OutingFeedKeys.ScopeAll, null, null, OutingLimits.PageDefault),
             _ => LoadPageAsync(FeedPageSpec.Of(plans, []), null, 1, OutingLimits.PageDefault), ct);
-        var cities = await db.Database.SqlQueryRaw<long>(TopEventCitiesSql, Int("take", topCities)).ToListAsync(ct);
-        foreach (var city in cities) // batch-loop: at most topCities (20) first pages, once at startup
+
+        foreach (var spec in WarmMixedSpecs) // batch-loop: five first pages, once at startup
+            await WarmSpecAsync(spec, ct);
+
+        var districts = await db.Database.SqlQueryRaw<Guid>(TopEventDistrictsSql, Int("take", topDistricts)).ToListAsync(ct);
+        foreach (var district in districts) // batch-loop: at most 2 x topDistricts (20) first pages, once at startup
         {
-            var events = new FeedQuery(OutingKinds.Event, city, null, false, null, null, OutingLimits.PageDefault);
-            await cache.WarmAsync(OutingFeedKeys.Page(OutingKinds.Event, OutingFeedKeys.CityScope(city), null, null, OutingLimits.PageDefault),
-                _ => LoadPageAsync(FeedPageSpec.Of(events, []), null, 1, OutingLimits.PageDefault), ct);
-        }
-
-        foreach (var spec in WarmMixedSpecs) // batch-loop: four first pages, once at startup
-            await cache.WarmAsync(spec.Key(FeedKinds.WireAll, null, null, OutingLimits.PageDefault),
-                _ => LoadPageAsync(spec, null, 1, OutingLimits.PageDefault), ct);
-
-        await cache.WarmAsync(FeedPageSpec.LatestEvents.Key(FeedKinds.WireAll, null, null, OutingLimits.PageDefault),
-            _ => LoadPageAsync(FeedPageSpec.LatestEvents, null, 1, OutingLimits.PageDefault), ct);
-
-        var districts = await db.Database.SqlQueryRaw<Guid>(TopEventDistrictsSql, Int("take", topCities)).ToListAsync(ct);
-        foreach (var district in districts) // batch-loop: at most topCities (20) first pages, once at startup
-        {
-            var spec = FeedPageSpec.District(district, null);
-            await cache.WarmAsync(spec.Key(FeedKinds.WireAll, null, null, OutingLimits.PageDefault),
-                _ => LoadPageAsync(spec, null, 1, OutingLimits.PageDefault), ct);
+            await WarmSpecAsync(FeedPageSpec.District(district, null), ct);
+            await WarmSpecAsync(FeedPageSpec.LatestEvents(EventScope.InDistrict(district)), ct);
         }
 
         await using var scope = scopes.CreateAsyncScope();
         if (scope.ServiceProvider.GetService<IDestinationCounts>() is { } destinations) await destinations.TopAsync(ct);
     }
 
+    private Task WarmSpecAsync(FeedPageSpec spec, CancellationToken ct)
+        => cache.WarmAsync(spec.Key(FeedKinds.WireAll, null, null, OutingLimits.PageDefault),
+            _ => LoadPageAsync(spec, null, 1, OutingLimits.PageDefault), ct);
+
     public static readonly IReadOnlyList<FeedPageSpec> WarmMixedSpecs =
     [
         FeedPageSpec.ByStart(EventScope.All, null, OutingLimits.UpcomingDays),
         FeedPageSpec.ByStart(EventScope.None, null, OutingLimits.UpcomingDays),
         FeedPageSpec.Popular(EventScope.All, null), FeedPageSpec.Popular(EventScope.None, null),
+        FeedPageSpec.LatestEvents(EventScope.All),
     ];
 
     private async Task<FeedIdPage> LoadPageAsync(FeedPageSpec spec, FeedCursor? cursor, int depth, int limit)
     {
-        var at = cursor?.At ?? FirstAt(spec.Shape, clock.GetUtcNow().UtcDateTime);
-        var id = cursor?.Id ?? FirstId(spec.Shape);
         var popular = spec.Shape == FeedShape.AllPopular;
         var afterMembers = popular ? cursor?.Members : null;
-        List<NpgsqlParameter> ps =
-        [
-            At("at", at), Uuid("id", id), Int("take", limit + 1),
-            new("who", NpgsqlDbType.Text) { Value = (object?)spec.WhoResidual ?? DBNull.Value },
-        ];
-        if (spec.CityKey is { } city) ps.Add(new NpgsqlParameter("city", NpgsqlDbType.Bigint) { Value = city });
-        if (spec.Keys.Count > 0) ps.Add(new NpgsqlParameter("keys", NpgsqlDbType.Array | NpgsqlDbType.Bigint) { Value = spec.Keys.ToArray() });
+        var ps = Parameters(spec, cursor, limit, spec.EventKeys);
         if (afterMembers is { } m) ps.Add(new NpgsqlParameter("m", NpgsqlDbType.Smallint) { Value = (short)m });
-        // An around page filters events by city list; every other mixed shape by the viewer's scope.
-        if (spec.EventKeys is { } eventKeys)
-            ps.Add(new NpgsqlParameter("eventKeys", NpgsqlDbType.Array | NpgsqlDbType.Bigint) { Value = eventKeys.ToArray() });
-        else if (spec.Events is { } events)
-        {
-            ps.Add(new NpgsqlParameter("allEvents", NpgsqlDbType.Boolean) { Value = events.AllEvents });
-            ps.Add(new NpgsqlParameter("eventCity", NpgsqlDbType.Bigint) { Value = (object?)events.EventCity ?? DBNull.Value });
-        }
-        if (spec.DistrictId is { } district) ps.Add(Uuid("district", district));
-        if (spec.Days is { } days) ps.Add(At("until", IstTime.IstMidnightUtc(IstTime.TodayIst(clock.GetUtcNow().UtcDateTime).AddDays(days))));
-        if (spec.From is { } from && spec.To is { } to)
-        {
-            ps.Add(new NpgsqlParameter("from", NpgsqlDbType.Date) { Value = from });
-            ps.Add(new NpgsqlParameter("to", NpgsqlDbType.Date) { Value = to });
-            ps.Add(At("fromAt", IstTime.IstMidnightUtc(from)));
-            ps.Add(At("toAt", IstTime.IstMidnightUtc(to.AddDays(1))));
-        }
         var sql = spec.Shape switch
         {
             FeedShape.PlansWomen => PlansWomenSql,
             FeedShape.PlansCity => PlansCitySql,
             FeedShape.PlansNear => PlansNearSql,
-            FeedShape.EventsCity => EventsCitySql,
             FeedShape.EventsNear => EventsNearSql,
             FeedShape.AllByStart => spec.Days is null ? AllByStartSql : AllByStartWithinSql,
             FeedShape.AllPopular => afterMembers switch { null => AllPopularSql, 0 => AllPopularNewSql, _ => AllPopularAfterSql },
             FeedShape.AllAround => spec.HasDates ? AllKeysDatesSql : AllKeysSql,
             FeedShape.AllCity => spec.HasDates ? AllCityDatesSql : AllCitySql,
             FeedShape.EventsDistrict => EventsDistrictSql,
-            FeedShape.EventsNewest => EventsNewestSql,
+            FeedShape.EventsNewest => spec.DistrictId is null ? EventsNewestSql : EventsNewestDistrictSql,
             _ => PlansAllSql,
         };
         // Shared by every waiting viewer: its own context, never cancelled by the request that happened to start it.
@@ -593,13 +744,19 @@ public sealed class OutingFeedReader(
                 ? KeysetCursor.SignList(OutingFeedKeys.PopularList(spec.WhoResidual), top[^1].Members,
                     DateTime.SpecifyKind(top[^1].SortAt, DateTimeKind.Utc).Ticks, top[^1].Id, depth + 1)
                 : null;
-            return new FeedIdPage(top.Select(r => r.Id).ToList(), after);
+            return new FeedIdPage(top.Select(r => r.Id).ToList(), after)
+            {
+                Keys = top.Select(r => new FeedSortKey(DateTime.SpecifyKind(r.SortAt, DateTimeKind.Utc).Ticks, r.Members)).ToList(),
+            };
         }
         var rows = await pageDb.Database.SqlQueryRaw<IdRow>(sql, ps.ToArray()).ToListAsync(CancellationToken.None);
         metrics.PageQuery();
         var take = rows.Take(limit).ToList();
         var next = rows.Count > limit && take.Count > 0 ? KeysetCursor.Sign(take[^1].SortAt, take[^1].Id, depth + 1) : null;
-        return new FeedIdPage(take.Select(r => r.Id).ToList(), next);
+        return new FeedIdPage(take.Select(r => r.Id).ToList(), next)
+        {
+            Keys = take.Select(r => new FeedSortKey(DateTime.SpecifyKind(r.SortAt, DateTimeKind.Utc).Ticks, 0)).ToList(),
+        };
     }
 
     // Newest-first shapes start above every row; soonest-first shapes below every row, AllByStart at 00:00 IST today.
@@ -657,7 +814,7 @@ public sealed class OutingFeedReader(
         return 2 * r * Math.Asin(Math.Min(1, Math.Sqrt(a)));
     }
 
-    // A feed card (LivePublic, so never read-only or locked, visibility public). The viewer's own one has the owner shape.
+    // A list card (an open row, so never read-only or locked) with its real visibility. The viewer's own one has the owner shape.
     public static OutingCardDto Card(OverlayRow r, OverlayRow viewer, bool paymentOn, DateTime nowUtc, DateOnly todayIst)
     {
         var seats = r.Seats ?? 0;
@@ -674,7 +831,7 @@ public sealed class OutingFeedReader(
             SeatsLeft = Math.Max(0, seats - members),
             GoingCount = members + 1,
             JoinGender = r.JoinGender ?? JoinGenders.Anyone,
-            Visibility = OutingVisibilities.WirePublic,
+            Visibility = OutingVisibilities.ToWire(r.Visibility ?? OutingVisibilities.InviteOnly),
             Owner = Owner(r, paymentOn, nowUtc, todayIst),
             MyState = r.IsOwner == true ? OutingMyStates.Owner : MyState(r, viewer, nowUtc),
             Status = OutingWireStatuses.Of(r.State ?? OutingStates.Active, r.Kind!, r.DateMode, r.StartDate, r.EndDate, todayIst),
@@ -771,6 +928,7 @@ public sealed class OutingFeedReader(
         public short? Seats { get; set; }
         public short? MemberCount { get; set; }
         public string? JoinGender { get; set; }
+        public string? Visibility { get; set; }
         public string? State { get; set; }
         public DateTime? CreatedAt { get; set; }
         public Guid? OwnerId { get; set; }
@@ -797,12 +955,10 @@ public sealed class OutingFeedReader(
 // most-members list.
 public sealed record FeedCursor(DateTime At, Guid Id, int Depth, int? Members = null);
 
-// kind = OutingKinds code or FeedKinds.WireAll (mixed); who = JoinGenders code or null; cityKey required for events (unless
-// districtId) and for near. sort = FeedSorts value (null = the default of the kind); from / to = IST days, only with all + cityKey;
-// Around = "Near <City>", only with all + cityKey.
 public sealed record FeedQuery(
     string Kind, long? CityKey, string? Who, bool Near, FeedCursor? Cursor, string? CursorText, int Limit,
-    string? Sort = null, DateOnly? From = null, DateOnly? To = null, Guid? DistrictId = null, bool Around = false, int? Days = null);
+    string? Sort = null, DateOnly? From = null, DateOnly? To = null, Guid? DistrictId = null, bool Around = false, int? Days = null,
+    FeedCursor? Position = null);
 
 public enum FeedShape
 {
@@ -810,7 +966,6 @@ public enum FeedShape
     PlansWomen,
     PlansCity,
     PlansNear,
-    EventsCity,
     EventsNear,
     AllByStart,
     AllPopular,
@@ -820,13 +975,10 @@ public enum FeedShape
     EventsNewest,
 }
 
-// Which statement serves the page and the cache scope it is stored under ("all", "c{cityKey}", "n{cityKey}", "r{cityKey}",
-// "d{districtId}", "latest"). EventKeys = the cities whose events an around page carries.
-// Events = the event scope of a mixed shape; From / To = the dates of a city search (such a page is never stored).
 public sealed record FeedPageSpec(
     FeedShape Shape, string Scope, long? CityKey, IReadOnlyList<long> Keys, string? WhoResidual,
     EventScope? Events = null, Guid? DistrictId = null, DateOnly? From = null, DateOnly? To = null,
-    IReadOnlyList<long>? EventKeys = null, int? Days = null)
+    IReadOnlyList<long>? EventKeys = null, int? Days = null, IReadOnlyList<long>? NearEventKeys = null)
 {
     public bool HasDates => From is not null && To is not null;
 
@@ -839,34 +991,20 @@ public sealed record FeedPageSpec(
     public static FeedPageSpec District(Guid districtId, string? who)
         => new(FeedShape.EventsDistrict, OutingFeedKeys.DistrictScope(districtId), null, [], who, null, districtId);
 
-    // The newest events from anywhere: one page, the same for every viewer.
-    public static readonly FeedPageSpec LatestEvents = new(FeedShape.EventsNewest, OutingFeedKeys.ScopeLatest, null, [], null);
+    // The newest events of the scope: one page per district and one of everywhere, the same for every viewer of that scope.
+    public static FeedPageSpec LatestEvents(EventScope events)
+        => new(FeedShape.EventsNewest, OutingFeedKeys.LatestScope(events.KeyPart), null, [], null, events, events.District);
 
-    // "Near <City>": the viewer's event scope cut down to the cities inside the events radius. The scope in the key is the
-    // EFFECTIVE one (none when his event city is not near), so equal pages share one key.
+    // "Near <City>": public events only of the cities inside the events radius that are also in the viewer's event scope.
     public static FeedPageSpec Around(FeedQuery q, EventScope viewer, IReadOnlyList<long> planKeys, IReadOnlyList<long> nearEventKeys)
-    {
-        IReadOnlyList<long> events = [];
-        var effective = EventScope.None;
-        if (viewer.AllEvents)
-        {
-            events = nearEventKeys;
-            effective = EventScope.All;
-        }
-        else if (viewer.EventCity is { } own && nearEventKeys.Contains(own))
-        {
-            events = [own];
-            effective = EventScope.City(own);
-        }
-        return new FeedPageSpec(FeedShape.AllAround, OutingFeedKeys.AroundScope(q.CityKey!.Value), null, planKeys, q.Who, effective, null,
-            q.From, q.To, events);
-    }
+        => new(FeedShape.AllAround, OutingFeedKeys.AroundScope(q.CityKey!.Value), null, planKeys, q.Who, viewer, null,
+            q.From, q.To, viewer == EventScope.None ? [] : nearEventKeys, null, nearEventKeys);
 
-    // kind=all: a city list (events only when it is the viewer's event city or Travel mode), else popular or soonest.
+    // kind=all: a city list (public events of that city only inside the viewer's scope), else popular or soonest.
     public static FeedPageSpec Mixed(FeedQuery q, EventScope viewer)
     {
         if (q.CityKey is { } city)
-            return new FeedPageSpec(FeedShape.AllCity, OutingFeedKeys.CityScope(city), city, [], q.Who, viewer.ForCity(city), null, q.From, q.To);
+            return new FeedPageSpec(FeedShape.AllCity, OutingFeedKeys.CityScope(city), city, [], q.Who, viewer, null, q.From, q.To);
         return q.Sort == FeedSorts.Popular ? Popular(viewer, q.Who) : ByStart(viewer, q.Who, q.Days);
     }
 
@@ -886,12 +1024,15 @@ public sealed record FeedPageSpec(
         ? ":f" + From!.Value.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ":t" + To!.Value.ToString("yyyyMMdd", CultureInfo.InvariantCulture)
         : string.Empty;
 
+    // Events near a city stay inside one district: two viewers of one city may be gated to different districts.
+    public static FeedPageSpec EventsNear(FeedQuery q, IReadOnlyList<long> nearKeys, Guid district)
+        => new(FeedShape.EventsNear, OutingFeedKeys.NearScope(q.CityKey!.Value) + ":" + OutingFeedKeys.DistrictScope(district), null,
+            nearKeys, q.Who, null, district);
+
+    // The kind=plan shapes.
     public static FeedPageSpec Of(FeedQuery q, IReadOnlyList<long> nearKeys)
     {
-        if (q.Kind == OutingKinds.Event)
-            return q.Near
-                ? new FeedPageSpec(FeedShape.EventsNear, OutingFeedKeys.NearScope(q.CityKey!.Value), null, nearKeys, q.Who)
-                : new FeedPageSpec(FeedShape.EventsCity, OutingFeedKeys.CityScope(q.CityKey!.Value), q.CityKey, [], q.Who);
+        if (q.Kind == OutingKinds.Event) throw new ArgumentException("Events are served by district.", nameof(q));
         if (q.Near) return new FeedPageSpec(FeedShape.PlansNear, OutingFeedKeys.NearScope(q.CityKey!.Value), null, nearKeys, q.Who);
         if (q.CityKey is { } city) return new FeedPageSpec(FeedShape.PlansCity, OutingFeedKeys.CityScope(city), city, [], q.Who);
         return q.Who == JoinGenders.Women
@@ -900,11 +1041,12 @@ public sealed record FeedPageSpec(
     }
 }
 
-public sealed record FeedOutcome(PageDto<OutingCardDto>? Page, string? ErrorType, object? ErrorData)
+// District = the district of a kind=event page (null: none), else unused.
+public sealed record FeedOutcome(PageDto<OutingCardDto>? Page, string? ErrorType, object? ErrorData, DistrictRefDto? District = null)
 {
     public bool Ok => Page is not null;
 
-    public static FeedOutcome Success(PageDto<OutingCardDto> page) => new(page, null, null);
+    public static FeedOutcome Success(PageDto<OutingCardDto> page, DistrictRefDto? district = null) => new(page, null, null, district);
 
     public static FeedOutcome Fail(string type, object? data = null) => new(null, type, data);
 

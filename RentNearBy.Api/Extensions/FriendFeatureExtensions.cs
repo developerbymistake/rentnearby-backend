@@ -27,6 +27,7 @@ public static class FriendFeatureExtensions
         services.AddScoped<IUserBlockService, UserBlockService>();
         services.AddScoped<IBuddyFeatureJob, FriendRequestExpiryJob>();
         services.AddScoped<IBuddyFeatureJob, FriendRequestsWaitingJob>();
+        services.AddScoped<IBuddyFeatureJob, FriendPostJob>();
         services.AddScoped<IAccountDeletionParticipant, FriendAccountDeletion>();
         services.AddScoped<IAccountDeletionParticipant, OutingDeletionParticipant>();
         services.AddScoped<IUserBlockParticipant, OutingBlockParticipant>();
