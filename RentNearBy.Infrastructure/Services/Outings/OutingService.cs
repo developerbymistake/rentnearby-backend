@@ -38,7 +38,8 @@ public sealed class OutingCreatorHead
     public string? Gender { get; set; }
     public bool UnderReview { get; set; }
     public bool Returning { get; set; }
-    public int PublicCreated { get; set; }
+    public int PublicPlans { get; set; }
+    public int PublicEvents { get; set; }
 }
 
 // Create, edit, delete and complete of a plan or event (the old TripHandlers.Create / Update / Delete and the public post
@@ -54,9 +55,9 @@ public sealed class OutingService(
 
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
 
-    // Public outings of the owner in the new-account window, tombstones included.
-    private static string PublicCreatedCount(string owner) => $"""
-        (SELECT count(*)::int FROM "Trips" t WHERE t."OwnerUserId" = {owner} AND t."Visibility" = '{OutingVisibilities.Public}'
+    // Public outings of one kind of the owner in the new-account window, tombstones included.
+    private static string PublicCreatedCount(string owner, string kind) => $"""
+        (SELECT count(*)::int FROM "Trips" t WHERE t."OwnerUserId" = {owner} AND t."Kind" = {kind} AND t."Visibility" = '{OutingVisibilities.Public}'
            AND t."CreatedAt" > now() - interval '{OutingLimits.NewAccountHours} hours')
         """;
 
@@ -64,14 +65,15 @@ public sealed class OutingService(
         SELECT u."CreatedAt" AS "AccountCreatedAt", u."FriendRequestsHeldUntil" AS "HeldUntil",
                (p."UserId" IS NOT NULL) AS "HasProfile", p."Gender", (p."GenderReviewAt" IS NOT NULL) AS "UnderReview",
                EXISTS (SELECT 1 FROM "DeletedAccountRecords" d WHERE d."PhoneNumber" = u."PhoneNumber") AS "Returning",
-               {PublicCreatedCount("u.\"Id\"")} AS "PublicCreated"
+               {PublicCreatedCount("u.\"Id\"", $"'{OutingKinds.Plan}'")} AS "PublicPlans",
+               {PublicCreatedCount("u.\"Id\"", $"'{OutingKinds.Event}'")} AS "PublicEvents"
         FROM "Users" u
         LEFT JOIN "UserProfiles" p ON p."UserId" = u."Id"
         WHERE u."Id" = @me
         """;
 
     // Read again under the owner lock: the new-account brake is decided from this value.
-    internal static readonly string PublicCreatedSql = $"""SELECT {PublicCreatedCount("@me")} AS "Value" """;
+    internal static readonly string PublicCreatedSql = $"""SELECT {PublicCreatedCount("@me", "@kind")} AS "Value" """;
 
     // Rolling 24 h creates per kind, tombstones included (they keep OwnerUserId). A phone that deleted its account and came
     // back also carries the creates stored on its deletion record until 24 h after that deletion (ARCH 5.20).
@@ -186,7 +188,7 @@ public sealed class OutingService(
             trip.DistrictId = await DistrictOfAsync(trip.Kind, trip.PlaceLatitude, trip.PlaceLongitude, trip.CityLatitude, trip.CityLongitude);
 
         // Early refusal from the head; the deciding check runs again under the owner lock (InsertAsync).
-        if (visibility == OutingVisibilities.Public && PublicBrake(head, now) is { } until)
+        if (visibility == OutingVisibilities.Public && PublicBrake(head, kind, now) is { } until)
             return OutingResult<OutingPageDto>.Fail(SocialErrorTypes.SocialOnHold, new { until });
 
         OutingResult<OutingPageDto>? refused;
@@ -217,8 +219,10 @@ public sealed class OutingService(
         if (await ReplayAsync(me, r, trip.Kind, trip.Visibility, trip.Title, ct) is { } replay) return replay;
         if (trip.Visibility == OutingVisibilities.Public)
         {
-            head.PublicCreated = (await db.Database.SqlQueryRaw<int>(PublicCreatedSql, Uuid("me", me)).ToListAsync(ct))[0];
-            if (PublicBrake(head, Now) is { } until) return OutingResult<OutingPageDto>.Fail(SocialErrorTypes.SocialOnHold, new { until });
+            var created = (await db.Database.SqlQueryRaw<int>(PublicCreatedSql, Uuid("me", me), Text("kind", trip.Kind)).ToListAsync(ct))[0];
+            if (trip.Kind == OutingKinds.Event) head.PublicEvents = created;
+            else head.PublicPlans = created;
+            if (PublicBrake(head, trip.Kind, Now) is { } until) return OutingResult<OutingPageDto>.Fail(SocialErrorTypes.SocialOnHold, new { until });
         }
         if (await limitGuard.RefusalUnderLockAsync(me, trip.Kind, trip.JoinGender, ct) is { } limit)
             return OutingResult<OutingPageDto>.Fail(limit.ErrorType, limit.Data);
@@ -352,13 +356,13 @@ public sealed class OutingService(
         return new PlanDatesAnswer(new PlanDates(mode, null, null, (short)months, until, OutingClock.EndsAtRough(until)), null);
     }
 
-    // New account (first 24 h): one public outing; returning account (48 h): none; a held account: none. Null = allowed.
-    public static DateTime? PublicBrake(OutingCreatorHead head, DateTime nowUtc)
+    // New account (first 24 h): one public outing of each kind; returning account (48 h): none; a held account: none. Null = allowed.
+    public static DateTime? PublicBrake(OutingCreatorHead head, string kind, DateTime nowUtc)
     {
         if (head.HeldUntil is { } held && Utc(held) > nowUtc) return Utc(held);
         var created = Utc(head.AccountCreatedAt);
         if (head.Returning && nowUtc - created < OutingLimits.ReturningAccountFor) return created + OutingLimits.ReturningAccountFor;
-        if (nowUtc - created < OutingLimits.NewAccountFor && head.PublicCreated >= OutingLimits.NewAccountPublicOutings)
+        if (nowUtc - created < OutingLimits.NewAccountFor && (kind == OutingKinds.Event ? head.PublicEvents : head.PublicPlans) >= OutingLimits.NewAccountPublicOutings)
             return created + OutingLimits.NewAccountFor;
         return null;
     }

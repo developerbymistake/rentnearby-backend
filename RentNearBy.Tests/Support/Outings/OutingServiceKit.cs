@@ -44,6 +44,14 @@ public static class OutingServiceKit
         },
     };
 
+    // The EventDistrictFakes.NainitalDistrict row must exist in the database.
+    public static CreateTripRequest Event(string visibility) => new()
+    {
+        ClientTripId = Guid.NewGuid(), Kind = OutingKinds.WireEvent, Title = "Sunset at the boat club", Seats = 4,
+        JoinGender = JoinGenders.Anyone, Visibility = visibility, EventAt = DateTimeOffset.UtcNow.AddDays(2),
+        CityKey = EventDistrictFakes.Haldwani, DevicePoint = new DevicePointRequest { Latitude = 29.3919, Longitude = 79.4542 },
+    };
+
     // One create on its own context, like one HTTP request: head first, then the service.
     public static async Task<OutingResult<OutingPageDto>> CreateAsync(TestDatabase db, Guid owner, ISeekerLimits limits, CreateTripRequest body)
     {

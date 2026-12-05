@@ -92,13 +92,69 @@ public class ScaleCreateRaceTests(TestDatabase db) : IntegrationTestBase(db)
         Assert.Equal(4, await OpenPlansAsync(owner));
     }
 
-    // VR1-04: an account minutes old gets one public outing however many creates arrive at once.
+    private async Task<Guid> NewAccountAsync()
+    {
+        var owner = await OwnerAsync();
+        await using var ctx = CreateContext();
+        await ctx.Database.ExecuteSqlInterpolatedAsync($"""UPDATE "Users" SET "CreatedAt" = now() - interval '5 minutes' WHERE "Id" = {owner}""");
+        if (!await ctx.Districts.AnyAsync(d => d.Id == EventDistrictFakes.NainitalDistrict))
+        {
+            ctx.Districts.Add(new District
+            {
+                Id = EventDistrictFakes.NainitalDistrict, Name = "Nainital fake", StateName = "Test", IsActive = false, CreatedAt = DateTime.UtcNow,
+            });
+            await ctx.SaveChangesAsync();
+        }
+        return owner;
+    }
+
+    [IntegrationTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_new_account_gets_one_public_plan_and_one_public_event(bool plus)
+    {
+        var owner = await NewAccountAsync();
+        var results = await ParallelAsync(owner, SocialTestSeams.Limits(plus ? 10 : 2, plus), 6,
+            i => i % 2 == 0 ? OutingServiceKit.Plan(OutingVisibilities.WirePublic) : OutingServiceKit.Event(OutingVisibilities.WirePublic));
+
+        Assert.Equal(2, results.Count(r => r.Ok));
+        Assert.All(results.Where(r => !r.Ok), r => Assert.Equal(SocialErrorTypes.SocialOnHold, r.ErrorType));
+        await using var read = CreateContext();
+        var kinds = await read.Trips.Where(t => t.OwnerUserId == owner && t.Visibility == OutingVisibilities.Public).Select(t => t.Kind).ToListAsync();
+        Assert.Equal(new[] { OutingKinds.Event, OutingKinds.Plan }, kinds.Order());
+    }
+
+    [IntegrationTheory]
+    [InlineData(false, OutingKinds.Plan)]
+    [InlineData(true, OutingKinds.Plan)]
+    [InlineData(false, OutingKinds.Event)]
+    [InlineData(true, OutingKinds.Event)]
+    public async Task A_deleted_public_outing_still_counts_for_its_own_kind_only(bool plus, string kind)
+    {
+        var owner = await NewAccountAsync();
+        var limits = SocialTestSeams.Limits(plus ? 10 : 2, plus);
+        CreateTripRequest Body(string k) => k == OutingKinds.Plan
+            ? OutingServiceKit.Plan(OutingVisibilities.WirePublic)
+            : OutingServiceKit.Event(OutingVisibilities.WirePublic);
+
+        var first = await OutingServiceKit.CreateAsync(Db, owner, limits, Body(kind));
+        Assert.True(first.Ok, first.ErrorType);
+        await using (var ctx = CreateContext())
+        {
+            var deleted = await OutingServiceKit.Service(ctx, limits).DeleteAsync(owner, first.Value!.TripId);
+            Assert.True(deleted.Ok, deleted.ErrorType);
+        }
+
+        Assert.Equal(SocialErrorTypes.SocialOnHold, (await OutingServiceKit.CreateAsync(Db, owner, limits, Body(kind))).ErrorType);
+        var other = await OutingServiceKit.CreateAsync(Db, owner, limits, Body(kind == OutingKinds.Plan ? OutingKinds.Event : OutingKinds.Plan));
+        Assert.True(other.Ok, other.ErrorType);
+    }
+
+    // VR1-04: an account minutes old gets one public outing of a kind however many creates arrive at once.
     [IntegrationFact]
     public async Task Parallel_public_creates_of_a_new_account_end_with_one_public_outing()
     {
-        var owner = await OwnerAsync();
-        await using (var ctx = CreateContext())
-            await ctx.Database.ExecuteSqlInterpolatedAsync($"""UPDATE "Users" SET "CreatedAt" = now() - interval '5 minutes' WHERE "Id" = {owner}""");
+        var owner = await NewAccountAsync();
         var results = await ParallelAsync(owner, SocialTestSeams.Limits(10, plus: true), 4, _ => OutingServiceKit.Plan(OutingVisibilities.WirePublic));
 
         Assert.Equal(1, results.Count(r => r.Ok));

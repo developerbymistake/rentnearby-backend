@@ -71,32 +71,42 @@ public class OutingCreateRulesTests
         Assert.NotNull(OutingService.DatesOf(new WhenRequest { Mode = "soon" }, Now).Error);
     }
 
-    private static OutingCreatorHead Head(TimeSpan age, int publicCreated = 0, bool returning = false, DateTime? held = null) => new()
+    private static OutingCreatorHead Head(TimeSpan age, int plans = 0, int events = 0, bool returning = false, DateTime? held = null) => new()
     {
-        AccountCreatedAt = Now - age, HasProfile = true, Gender = SocialGenders.Male, PublicCreated = publicCreated,
+        AccountCreatedAt = Now - age, HasProfile = true, Gender = SocialGenders.Male, PublicPlans = plans, PublicEvents = events,
         Returning = returning, HeldUntil = held,
     };
 
-    [Fact]
-    public void New_account_may_create_one_public_outing_in_its_first_24_hours()
+    [Theory]
+    [InlineData(OutingKinds.Plan)]
+    [InlineData(OutingKinds.Event)]
+    public void New_account_may_create_one_public_outing_of_each_kind_in_its_first_24_hours(string kind)
     {
-        Assert.Null(OutingService.PublicBrake(Head(TimeSpan.FromHours(2)), Now));
-        Assert.Equal(Now - TimeSpan.FromHours(2) + OutingLimits.NewAccountFor,
-            OutingService.PublicBrake(Head(TimeSpan.FromHours(2), publicCreated: 1), Now));
-        Assert.Null(OutingService.PublicBrake(Head(TimeSpan.FromHours(25), publicCreated: 3), Now));
+        var plan = kind == OutingKinds.Plan;
+        var other = plan ? OutingKinds.Event : OutingKinds.Plan;
+        var used = Head(TimeSpan.FromHours(2), plans: plan ? 1 : 0, events: plan ? 0 : 1);
+
+        Assert.Null(OutingService.PublicBrake(Head(TimeSpan.FromHours(2)), kind, Now));
+        Assert.Equal(Now - TimeSpan.FromHours(2) + OutingLimits.NewAccountFor, OutingService.PublicBrake(used, kind, Now));
+        Assert.Null(OutingService.PublicBrake(used, other, Now));
+        Assert.Null(OutingService.PublicBrake(Head(TimeSpan.FromHours(25), plans: 3, events: 3), kind, Now));
     }
 
-    [Fact]
-    public void Returning_account_creates_no_public_outing_for_48_hours()
+    [Theory]
+    [InlineData(OutingKinds.Plan)]
+    [InlineData(OutingKinds.Event)]
+    public void Returning_account_creates_no_public_outing_for_48_hours(string kind)
     {
-        Assert.NotNull(OutingService.PublicBrake(Head(TimeSpan.FromHours(30), returning: true), Now));
-        Assert.Null(OutingService.PublicBrake(Head(TimeSpan.FromHours(49), returning: true), Now));
+        Assert.NotNull(OutingService.PublicBrake(Head(TimeSpan.FromHours(30), returning: true), kind, Now));
+        Assert.Null(OutingService.PublicBrake(Head(TimeSpan.FromHours(49), returning: true), kind, Now));
     }
 
-    [Fact]
-    public void A_held_account_creates_no_public_outing_until_the_hold_ends()
+    [Theory]
+    [InlineData(OutingKinds.Plan)]
+    [InlineData(OutingKinds.Event)]
+    public void A_held_account_creates_no_public_outing_until_the_hold_ends(string kind)
     {
-        Assert.Equal(Now.AddHours(5), OutingService.PublicBrake(Head(TimeSpan.FromDays(40), held: Now.AddHours(5)), Now));
-        Assert.Null(OutingService.PublicBrake(Head(TimeSpan.FromDays(40), held: Now.AddHours(-1)), Now));
+        Assert.Equal(Now.AddHours(5), OutingService.PublicBrake(Head(TimeSpan.FromDays(40), held: Now.AddHours(5)), kind, Now));
+        Assert.Null(OutingService.PublicBrake(Head(TimeSpan.FromDays(40), held: Now.AddHours(-1)), kind, Now));
     }
 }

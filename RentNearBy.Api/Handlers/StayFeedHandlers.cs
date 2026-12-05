@@ -1,3 +1,5 @@
+using System.Globalization;
+using Microsoft.AspNetCore.Mvc;
 using RentNearBy.Core.DTOs.Responses;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Models;
@@ -9,12 +11,27 @@ namespace RentNearBy.Api.Handlers;
 
 public static class StayFeedHandlers
 {
+    private static readonly TimeSpan DistrictWindow = TimeSpan.FromMinutes(1);
+    public const int DistrictPerMinute = 120;
+
     public static async Task<IResult> GetFeed(double? lat, double? lng, int? pageSize, string? pageToken, Guid? stayTypeId, string? meals,
-        INearbyFeedQuery query, INearbyContext ctx, ApplicationDbContext db, CancellationToken ct)
+        INearbyFeedQuery query, INearbyContext ctx, ApplicationDbContext db, CancellationToken ct,
+        Guid? districtId = null, [FromServices] IRateLimitService? limiter = null, HttpContext? http = null)
     {
+        if (districtId != null && limiter != null && http != null)
+        {
+            var caller = UsersHandlers.TryGetUserId(http.User, out var id) ? id.ToString() : http.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            var rl = await limiter.CheckAsync($"stays:feed:district:{caller}", DistrictPerMinute, DistrictWindow);
+            if (!rl.IsAllowed)
+            {
+                http.Response.Headers["Retry-After"] = ((int)(rl.RetryAfter ?? DistrictWindow).TotalSeconds).ToString(CultureInfo.InvariantCulture);
+                return TooManyRequestsResponse();
+            }
+        }
         var bad = NearbyFeedShared.TryParse(lat, lng, pageSize, pageToken, out var args);
         if (bad != null) return bad;
-        var filter = new NearbyFilter(StayTypeId: stayTypeId, Meals: meals != null && StayMeals.All.Contains(meals) ? meals : null);
+        var filter = new NearbyFilter(StayTypeId: stayTypeId, Meals: meals != null && StayMeals.All.Contains(meals) ? meals : null,
+            DistrictId: districtId);
         return OkResponse(await BuildAsync(args, filter, query, ctx, rows => StayFeedHydrator.LoadAsync(db, rows), ct));
     }
 

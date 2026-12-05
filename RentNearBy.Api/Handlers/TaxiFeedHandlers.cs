@@ -63,9 +63,9 @@ public static class TaxiFeedComposer
 
     public static async Task<NearbyPageDto<TaxiFeedItemDto>> LocalAsync(
         NearbyArgs args, string? category, INearbyFeedQuery query, INearbyContext context, TaxiFeedHydrate hydrate, CancellationToken ct = default,
-        DateOnly? day = null)
+        DateOnly? day = null, Guid? districtId = null)
     {
-        var filter = new NearbyFilter(Category: category, Day: day);
+        var filter = new NearbyFilter(Category: category, Day: day, DistrictId: districtId);
         var rows = await query.PageAsync(NearbyKind.Taxi, args.Lat, args.Lng, args.After, args.PageSize + 1, filter, ct);
         var hasMore = rows.Count > args.PageSize;
         var page = rows.Take(args.PageSize).ToList();
@@ -297,7 +297,8 @@ public static class TaxiFeedHandlers
     public static async Task<IResult> GetFeed(
         double? lat, double? lng, int? pageSize, string? pageToken, string? category,
         INearbyFeedQuery query, INearbyContext context, ApplicationDbContext db, IRateLimitService limiter,
-        ClaimsPrincipal principal, HttpContext http, CancellationToken ct, string? date = null, [FromServices] TimeProvider? clock = null)
+        ClaimsPrincipal principal, HttpContext http, CancellationToken ct, string? date = null, [FromServices] TimeProvider? clock = null,
+        Guid? districtId = null)
     {
         var limited = await RateLimitedAsync($"taxi:feed:{Caller(principal, http)}", FeedPerMinute, limiter, http);
         if (limited != null) return limited;
@@ -311,7 +312,7 @@ public static class TaxiFeedHandlers
         var size = Math.Clamp(pageSize ?? NearbyRules.DefaultPageSize, 1, NearbyRules.MaxPageSize);
         var args = new NearbyArgs(lat!.Value, lng!.Value, size, after);
         var page = await TaxiFeedComposer.LocalAsync(args, NormalizeCategory(category), query, context, rows => TaxiFeedHydrator.LoadAsync(db, rows), ct,
-            day.Day);
+            day.Day, districtId);
         return OkResponse(page);
     }
 

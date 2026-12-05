@@ -165,7 +165,7 @@ public class EntitlementStatementCountTests(TestDatabase db) : OutingLimitsDbBas
         }
 
         OnOwnerIndex(await PlanOfAsync(OutingService.CreatesSql, SocialSql.Uuid("me", me), SocialSql.Text("kind", P)));
-        OnOwnerIndex(await PlanOfAsync(OutingService.PublicCreatedSql, SocialSql.Uuid("me", me)));
+        OnOwnerIndex(await PlanOfAsync(OutingService.PublicCreatedSql, SocialSql.Uuid("me", me), SocialSql.Text("kind", P)));
         OnOwnerIndex(await PlanOfAsync(OutingService.HeadSql, SocialSql.Uuid("me", me)));
         OnOwnerIndex(await PlanOfAsync(OutingDeletionParticipant.OwnedSql, SocialSql.Uuid("me", me)));
     }

@@ -50,6 +50,11 @@ public sealed class NearbyFeedQuery(ApplicationDbContext context) : INearbyFeedQ
             sql.Append($" AND {s.IdCol} <> ALL(@ex)");
             ps.Add(new NpgsqlParameter("ex", NpgsqlDbType.Array | NpgsqlDbType.Uuid) { Value = ex.ToArray() });
         }
+        if (f.DistrictId is { } district && kind is NearbyKind.Stay or NearbyKind.Taxi)
+        {
+            sql.Append(kind == NearbyKind.Stay ? " AND s.\"DistrictId\" = @district" : " AND t.\"DistrictId\" = @district");
+            ps.Add(new NpgsqlParameter("district", district));
+        }
         switch (kind)
         {
             case NearbyKind.Stay:
