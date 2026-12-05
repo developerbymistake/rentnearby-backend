@@ -79,7 +79,7 @@ public class OutingCoreIntegrationTests(TestDatabase db) : IntegrationTestBase(d
         guard ??= new NoLimitGuard();
         var service = new OutingService(ctx, new UnitOfWork(ctx), new FakeCityCatalog(), EventDistrictFakes.Rule(),
             guard, SocialTestSeams.GroupChat(ctx, ac), notices, new NoticeWriter(ctx), new NoClosure(), new SavedJourneyRepository(ctx),
-            hints, reader, seeker, TimeProvider.System, NullLogger<OutingService>.Instance);
+            hints, reader, seeker, TimeProvider.System, NullLogger<OutingService>.Instance, null!);
         return new Harness(service, reader, guard, notices, hints);
     }
 

@@ -213,16 +213,16 @@ public class ExploreReaderTests
         Assert.Empty((await empty.Reader().HomeAsync(empty.Me)).Value!.Travellers);
     }
 
+    // The rail is the first ten of the one shared list, own plans counted; a popular city below the cut stays on it.
     [Fact]
-    public async Task Explore_destinations_are_the_top_ten_minus_the_viewers_own_plans()
+    public async Task Explore_destinations_are_the_top_ten_plus_every_popular_city()
     {
         var kit = Kit();
         kit.Counts.Top = Enumerable.Range(1, 15).Select(i => City(210000000 + i, "C" + i.ToString("00"), 100 - i)).ToList();
-        kit.Counts.Own = new() { [210000001] = 99 };
+        kit.Counts.Top.Add(new DestinationDto { CityKey = 210000099, Name = "Auli", ActivePlans = 0, Popular = true });
         var home = (await kit.Reader().HomeAsync(kit.Me)).Value!;
-        Assert.Equal(OutingLimits.RailMax, home.Destinations.Count);
-        Assert.DoesNotContain(home.Destinations, d => d.CityKey == 210000001);
-        Assert.All(home.Destinations, d => Assert.True(d.ActivePlans >= 1));
+        Assert.Equal(kit.Counts.Top.Take(OutingLimits.RailMax).Select(d => d.CityKey).Append(210000099), home.Destinations.Select(d => d.CityKey));
+        Assert.Equal(99, home.Destinations[0].ActivePlans);
     }
 
     [Fact]
@@ -237,7 +237,7 @@ public class ExploreReaderTests
     }
 
     [Fact]
-    public async Task Explore_budget_is_four_statements_whatever_the_number_of_cards()
+    public async Task Explore_budget_is_three_statements_whatever_the_number_of_cards()
     {
         foreach (var n in new[] { 1, OutingLimits.RailMax })
         {
@@ -247,14 +247,14 @@ public class ExploreReaderTests
             kit.People.Recommended = Enumerable.Range(0, n < 4 ? 4 : n).Select(i => Person("P" + i)).ToList();
             kit.Counts.Top = Enumerable.Range(1, n).Select(i => City(210000000 + i, "C" + i, 3)).ToList();
             await kit.Reader().HomeAsync(kit.Me);
-            Assert.Equal(4, kit.Statements);
+            Assert.Equal(3, kit.Statements);
         }
     }
 
     // ------------------------------------------------------------------ destinations
 
     [Fact]
-    public async Task Destinations_honour_the_limit_and_send_no_zero()
+    public async Task Destinations_honour_the_limit()
     {
         var kit = Kit();
         kit.Counts.Top = Enumerable.Range(1, 40).Select(i => City(210000000 + i, "C" + i.ToString("00"), 50 - i)).ToList();
@@ -264,7 +264,6 @@ public class ExploreReaderTests
         // A larger limit is accepted and served as one page of 20.
         var all = await kit.Reader().DestinationsAsync(kit.Me, OutingLimits.DestinationsMax);
         Assert.Equal(ListPaging.PageSize, all.Items.Count);
-        Assert.All(all.Items, d => Assert.True(d.ActivePlans >= 1));
     }
 
     private static async Task<List<long>> WalkDestinationsAsync(ExploreKit kit, Action<int>? between = null)
@@ -316,41 +315,14 @@ public class ExploreReaderTests
     }
 
     [Fact]
-    public async Task A_city_whose_only_live_plans_are_the_callers_own_is_absent_from_both_answers()
+    public async Task Popular_cities_without_a_plan_are_in_the_see_all_and_cost_no_statement()
     {
         var kit = Kit();
-        kit.Counts.Top = [City(210000001, "Nainital", 2), City(210000002, "Bhimtal", 1)];
-        kit.Counts.Own = new() { [210000001] = 2 };
+        kit.Counts.Top = [City(210000001, "Almora", 3), new DestinationDto { CityKey = 210000002, Name = "Auli", Popular = true }];
         var grid = await kit.Reader().DestinationsAsync(kit.Me, OutingLimits.DestinationsDefault);
-        var home = (await kit.Reader().HomeAsync(kit.Me)).Value!;
-        Assert.DoesNotContain(grid.Items, d => d.CityKey == 210000001);
-        Assert.DoesNotContain(home.Destinations, d => d.CityKey == 210000001);
-        Assert.Single(grid.Items);
-    }
-
-    [Fact]
-    public async Task A_city_with_three_plans_of_which_one_is_the_callers_says_two_and_is_reordered()
-    {
-        var kit = Kit();
-        kit.Counts.Top = [City(210000001, "Almora", 3), City(210000002, "Bhimtal", 2), City(210000003, "Kausani", 1)];
-        kit.Counts.Own = new() { [210000001] = 1 };
-        var grid = await kit.Reader().DestinationsAsync(kit.Me, OutingLimits.DestinationsDefault);
-        Assert.Equal(["Almora", "Bhimtal", "Kausani"], grid.Items.Select(d => d.Name));
-        Assert.Equal(2, grid.Items[0].ActivePlans);
-        Assert.Equal(3, kit.Counts.Top[0].ActivePlans);
-    }
-
-    [Fact]
-    public async Task Destinations_cost_one_statement_and_none_when_the_shared_list_is_empty()
-    {
-        var kit = Kit();
-        await kit.Reader().DestinationsAsync(kit.Me, 30);
+        Assert.Equal(["Almora", "Auli"], grid.Items.Select(d => d.Name));
+        Assert.Equal(0, grid.Items[1].ActivePlans);
         Assert.Equal(0, kit.Statements);
-
-        kit.Counts.Top = [City(210000001, "Almora", 3)];
-        await kit.Reader().DestinationsAsync(kit.Me, 30);
-        Assert.Equal(1, kit.Statements);
-        Assert.Equal(0, kit.Facts.Calls);
     }
 
     // ------------------------------------------------------------------ happening

@@ -254,6 +254,22 @@ public class QuoteProfileValidatorTests
         Assert.False(v.Validate(new QuoteReserveRequest { Kind = QuoteKinds.Quotation }).IsValid);
     }
 
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", true)]
+    [InlineData("0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef", false)]
+    [InlineData("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde", false)]
+    [InlineData("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n", false)]
+    [InlineData("g123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", false)]
+    [InlineData("", false)]
+    public void Reserve_fingerprint_is_optional_lower_hex_of_64(string? fingerprint, bool valid)
+    {
+        var result = new QuoteReserveRequestValidator().Validate(
+            new QuoteReserveRequest { DocumentId = Guid.NewGuid(), Kind = QuoteKinds.Quotation, Fingerprint = fingerprint });
+        Assert.Equal(valid, result.IsValid);
+        if (!valid) Assert.Equal("Fingerprint", Assert.Single(result.Errors).PropertyName);
+    }
+
     // Q5: the request model has no name field, so a client-sent name / businessName is never bound.
     [Fact]
     public void Profile_request_has_no_name_property()

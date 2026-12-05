@@ -137,6 +137,7 @@ public class SeekerInviteRulesTests
         NotificationTypes.SocialTripChatMessage, NotificationTypes.SocialNearbyTrips,
         NotificationTypes.SocialJoinRequestsFull, NotificationTypes.PlanHidden, NotificationTypes.LinkJoined,
         NotificationTypes.FriendJoined, NotificationTypes.ProfileViewed,
+        NotificationTypes.FriendRequestsWaiting, NotificationTypes.JoinSeatsFull,
         NotificationTypes.TravelLevelUp,
         NotificationTypes.TripMemberLeft, NotificationTypes.PlanHiddenOwner, NotificationTypes.TripHostShared,
         NotificationTypes.TravellerBookingTomorrow, NotificationTypes.TripShortlistReminder,

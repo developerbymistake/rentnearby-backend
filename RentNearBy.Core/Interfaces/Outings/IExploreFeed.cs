@@ -43,16 +43,16 @@ public sealed record ExploreOutcome<T>(T? Value, string? ErrorType, object? Erro
 }
 
 // The outing side of Explore and What's Happening, on the feed reader: the rails read the SAME shared first pages as the
-// lists, and every card comes from the ONE overlay statement of the feed (LivePublic re-checked, not the viewer's own
-// outing, no block with the owner or a member).
+// lists, and every card comes from the ONE overlay statement of the feed (LivePublic re-checked; the viewer's own outing
+// as an owner card; of the others, no block with the owner or a member).
 public interface IExploreFeed
 {
     // First ids (at most take) of the shared first page of a mixed shape: sort = FeedSorts.Popular (trending) or
-    // FeedSorts.Start (upcoming). No per-viewer statement.
+    // FeedSorts.Start (upcoming: only what starts within OutingLimits.UpcomingDays). No per-viewer statement.
     Task<IReadOnlyList<Guid>> RailIdsAsync(string sort, EventScope scope, int take, CancellationToken ct = default);
 
     // The shared first page of public events from anywhere, newest created first: no event scope, no city, no gate. More ids
-    // than the rail shows, because the overlay still drops the viewer's own and blocked ones. No per-viewer statement.
+    // than the rail shows, because the overlay still drops blocked ones. No per-viewer statement.
     Task<IReadOnlyList<Guid>> LatestEventIdsAsync(CancellationToken ct = default);
 
     // ONE overlay statement for all ids: the cards the viewer may see, in the order of ids. An id that fails the overlay is absent.

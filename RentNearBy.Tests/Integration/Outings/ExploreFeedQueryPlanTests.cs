@@ -80,6 +80,9 @@ public class ExploreFeedQueryPlanTests(TestDatabase db, ITestOutputHelper output
             ("AllByStartSql", "ix_trips_feed_at", Args(false, CityBase + 7)),
             ("AllPopularSql", "ix_trips_feed_popular", Args(true)),
             ("AllPopularSql", "ix_trips_feed_popular", Args(false)),
+            ("AllPopularSql", "ix_trips_feed_new", Args(false)),
+            ("AllPopularNewSql", "ix_trips_feed_new", new(Args(true)) { ["@at"] = At(DateTime.UtcNow) }),
+            ("AllByStartWithinSql", "ix_trips_feed_at", new(Args(true)) { ["@until"] = At(IstTime.IstMidnightUtc(IstTime.TodayIst(DateTime.UtcNow).AddDays(20))) }),
             ("AllCitySql", "ix_trips_feed_city_at", new(oldest) { ["@allEvents"] = "true" }),
             ("AllCitySql", "ix_trips_feed_city_at", oldest),
             ("AllCityDatesSql", "ix_trips_feed_city_at", new(oldest) { ["@allEvents"] = "true" }),
@@ -136,18 +139,6 @@ public class ExploreFeedQueryPlanTests(TestDatabase db, ITestOutputHelper output
         var plan = await ScaleSupport.ExplainAnalyzeAsync(ctx, DestinationCounts.TopSql);
         output.WriteLine(plan);
         Assert.Contains("Index Only Scan", plan);
-        Assert.DoesNotContain("Seq Scan on \"Trips\"", plan);
-    }
-
-    [IntegrationFact]
-    public async Task Own_plans_per_city_use_the_owner_index()
-    {
-        await using var ctx = await SeededAsync();
-        var owner = await ctx.Database.SqlQueryRaw<Guid>(
-            $"""SELECT t."OwnerUserId" AS "Value" FROM "Trips" t WHERE t."CityKey" = {CityBase} AND t."OwnerUserId" IS NOT NULL LIMIT 1""").FirstAsync();
-        var plan = await ScaleSupport.ExplainAnalyzeAsync(ctx, DestinationCounts.OwnSql.Replace("@me", $"'{owner}'::uuid"));
-        output.WriteLine(plan);
-        Assert.Contains("ix_trips_owner_active", plan);
         Assert.DoesNotContain("Seq Scan on \"Trips\"", plan);
     }
 

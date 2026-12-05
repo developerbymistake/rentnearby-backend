@@ -13,7 +13,7 @@ using RentNearBy.Infrastructure.Data;
 namespace RentNearBy.Infrastructure.Migrations
 {
     [DbContext(typeof(ApplicationDbContext))]
-    [Migration("20261204200736_InitialCreate")]
+    [Migration("20261205113215_InitialCreate")]
     partial class InitialCreate
     {
         /// <inheritdoc />
@@ -886,7 +886,7 @@ namespace RentNearBy.Infrastructure.Migrations
                         {
                             t.HasCheckConstraint("ck_usernotices_count", "\"Count\" >= 1");
 
-                            t.HasCheckConstraint("ck_usernotices_kind", "\"Kind\" IN ('FriendRequest', 'FriendAccepted', 'PlanInvite', 'PlanJoined', 'MemberRemoved', 'PlanUpdated', 'PlanDeleted', 'PlanHidden', 'LinkJoined', 'FriendJoined', 'PaymentSaidPaid', 'SettleReminder', 'PaymentNotReceived', 'ExpensesChanged', 'ExpenseAdded', 'ShareChanged', 'StayEditApproved', 'StayEditRejected', 'FestivalReminder', 'PlanLimitsChanged', 'PlansStarting', 'JoinRequest', 'JoinAccepted', 'JoinDeclined', 'NearbyPosted')");
+                            t.HasCheckConstraint("ck_usernotices_kind", "\"Kind\" IN ('FriendRequest', 'FriendAccepted', 'PlanInvite', 'PlanJoined', 'MemberRemoved', 'PlanUpdated', 'PlanDeleted', 'PlanHidden', 'LinkJoined', 'FriendJoined', 'PaymentSaidPaid', 'SettleReminder', 'PaymentNotReceived', 'ExpensesChanged', 'ExpenseAdded', 'ShareChanged', 'StayEditApproved', 'StayEditRejected', 'FestivalReminder', 'PlanLimitsChanged', 'PlansStarting', 'JoinRequest', 'JoinAccepted', 'JoinDeclined', 'NearbyPosted', 'ProfileViewsDaily', 'FriendReqWaiting', 'JoinSeatsFull')");
                         });
 
                     b.HasAnnotation("Npgsql:StorageParameter:autovacuum_vacuum_scale_factor", 0.02);
@@ -4019,7 +4019,7 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     b.HasKey("ViewedUserId", "Day");
 
-                    b.HasIndex(new[] { "Day" }, "ix_profileviewdays_day");
+                    b.HasIndex(new[] { "Day", "ViewedUserId" }, "ix_profileviewdays_day");
 
                     b.ToTable("ProfileViewDays", null, t =>
                         {
@@ -4468,6 +4468,10 @@ namespace RentNearBy.Infrastructure.Migrations
                         .HasColumnType("boolean")
                         .HasDefaultValue(false);
 
+                    b.Property<string>("Landmark")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
                     b.Property<decimal?>("Latitude")
                         .HasColumnType("numeric");
 
@@ -4767,6 +4771,10 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     b.Property<short>("Downloads")
                         .HasColumnType("smallint");
+
+                    b.Property<string>("Fingerprint")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
 
                     b.Property<short>("FreeUses")
                         .ValueGeneratedOnAdd()
@@ -6220,8 +6228,8 @@ namespace RentNearBy.Infrastructure.Migrations
                         .HasColumnType("character varying(120)");
 
                     b.Property<string>("PlaceRef")
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)");
+                        .HasMaxLength(69)
+                        .HasColumnType("character varying(69)");
 
                     b.Property<int>("PlacesVersion")
                         .ValueGeneratedOnAdd()
@@ -6306,6 +6314,12 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "DistrictId", "EventAt", "Id" }, "ix_trips_feed_district_events"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats" });
 
+                    b.HasIndex(new[] { "CreatedAt", "Id" }, "ix_trips_feed_new")
+                        .IsDescending()
+                        .HasFilter("\"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL AND \"MemberCount\" = 0");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "CreatedAt", "Id" }, "ix_trips_feed_new"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil" });
+
                     b.HasIndex(new[] { "CreatedAt", "Id" }, "ix_trips_feed_new_events")
                         .IsDescending()
                         .HasFilter("\"Kind\" = 'E' AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL");
@@ -6384,7 +6398,7 @@ namespace RentNearBy.Infrastructure.Migrations
 
                             t.HasCheckConstraint("ck_trips_party", "(\"Adults\" IS NULL AND \"Children\" IS NULL) OR (\"Adults\" >= 1 AND \"Children\" BETWEEN 0 AND 11 AND \"Adults\" + \"Children\" <= 12)");
 
-                            t.HasCheckConstraint("ck_trips_plan_dates", "\"Kind\" <> 'P' OR (\"EventAt\" IS NULL AND \"PlaceName\" IS NULL AND \"PlaceLatitude\" IS NULL AND \"PlaceLongitude\" IS NULL AND ((\"DateMode\" = 'X' AND \"StartDate\" IS NOT NULL AND \"EndDate\" IS NOT NULL AND \"EndDate\" - \"StartDate\" BETWEEN 0 AND 5 AND \"WindowMonths\" IS NULL AND \"WindowUntil\" IS NULL) OR (\"DateMode\" = 'R' AND \"StartDate\" IS NULL AND \"EndDate\" IS NULL AND \"WindowMonths\" BETWEEN 1 AND 6 AND \"WindowUntil\" IS NOT NULL)))");
+                            t.HasCheckConstraint("ck_trips_plan_dates", "\"Kind\" <> 'P' OR (\"EventAt\" IS NULL AND ((\"PlaceName\" IS NULL AND \"PlaceLatitude\" IS NULL AND \"PlaceLongitude\" IS NULL) OR (\"PlaceName\" IS NOT NULL AND \"PlaceLatitude\" IS NOT NULL AND \"PlaceLongitude\" IS NOT NULL AND \"PlaceRef\" IS NOT NULL AND starts_with(\"PlaceRef\", 'spot:'))) AND ((\"DateMode\" = 'X' AND \"StartDate\" IS NOT NULL AND \"EndDate\" IS NOT NULL AND \"EndDate\" - \"StartDate\" BETWEEN 0 AND 5 AND \"WindowMonths\" IS NULL AND \"WindowUntil\" IS NULL) OR (\"DateMode\" = 'R' AND \"StartDate\" IS NULL AND \"EndDate\" IS NULL AND \"WindowMonths\" BETWEEN 1 AND 6 AND \"WindowUntil\" IS NOT NULL)))");
 
                             t.HasCheckConstraint("ck_trips_seats", "\"Seats\" BETWEEN 1 AND 11");
 

@@ -25,7 +25,7 @@ public sealed record PlanFeatureValues(
     bool Reminders = false,
     int SpecialPrices = 1,
     bool DemandCount = false,
-    int StayQuotationsPerMonth = 2)
+    int StayQuotationsPerMonth = 5)
 {
     // Used only if a feature has no default plan row (unseeded database).
     public static readonly PlanFeatureValues Fallback = new(1, 0, false, 1);

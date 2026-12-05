@@ -45,17 +45,6 @@ public class FriendPushCopyTests
     }
 
     [Fact]
-    public void Profile_view_push_has_no_name_and_one_key_a_day()
-    {
-        var me = Guid.NewGuid();
-        var day = new DateOnly(2026, 12, 2);
-        var p = FriendPushCopy.ProfileViewed(me, day);
-        Assert.Equal("Someone viewed your profile.", p.Body);
-        Assert.Equal(FriendPushCopy.ProfileViewed(me, day).Key, p.Key);
-        Assert.NotEqual(FriendPushCopy.ProfileViewed(me, day.AddDays(1)).Key, p.Key);
-    }
-
-    [Fact]
     public void Args_carry_ids_or_a_tab_only()
     {
         var p = FriendPushCopy.RequestReceived(Guid.NewGuid(), "Aman Rawat", Now);

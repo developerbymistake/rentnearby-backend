@@ -43,13 +43,14 @@ public class FeedIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
     }
 
     [IntegrationFact]
-    public async Task My_own_outing_is_never_in_my_feed()
+    public async Task My_own_outing_is_in_my_feed_as_an_owner_card()
     {
         var city = FeedKit.NewCity();
         var (viewer, _) = await PeopleAsync();
         await using var ctx = CreateContext();
-        await FeedKit.PlanAsync(ctx, viewer, city);
-        Assert.Empty(await FeedIdsAsync(viewer, FeedKit.Plans(city)));
+        var trip = await FeedKit.PlanAsync(ctx, viewer, city);
+        var card = Assert.Single((await FeedKit.Reader(Db, ctx, SocialTestSeams.Limits(4)).FeedAsync(viewer, FeedKit.Plans(city))).Page!.Items);
+        Assert.Equal((trip, OutingMyStates.Owner, (bool?)null), (card.TripId, card.MyState, card.ReadOnly));
     }
 
     [IntegrationFact]

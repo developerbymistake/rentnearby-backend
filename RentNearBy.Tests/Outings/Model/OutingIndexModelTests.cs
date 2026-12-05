@@ -27,7 +27,7 @@ public class OutingIndexModelTests
         string[] expected =
         [
             "ix_trips_active_ends", "ix_trips_compaction", "ix_trips_deleted", "ix_trips_feed_at", "ix_trips_feed_city_at",
-            "ix_trips_feed_city_events", "ix_trips_feed_city_plans", "ix_trips_feed_district_events", "ix_trips_feed_new_events",
+            "ix_trips_feed_city_events", "ix_trips_feed_city_plans", "ix_trips_feed_district_events", "ix_trips_feed_new", "ix_trips_feed_new_events",
             "ix_trips_feed_plans",
             "ix_trips_feed_popular", "ix_trips_feed_women", "ix_trips_locked_owner", "ix_trips_nearby_pending", "ix_trips_owner_active",
             "ix_trips_owner_client", "ix_trips_owner_created", "ix_trips_owner_list", "ix_trips_owner_past", "ix_trips_startdate",
@@ -166,6 +166,7 @@ public class OutingIndexModelTests
                  {
                      "ix_trips_feed_city_plans", "ix_trips_feed_plans", "ix_trips_feed_city_events", "ix_trips_feed_women", "ix_trips_nearby_pending",
                      "ix_trips_feed_at", "ix_trips_feed_city_at", "ix_trips_feed_popular", "ix_trips_feed_district_events", "ix_trips_feed_new_events",
+                     "ix_trips_feed_new",
                  })
         {
             var filter = Index<Trip>(name).GetFilter()!;
@@ -282,7 +283,9 @@ public class OutingIndexModelTests
         Assert.StartsWith("\"Kind\" <> 'P' OR (", plan);
         Assert.Contains("\"DateMode\" = 'X' AND \"StartDate\" IS NOT NULL AND \"EndDate\" IS NOT NULL AND \"EndDate\" - \"StartDate\" BETWEEN 0 AND 5", plan);
         Assert.Contains("\"DateMode\" = 'R' AND \"StartDate\" IS NULL AND \"EndDate\" IS NULL AND \"WindowMonths\" BETWEEN 1 AND 6 AND \"WindowUntil\" IS NOT NULL", plan);
-        Assert.Contains("\"EventAt\" IS NULL AND \"PlaceName\" IS NULL", plan);
+        // A plan has no venue, or the venue of the spot it was made on.
+        Assert.Contains("\"EventAt\" IS NULL AND ((\"PlaceName\" IS NULL AND \"PlaceLatitude\" IS NULL AND \"PlaceLongitude\" IS NULL)", plan);
+        Assert.Contains("starts_with(\"PlaceRef\", 'spot:')", plan);
 
         var ev = Check<Trip>("ck_trips_event");
         Assert.StartsWith("\"Kind\" <> 'E' OR (", ev);

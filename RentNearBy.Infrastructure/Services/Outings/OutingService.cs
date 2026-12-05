@@ -14,6 +14,7 @@ using RentNearBy.Core.Models.Social;
 using RentNearBy.Core.Models.TaxiRequests;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Services.Buddy;
+using RentNearBy.Infrastructure.Services.Outings.Join;
 using RentNearBy.Infrastructure.Services.TaxiRequests;
 using static RentNearBy.Infrastructure.Services.Outings.OutingParams;
 
@@ -48,7 +49,7 @@ public sealed class OutingService(
     ApplicationDbContext db, IUnitOfWork unitOfWork, ITripCityCatalog catalog, EventCityRule eventCity,
     IOutingLimitGuard limitGuard, ITripGroupChat groupChat, IOutingNotices notices, INoticeWriter noticeWriter,
     ITripEnquiryClosure closure, ISavedJourneyRepository journeys, IBuddyLiveHints hints, OutingReader reader, ISeekerLimits seekerLimits,
-    TimeProvider clock, ILogger<OutingService> logger, ITripMoneyGuard? moneyGuard = null)
+    TimeProvider clock, ILogger<OutingService> logger, ITripSpotCache spots, ITripMoneyGuard? moneyGuard = null)
 {
     public const string ClientIdIndex = "ix_trips_owner_client";
     internal const string LockTimeoutSql = "SET LOCAL lock_timeout = '1s'";
@@ -150,6 +151,8 @@ public sealed class OutingService(
         if (visibility is null) return Invalid(OutingFields.FieldVisibility);
         if (!OutingFields.IsValidJoinGender(r.JoinGender)) return Invalid(OutingFields.FieldJoinGender);
         if (!OutingFields.IsValidSeats(r.Seats)) return Invalid(OutingFields.FieldSeats);
+        if (r.SpotId is { } spotId && (kind != OutingKinds.Plan || string.IsNullOrWhiteSpace(spotId) || spotId.Length > OutingLimits.SpotIdMax))
+            return Invalid(OutingFields.FieldSpotId);
 
         var title = OutingFields.Title(r.Title);
         if (title.Error is { } te) return OutingResult<OutingPageDto>.Fail(te.ErrorType, te.Data);
@@ -181,8 +184,15 @@ public sealed class OutingService(
             CreatedAt = now,
             UpdatedAt = now,
         };
+        TripPlace? spotPlace = null;
         var placeError = kind == OutingKinds.Plan ? await FillPlanAsync(trip, r, now, ct) : await FillEventAsync(trip, r, now, ct);
         if (placeError is { } pe) return OutingResult<OutingPageDto>.Fail(pe.Type, pe.Data);
+        if (r.SpotId is { } chosen)
+        {
+            var spot = await FillSpotAsync(trip, chosen, now, ct);
+            if (spot.Error is { } se) return OutingResult<OutingPageDto>.Fail(se.Type, se.Data);
+            spotPlace = spot.Place;
+        }
         // An event already carries the district its city was checked in.
         if (trip.Kind == OutingKinds.Plan)
             trip.DistrictId = await DistrictOfAsync(trip.Kind, trip.PlaceLatitude, trip.PlaceLongitude, trip.CityLatitude, trip.CityLongitude);
@@ -194,7 +204,7 @@ public sealed class OutingService(
         OutingResult<OutingPageDto>? refused;
         try
         {
-            refused = await PgRetry.OnceAsync(c => InsertAsync(me, head, r, trip, c), ct, logger, () => db.ChangeTracker.Clear());
+            refused = await PgRetry.OnceAsync(c => InsertAsync(me, head, r, trip, spotPlace, c), ct, logger, () => db.ChangeTracker.Clear());
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: ClientIdIndex })
         {
@@ -211,7 +221,8 @@ public sealed class OutingService(
 
     // null = inserted; else the refusal, or the replay of a create that committed while this one waited (rolled back).
     // Under the owner lock: replay, new-account brake, limit guard, create cap, insert.
-    private async Task<OutingResult<OutingPageDto>?> InsertAsync(Guid me, OutingCreatorHead head, CreateTripRequest r, Trip trip, CancellationToken ct)
+    private async Task<OutingResult<OutingPageDto>?> InsertAsync(
+        Guid me, OutingCreatorHead head, CreateTripRequest r, Trip trip, TripPlace? spotPlace, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.Database.ExecuteSqlRawAsync(LockTimeoutSql, ct);
@@ -235,6 +246,7 @@ public sealed class OutingService(
                 new { nextAllowedAt, retryAfterSeconds = RateLimitRetry.Seconds(nextAllowedAt, Now) });
         }
         db.Trips.Add(trip);
+        if (spotPlace is not null) db.TripPlaces.Add(spotPlace);
         await db.SaveChangesAsync(ct);
         await groupChat.OnOutingCreatedAsync(trip.Id, me, ct);
         await tx.CommitAsync(ct);
@@ -287,6 +299,22 @@ public sealed class OutingService(
         if (city is null || city.Status != TripSpotStatuses.Ready) return (SocialErrorTypes.InvalidPlan, new { field = OutingFields.FieldCityKey });
         SetCity(trip, city);
         return null;
+    }
+
+    // The plan is on one spot of its city: name and point from the server's spot list, and that spot is the first of its Places.
+    private async Task<(TripPlace? Place, (string Type, object? Data)? Error)> FillSpotAsync(
+        Trip trip, string spotId, DateTime now, CancellationToken ct)
+    {
+        var cached = await spots.GetAsync(trip.CityKey, ct);
+        if (cached is null || cached.Status == TripSpotStatuses.NotReady) return (null, (SocialErrorTypes.CityCatalogUnavailable, null));
+        var spot = cached.Spots.Find(s => string.Equals(s.Id, spotId, StringComparison.Ordinal));
+        if (spot is null) return (null, (SocialErrorTypes.InvalidPlan, new { field = OutingFields.FieldSpotId }));
+        trip.PlaceName = Cut(spot.DisplayName ?? spot.Name, OutingLimits.PlaceNameMax);
+        trip.PlaceRef = OutingFields.SpotRefPrefix + spot.Id;
+        trip.PlaceLatitude = spot.Latitude;
+        trip.PlaceLongitude = spot.Longitude;
+        trip.PlacesVersion = 1;
+        return (OutingPlacesService.Row(trip.Id, spot, position: 1, day: null, trip.OwnerUserId!.Value, now), null);
     }
 
     private async Task<(string Type, object? Data)?> FillEventAsync(Trip trip, CreateTripRequest r, DateTime now, CancellationToken ct)
@@ -413,6 +441,7 @@ public sealed class OutingService(
         }
 
         var tellMembers = eventAt is not null;
+        IReadOnlyList<Guid> closed = [];
         int? newVersion;
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
@@ -430,10 +459,17 @@ public sealed class OutingService(
                 return await EditRefusalAsync(me, tripId, r, ct);
             }
             await groupChat.OnOutingChangedAsync(tripId, ct);
+            // An edit that leaves no seat closes the waiting requests.
+            if (r.Seats is not null) closed = await OutingSeatsFull.CloseWaitingAsync(db, noticeWriter, tripId, Guid.Empty, ct);
             if (tellMembers) await OutingMemberTell.TellAsync(db, noticeWriter, me, tripId, own.Kind, now, ct);
             await tx.CommitAsync(ct);
         }
-        if (tellMembers) noticeWriter.Wake();
+        if (tellMembers || closed.Count > 0) noticeWriter.Wake();
+        if (closed.Count > 0)
+        {
+            await hints.PlanChangedAsync(tripId, OutingLive.Requests, [me, .. closed]);
+            await hints.PlanChangedAsync(null, OutingLive.Limits, [.. closed]);
+        }
         await hints.PlanWatchersAsync(tripId, OutingLive.Page);
         logger.LogInformation("outing.update {UserId} {TripId} {Version}", me, tripId, newVersion);
         return await AnswerAsync(me, tripId, created: false, ct);

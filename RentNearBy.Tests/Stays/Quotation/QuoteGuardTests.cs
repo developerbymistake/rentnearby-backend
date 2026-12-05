@@ -108,7 +108,7 @@ public class QuoteGuardTests
         => Assert.Contains(typeof(RentNearBy.Infrastructure.Services.Owner.Quote.IQuoteImageStore), typeof(PhotoService).GetInterfaces());
 
     // M-1: the stored month is current when it is the same OR newer; the key only moves forward (PG proof:
-    // QuoteReserveWindowTests.Month_key_never_moves_backwards_at_the_ist_edge).
+    // QuoteReserveFingerprintTests.Month_key_never_moves_backwards_at_the_ist_edge).
     [Fact]
     public void Month_key_never_moves_backwards()
     {

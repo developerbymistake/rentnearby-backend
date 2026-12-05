@@ -135,7 +135,7 @@ public class ProfileViewTests(TestDatabase db) : IntegrationTestBase(db)
     }
 
     [IntegrationFact]
-    public async Task With_the_feature_the_viewed_person_gets_one_push_a_day_when_his_switch_is_on()
+    public async Task The_drain_counts_and_sends_nothing_the_daily_job_tells()
     {
         var p = await PeopleAsync(3);
         var day = IstTime.TodayIst(DateTime.UtcNow);
@@ -143,9 +143,7 @@ public class ProfileViewTests(TestDatabase db) : IntegrationTestBase(db)
         var notices = new RecordingNoticeWriter();
         await using var sp = Services(ctx, notices, paymentOn: false);
         await ProfileViewDrainJob.WriteAsync(sp, [new(p[0], p[1], day, DateTime.UtcNow), new(p[0], p[2], day, DateTime.UtcNow)], CancellationToken.None);
-        var push = Assert.Single(notices.Pushes);
-        Assert.Equal(p[0], push.UserId);
-        Assert.DoesNotContain("Person", push.Body);
+        Assert.Equal(0, notices.Calls);
     }
 
     [IntegrationFact]

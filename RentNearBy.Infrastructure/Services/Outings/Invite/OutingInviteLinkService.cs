@@ -245,13 +245,14 @@ public sealed class OutingInviteLinkService(
 
             if ((await db.Database.SqlQueryRaw<int>(TakeUseSql, Uuid("trip", tripId), Uuid("code", code)).ToListAsync(c)).Count == 0)
                 return Fail<JoinResultDto>(SocialErrorTypes.TripNotFound);
-            var added = await OutingMemberAdd.AddAsync(db, seats, groupChat, tripId, me, owner, TripJoinedVia.Link, c);
+            var added = await OutingMemberAdd.AddAsync(db, seats, groupChat, notices, tripId, me, owner, TripJoinedVia.Link, c);
             if (added is null) return Fail<JoinResultDto>(SocialErrorTypes.TripFull);
             await notices.UpsertAsync([new NoticeUpsert(owner, NoticeKinds.LinkJoined, tripId, me)], c);
             await notices.PushAsync([OutingPushCopy.LinkJoined(owner, tripId, s.MyName, Now)], c);
             await tx.CommitAsync(c);
             afterCommit.Wake();
             afterCommit.Plan(tripId, OutingLive.Members, owner, me);
+            OutingSeatsFull.Hint(afterCommit, tripId, owner, added.SeatsFullClosed);
             afterCommit.Watchers(tripId, OutingLive.Page);
             return Joined(tripId);
         }, ct, logger));

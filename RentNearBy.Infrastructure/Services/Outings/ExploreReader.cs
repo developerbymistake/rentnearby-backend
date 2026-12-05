@@ -35,7 +35,7 @@ public sealed class ExploreReader(
         foreach (var card in cards) byId.TryAdd(card.TripId, card);
 
         var travellers = await people.RecommendedAsync(PeopleViewer.Of(head, limits), ct);
-        var top = await ForViewerAsync(me, OutingLimits.RailMax, ct);
+        var top = DestinationRules.Home(await destinations.TopAsync(ct), OutingLimits.RailMax);
 
         return ExploreOutcome<ExploreHomeDto>.Success(new ExploreHomeDto
         {
@@ -47,14 +47,14 @@ public sealed class ExploreReader(
         });
     }
 
-    // GET /trips/destinations: no viewer head needed (no gate); the only per-viewer statement is his own plans per city.
+    // GET /trips/destinations: no viewer head needed (no gate) and no per-viewer statement.
     public Task<DestinationsDto> DestinationsAsync(Guid me, int limit, CancellationToken ct = default)
         => DestinationsAsync(me, limit, null, ct);
 
-    // 20 at most per page and no total cap: the viewer's whole list is sliced after the anchor city of the cursor.
+    // 20 at most per page and no total cap: the whole list is sliced after the anchor city of the cursor.
     public async Task<DestinationsDto> DestinationsAsync(Guid me, int limit, ListPaging.Position? after, CancellationToken ct = default)
     {
-        var all = await ForViewerAsync(me, int.MaxValue, ct);
+        var all = await destinations.TopAsync(ct);
         var page = ListPaging.ByAnchor(all, ListPaging.Size(limit), after, DestinationRules.CursorList,
             d => DestinationRules.AnchorId(d.CityKey));
         return new DestinationsDto { Items = page.Items, NextCursor = page.NextCursor };
@@ -112,13 +112,6 @@ public sealed class ExploreReader(
             People = near,
             Events = events,
         });
-    }
-
-    private async Task<IReadOnlyList<DestinationDto>> ForViewerAsync(Guid me, int limit, CancellationToken ct)
-    {
-        var top = await destinations.TopAsync(ct);
-        if (top.Count == 0) return [];
-        return DestinationRules.ForViewer(top, await destinations.OwnAsync(me, ct), limit);
     }
 
     internal static IReadOnlyList<OutingCardDto> InOrder(IReadOnlyList<Guid> ids, IReadOnlyDictionary<Guid, OutingCardDto> byId)

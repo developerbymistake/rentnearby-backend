@@ -94,6 +94,8 @@ public sealed class QuoteReserveRequestValidator : AbstractValidator<QuoteReserv
     {
         RuleFor(x => x.DocumentId).Must(d => d is { } g && g != Guid.Empty).WithMessage("Invalid request.");
         RuleFor(x => x.Kind).Must(k => QuoteKinds.TryCode(k, out _)).WithMessage("Invalid request.");
+        RuleFor(x => x.Fingerprint).Must(f => f == null || (f.Length == 64 && f.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f'))))
+            .WithMessage("Invalid request.");
     }
 }
 

@@ -222,34 +222,19 @@ public class ExploreModelPinTests
         Assert.Equal(EventScope.All, EventScope.All.ForCity(210000042));
     }
 
-    // ----------------------------------------------------------------------------------------- destinations of a viewer
+    // ----------------------------------------------------------------------------------------------- destinations rail
 
-    private static DestinationDto City(long key, string name, int plans) => new() { CityKey = key, Name = name, State = "S", ActivePlans = plans };
-
-    [Fact]
-    public void Destinations_minus_the_viewers_own_plans()
-    {
-        IReadOnlyList<DestinationDto> top = [City(1, "Nainital", 3), City(2, "Manali", 3), City(3, "Almora", 1), City(4, "Shimla", 1)];
-        var own = new Dictionary<long, int> { [1] = 1, [3] = 1, [9] = 5 };
-        var mine = DestinationRules.ForViewer(top, own, 10);
-        Assert.Equal(new long[] { 2, 1, 4 }, mine.Select(d => d.CityKey).ToArray());
-        Assert.Equal(new[] { 3, 2, 1 }, mine.Select(d => d.ActivePlans).ToArray());
-        Assert.All(mine, d => Assert.True(d.ActivePlans >= 1));
-        // The shared list is a cached value: it is never changed.
-        Assert.Equal(new[] { 3, 3, 1, 1 }, top.Select(d => d.ActivePlans).ToArray());
-    }
+    private static DestinationDto City(long key, bool popular = false) => new() { CityKey = key, Name = "C" + key, Popular = popular };
 
     [Fact]
-    public void Destinations_order_limit_and_no_own_plans()
+    public void The_home_rail_cuts_at_the_limit_but_never_a_popular_city()
     {
-        IReadOnlyList<DestinationDto> top = [City(1, "Nainital", 2), City(2, "Almora", 2), City(3, "Manali", 5)];
-        var none = new Dictionary<long, int>();
-        Assert.Equal(new long[] { 3, 2, 1 }, DestinationRules.ForViewer(top, none, 10).Select(d => d.CityKey).ToArray());
-        Assert.Equal(new long[] { 3, 2 }, DestinationRules.ForViewer(top, none, 2).Select(d => d.CityKey).ToArray());
-        Assert.Empty(DestinationRules.ForViewer(top, none, 0));
-        Assert.Empty(DestinationRules.ForViewer([], none, 10));
-        Assert.Same(top[2], DestinationRules.ForViewer(top, none, 10)[0]);
-        Assert.Empty(DestinationRules.ForViewer([City(1, "Nainital", 2)], new Dictionary<long, int> { [1] = 2 }, 10));
+        IReadOnlyList<DestinationDto> top = [City(1), City(2), City(3), City(4, popular: true)];
+        Assert.Equal(new long[] { 1, 2, 4 }, DestinationRules.Home(top, 2).Select(d => d.CityKey).ToArray());
+        Assert.Equal(new long[] { 1, 2, 3, 4 }, DestinationRules.Home(top, 10).Select(d => d.CityKey).ToArray());
+        Assert.Empty(DestinationRules.Home([], 10));
+        // Server side only.
+        Assert.DoesNotContain("popular", System.Text.Json.JsonSerializer.Serialize(City(1, true)), StringComparison.OrdinalIgnoreCase);
     }
 
     // --------------------------------------------------------------------------------------------------------- outcomes

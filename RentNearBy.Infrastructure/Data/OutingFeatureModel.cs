@@ -43,7 +43,9 @@ public static class OutingFeatureModel
                     + $"(\"Adults\" >= {OutingLimits.AdultsMin} AND \"Children\" BETWEEN 0 AND {OutingLimits.ChildrenMax}"
                     + $" AND \"Adults\" + \"Children\" <= {OutingLimits.PartyMax})");
                 t.HasCheckConstraint("ck_trips_plan_dates",
-                    $"\"Kind\" <> '{P}' OR (\"EventAt\" IS NULL AND \"PlaceName\" IS NULL AND \"PlaceLatitude\" IS NULL AND \"PlaceLongitude\" IS NULL AND ("
+                    $"\"Kind\" <> '{P}' OR (\"EventAt\" IS NULL AND ((\"PlaceName\" IS NULL AND \"PlaceLatitude\" IS NULL AND \"PlaceLongitude\" IS NULL)"
+                    + $" OR (\"PlaceName\" IS NOT NULL AND \"PlaceLatitude\" IS NOT NULL AND \"PlaceLongitude\" IS NOT NULL"
+                    + $" AND \"PlaceRef\" IS NOT NULL AND starts_with(\"PlaceRef\", '{OutingFields.SpotRefPrefix}'))) AND ("
                     + $"(\"DateMode\" = '{X}' AND \"StartDate\" IS NOT NULL AND \"EndDate\" IS NOT NULL"
                     + $" AND \"EndDate\" - \"StartDate\" BETWEEN 0 AND {OutingLimits.MaxNights} AND \"WindowMonths\" IS NULL AND \"WindowUntil\" IS NULL)"
                     + $" OR (\"DateMode\" = '{R}' AND \"StartDate\" IS NULL AND \"EndDate\" IS NULL"
@@ -149,6 +151,14 @@ public static class OutingFeatureModel
                  t.EndsAt, t.JoinGender, t.OwnerUserId, t.Seats, t.Kind, t.CityKey, t.DateMode, t.StartDate, t.EndDate, t.WindowUntil,
              })
              .HasFilter($"{feed} AND \"MemberCount\" > 0");
+            // The second part of the most-members list: outings nobody joined yet, newest first.
+            e.HasIndex(t => new { t.CreatedAt, t.Id }, "ix_trips_feed_new")
+             .IsDescending(true, true)
+             .IncludeProperties(t => new
+             {
+                 t.EndsAt, t.JoinGender, t.OwnerUserId, t.Seats, t.Kind, t.CityKey, t.DateMode, t.StartDate, t.EndDate, t.WindowUntil,
+             })
+             .HasFilter($"{feed} AND \"MemberCount\" = 0");
             e.HasIndex(t => new { t.DistrictId, t.EventAt, t.Id }, "ix_trips_feed_district_events")
              .IncludeProperties(t => new { t.EndsAt, t.JoinGender, t.OwnerUserId, t.MemberCount, t.Seats })
              .HasFilter($"\"Kind\" = '{E}' AND \"DistrictId\" IS NOT NULL AND {feed}");

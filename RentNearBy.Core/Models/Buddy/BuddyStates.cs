@@ -136,28 +136,33 @@ public static class NoticeKinds
     public const string JoinDeclined = "JoinDeclined";
     // One row per (traveller, nearby outing) written by the 07:00 IST digest; ActorUserId = the owner.
     public const string NearbyPosted = "NearbyPosted";
+    // Count nudges (Amount = how many; the slot is NoTrip) and a waiting request closed because the seats filled.
+    public const string ProfileViewsDaily = "ProfileViewsDaily";
+    public const string FriendReqWaiting = "FriendReqWaiting";
+    public const string JoinSeatsFull = "JoinSeatsFull";
 
-    public static readonly IReadOnlyList<string> Friend = [FriendRequest, FriendAccepted];
+    public static readonly IReadOnlyList<string> Friend = [FriendRequest, FriendAccepted, FriendReqWaiting];
 
-    public static readonly IReadOnlyList<string> Social = [JoinRequest, JoinAccepted, JoinDeclined, NearbyPosted, PlanHidden, LinkJoined, FriendJoined];
+    public static readonly IReadOnlyList<string> Social = [JoinRequest, JoinAccepted, JoinDeclined, NearbyPosted, PlanHidden, LinkJoined, FriendJoined, JoinSeatsFull, ProfileViewsDaily];
 
     public static readonly IReadOnlyList<string> Owner = [StayEditApproved, StayEditRejected, FestivalReminder, PlanLimitsChanged, PlansStarting];
 
     // GET /notices?tab=requests | plans.
-    public static readonly IReadOnlyList<string> Requests = [FriendRequest, JoinRequest, PlanInvite];
+    public static readonly IReadOnlyList<string> Requests = [FriendRequest, JoinRequest, PlanInvite, FriendReqWaiting];
     public static readonly IReadOnlyList<string> Plans =
-        [JoinAccepted, JoinDeclined, PlanJoined, MemberRemoved, PlanUpdated, PlanDeleted, PlanHidden, LinkJoined, FriendJoined, NearbyPosted];
+        [JoinAccepted, JoinDeclined, PlanJoined, MemberRemoved, PlanUpdated, PlanDeleted, PlanHidden, LinkJoined, FriendJoined, NearbyPosted, JoinSeatsFull];
 
     // Kinds about one outing: the reader joins Trips with the caller's visibility predicate (tripTitle null when not visible).
     public static readonly IReadOnlyList<string> Outing =
-        [PlanInvite, PlanJoined, MemberRemoved, PlanUpdated, PlanDeleted, PlanHidden, LinkJoined, FriendJoined, JoinRequest, JoinAccepted, JoinDeclined, NearbyPosted];
+        [PlanInvite, PlanJoined, MemberRemoved, PlanUpdated, PlanDeleted, PlanHidden, LinkJoined, FriendJoined, JoinRequest, JoinAccepted, JoinDeclined, NearbyPosted,
+         JoinSeatsFull];
 
     public static readonly IReadOnlyList<string> All =
     [
         FriendRequest, FriendAccepted, PlanInvite, PlanJoined, MemberRemoved, PlanUpdated, PlanDeleted, PlanHidden, LinkJoined, FriendJoined,
         PaymentSaidPaid, SettleReminder, PaymentNotReceived, ExpensesChanged, ExpenseAdded, ShareChanged,
         StayEditApproved, StayEditRejected, FestivalReminder, PlanLimitsChanged, PlansStarting,
-        JoinRequest, JoinAccepted, JoinDeclined, NearbyPosted,
+        JoinRequest, JoinAccepted, JoinDeclined, NearbyPosted, ProfileViewsDaily, FriendReqWaiting, JoinSeatsFull,
     ];
     public static readonly IReadOnlyList<string> WithAmount = [PaymentSaidPaid, SettleReminder, PaymentNotReceived, ExpenseAdded, ShareChanged];
     // Rows that go with the outing kinds when a person stops being a member (removed, blocked, left): OutingNotices.GoneKinds.

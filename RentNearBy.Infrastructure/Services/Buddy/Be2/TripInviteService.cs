@@ -329,6 +329,7 @@ public sealed class TripInviteService(
             var version = (await db.Database.SqlQueryRaw<int>(AcceptSql, Uuid("member", memberId), Uuid("me", me)).ToListAsync(c)).FirstOrDefault();
             if (version == 0) return Fail<JoinResultDto>(SocialErrorTypes.TripNotFound);
             await db.Database.ExecuteSqlRawAsync(OutingMemberAdd.CloseOpenSql, [Uuid("trip", tripId), Uuid("him", me)], c);
+            var full = await OutingSeatsFull.CloseWaitingAsync(db, notices, tripId, me, c);
             await groupChat.OnMemberJoinedAsync(tripId, me, c);
             await notices.UpsertAsync([new NoticeUpsert(owner, NoticeKinds.PlanJoined, tripId, me)], c);
             await notices.PushAsync([OutingPushCopy.MemberJoined(owner, tripId, me, row.Kind, row.MyName)], c);
@@ -336,6 +337,7 @@ public sealed class TripInviteService(
             afterCommit.Wake();
             afterCommit.Plan(tripId, OutingLive.Members, owner, me);
             afterCommit.Plan(tripId, OutingLive.Requests, me);
+            OutingSeatsFull.Hint(afterCommit, tripId, owner, full);
             afterCommit.Watchers(tripId, OutingLive.Page);
             return Joined(tripId);
         }, ct, logger));

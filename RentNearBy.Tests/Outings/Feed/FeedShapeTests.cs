@@ -95,6 +95,9 @@ public class FeedShapeTests
         Assert.Contains(OutingSql.LivePublic("t"), OutingFeedReader.OverlaySql);
         Assert.Contains(OutingSql.NotBlocked("t", "@me"), OutingFeedReader.OverlaySql);
         Assert.Contains(OutingSql.NoBlockWithMembers("t", "@me"), OutingFeedReader.OverlaySql);
-        Assert.Contains("NOT " + OutingSql.IsOwner("t", "@me"), OutingFeedReader.OverlaySql);
+        // The viewer's own outings stay in the lists, as owner cards.
+        Assert.DoesNotContain("NOT " + OutingSql.IsOwner("t", "@me"), OutingFeedReader.OverlaySql);
+        Assert.Contains("AND (" + OutingSql.IsOwner("t", "@me"), OutingFeedReader.OverlaySql);
+        Assert.Contains("AS \"IsOwner\"", OutingFeedReader.OverlaySql);
     }
 }

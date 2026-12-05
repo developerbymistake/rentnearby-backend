@@ -1489,6 +1489,7 @@ namespace RentNearBy.Infrastructure.Migrations
                     Latitude = table.Column<decimal>(type: "numeric", nullable: true),
                     Longitude = table.Column<decimal>(type: "numeric", nullable: true),
                     Address = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
+                    Landmark = table.Column<string>(type: "character varying(120)", maxLength: 120, nullable: true),
                     DistrictId = table.Column<Guid>(type: "uuid", nullable: true),
                     CityId = table.Column<Guid>(type: "uuid", nullable: true),
                     CheckInTime = table.Column<TimeOnly>(type: "time without time zone", nullable: true),
@@ -1614,7 +1615,8 @@ namespace RentNearBy.Infrastructure.Migrations
                     IssuedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
                     WindowAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
                     Downloads = table.Column<short>(type: "smallint", nullable: false),
-                    FreeUses = table.Column<short>(type: "smallint", nullable: false, defaultValue: (short)0)
+                    FreeUses = table.Column<short>(type: "smallint", nullable: false, defaultValue: (short)0),
+                    Fingerprint = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: true)
                 },
                 constraints: table =>
                 {
@@ -1816,7 +1818,7 @@ namespace RentNearBy.Infrastructure.Migrations
                     EventAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
                     PlaceName = table.Column<string>(type: "character varying(120)", maxLength: 120, nullable: true),
                     PlaceDetail = table.Column<string>(type: "character varying(120)", maxLength: 120, nullable: true),
-                    PlaceRef = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: true),
+                    PlaceRef = table.Column<string>(type: "character varying(69)", maxLength: 69, nullable: true),
                     PlaceLatitude = table.Column<double>(type: "double precision", nullable: true),
                     PlaceLongitude = table.Column<double>(type: "double precision", nullable: true),
                     EndsAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
@@ -1856,7 +1858,7 @@ namespace RentNearBy.Infrastructure.Migrations
                     table.CheckConstraint("ck_trips_members", "\"MemberCount\" >= 0 AND \"MemberCount\" <= \"Seats\"");
                     table.CheckConstraint("ck_trips_owner", "\"OwnerUserId\" IS NOT NULL OR \"State\" = 'D'");
                     table.CheckConstraint("ck_trips_party", "(\"Adults\" IS NULL AND \"Children\" IS NULL) OR (\"Adults\" >= 1 AND \"Children\" BETWEEN 0 AND 11 AND \"Adults\" + \"Children\" <= 12)");
-                    table.CheckConstraint("ck_trips_plan_dates", "\"Kind\" <> 'P' OR (\"EventAt\" IS NULL AND \"PlaceName\" IS NULL AND \"PlaceLatitude\" IS NULL AND \"PlaceLongitude\" IS NULL AND ((\"DateMode\" = 'X' AND \"StartDate\" IS NOT NULL AND \"EndDate\" IS NOT NULL AND \"EndDate\" - \"StartDate\" BETWEEN 0 AND 5 AND \"WindowMonths\" IS NULL AND \"WindowUntil\" IS NULL) OR (\"DateMode\" = 'R' AND \"StartDate\" IS NULL AND \"EndDate\" IS NULL AND \"WindowMonths\" BETWEEN 1 AND 6 AND \"WindowUntil\" IS NOT NULL)))");
+                    table.CheckConstraint("ck_trips_plan_dates", "\"Kind\" <> 'P' OR (\"EventAt\" IS NULL AND ((\"PlaceName\" IS NULL AND \"PlaceLatitude\" IS NULL AND \"PlaceLongitude\" IS NULL) OR (\"PlaceName\" IS NOT NULL AND \"PlaceLatitude\" IS NOT NULL AND \"PlaceLongitude\" IS NOT NULL AND \"PlaceRef\" IS NOT NULL AND starts_with(\"PlaceRef\", 'spot:'))) AND ((\"DateMode\" = 'X' AND \"StartDate\" IS NOT NULL AND \"EndDate\" IS NOT NULL AND \"EndDate\" - \"StartDate\" BETWEEN 0 AND 5 AND \"WindowMonths\" IS NULL AND \"WindowUntil\" IS NULL) OR (\"DateMode\" = 'R' AND \"StartDate\" IS NULL AND \"EndDate\" IS NULL AND \"WindowMonths\" BETWEEN 1 AND 6 AND \"WindowUntil\" IS NOT NULL)))");
                     table.CheckConstraint("ck_trips_seats", "\"Seats\" BETWEEN 1 AND 11");
                     table.CheckConstraint("ck_trips_state", "\"State\" IN ('A', 'C', 'D')");
                     table.CheckConstraint("ck_trips_state_times", "(\"State\" <> 'D' OR \"DeletedAt\" IS NOT NULL) AND (\"State\" <> 'C' OR \"CompletedAt\" IS NOT NULL)");
@@ -1919,7 +1921,7 @@ namespace RentNearBy.Infrastructure.Migrations
                 {
                     table.PrimaryKey("PK_UserNotices", x => x.Id);
                     table.CheckConstraint("ck_usernotices_count", "\"Count\" >= 1");
-                    table.CheckConstraint("ck_usernotices_kind", "\"Kind\" IN ('FriendRequest', 'FriendAccepted', 'PlanInvite', 'PlanJoined', 'MemberRemoved', 'PlanUpdated', 'PlanDeleted', 'PlanHidden', 'LinkJoined', 'FriendJoined', 'PaymentSaidPaid', 'SettleReminder', 'PaymentNotReceived', 'ExpensesChanged', 'ExpenseAdded', 'ShareChanged', 'StayEditApproved', 'StayEditRejected', 'FestivalReminder', 'PlanLimitsChanged', 'PlansStarting', 'JoinRequest', 'JoinAccepted', 'JoinDeclined', 'NearbyPosted')");
+                    table.CheckConstraint("ck_usernotices_kind", "\"Kind\" IN ('FriendRequest', 'FriendAccepted', 'PlanInvite', 'PlanJoined', 'MemberRemoved', 'PlanUpdated', 'PlanDeleted', 'PlanHidden', 'LinkJoined', 'FriendJoined', 'PaymentSaidPaid', 'SettleReminder', 'PaymentNotReceived', 'ExpensesChanged', 'ExpenseAdded', 'ShareChanged', 'StayEditApproved', 'StayEditRejected', 'FestivalReminder', 'PlanLimitsChanged', 'PlansStarting', 'JoinRequest', 'JoinAccepted', 'JoinDeclined', 'NearbyPosted', 'ProfileViewsDaily', 'FriendReqWaiting', 'JoinSeatsFull')");
                     table.ForeignKey(
                         name: "FK_UserNotices_Users_UserId",
                         column: x => x.UserId,
@@ -4057,7 +4059,7 @@ namespace RentNearBy.Infrastructure.Migrations
             migrationBuilder.CreateIndex(
                 name: "ix_profileviewdays_day",
                 table: "ProfileViewDays",
-                column: "Day");
+                columns: new[] { "Day", "ViewedUserId" });
 
             migrationBuilder.CreateIndex(
                 name: "ix_profileviews_viewdate",
@@ -5089,6 +5091,14 @@ namespace RentNearBy.Infrastructure.Migrations
                 columns: new[] { "DistrictId", "EventAt", "Id" },
                 filter: "\"Kind\" = 'E' AND \"DistrictId\" IS NOT NULL AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL")
                 .Annotation("Npgsql:IndexInclude", new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats" });
+
+            migrationBuilder.CreateIndex(
+                name: "ix_trips_feed_new",
+                table: "Trips",
+                columns: new[] { "CreatedAt", "Id" },
+                descending: new bool[0],
+                filter: "\"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL AND \"MemberCount\" = 0")
+                .Annotation("Npgsql:IndexInclude", new[] { "EndsAt", "JoinGender", "OwnerUserId", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil" });
 
             migrationBuilder.CreateIndex(
                 name: "ix_trips_feed_new_events",

@@ -23,7 +23,7 @@ public class CreateAttemptOrderTests
         var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, Me.ToString())], "test"));
         // No database: the head would throw if it ran.
         var outings = new OutingService(null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!,
-            TimeProvider.System, NullLogger<OutingService>.Instance);
+            TimeProvider.System, NullLogger<OutingService>.Instance, null!);
 
         var result = await TripItemHandlers.Create(new CreateTripRequest(), new InlineValidator<CreateTripRequest>(), user, http, limiter,
             outings, CancellationToken.None);

@@ -48,7 +48,8 @@ public static class OutingLimits
     public const int RequestBodyMaxBytes = 16 * 1024;
     public const int PlaceNameMax = 120;
     public const int PlaceDetailMax = 120;
-    public const int PlaceRefMax = 64;
+    // "spot:" + a spot id (also "city:" + a city key).
+    public const int PlaceRefMax = 5 + SpotIdMax;
     public const int CityNameMax = 120;
     public const int StateNameMax = 60;
     public const int SpotIdMax = 64;
@@ -63,6 +64,10 @@ public static class OutingLimits
 
     // Explore, What's Happening and the people lists.
     public const int RailMax = 10;
+
+    // Home "Upcoming" and its see-all; the widest window GET /trips/feed?days accepts.
+    public const int UpcomingDays = 20;
+    public const int UpcomingDaysMax = 60;
 
     // "Latest Events" of Explore home.
     public const int LatestEventsMax = 5;

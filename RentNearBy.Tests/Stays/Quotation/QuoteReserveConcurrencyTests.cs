@@ -8,15 +8,17 @@ using RentNearBy.Tests.Integration;
 
 namespace RentNearBy.Tests.Stays.Quotation;
 
-// Q8 / Q13 / Q22 on a real PostgreSQL: two phones at once never share a number and never skip one; ten taps on one document
-// count once; the counter equals the issues; a reserve is one indexed read plus one batch (S1 ensure, S2 lock, S3 decide).
+// Q8 / Q13 / Q22 on a real PostgreSQL: two phones at once never share a number and never skip one; taps with the same content
+// count once; the counter equals the downloads counted; a reserve is one indexed read plus one batch (S1 ensure, S2 lock, S3 decide).
 public class QuoteReserveConcurrencyTests(TestDatabase db) : IntegrationTestBase(db)
 {
-    private async Task<QuoteResult<RentNearBy.Core.DTOs.Owner.Quote.QuoteReserveDto>> Reserve(Guid user, Guid doc, short kind = QuoteKinds.QuotationCode)
+    private async Task<QuoteResult<RentNearBy.Core.DTOs.Owner.Quote.QuoteReserveDto>> Reserve(Guid user, Guid doc, string? fingerprint = null)
     {
         await using var c = CreateContext();
-        return await QuoteKit.Reserve(c).ReserveAsync(user, doc, kind, default);
+        return await QuoteKit.Reserve(c).ReserveAsync(user, doc, QuoteKinds.QuotationCode, default, fingerprint);
     }
+
+    private static string Print(int n) => n.ToString("x").PadLeft(64, '0');
 
     [IntegrationFact]
     public async Task Twenty_parallel_reserves_of_different_documents_get_twenty_consecutive_numbers()
@@ -33,48 +35,46 @@ public class QuoteReserveConcurrencyTests(TestDatabase db) : IntegrationTestBase
         Assert.Equal(20, await check.StayQuoteIssues.CountAsync(i => i.UserId == user));
     }
 
-    // One counted download plus the five free uses of its window (D-3): six simultaneous taps count exactly once.
     [IntegrationFact]
-    public async Task Six_parallel_taps_on_one_document_count_once_and_free_uses_are_exact()
+    public async Task Parallel_taps_with_the_same_content_count_once()
     {
         var user = await QuoteKit.ReadyOwnerAsync(CreateContext);
         var doc = Guid.NewGuid();
-        var taps = 1 + QuoteRules.MaxFreePerWindow;
-        var results = await Task.WhenAll(Enumerable.Range(0, taps).Select(_ => Task.Run(() => Reserve(user, doc))));
+        var results = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => Task.Run(() => Reserve(user, doc, Print(1)))));
         Assert.All(results, r => Assert.True(r.Ok, r.ErrorType));
         Assert.Single(results, r => r.Value!.Counted);
         Assert.All(results, r => Assert.Equal(1, r.Value!.Number));
         await using var check = CreateContext();
         Assert.Equal(1, (int)(await check.StayQuoteCounters.SingleAsync(x => x.UserId == user)).Used);
-        var issue = await check.StayQuoteIssues.SingleAsync(i => i.UserId == user && i.DocumentId == doc);
-        Assert.Equal((QuoteRules.MaxFreePerWindow, 1), ((int)issue.FreeUses, (int)issue.Downloads));
+        Assert.Equal(1, (int)(await check.StayQuoteIssues.SingleAsync(i => i.UserId == user && i.DocumentId == doc)).Downloads);
     }
 
-    // Ten taps: the seventh finds no free use left and is counted again with the SAME number (new window); never a second number.
-    [IntegrationFact]
-    public async Task Ten_parallel_taps_on_one_document_keep_one_number()
+    [IntegrationTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Parallel_changed_or_old_app_downloads_of_one_document_all_count_with_one_number(bool withFingerprint)
     {
         var user = await QuoteKit.ReadyOwnerAsync(CreateContext);
         await using (var c = CreateContext()) await QuoteKit.PlanAsync(c, user, UserPlanStatuses.Active, DateTime.UtcNow.AddDays(20));
         var doc = Guid.NewGuid();
-        var results = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => Task.Run(() => Reserve(user, doc))));
+        var results = await Task.WhenAll(Enumerable.Range(0, 10).Select(i => Task.Run(() => Reserve(user, doc, withFingerprint ? Print(i) : null))));
         Assert.All(results, r => Assert.True(r.Ok, r.ErrorType));
+        Assert.All(results, r => Assert.True(r.Value!.Counted));
         Assert.All(results, r => Assert.Equal(1, r.Value!.Number));
-        Assert.Equal(2, results.Count(r => r.Value!.Counted));
         await using var check = CreateContext();
-        Assert.Equal(1, await check.StayQuoteIssues.CountAsync(i => i.UserId == user));
-        Assert.Equal(2, (int)(await check.StayQuoteCounters.SingleAsync(x => x.UserId == user)).Used);
+        Assert.Equal(10, (int)(await check.StayQuoteCounters.SingleAsync(x => x.UserId == user)).Used);
+        Assert.Equal(10, (int)(await check.StayQuoteIssues.SingleAsync(i => i.UserId == user && i.DocumentId == doc)).Downloads);
     }
 
     [IntegrationFact]
     public async Task Parallel_reserves_at_the_free_cap_let_exactly_the_cap_through()
     {
         var user = await QuoteKit.ReadyOwnerAsync(CreateContext);
-        var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => Reserve(user, Guid.NewGuid()))));
-        Assert.Equal(2, results.Count(r => r.Ok));
-        Assert.Equal(6, results.Count(r => r.ErrorType == QuoteErrors.MonthLimit));
+        var results = await Task.WhenAll(Enumerable.Range(0, 12).Select(_ => Task.Run(() => Reserve(user, Guid.NewGuid()))));
+        Assert.Equal(5, results.Count(r => r.Ok));
+        Assert.Equal(7, results.Count(r => r.ErrorType == QuoteErrors.MonthLimit));
         await using var check = CreateContext();
-        Assert.Equal(2, (int)(await check.StayQuoteCounters.SingleAsync(x => x.UserId == user)).Used);
+        Assert.Equal(5, (int)(await check.StayQuoteCounters.SingleAsync(x => x.UserId == user)).Used);
     }
 
     private sealed class CountingInterceptor : DbCommandInterceptor
@@ -112,11 +112,15 @@ public class QuoteReserveConcurrencyTests(TestDatabase db) : IntegrationTestBase
         using var connection = new Npgsql.NpgsqlConnection("Host=localhost;Database=design_only");
         using var batch = StayQuoteReserveService.BuildBatch(connection, Guid.NewGuid(), Guid.NewGuid(), QuoteKinds.ProformaCode, 202611,
             DateTime.UtcNow, 30);
+        using var printed = StayQuoteReserveService.BuildBatch(connection, Guid.NewGuid(), Guid.NewGuid(), QuoteKinds.ProformaCode, 202611,
+            DateTime.UtcNow, 30, Print(1));
+        Assert.Equal(DBNull.Value, batch.BatchCommands[2].Parameters[6].Value);
+        Assert.Equal(Print(1), printed.BatchCommands[2].Parameters[6].Value);
         Assert.Equal(3, batch.BatchCommands.Count);
         Assert.Contains("ON CONFLICT (\"UserId\") DO NOTHING", batch.BatchCommands[0].CommandText);
         Assert.Contains("FOR UPDATE", batch.BatchCommands[1].CommandText);
         Assert.Contains("WITH prior AS", batch.BatchCommands[2].CommandText);
-        Assert.Equal(8, batch.BatchCommands[2].Parameters.Count);
+        Assert.Equal(7, batch.BatchCommands[2].Parameters.Count);
         var allParameters = new List<System.Data.Common.DbParameter>();
         foreach (var command in batch.BatchCommands) foreach (System.Data.Common.DbParameter parameter in command.Parameters) allParameters.Add(parameter);
         Assert.All(allParameters, p => Assert.True(string.IsNullOrEmpty(p.ParameterName)));

@@ -26,7 +26,7 @@ public sealed class QuoteClock(DateTime utc) : TimeProvider
     public QuoteClock Advance(TimeSpan by) => Set(UtcNow + by);
 }
 
-// The production maths (PlanEntitlementService.Compute) over the seeded Free 2 / Plus 30 catalog, payment ON or OFF.
+// The production maths (PlanEntitlementService.Compute) over the seeded Free 5 / Plus 30 catalog, payment ON or OFF.
 public sealed class QuoteEntitlements(bool paymentOn = true) : IPlanEntitlementService
 {
     private readonly PlanCatalogSnapshot _snapshot = OwnerPlanCatalog.Seeded();

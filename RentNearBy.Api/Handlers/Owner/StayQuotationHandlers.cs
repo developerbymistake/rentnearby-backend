@@ -96,7 +96,7 @@ public static class StayQuotationHandlers
         if (!validation.IsValid) return QuoteHttp.Invalid(validation);
         QuoteKinds.TryCode(request.Kind, out var kind);
         NoStore(http);
-        var result = await service.ReserveAsync(me, request.DocumentId!.Value, kind, ct);
+        var result = await service.ReserveAsync(me, request.DocumentId!.Value, kind, ct, request.Fingerprint);
         return result.Ok ? OkResponse(result.Value) : QuoteHttp.Refuse(result);
     }
 

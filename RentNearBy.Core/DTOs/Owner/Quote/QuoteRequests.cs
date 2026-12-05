@@ -37,6 +37,8 @@ public sealed class QuoteReserveRequest
 {
     public Guid? DocumentId { get; set; }
     public string? Kind { get; set; }
+    // SHA-256 (lower hex) of the printed content; null from old app builds, which count on every download.
+    public string? Fingerprint { get; set; }
 }
 
 public sealed class QuoteNameChangeRequest

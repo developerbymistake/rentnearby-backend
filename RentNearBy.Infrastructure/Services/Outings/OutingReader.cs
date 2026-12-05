@@ -46,6 +46,9 @@ public class OutingCardRow
     public DateOnly? WindowUntil { get; set; }
     public DateTime? EventAt { get; set; }
     public string? PlaceName { get; set; }
+    public string? PlaceRef { get; set; }
+    // The photo of the spot of a plan made on one (its TripPlaces row).
+    public string? SpotImage { get; set; }
     public string? PlaceDetail { get; set; }
     public double? PlaceLatitude { get; set; }
     public double? PlaceLongitude { get; set; }
@@ -69,6 +72,12 @@ public class OutingCardRow
     public short? OwnerBirthMonth { get; set; }
     public DateOnly? OwnerLastActive { get; set; }
     public bool OwnerPlus { get; set; }
+}
+
+// A row of the "mine" tab: the card + how many join requests wait for the owner.
+public sealed class OutingMineRow : OutingCardRow
+{
+    public int Waiting { get; set; }
 }
 
 // The page row: the access facts + the card + what the viewer block and the member block need.
@@ -121,7 +130,10 @@ public sealed class OutingReader(
     private static readonly string CardColumns = $"""
         t."Id" AS "TripId", t."Kind", t."JoinGender", t."Title", t."About", t."CityKey", t."CityName", t."StateName",
         t."CityLatitude", t."CityLongitude", t."DateMode", t."StartDate", t."EndDate", t."WindowMonths", t."WindowUntil", t."EventAt",
-        t."PlaceName", t."PlaceDetail", t."PlaceLatitude", t."PlaceLongitude", t."Seats", t."MemberCount", t."Adults", t."Children",
+        t."PlaceName", t."PlaceRef",
+        (SELECT sp."ImageUrl" FROM "TripPlaces" sp WHERE sp."TripId" = t."Id" AND t."PlaceRef" = '{OutingFields.SpotRefPrefix}' || sp."SpotId"
+           LIMIT 1) AS "SpotImage",
+        t."PlaceDetail", t."PlaceLatitude", t."PlaceLongitude", t."Seats", t."MemberCount", t."Adults", t."Children",
         t."EditVersion", t."PlacesVersion", t."LockedAt", t."CompletedAt", t."CreatedAt",
         COALESCE(o."Name", '') AS "OwnerName", o."Username" AS "OwnerUsername", o."ProfilePhotoUrl" AS "OwnerPhoto",
         COALESCE(o."CompletedTripsCount", 0) AS "OwnerTrips", op."HomeCityName" AS "OwnerHomeCity",
@@ -161,6 +173,13 @@ public sealed class OutingReader(
            WHERE aq."TravellerUserId" = t."OwnerUserId" AND aq."TripId" = t."Id" AND aq."Status" IN ({RequestStates.ActiveSqlList})))
         """;
 
+    // The waiting requests the owner can act on (active requester, no block either way).
+    private static readonly string WaitingCountSql = $"""
+        (SELECT count(*)::int FROM "TripJoinRequests" r JOIN "Users" wu ON wu."Id" = r."RequesterId" AND wu."IsActive"
+          WHERE r."TripId" = t."Id" AND r."Status" = '{JoinRequestStatuses.Waiting}'
+            AND {string.Format(NotBlockedWithMe, "r.\"RequesterId\"")})
+        """;
+
     private static readonly string PageSql = $"""
         SELECT {OutingAccessGate.FactsColumns}, {CardColumns}, NULL::timestamptz AS "SortAt",
           vp."Gender" AS "ViewerGender", (vp."GenderReviewAt" IS NOT NULL) AS "ViewerUnderReview",
@@ -174,10 +193,7 @@ public sealed class OutingReader(
              AND r."Status" = '{JoinRequestStatuses.Declined}') AS "MyDeclinedAt",
           ((SELECT count(*) FROM "TripJoinRequests" r WHERE r."TripId" = t."Id"
              AND r."Status" = '{JoinRequestStatuses.Waiting}') >= {OutingLimits.PendingRequestsMax}) AS "RequestsFull",
-          CASE WHEN t."OwnerUserId" = @me THEN
-            (SELECT count(*)::int FROM "TripJoinRequests" r JOIN "Users" wu ON wu."Id" = r."RequesterId" AND wu."IsActive"
-             WHERE r."TripId" = t."Id" AND r."Status" = '{JoinRequestStatuses.Waiting}'
-               AND {string.Format(NotBlockedWithMe, "r.\"RequesterId\"")}) END AS "Waiting",
+          CASE WHEN t."OwnerUserId" = @me THEN {WaitingCountSql} END AS "Waiting",
           (SELECT c."Id" FROM "ChatRooms" c WHERE c."TripId" = t."Id" AND c."Kind" = '{ChatKinds.Trip}' LIMIT 1) AS "ChatRoomId",
           (SELECT count(*)::int FROM "TripPlaces" p WHERE p."TripId" = t."Id") AS "PlacesCount",
           COALESCE((SELECT st."ExpenseCount" FROM "TripExpenseState" st WHERE st."TripId" = t."Id"), 0) AS "ExpenseCount",
@@ -200,7 +216,7 @@ public sealed class OutingReader(
     private const string RequestedAfter = """AND (r."CreatedAt", r."TripId") < (@at, @id)""";
 
     private static string MineSql(bool next) => $"""
-        SELECT {ListFacts}, {CardColumns}, t."CreatedAt" AS "SortAt"
+        SELECT {ListFacts}, {CardColumns}, t."CreatedAt" AS "SortAt", {WaitingCountSql} AS "Waiting"
         FROM "Trips" t
         {OwnerJoins}
         WHERE t."OwnerUserId" = @me AND t."State" = '{OutingStates.Active}' AND (@kind = '' OR t."Kind" = @kind)
@@ -345,7 +361,10 @@ public sealed class OutingReader(
             ps.Add(At("at", at));
             ps.Add(Uuid("id", id));
         }
-        var rows = await db.Database.SqlQueryRaw<OutingCardRow>(sql, ps.ToArray()).ToListAsync(ct);
+        // Only the "mine" statements carry the waiting count.
+        var rows = sql == MineFirstSql || sql == MineNextSql
+            ? (await db.Database.SqlQueryRaw<OutingMineRow>(sql, ps.ToArray()).ToListAsync(ct)).ToList<OutingCardRow>()
+            : await db.Database.SqlQueryRaw<OutingCardRow>(sql, ps.ToArray()).ToListAsync(ct);
         var page = rows.Take(limit).ToList();
         var now = Now;
         var last = page.Count > 0 ? page[^1] : null;
@@ -446,6 +465,9 @@ public sealed class OutingReader(
         card.City = new CityRefDto { Key = r.CityKey, Name = r.CityName, State = r.StateName };
         card.When = When(r);
         card.PlaceName = r.Kind == OutingKinds.Event ? r.PlaceName : null;
+        card.Spot = OutingFeedReader.SpotOf(r.Kind, r.PlaceRef, r.PlaceName);
+        card.CoverUrl = card.Spot is null ? null : OutingFeedReader.Cover(r.SpotImage);
+        card.WaitingRequests = (r as OutingMineRow)?.Waiting;
         card.Seats = r.Seats;
         card.SeatsLeft = OutingFields.SeatsLeft(r.Seats, r.MemberCount);
         card.GoingCount = OutingFields.GoingCount(r.MemberCount);

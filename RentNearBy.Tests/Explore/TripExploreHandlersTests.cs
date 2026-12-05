@@ -79,13 +79,13 @@ public class TripExploreHandlersTests
         await TripExploreHandlers.Home(Caller(kit.Me), first, kit.Reader(), TimeProvider.System, default);
         var etag = first.Response.Headers.ETag.ToString();
 
-        kit.Counts.Own = new() { [210000001] = 1 };
+        kit.Counts.Top = [City(210000001, "Almora", 2)];
         var second = await TripExploreHandlers.Home(Caller(kit.Me), Http(new Limiter(true), etag), kit.Reader(), TimeProvider.System, default);
         Assert.Equal(200, Status(second));
     }
 
     [Fact]
-    public async Task Destinations_etag_is_computed_after_the_own_plans_subtraction()
+    public async Task Destinations_etag_follows_the_counts()
     {
         var kit = Kit();
         var first = Http(new Limiter(true));
@@ -95,7 +95,7 @@ public class TripExploreHandlersTests
         var same = await TripExploreHandlers.Destinations(Caller(kit.Me), Http(new Limiter(true), etag), kit.Reader(), TimeProvider.System, default);
         Assert.Equal(304, Status(same));
 
-        kit.Counts.Own = new() { [210000001] = 1 };
+        kit.Counts.Top = [City(210000001, "Almora", 2)];
         var changed = await TripExploreHandlers.Destinations(Caller(kit.Me), Http(new Limiter(true), etag), kit.Reader(), TimeProvider.System, default);
         Assert.Equal(200, Status(changed));
         var body = Assert.IsType<Ok<ApiResponse<DestinationsDto>>>(changed).Value!.Data!;

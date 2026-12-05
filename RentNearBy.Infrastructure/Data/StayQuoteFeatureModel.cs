@@ -79,6 +79,7 @@ public static class StayQuoteFeatureModel
             });
             e.HasKey(x => new { x.UserId, x.DocumentId, x.Kind });
             e.Property(x => x.FreeUses).HasDefaultValue((short)0);
+            e.Property(x => x.Fingerprint).HasMaxLength(64);
             e.HasIndex(x => new { x.UserId, x.Kind, x.Number }, "ux_stayquoteissues_number").IsUnique();
             e.HasIndex(x => x.IssuedAt, "ix_stayquoteissues_issuedat");
             e.HasAnnotation("Npgsql:StorageParameter:fillfactor", 90);

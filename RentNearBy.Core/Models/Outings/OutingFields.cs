@@ -37,6 +37,8 @@ public static class OutingFields
     public const string FieldVersion = "version";
     public const string FieldDay = "day";
     public const string FieldPlaces = "places";
+    public const string FieldSpotId = "spotId";
+    public const string SpotRefPrefix = "spot:";
     public const string FieldNote = "note";
     public const string FieldText = "text";
 

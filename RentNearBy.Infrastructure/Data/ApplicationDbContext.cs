@@ -865,6 +865,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.Property(s => s.RegistrationNumber).IsRequired().HasMaxLength(StayRegistrationRules.RegistrationMax);
             e.Property(s => s.Gstin).HasMaxLength(StayRegistrationRules.GstinLength);
             e.Property(s => s.Address).HasMaxLength(500);
+            e.Property(s => s.Landmark).HasMaxLength(120);
             e.Property(s => s.CancellationPolicy).HasMaxLength(16);
             e.Property(s => s.Status).HasMaxLength(16).HasDefaultValue(StayStatuses.Draft);
             e.Property(s => s.EverApproved).HasDefaultValue(false);

@@ -1,23 +1,23 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Npgsql;
-using NpgsqlTypes;
 using RentNearBy.Core.DTOs.Outings;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Interfaces.Outings;
+using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Outings;
 using RentNearBy.Infrastructure.Data;
 
 namespace RentNearBy.Infrastructure.Services.Outings;
 
-// "N active plans" per city. The shared part is ONE index-only GROUP BY over the live public PLANS (ix_trips_feed_city_plans),
+// "N active plans" per city, the same for everyone: every city with a plan AND every popular city of the catalog (0 plans
+// included). The shared part is ONE index-only GROUP BY over the live public PLANS (ix_trips_feed_city_plans),
 // stored as [{k, n}] under pd:top (300 s, stale 900 s); EVERY city with a plan is kept (the see-all pages through all of
 // them). Names, states and covers are joined from the in-process city catalog; the joined list is kept while the counts text
 // and the catalog version are unchanged (a changed catalog drops a city that left it at once), at most MemoAge so a cover
-// filled later shows up. The viewer's own plans: one statement on ix_trips_owner_active.
+// filled later shows up.
 public sealed class DestinationCounts(
-    ApplicationDbContext db, IServiceScopeFactory scopes, OutingFeedCache cache, ITripCityCatalog catalog, OutingMetrics metrics) : IDestinationCounts
+    IServiceScopeFactory scopes, OutingFeedCache cache, ITripCityCatalog catalog, OutingMetrics metrics) : IDestinationCounts
 {
     public static readonly TimeSpan MemoAge = TimeSpan.FromSeconds(60);
 
@@ -27,12 +27,6 @@ public sealed class DestinationCounts(
     public static readonly string TopSql = $"""
         SELECT t."CityKey" AS "K", count(*)::int AS "N" FROM "Trips" t
         WHERE t."Kind" = '{OutingKinds.Plan}' AND {OutingSql.LivePublic("t")}
-        GROUP BY t."CityKey"
-        """;
-
-    public static readonly string OwnSql = $"""
-        SELECT t."CityKey" AS "K", count(*)::int AS "N" FROM "Trips" t
-        WHERE t."OwnerUserId" = @me AND t."Kind" = '{OutingKinds.Plan}' AND {OutingSql.LivePublic("t")}
         GROUP BY t."CityKey"
         """;
 
@@ -52,22 +46,20 @@ public sealed class DestinationCounts(
             var (available, city) = await catalog.FindAsync(count.K, ct);
             if (!available) return [];
             if (city is null || count.N < 1) continue;
-            items.Add(new DestinationDto
-            {
-                CityKey = city.CityKey, Name = city.Name, State = string.IsNullOrEmpty(city.StateName) ? null : city.StateName,
-                ImageUrl = city.ImageUrl, CoverUrl = city.CoverUrl, ActivePlans = count.N,
-            });
+            items.Add(Item(city, count.N));
         }
+        var counted = items.Select(d => d.CityKey).ToHashSet();
+        items.AddRange(snapshot.Cities.Where(c => c.IsPopularDestination && !counted.Contains(c.CityKey)).Select(c => Item(c, 0)));
         var ordered = Order(items, items.Count);
         cache.DestinationMemo = new DestinationMemo(json, snapshot.Version, Environment.TickCount64, ordered);
         return ordered;
     }
 
-    public async Task<IReadOnlyDictionary<long, int>> OwnAsync(Guid me, CancellationToken ct = default)
+    private static DestinationDto Item(TripCityInfo city, int plans) => new()
     {
-        var rows = await db.Database.SqlQueryRaw<CityCount>(OwnSql, new NpgsqlParameter("me", NpgsqlDbType.Uuid) { Value = me }).ToListAsync(ct);
-        return rows.ToDictionary(r => r.K, r => r.N);
-    }
+        CityKey = city.CityKey, Name = city.Name, State = string.IsNullOrEmpty(city.StateName) ? null : city.StateName,
+        ImageUrl = city.ImageUrl, CoverUrl = city.CoverUrl, ActivePlans = plans, Popular = city.IsPopularDestination,
+    };
 
     public static IReadOnlyList<DestinationDto> Order(IEnumerable<DestinationDto> items, int limit)
         => items.OrderByDescending(d => d.ActivePlans).ThenBy(d => d.Name, StringComparer.Ordinal).ThenBy(d => d.CityKey).Take(limit).ToList();

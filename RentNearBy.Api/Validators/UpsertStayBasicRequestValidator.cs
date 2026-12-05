@@ -39,6 +39,13 @@ public class UpsertStayBasicRequestValidator : AbstractValidator<UpsertStayBasic
             .NotEmpty().WithMessage("Address is required")
             .MaximumLength(500).WithMessage("Address must not exceed 500 characters");
 
+        RuleFor(x => x.Landmark)
+            .Cascade(CascadeMode.Stop)
+            .Must(v => v!.Trim().Length is >= 2 and <= 120).WithMessage("Landmark must be 2 to 120 characters")
+            .Must(v => !PhoneGuard.HasPhone(v)).WithMessage(OwnerErrorTypes.MessageOf(OwnerErrorTypes.PhoneNotAllowed))
+            .WithErrorCode(OwnerErrorTypes.PhoneNotAllowed)
+            .When(x => x.Landmark != null);
+
         RuleFor(x => x.DistrictId)
             .NotEmpty().WithMessage("District is required");
 

@@ -8,11 +8,13 @@ using static RentNearBy.Api.Extensions.ApiResults;
 namespace RentNearBy.Api.Handlers.Trips;
 
 // GET /trips/places/index: the place (spot) name index the app searches on the phone (PLAN.md 2.4). Raw JSON
-// {version, spots: [[name, cityKey, category]]} (no envelope, like the map packs), gzip, ETag "<pack tag>", 304 on match.
+// {version, spots: [[name, cityKey, category, spotId]]} (no envelope, like the map packs), gzip, ETag "<pack tag>:f2" (the
+// row format, so a phone downloads again when it changes), 304 on match.
 // 10 reads per user per minute. 503 while the packs are unknown or incomplete and there is no earlier build.
 public static class TripPlaceIndexHandlers
 {
     public const int MaxPerWindow = 10;
+    public const string Format = "f2";
     private static readonly TimeSpan Window = TimeSpan.FromMinutes(1);
     private const string CacheControlValue = "private, no-cache";
 
@@ -53,7 +55,7 @@ public static class TripPlaceIndexHandlers
         return Results.Bytes(TripMapPackService.Gunzip(built.Gzip), "application/json");
     }
 
-    private static string Etag(string tag) => $"\"{tag}\"";
+    private static string Etag(string tag) => $"\"{tag}:{Format}\"";
 
     private static void SetHeaders(HttpContext http, string etag)
     {

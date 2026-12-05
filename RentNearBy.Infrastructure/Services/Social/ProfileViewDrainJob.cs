@@ -5,9 +5,6 @@ using Microsoft.Extensions.Logging;
 using Npgsql;
 using NpgsqlTypes;
 using RentNearBy.Core.Interfaces;
-using RentNearBy.Core.Interfaces.Buddy;
-using RentNearBy.Core.Models;
-using RentNearBy.Core.Models.Friends;
 using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Data;
 using StackExchange.Redis;
@@ -17,8 +14,8 @@ namespace RentNearBy.Infrastructure.Services.Social;
 public sealed record ProfileViewItem(Guid ViewedId, Guid ViewerId, DateOnly Day, DateTime AtUtc);
 
 // Every 30 s, one instance (advisory lock on the job pool): pops up to 5,000 queued views and writes them with ONE unnest INSERT
-// (self, unknown users and blocks either way dropped; one row per viewer, viewed and IST day) and ONE upsert of the day counts,
-// which also returns the Plus receivers of the coalesced daily push. A failed write puts the items back.
+// (self, unknown users and blocks either way dropped; one row per viewer, viewed and IST day) and ONE upsert of the day counts.
+// It sends nothing: ProfileViewsDailyJob tells the viewed person once a day. A failed write puts the items back.
 public sealed class ProfileViewDrainJob(
     IServiceScopeFactory scopes, IJobDb jobs, RedisGuarded redis, TimeProvider clock, ILogger<ProfileViewDrainJob> logger) : BackgroundService
 {
@@ -40,16 +37,10 @@ public sealed class ProfileViewDrainJob(
         RETURNING "ViewedUserId", "ViewDate"
         """;
 
-    // Plus receivers: the feature switch SeekerProfileViews is a Plus one; payment OFF = every seeker has it (@all).
-    internal static readonly string DaysSql = $"""
-        WITH up AS (
-          INSERT INTO "ProfileViewDays" ("ViewedUserId", "Day", "Count")
-          SELECT x.v, x.d, count(*)::int FROM unnest(@viewed, @day) AS x(v, d) GROUP BY x.v, x.d
-          ON CONFLICT ("ViewedUserId", "Day") DO UPDATE SET "Count" = "ProfileViewDays"."Count" + EXCLUDED."Count"
-          RETURNING "ViewedUserId", "Day")
-        SELECT up."ViewedUserId", up."Day"
-        FROM up JOIN "UserProfiles" p ON p."UserId" = up."ViewedUserId"
-        WHERE p."NotifyProfileViews" AND (@all OR {ActiveLines.PlusEntitledSql("up.\"ViewedUserId\"")})
+    internal const string DaysSql = """
+        INSERT INTO "ProfileViewDays" ("ViewedUserId", "Day", "Count")
+        SELECT x.v, x.d, count(*)::int FROM unnest(@viewed, @day) AS x(v, d) GROUP BY x.v, x.d
+        ON CONFLICT ("ViewedUserId", "Day") DO UPDATE SET "Count" = "ProfileViewDays"."Count" + EXCLUDED."Count"
         """;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -118,13 +109,11 @@ public sealed class ProfileViewDrainJob(
         return list;
     }
 
-    // Statement 1 = the views, statement 2 = the day counts (+ the push receivers). Then the outbox rows of the pushes.
+    // Statement 1 = the views, statement 2 = the day counts.
     public static async Task<int> WriteAsync(IServiceProvider services, IReadOnlyList<ProfileViewItem> items, CancellationToken ct)
     {
         if (items.Count == 0) return 0;
         var db = services.GetRequiredService<ApplicationDbContext>();
-        var notices = services.GetRequiredService<INoticeWriter>();
-        var payment = await services.GetRequiredService<IPaymentFeatureReader>().GetAsync();
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var inserted = await db.Database.SqlQueryRaw<InsertedRow>(InsertSql,
             Uuids("viewed", items.Select(i => i.ViewedId)), Dates("day", items.Select(i => i.Day)),
@@ -136,13 +125,9 @@ public sealed class ProfileViewDrainJob(
             await tx.CommitAsync(ct);
             return 0;
         }
-        var receivers = await db.Database.SqlQueryRaw<ReceiverRow>(DaysSql,
-            Uuids("viewed", inserted.Select(i => i.ViewedUserId)), Dates("day", inserted.Select(i => i.ViewDate)),
-            new NpgsqlParameter("all", NpgsqlDbType.Boolean) { Value = !payment.Enabled }).ToListAsync(ct);
-        if (receivers.Count > 0)
-            await notices.PushAsync(receivers.Select(r => FriendPushCopy.ProfileViewed(r.ViewedUserId, r.Day)).ToList(), ct);
+        await db.Database.ExecuteSqlRawAsync(DaysSql,
+            [Uuids("viewed", inserted.Select(i => i.ViewedUserId)), Dates("day", inserted.Select(i => i.ViewDate))], ct);
         await tx.CommitAsync(ct);
-        if (receivers.Count > 0) notices.Wake();
         return inserted.Count;
     }
 
@@ -156,11 +141,5 @@ public sealed class ProfileViewDrainJob(
     {
         public Guid ViewedUserId { get; set; }
         public DateOnly ViewDate { get; set; }
-    }
-
-    private sealed class ReceiverRow
-    {
-        public Guid ViewedUserId { get; set; }
-        public DateOnly Day { get; set; }
     }
 }

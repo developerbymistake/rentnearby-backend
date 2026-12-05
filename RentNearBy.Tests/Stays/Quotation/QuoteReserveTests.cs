@@ -32,9 +32,9 @@ public class QuoteReserveTests(TestDatabase db) : IntegrationTestBase(db)
         var v = r.Value!;
         Assert.Equal((1, "Q-0001", "Quotation", true), (v.Number, v.Display, v.Kind, v.Counted));
         Assert.Equal("The Banyan Retreat", v.BusinessName);
-        Assert.Equal((1, 2, true), (v.Usage.Used, v.Usage.Limit, v.Usage.CanUpgrade));
-        Assert.Equal(QuoteRules.MaxFreePerWindow, v.FreeLeft);
-        Assert.Equal(v.IssuedAt + QuoteRules.FreeWindow, v.FreeUntil);
+        Assert.Equal((1, 5, true), (v.Usage.Used, v.Usage.Limit, v.Usage.CanUpgrade));
+        Assert.Null(v.FreeLeft);
+        Assert.Null(v.FreeUntil);
         Assert.Equal(0, v.AssetsVersion);
     }
 
@@ -124,20 +124,19 @@ public class QuoteReserveTests(TestDatabase db) : IntegrationTestBase(db)
     }
 
     [IntegrationFact]
-    public async Task Third_new_document_on_free_is_refused_with_the_cap_data_and_nothing_written()
+    public async Task Sixth_new_document_on_free_is_refused_with_the_cap_data_and_nothing_written()
     {
         var user = await Ready();
-        Assert.True((await Reserve(user, Guid.NewGuid())).Ok);
-        Assert.True((await Reserve(user, Guid.NewGuid())).Ok);
+        for (var i = 0; i < 5; i++) Assert.True((await Reserve(user, Guid.NewGuid())).Ok);
         var doc = Guid.NewGuid();
         var r = await Reserve(user, doc);
         Assert.Equal(QuoteErrors.MonthLimit, r.ErrorType);
         var data = Assert.IsType<QuoteLimitDataDto>(r.Data);
-        Assert.Equal((PlanFeatureKeys.StayQuotationsPerMonth, 2, 2, true), (data.Key, data.Limit, data.Used, data.CanUpgrade));
+        Assert.Equal((PlanFeatureKeys.StayQuotationsPerMonth, 5, 5, true), (data.Key, data.Limit, data.Used, data.CanUpgrade));
         Assert.True(data.ResetsAt > DateTime.UtcNow);
         await using var check = CreateContext();
         Assert.False(await check.StayQuoteIssues.AnyAsync(i => i.UserId == user && i.DocumentId == doc));
-        Assert.Equal(2, (await check.StayQuoteCounters.SingleAsync(x => x.UserId == user)).Used);
+        Assert.Equal(5, (await check.StayQuoteCounters.SingleAsync(x => x.UserId == user)).Used);
     }
 
     // A deleted owner (FK gone) at the same moment answers 401, never a 500.

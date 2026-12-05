@@ -176,8 +176,11 @@ public class OutingJoinIntegrationTests(TestDatabase db) : IntegrationTestBase(d
             return await new OutingJoinKit(ctx).Joins.AcceptAsync(owner, id);
         }));
         Assert.Equal(1, results.Count(r => r.Ok));
-        Assert.All(results.Where(r => !r.Ok), r => Assert.Contains(r.ErrorType, new[] { SocialErrorTypes.TripFull, SocialErrorTypes.TooManyRequests }));
+        // The winner takes the last seat and closes the other requests, so a later accept finds its request gone.
+        Assert.All(results.Where(r => !r.Ok), r => Assert.Contains(r.ErrorType,
+            new[] { SocialErrorTypes.TripFull, SocialErrorTypes.TooManyRequests, SocialErrorTypes.JoinRequestGone }));
         await using var check = CreateContext();
+        Assert.Equal(4, await check.Set<TripJoinRequest>().CountAsync(r => r.TripId == trip && r.Status == JoinRequestStatuses.Closed));
         Assert.Equal(1, await OutingSeed.JoinedCountAsync(check, trip));
         Assert.Equal(1, await check.Trips.Where(t => t.Id == trip).Select(t => (int)t.MemberCount).SingleAsync());
     }

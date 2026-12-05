@@ -8,7 +8,7 @@ using RentNearBy.Tests.Support.Owner;
 namespace RentNearBy.Tests.Stays.Quotation;
 
 // I-2: a plan key added after the database was first seeded (StayQuotationsPerMonth) reaches the seeded Free and Plus plans of an
-// existing database with its seed value (Free 2 / Plus 30), so Plus is 30 and payment OFF is 30 without a DB reset. A row that
+// existing database with its seed value (Free 5 / Plus 30), so Plus is 30 and payment OFF is 30 without a DB reset. A row that
 // already exists (seeded or admin-edited) is never touched; admin-created plans are not given rows.
 public class QuotePlanKeyTopUpTests
 {
@@ -37,7 +37,7 @@ public class QuotePlanKeyTopUpTests
 
         Assert.Equal(2, missing.Count);
         Assert.All(missing, f => Assert.Equal(PlanFeatureKeys.StayQuotationsPerMonth, f.Key));
-        Assert.Equal(2, missing.Single(f => f.PlanId == StayFree).Value);
+        Assert.Equal(5, missing.Single(f => f.PlanId == StayFree).Value);
         Assert.Equal(30, missing.Single(f => f.PlanId == StayPlus).Value);
         Assert.All(missing, f => Assert.NotEqual(Guid.Empty, f.Id));
     }
@@ -64,7 +64,7 @@ public class QuotePlanKeyTopUpTests
 public class QuotePlanKeyTopUpIntegrationTests(TestDatabase db)
 {
     [IntegrationFact]
-    public async Task Existing_database_gets_free_two_plus_thirty_and_an_admin_value_is_kept()
+    public async Task Existing_database_gets_free_five_plus_thirty_and_an_admin_value_is_kept()
     {
         await using var ctx = db.CreateContext();
         await DataSeeder.SeedPlansAsync(ctx);
@@ -76,7 +76,7 @@ public class QuotePlanKeyTopUpIntegrationTests(TestDatabase db)
             // A database seeded before the key existed.
             await ctx.PlanFeatures.Where(f => ids.Contains(f.PlanId) && f.Key == PlanFeatureKeys.StayQuotationsPerMonth).ExecuteDeleteAsync();
             await DataSeeder.SeedPlansAsync(ctx);
-            Assert.Equal(2, await ValueAsync(ctx, ids[0]));
+            Assert.Equal(5, await ValueAsync(ctx, ids[0]));
             Assert.Equal(30, await ValueAsync(ctx, ids[1]));
 
             // An admin edit stays.

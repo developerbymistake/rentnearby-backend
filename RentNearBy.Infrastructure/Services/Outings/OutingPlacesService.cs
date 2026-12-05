@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using RentNearBy.Core.DTOs.Outings;
+using RentNearBy.Core.DTOs.Responses;
 using RentNearBy.Core.Entities;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Interfaces.Buddy;
@@ -89,21 +90,7 @@ public sealed class OutingPlacesService(
                     return Invalid(OutingFields.FieldDay);
                 var spot = cached!.Spots.Find(s => string.Equals(s.Id, item.SpotId, StringComparison.Ordinal));
                 if (spot is null) return Invalid(OutingFields.FieldPlaces);
-                rows.Add(new TripPlace
-                {
-                    Id = Guid.NewGuid(),
-                    TripId = tripId,
-                    SpotId = spot.Id,
-                    Name = Cut(spot.DisplayName ?? spot.Name, OutingLimits.PlaceNameMax),
-                    Category = Cut(spot.Category, OutingLimits.PlaceCategoryMax),
-                    Latitude = spot.Latitude,
-                    Longitude = spot.Longitude,
-                    ImageUrl = spot.ImageUrl is { Length: <= OutingLimits.PlaceImageUrlMax } image ? image : null,
-                    Position = (short)++position,
-                    DayNumber = item.Day is { } d ? (short)d : null,
-                    AddedByUserId = me,
-                    CreatedAt = now,
-                });
+                rows.Add(Row(tripId, spot, ++position, item.Day, me, now));
             }
 
             var before = await db.TripPlaces.AsNoTracking().Where(p => p.TripId == tripId)
@@ -129,6 +116,23 @@ public sealed class OutingPlacesService(
         logger.LogInformation("outing.places {UserId} {TripId} {Count}", me, tripId, r.Places.Count);
         return OutingResult<OutingPlacesDto>.Success(ToDto(version, await places.ReadAsync(tripId, ct)));
     }
+
+    // The snapshot of one spot of the city as a place of the plan.
+    internal static TripPlace Row(Guid tripId, TripSpotDto spot, int position, int? day, Guid me, DateTime now) => new()
+    {
+        Id = Guid.NewGuid(),
+        TripId = tripId,
+        SpotId = spot.Id,
+        Name = Cut(spot.DisplayName ?? spot.Name, OutingLimits.PlaceNameMax),
+        Category = Cut(spot.Category, OutingLimits.PlaceCategoryMax),
+        Latitude = spot.Latitude,
+        Longitude = spot.Longitude,
+        ImageUrl = spot.ImageUrl is { Length: <= OutingLimits.PlaceImageUrlMax } image ? image : null,
+        Position = (short)position,
+        DayNumber = day is { } d ? (short)d : null,
+        AddedByUserId = me,
+        CreatedAt = now,
+    };
 
     // Same places in the same order on the same days (names and pictures are catalogue snapshots, not a change of the plan).
     public static bool SameList(IEnumerable<(string SpotId, short? Day)> before, IEnumerable<(string SpotId, short? Day)> after)

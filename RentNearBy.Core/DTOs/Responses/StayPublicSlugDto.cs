@@ -14,6 +14,7 @@ public class StayPublicSlugDto
     public string? StayTypeName { get; set; }
     public List<string> Facilities { get; set; } = new();
     public string? Description { get; set; }
+    public string? Landmark { get; set; }
     public decimal? Latitude { get; set; }
     public decimal? Longitude { get; set; }
     public string? DistrictName { get; set; }

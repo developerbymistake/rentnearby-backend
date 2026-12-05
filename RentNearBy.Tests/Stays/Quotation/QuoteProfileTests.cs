@@ -72,7 +72,7 @@ public class QuoteProfileTests(TestDatabase db) : IntegrationTestBase(db)
         var hub = (await With(s => s.GetHubAsync(user, null, default))).Value!.Hub!;
         Assert.Null(hub.Profile);
         Assert.NotNull(hub.Defaults.Phone);
-        Assert.Equal((0, 2, true), (hub.Usage.Used, hub.Usage.Limit, hub.Usage.CanUpgrade));
+        Assert.Equal((0, 5, true), (hub.Usage.Used, hub.Usage.Limit, hub.Usage.CanUpgrade));
         Assert.Null(hub.Terms.AcceptedVersion);
         Assert.Equal(QuoteTerms.CurrentVersion, hub.Terms.CurrentVersion);
     }

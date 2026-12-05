@@ -134,8 +134,13 @@ public class MixedFeedShapeTests
     {
         Assert.Contains("ORDER BY t.\"FeedAt\", t.\"Id\" LIMIT @take", Sql("AllByStartSql"));
         Assert.Contains("ORDER BY t.\"FeedAt\", t.\"Id\" LIMIT @take", Sql("AllCitySql"));
-        Assert.Contains("ORDER BY t.\"MemberCount\" DESC, t.\"FeedAt\", t.\"Id\" LIMIT @take", Sql("AllPopularSql"));
-        Assert.Contains("t.\"MemberCount\" > 0", Sql("AllPopularSql"));
+        var first = Sql("AllPopularSql");
+        Assert.Contains("ORDER BY t.\"MemberCount\" DESC, t.\"FeedAt\", t.\"Id\" LIMIT @take", first);
+        Assert.Contains("t.\"MemberCount\" > 0", first);
+        // Then the outings nobody joined, newest first, in the same statement.
+        Assert.Contains("t.\"MemberCount\" = 0", first);
+        Assert.Contains("ORDER BY t.\"CreatedAt\" DESC, t.\"Id\" DESC LIMIT @take", first);
+        Assert.Contains("ORDER BY x.\"Members\" DESC", first);
         // The first page has no position; every later one is the keyset in two ranges, each ordered as the index.
         Assert.DoesNotContain("(t.\"FeedAt\", t.\"Id\") >", Sql("AllPopularSql"));
         var after = Sql("AllPopularAfterSql");
@@ -144,9 +149,16 @@ public class MixedFeedShapeTests
         Assert.Contains("UNION ALL", after);
         Assert.Equal(2, after.Split("t.\"MemberCount\" > 0").Length - 1);
         Assert.Equal(2, after.Split("ORDER BY t.\"MemberCount\" DESC, t.\"FeedAt\", t.\"Id\" LIMIT @take").Length - 1);
-        Assert.Equal(2, after.Split(OutingSql.LivePublic("t")).Length - 1);
-        Assert.Equal(2, after.Split("(t.\"Kind\" = 'P' OR @allEvents OR t.\"CityKey\" = @eventCity)").Length - 1);
+        Assert.Equal(3, after.Split(OutingSql.LivePublic("t")).Length - 1);
+        Assert.Equal(3, after.Split("(t.\"Kind\" = 'P' OR @allEvents OR t.\"CityKey\" = @eventCity)").Length - 1);
+        Assert.Equal(3, after.Split("(@who::text IS NULL OR t.\"JoinGender\" = @who)").Length - 1);
         Assert.DoesNotContain("OFFSET", after, StringComparison.OrdinalIgnoreCase);
+        // Inside the new part the position is (created, id), newest first.
+        var fresh = Sql("AllPopularNewSql");
+        Assert.Contains("t.\"MemberCount\" = 0", fresh);
+        Assert.Contains("(t.\"CreatedAt\", t.\"Id\") < (@at, @id)", fresh);
+        Assert.Contains(OutingSql.LivePublic("t"), fresh);
+        Assert.DoesNotContain("t.\"MemberCount\" > 0", fresh);
     }
 
     [Fact]
@@ -236,7 +248,23 @@ public class MixedFeedShapeTests
     public void Warm_up_has_soonest_and_popular_for_all_events_and_plans_only()
     {
         var keys = OutingFeedReader.WarmMixedSpecs.Select(s => s.Key(FeedKinds.WireAll, null, null, OutingLimits.PageDefault)).ToList();
-        Assert.Equal(new[] { "pf:a:s:all:ea:x:0", "pf:a:s:all:e0:x:0", "pf:a:p:all:ea:x:0", "pf:a:p:all:e0:x:0" }, keys);
+        Assert.Equal(new[] { "pf:a:s:all:ea:x:0:d20", "pf:a:s:all:e0:x:0:d20", "pf:a:p:all:ea:x:0", "pf:a:p:all:e0:x:0" }, keys);
+    }
+
+    // "Upcoming": the soonest list cut at 00:00 IST of today + days, without open-date plans, under its own key.
+    [Fact]
+    public void The_days_window_is_its_own_statement_and_key()
+    {
+        var sql = Sql("AllByStartWithinSql");
+        Assert.Contains(OutingSql.LivePublic("t"), sql);
+        Assert.Contains("(t.\"FeedAt\", t.\"Id\") > (@at, @id)", sql);
+        Assert.Contains("t.\"FeedAt\" < @until", sql);
+        Assert.Contains("t.\"DateMode\" IS DISTINCT FROM 'R'", sql);
+        Assert.Contains("ORDER BY t.\"FeedAt\", t.\"Id\" LIMIT @take", sql);
+        var home = FeedPageSpec.Mixed(All(sort: FeedSorts.Start) with { Days = 20 }, EventScope.None);
+        Assert.Equal(20, home.Days);
+        Assert.Equal("pf:a:s:all:e0:x:0:d20", home.Key(FeedKinds.WireAll, null, null, OutingLimits.PageDefault));
+        Assert.Equal(20, OutingLimits.UpcomingDays);
     }
 
     // Explore home "Latest Events": events from anywhere, newest created first; no city, scope or gender term; its own key
@@ -263,8 +291,6 @@ public class MixedFeedShapeTests
         Assert.Contains(OutingSql.LivePublic("t"), DestinationCounts.TopSql);
         Assert.Contains("t.\"Kind\" = 'P'", DestinationCounts.TopSql);
         Assert.Contains("GROUP BY t.\"CityKey\"", DestinationCounts.TopSql);
-        Assert.Contains(OutingSql.LivePublic("t"), DestinationCounts.OwnSql);
-        Assert.Contains("t.\"OwnerUserId\" = @me AND t.\"Kind\" = 'P'", DestinationCounts.OwnSql);
         Assert.DoesNotContain("LIMIT", DestinationCounts.TopSql);
     }
 }

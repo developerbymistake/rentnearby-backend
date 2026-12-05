@@ -5,7 +5,8 @@ namespace RentNearBy.Core.DTOs.Outings;
 
 // Wire DTOs of Explore and What's Happening. JSON is camelCase. An empty list = the app hides the section.
 
-// A city with live public plans. activePlans >= 1 (a city with 0 is never sent). imageUrl / coverUrl come from the catalog.
+// A city with live public plans, or a popular city of the catalog (then activePlans may be 0). imageUrl / coverUrl come
+// from the catalog.
 public class DestinationDto
 {
     public long CityKey { get; set; }
@@ -14,6 +15,9 @@ public class DestinationDto
     public string? ImageUrl { get; set; }
     public string? CoverUrl { get; set; }
     public int ActivePlans { get; set; }
+    // Server side only: the Explore home rail never cuts a popular city.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Popular { get; set; }
 }
 
 // The district a What's Happening answer shows. The only place a district id leaves the server: it names a place, not a person.

@@ -93,7 +93,7 @@ public sealed class TripPlaceIndexService(
         }
     }
 
-    // One [name, cityKey, category] per row. A row without a name or a city is left out; an unknown category is empty text.
+    // One [name, cityKey, category, spotId] per row (old apps read the first three; no id = three). A row without a name or a city is left out; an unknown category is empty text.
     // A pack without the named columns throws, so the build fails as a whole.
     internal static void WriteSpots(Utf8JsonWriter json, byte[] raw)
     {
@@ -103,6 +103,7 @@ public sealed class TripPlaceIndexService(
         int name = fields.IndexOf("name"), city = fields.IndexOf("cityKey"), cat = fields.IndexOf("cat");
         if (name < 0 || city < 0 || cat < 0) throw new InvalidDataException("Map pack without name, cityKey or cat.");
         var cats = root.GetProperty("cats").EnumerateArray().Select(c => c.GetString() ?? string.Empty).ToList();
+        var id = fields.IndexOf("id");
         var width = Math.Max(name, Math.Max(city, cat)) + 1;
         foreach (var row in root.GetProperty("s").EnumerateArray())
         {
@@ -117,6 +118,7 @@ public sealed class TripPlaceIndexService(
             json.WriteStringValue(label);
             json.WriteNumberValue(cityKey);
             json.WriteStringValue(category);
+            if (id >= 0 && id < row.GetArrayLength() && row[id].ValueKind == JsonValueKind.String) json.WriteStringValue(row[id].GetString());
             json.WriteEndArray();
         }
     }

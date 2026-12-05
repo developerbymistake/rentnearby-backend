@@ -59,9 +59,9 @@ public class LatestEventsIntegrationTests(TestDatabase db) : IntegrationTestBase
             for (var i = 0; i < 6; i++) shown.Add(await FeedKit.EventAsync(ctx, owner, FeedKit.NewCity(), At(from, i)));
             var womenOnly = await FeedKit.EventAsync(ctx, owner, FeedKit.NewCity(), At(from, 6, t => t.JoinGender = JoinGenders.Women));
 
-            // All newer than the ones above, none of them for this viewer.
+            // All newer than the ones above, none of them for this viewer except his own event (an owner card).
             await FeedKit.PlanAsync(ctx, owner, FeedKit.NewCity(), change: At(from, 20));
-            await FeedKit.EventAsync(ctx, viewer, FeedKit.NewCity(), At(from, 21));
+            var own = await FeedKit.EventAsync(ctx, viewer, FeedKit.NewCity(), At(from, 21));
             await FeedKit.EventAsync(ctx, owner, FeedKit.NewCity(), At(from, 22, t => t.Visibility = OutingVisibilities.Friends));
             await FeedKit.EventAsync(ctx, owner, FeedKit.NewCity(), At(from, 23, t => t.Visibility = OutingVisibilities.InviteOnly));
             await FeedKit.EventAsync(ctx, owner, FeedKit.NewCity(), At(from, 24, t => t.LockedAt = DateTime.UtcNow));
@@ -74,10 +74,11 @@ public class LatestEventsIntegrationTests(TestDatabase db) : IntegrationTestBase
 
             var latest = await LatestAsync(viewer);
 
-            Assert.Equal(new[] { womenOnly, shown[5], shown[4], shown[3], shown[2] }, latest.Select(c => c.TripId));
+            Assert.Equal(new[] { own, womenOnly, shown[5], shown[4], shown[3] }, latest.Select(c => c.TripId));
+            Assert.Equal(OutingMyStates.Owner, latest[0].MyState);
             // Women-only is listed as on every public list; a man reads it as not open.
-            Assert.Equal(OutingMyStates.NotOpen, latest[0].MyState);
-            Assert.All(latest.Skip(1), c => Assert.Equal(OutingMyStates.None, c.MyState));
+            Assert.Equal(OutingMyStates.NotOpen, latest[1].MyState);
+            Assert.All(latest.Skip(2), c => Assert.Equal(OutingMyStates.None, c.MyState));
             Assert.All(latest, c => Assert.False(string.IsNullOrEmpty(c.City.Name)));
         }
         finally

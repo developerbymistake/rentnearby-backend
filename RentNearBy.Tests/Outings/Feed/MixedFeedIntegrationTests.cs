@@ -536,7 +536,8 @@ public class MixedFeedIntegrationTests(TestDatabase db) : IntegrationTestBase(db
         Assert.Empty(await reader.CardsAsync(viewer, []));
         Assert.Equal(0, counter.Count);
         var cards = await reader.CardsAsync(viewer, [b, mine, friends, a]);
-        Assert.Equal(new[] { b, a }, cards.Select(c => c.TripId));
+        Assert.Equal(new[] { b, mine, a }, cards.Select(c => c.TripId));
+        Assert.Equal(OutingMyStates.Owner, cards[1].MyState);
         Assert.Equal(1, counter.Count);
     }
 }

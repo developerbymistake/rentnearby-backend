@@ -26,10 +26,4 @@ public static class FriendPushCopy
         senderUserId, NotificationTypes.FriendRequestAccepted, OutingPushKeys.FriendAccepted(requestId),
         "Request accepted", $"{SocialRules.FirstName(accepterName)} is now your friend.",
         Route, Args(TabFriends), $"friendacc:{senderUserId:N}");
-
-    // A Plus user with NotifyProfileViews on: at most ONE a day, no name on the lock screen.
-    public static PushSpec ProfileViewed(Guid viewedUserId, DateOnly istDay) => new(
-        viewedUserId, NotificationTypes.ProfileViewed, OutingPushKeys.ProfileViews(viewedUserId, istDay),
-        "Profile views", "Someone viewed your profile.",
-        ProfileViewsRoute, "{}", $"pview:{viewedUserId:N}");
 }

@@ -9,8 +9,8 @@ using RentNearBy.Infrastructure.Services;
 
 namespace RentNearBy.Tests.Explore;
 
-// GET /trips/places/index (PLAN.md 2.4): [name, cityKey, category] rows of every state pack, columns found by name, one
-// build per pack tag, never a partial index, ETag = pack tag, 304, 10 reads a minute, 503 while the packs are unknown.
+// GET /trips/places/index (PLAN.md 2.4): [name, cityKey, category, spotId] rows of every state pack, columns found by name, one
+// build per pack tag, never a partial index, ETag = pack tag + row format, 304, 10 reads a minute, 503 while the packs are unknown.
 public class TripPlaceIndexTests
 {
     private static readonly Guid StateA = Guid.Parse("0b6e1f2a-3c4d-4e5f-8a9b-0c1d2e3f4a5b");
@@ -66,6 +66,21 @@ public class TripPlaceIndexTests
         version = doc.RootElement.GetProperty("version").GetString()!;
         return doc.RootElement.GetProperty("spots").EnumerateArray()
             .Select(r => $"{r[0].GetString()}|{r[1].GetInt64()}|{r[2].GetString()}").ToList();
+    }
+
+    // The 4th element is the spot id a plan is made on; the first three stay where old apps read them.
+    [Fact]
+    public async Task Each_row_ends_with_the_spot_id()
+    {
+        var packs = new Packs();
+        packs.Set(StateA, "v1", PackA);
+        packs.Set(StateB, "v1", PackB);
+        var built = await Service(packs).GetAsync("t1", packs.List);
+
+        using var doc = JsonDocument.Parse(TripMapPackService.Gunzip(built!.Gzip));
+        var ids = doc.RootElement.GetProperty("spots").EnumerateArray().ToDictionary(r => r[0].GetString()!, r => r[3].GetString());
+        Assert.Equal("a1", ids["Naina Devi"]);
+        Assert.Equal("b1", ids["Bat Cave"]);
     }
 
     [Fact]
@@ -184,7 +199,7 @@ public class TripPlaceIndexTests
         var service = Service(packs);
         var limiter = new InMemoryRateLimitService();
         var me = Guid.NewGuid();
-        var tag = $"\"{TripHandlers.PacksTag(packs.List)}\"";
+        var tag = $"\"{TripHandlers.PacksTag(packs.List)}:{TripPlaceIndexHandlers.Format}\"";
 
         var first = Http();
         var ok = await TripPlaceIndexHandlers.Index(Caller(me), first, packs, service, limiter);

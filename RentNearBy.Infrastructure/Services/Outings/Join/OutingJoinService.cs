@@ -122,13 +122,14 @@ public sealed class OutingJoinService(
 
             if (d.Path == JoinPath.Direct)
             {
-                var added = await OutingMemberAdd.AddAsync(db, seats, groupChat, tripId, me, owner, TripJoinedVia.Request, c);
+                var added = await OutingMemberAdd.AddAsync(db, seats, groupChat, notices, tripId, me, owner, TripJoinedVia.Request, c);
                 if (added is null) return Fail<JoinResultDto>(SocialErrorTypes.TripFull);
                 await notices.UpsertAsync([new NoticeUpsert(owner, NoticeKinds.FriendJoined, tripId, me)], c);
                 await notices.PushAsync([OutingPushCopy.FriendJoined(owner, tripId, me, s!.Kind, s.MyName)], c);
                 await tx.CommitAsync(c);
                 afterCommit.Wake();
                 afterCommit.Plan(tripId, OutingLive.Members, owner, me);
+                OutingSeatsFull.Hint(afterCommit, tripId, owner, added.SeatsFullClosed);
                 afterCommit.Watchers(tripId, OutingLive.Page);
                 return BuddyResult<JoinResultDto>.Success(Joined(tripId));
             }
@@ -343,7 +344,7 @@ public sealed class OutingJoinService(
                 || !OutingGenderRule.CanJoin(s.JoinGender, s.HisGender, s.HisReview))
                 return Fail<JoinAcceptedDto>(SocialErrorTypes.CouldNotAdd);
 
-            var added = await OutingMemberAdd.AddAsync(db, seats, groupChat, tripId, him, me, via, c);
+            var added = await OutingMemberAdd.AddAsync(db, seats, groupChat, notices, tripId, him, me, via, c);
             if (added is not { } member) return Fail<JoinAcceptedDto>(SocialErrorTypes.TripFull);
             await notices.DeleteAsync(NoticeKinds.JoinRequest, requestId, [me], c);
             await notices.UpsertAsync([new NoticeUpsert(him, NoticeKinds.JoinAccepted, tripId, me)], c);
@@ -354,6 +355,7 @@ public sealed class OutingJoinService(
             afterCommit.Plan(tripId, OutingLive.Members, me, him);
             afterCommit.Plan(tripId, OutingLive.Requests, me, him);
             afterCommit.Plan(null, OutingLive.Limits, him);
+            OutingSeatsFull.Hint(afterCommit, tripId, me, member.SeatsFullClosed);
             afterCommit.Watchers(tripId, OutingLive.Page);
             return BuddyResult<JoinAcceptedDto>.Success(new JoinAcceptedDto
             {
@@ -488,10 +490,11 @@ public sealed class OutingJoinService(
 }
 
 // One member joins inside the caller's transaction, after the trip row lock: seat (IOutingSeats), member row, chat member +
-// system line, the joiner's other open items on this outing closed. Null = no seat (the caller rolls back: TripFull).
+// system line, the joiner's other open items on this outing closed, and when that was the last seat the others' waiting
+// requests (OutingSeatsFull). Null = no seat (the caller rolls back: TripFull).
 internal static class OutingMemberAdd
 {
-    internal sealed record Added(Guid MemberId, int Version, int MemberCount, Guid RoomId);
+    internal sealed record Added(Guid MemberId, int Version, int MemberCount, Guid RoomId, IReadOnlyList<Guid> SeatsFullClosed);
 
     internal static readonly string UpsertMemberSql = $"""
         INSERT INTO "TripMembers" AS m ("Id", "TripId", "UserId", "Status", "InvitedByUserId", "InvitedAt", "InviteExpiresAt", "JoinedAt",
@@ -514,8 +517,8 @@ internal static class OutingMemberAdd
         DELETE FROM "UserNotices" i WHERE i."UserId" = @him AND i."TripId" = @trip AND i."Kind" = '{NoticeKinds.PlanInvite}'
         """;
 
-    public static async Task<Added?> AddAsync(ApplicationDbContext db, IOutingSeats seats, ITripGroupChat chat, Guid tripId, Guid him,
-        Guid by, string via, CancellationToken ct)
+    public static async Task<Added?> AddAsync(ApplicationDbContext db, IOutingSeats seats, ITripGroupChat chat, INoticeWriter notices,
+        Guid tripId, Guid him, Guid by, string via, CancellationToken ct)
     {
         var count = await seats.TakeAsync(tripId, ct);
         if (count is null) return null;
@@ -525,7 +528,8 @@ internal static class OutingMemberAdd
         if (row is null) throw new InvalidOperationException("Member row is Joined or Removed under the trip lock.");
         await db.Database.ExecuteSqlRawAsync(CloseOpenSql, [Uuid("trip", tripId), Uuid("him", him)], ct);
         var room = await chat.OnMemberJoinedAsync(tripId, him, ct);
-        return new Added(row.Id, row.Version, count.Value, room);
+        var full = await OutingSeatsFull.CloseWaitingAsync(db, notices, tripId, him, ct);
+        return new Added(row.Id, row.Version, count.Value, room, full);
     }
 
     private sealed class MemberRow

@@ -25,6 +25,7 @@ public static class SocialFeatureExtensions
         services.AddScoped<IUserBlockParticipant, SocialBlockParticipant>();
         services.AddScoped<IAccountDeletionParticipant, SocialDeletionParticipant>();
         services.AddScoped<IBuddyFeatureJob, NearbyDigestJob>();
+        services.AddScoped<IBuddyFeatureJob, ProfileViewsDailyJob>();
 
         services.AddSingleton<HubConnectionRegistry>();
         services.AddSingleton<IHubSessionRevoker, HubSessionRevoker>();

@@ -234,7 +234,7 @@ public static class SocialFeatureModel
             e.Property(x => x.Day).HasColumnType("date");
             e.Property(x => x.Count).HasDefaultValue(0);
             e.HasOne<User>().WithMany().HasForeignKey(x => x.ViewedUserId).OnDelete(DeleteBehavior.Cascade);
-            e.HasIndex(x => x.Day, "ix_profileviewdays_day");
+            e.HasIndex(x => new { x.Day, x.ViewedUserId }, "ix_profileviewdays_day");
         });
     }
 }

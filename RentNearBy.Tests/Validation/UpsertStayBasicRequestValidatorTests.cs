@@ -81,4 +81,42 @@ public class UpsertStayBasicRequestValidatorTests
         else result.ShouldHaveValidationErrorFor(x => x.RegistrationOtherName)
             .WithErrorMessage(StayRegistrationRules.OtherNameInvalidMessage);
     }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("Near Mall Road bus stand", true)]
+    [InlineData("  ab  ", true)]
+    [InlineData("a", false)]
+    [InlineData("   ", false)]
+    [InlineData("", false)]
+    public void Landmark_is_optional_and_two_to_120_trimmed(string? value, bool valid)
+    {
+        var request = Requests.UpsertStayBasic();
+        request.Landmark = value;
+
+        var result = Validator.TestValidate(request);
+
+        if (valid) result.ShouldNotHaveValidationErrorFor(x => x.Landmark);
+        else result.ShouldHaveValidationErrorFor(x => x.Landmark).WithErrorMessage("Landmark must be 2 to 120 characters");
+    }
+
+    [Fact]
+    public void Landmark_length_edges()
+    {
+        var request = Requests.UpsertStayBasic();
+        request.Landmark = " " + new string('a', 120) + " ";
+        Validator.TestValidate(request).ShouldNotHaveValidationErrorFor(x => x.Landmark);
+        request.Landmark = new string('a', 121);
+        Validator.TestValidate(request).ShouldHaveValidationErrorFor(x => x.Landmark);
+    }
+
+    [Fact]
+    public void Landmark_with_a_phone_number_is_refused_like_the_description()
+    {
+        var request = Requests.UpsertStayBasic();
+        request.Landmark = "Near temple, call 9876543210";
+
+        Validator.TestValidate(request).ShouldHaveValidationErrorFor(x => x.Landmark)
+            .WithErrorCode(RentNearBy.Core.Models.Owner.OwnerErrorTypes.PhoneNotAllowed);
+    }
 }

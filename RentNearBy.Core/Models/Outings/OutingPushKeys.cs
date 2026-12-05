@@ -33,6 +33,8 @@ public static class OutingPushKeys
     public static string Hidden(Guid tripId, Guid memberId) => $"planhid:{tripId:N}:{memberId:N}";
     // One profile-views push per viewed person per IST day.
     public static string ProfileViews(Guid viewedId, DateOnly istDay) => $"pview:{viewedId:N}:{istDay.DayNumber}";
+    public static string FriendsWaiting(Guid userId, DateOnly istDay) => $"friendwait:{userId:N}:{istDay:yyyyMMdd}";
+    public static string SeatsFull(Guid requestId) => $"seatsfull:{requestId:N}";
 
     public static long Bucket(DateTime nowUtc, int seconds)
         => (long)(nowUtc - DateTime.UnixEpoch).TotalSeconds / seconds;

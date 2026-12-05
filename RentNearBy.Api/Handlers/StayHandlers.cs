@@ -707,6 +707,7 @@ public static class StayHandlers
         stay.Latitude = request.Latitude;
         stay.Longitude = request.Longitude;
         stay.Address = request.Address;
+        if (request.Landmark != null) stay.Landmark = request.Landmark.Trim();
         stay.DistrictId = request.DistrictId;
         stay.CityId = request.CityId;
         stay.District = district;
@@ -760,6 +761,7 @@ public static class StayHandlers
         stay.StayType = stayType;
         stay.Facilities = request.Facilities?.Distinct().ToArray() ?? Array.Empty<string>();
         stay.Description = request.Description;
+        if (request.Landmark != null) stay.Landmark = request.Landmark.Trim();
         stay.UpdatedAt = now;
 
         var outcome = StayPendingEditWriter.Apply(stay, asked, now);

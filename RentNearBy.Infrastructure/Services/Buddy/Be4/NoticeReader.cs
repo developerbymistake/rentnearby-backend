@@ -217,6 +217,12 @@ public sealed class NoticeReader(ApplicationDbContext db, IPaymentFeatureReader?
           ORDER BY n."UpdatedAt" DESC, n."Id" DESC
           LIMIT @take)
         SELECT n."Id", n."Kind", n."UpdatedAt", n."ReadAt", n."TripId" AS "Slot", n."RefId",
+               CASE WHEN n."Kind" = '{NoticeKinds.FriendReqWaiting}' THEN
+                      (SELECT count(*)::int FROM {FriendSql.FriendRequests} fr
+                       JOIN "Users" fs ON fs."Id" = fr."FromUserId" AND {RentNearBy.Infrastructure.Services.Social.SocialSql.ActiveSeeker("fs")}
+                       WHERE fr."ToUserId" = @user AND fr."Status" = '{FriendRequestStatuses.Pending}' AND fr."ExpiresAt" > now()
+                         AND NOT {RentNearBy.Infrastructure.Services.Social.SocialSql.BlockedEitherWay("@user", "fr.\"FromUserId\"")})
+                    ELSE n."Amount" END AS "Amount",
                t."Title" AS "TripTitle",
                CASE WHEN n."Kind" = '{NoticeKinds.PlanLimitsChanged}' THEN
                       (SELECT CASE WHEN bool_and(l."Kind" = '{OutingKinds.Event}') THEN '{OutingKinds.Event}' ELSE '{OutingKinds.Plan}' END
@@ -276,6 +282,7 @@ public sealed class NoticeReader(ApplicationDbContext db, IPaymentFeatureReader?
         TripKind = r.TripKind is { } kind ? OutingKinds.ToWire(kind) : null,
         CreatedAt = DateTime.SpecifyKind(r.UpdatedAt, DateTimeKind.Utc),
         Read = r.ReadAt != null,
+        Count = r.Kind is NoticeKinds.ProfileViewsDaily or NoticeKinds.FriendReqWaiting ? r.Amount : null,
     };
 
     internal sealed class TabRow : OutingPersonCols
@@ -286,6 +293,7 @@ public sealed class NoticeReader(ApplicationDbContext db, IPaymentFeatureReader?
         public DateTime? ReadAt { get; set; }
         public Guid Slot { get; set; }
         public Guid? RefId { get; set; }
+        public int? Amount { get; set; }
         public string? TripTitle { get; set; }
         public string? TripKind { get; set; }
         public bool HasActor { get; set; }

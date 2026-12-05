@@ -13,8 +13,8 @@ using RentNearBy.Tests.Support.Social;
 namespace RentNearBy.Tests.Outings.Feed;
 
 // "N active plans" (EXPLORE_ARCH 4.4, Z6, Z28): the shared list from pd:top joined to the catalog (a city missing there is
-// dropped, the catalog down = no list), order activePlans DESC then name; the count is LivePublic PLANS only; OwnAsync counts
-// only the caller's LivePublic plans.
+// dropped, the catalog down = no list), plus every popular city with 0, order activePlans DESC then name; the count is
+// LivePublic PLANS only.
 public class DestinationCountsTests
 {
     private static TripCityInfo City(long key, string name, string state = "Uttarakhand")
@@ -34,7 +34,7 @@ public class DestinationCountsTests
         var store = new FeedCacheTests.MemoryStore();
         store.Values[OutingFeedKeys.DestinationsTop] = storedJson;
         var metrics = new OutingMetrics();
-        return new DestinationCounts(null!, null!, new OutingFeedCache(store, metrics, NullLogger<OutingFeedCache>.Instance), catalog, metrics);
+        return new DestinationCounts(null!, new OutingFeedCache(store, metrics, NullLogger<OutingFeedCache>.Instance), catalog, metrics);
     }
 
     [Fact]
@@ -49,6 +49,22 @@ public class DestinationCountsTests
         Assert.Equal("Uttarakhand", top[0].State);
         Assert.Equal("https://img/2", top[0].ImageUrl);
         Assert.Equal("https://cover/2", top[0].CoverUrl);
+    }
+
+    [Fact]
+    public async Task Every_popular_city_is_listed_with_zero_after_the_counted_ones()
+    {
+        var popular = City(5, "Auli");
+        popular.IsPopularDestination = true;
+        var counted = City(1, "Nainital");
+        counted.IsPopularDestination = true;
+        var counts = Counts("""[{"k":1,"n":2}]""", new FeedKit.Catalog(counted, popular, City(6, "Quiet")));
+        var top = await counts.TopAsync();
+        Assert.Equal(new long[] { 1, 5 }, top.Select(d => d.CityKey));
+        Assert.Equal(new[] { 2, 0 }, top.Select(d => d.ActivePlans));
+        Assert.All(top, d => Assert.True(d.Popular));
+        // Popular cities show even when nothing has a plan.
+        Assert.Equal(new long[] { 5 }, (await Counts("[]", new FeedKit.Catalog(popular)).TopAsync()).Select(d => d.CityKey));
     }
 
     [Fact]
@@ -151,30 +167,6 @@ public class DestinationCountsIntegrationTests(TestDatabase db) : IntegrationTes
     }
 
     [IntegrationFact]
-    public async Task Own_counts_only_my_live_public_plans_per_city()
-    {
-        var city = FeedKit.NewCity();
-        var second = FeedKit.NewCity();
-        await using var ctx = CreateContext();
-        var ids = await BuddySeed.UsersAsync(ctx, 2);
-        var (me, other) = (ids[0], ids[1]);
-        await FeedKit.PlanAsync(ctx, me, city);
-        await FeedKit.PlanAsync(ctx, me, city);
-        await FeedKit.PlanAsync(ctx, me, second);
-        await FeedKit.EventAsync(ctx, me, city);
-        await FeedKit.PlanAsync(ctx, me, city, OutingVisibilities.Friends);
-        await FeedKit.PlanAsync(ctx, me, city, change: t => t.EndsAt = DateTime.UtcNow.AddMinutes(-1));
-        await FeedKit.PlanAsync(ctx, other, city);
-
-        await using var counting = Db.CreateCountingContext(out var counter);
-        var own = await new DestinationCounts(counting, null!, null!, new FeedKit.Catalog(), new OutingMetrics()).OwnAsync(me);
-        Assert.Equal(1, counter.Count);
-        Assert.Equal(2, own[city]);
-        Assert.Equal(1, own[second]);
-        Assert.Equal(2, own.Count);
-    }
-
-    [IntegrationFact]
     public async Task The_shared_list_is_stored_as_json_and_read_from_the_store_next_time()
     {
         var store = new FeedCacheTests.MemoryStore();
@@ -183,7 +175,7 @@ public class DestinationCountsIntegrationTests(TestDatabase db) : IntegrationTes
         var pageCounter = new QueryCounter();
         ApplicationDbContext PageContext() => new(QueryCounterExtensions.CountingOptions(Db.ConnectionString!, pageCounter));
         await using var ctx = CreateContext();
-        var counts = new DestinationCounts(ctx, FeedKit.Scopes(PageContext), cache, new FeedKit.Catalog(), metrics);
+        var counts = new DestinationCounts(FeedKit.Scopes(PageContext), cache, new FeedKit.Catalog(), metrics);
 
         await counts.TopAsync();
         Assert.Equal(1, pageCounter.Count);

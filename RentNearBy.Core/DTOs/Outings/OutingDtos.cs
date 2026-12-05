@@ -68,7 +68,7 @@ public class DevicePointRequest
     public double? Longitude { get; set; }
 }
 
-// POST /trips. Plan: cityKey + when. Event: eventAt (ISO-8601 with offset) + cityKey (the venue is that city) + devicePoint
+// POST /trips. Plan: cityKey + when (+ spotId of that city). Event: eventAt (ISO-8601 with offset) + cityKey (the venue is that city) + devicePoint
 // (used once for the district proof, never stored, never logged). No raw place name or pin.
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public class CreateTripRequest
@@ -84,6 +84,7 @@ public class CreateTripRequest
     public WhenRequest? When { get; set; }
     public DateTimeOffset? EventAt { get; set; }
     public DevicePointRequest? DevicePoint { get; set; }
+    public string? SpotId { get; set; }
 }
 
 // PUT /trips/{id}. Nothing else: plan dates are written only by PUT /trips/{id}/travel; kind, visibility, joinGender and
@@ -151,6 +152,13 @@ public class OutingWhenDto
     public DateTime? EventAt { get; set; }
 }
 
+// The spot a plan is made on (plans only).
+public class OutingSpotDto
+{
+    public string SpotId { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+}
+
 // Feed, mine, joined, past, link preview, invites: safe for a non-member. seatsLeft = Seats - MemberCount; goingCount =
 // MemberCount + 1 (the owner is counted). locked / lockReason exist ONLY when myState = "owner"; readOnly exists for
 // everyone else (true when locked, hidden or completed) and never says why.
@@ -177,9 +185,14 @@ public class OutingCardDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? ReadOnly { get; set; }
     public DateTime CreatedAt { get; set; }
-    // One cover photo of the card (first chosen place, else the city); absent = the app draws its own art.
+    // One cover photo of the card (the plan's spot, else the first chosen place, else the city); absent = the app draws its own art.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? CoverUrl { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OutingSpotDto? Spot { get; set; }
+    // My Trips "mine" tab only.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? WaitingRequests { get; set; }
 }
 
 public class OutingPlaceLineDto
@@ -484,6 +497,8 @@ public class NoticeRowDto
     public string? TripKind { get; set; }
     public DateTime CreatedAt { get; set; }
     public bool Read { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Count { get; set; }
 }
 
 // PUT /social/chat/rooms/{id}/mute.

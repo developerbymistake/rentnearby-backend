@@ -76,7 +76,7 @@ public class DecisionSchemaMigrationTests
         var names = up.OfType<CreateIndexOperation>().Select(i => i.Name).ToHashSet();
         string[] kept =
         [
-            "ix_trips_feed_at", "ix_trips_feed_city_at", "ix_trips_feed_popular", "ix_trips_feed_district_events",
+            "ix_trips_feed_at", "ix_trips_feed_city_at", "ix_trips_feed_popular", "ix_trips_feed_district_events", "ix_trips_feed_new",
             "ix_userprofiles_state_active", "ix_userprofiles_active", "IX_Trips_DistrictId",
         ];
         Assert.All(kept, n => Assert.Contains(n, names));

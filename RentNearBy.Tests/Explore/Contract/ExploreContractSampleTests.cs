@@ -212,7 +212,7 @@ public class ExploreContractSampleTests
         Assert.Equal(Sorted("District", "Own", "People", "Events"), Names(typeof(HappeningDto)));
         Assert.Equal(Sorted("Travellers", "Trending", "LatestEvents", "Upcoming", "Destinations"), Names(typeof(ExploreHomeDto)));
         Assert.Equal(Sorted("Items", "NextCursor"), Names(typeof(DestinationsDto)));
-        Assert.Equal(Sorted("CityKey", "Name", "State", "ImageUrl", "CoverUrl", "ActivePlans"), Names(typeof(DestinationDto)));
+        Assert.Equal(Sorted("CityKey", "Name", "State", "ImageUrl", "CoverUrl", "ActivePlans", "Popular"), Names(typeof(DestinationDto)));
         Assert.Equal(Sorted("Id", "Name"), Names(typeof(DistrictRefDto)));
         Assert.Equal(typeof(int), typeof(PeopleGoingDto).GetProperty("LockedCount")!.PropertyType);
         Assert.Equal(typeof(int), typeof(NearPeopleDto).GetProperty("LockedCount")!.PropertyType);

@@ -42,10 +42,10 @@ internal static class FriendDb
     public static string WaitingFilter(string alias = "") =>
         $"""({alias}"Status" = '{FriendRequestStatuses.Pending}' OR {alias}"Status" = '{FriendRequestStatuses.Declined}' OR ({alias}"Status" = '{FriendRequestStatuses.ClosedByBlock}' AND {alias}"BlockedSender"))""";
 
-    // The receiver's FriendRequest notice goes when he has no open request left.
+    // The receiver's FriendRequest and FriendReqWaiting notices go when he has no open request left.
     public static readonly string DeleteRequestNoticesSql = $"""
         DELETE FROM "UserNotices" n
-        WHERE n."Kind" = '{NoticeKinds.FriendRequest}' AND n."TripId" = '{NoticeKinds.NoTrip}' AND n."UserId" = ANY(@users)
+        WHERE n."Kind" IN ('{NoticeKinds.FriendRequest}', '{NoticeKinds.FriendReqWaiting}') AND n."TripId" = '{NoticeKinds.NoTrip}' AND n."UserId" = ANY(@users)
           AND NOT EXISTS (SELECT 1 FROM {FriendSql.FriendRequests} r
                           WHERE r."ToUserId" = n."UserId" AND r."Status" = '{FriendRequestStatuses.Pending}' AND r."ExpiresAt" > now())
         """;

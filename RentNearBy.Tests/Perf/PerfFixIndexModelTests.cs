@@ -43,7 +43,7 @@ public class PerfFixIndexModelTests
         Assert.Null(views.GetFilter());
 
         var days = Index<ProfileViewDay>("ix_profileviewdays_day");
-        Assert.Equal(new[] { "Day" }, Columns(days));
+        Assert.Equal(new[] { "Day", "ViewedUserId" }, Columns(days));
         Assert.Null(days.GetFilter());
     }
 

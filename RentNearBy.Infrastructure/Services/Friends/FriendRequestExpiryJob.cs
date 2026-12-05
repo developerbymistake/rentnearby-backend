@@ -18,7 +18,7 @@ public sealed class FriendRequestExpiryJob(ApplicationDbContext db) : IBuddyFeat
           RETURNING "ToUserId"
         ), gone AS (
           DELETE FROM "UserNotices" n
-          WHERE n."Kind" = '{NoticeKinds.FriendRequest}' AND n."TripId" = '{NoticeKinds.NoTrip}'
+          WHERE n."Kind" IN ('{NoticeKinds.FriendRequest}', '{NoticeKinds.FriendReqWaiting}') AND n."TripId" = '{NoticeKinds.NoTrip}'
             AND n."UserId" IN (SELECT DISTINCT e."ToUserId" FROM expired e)
             AND NOT EXISTS (SELECT 1 FROM {FriendSql.FriendRequests} r
                             WHERE r."ToUserId" = n."UserId" AND r."Status" = '{FriendRequestStatuses.Pending}' AND r."ExpiresAt" > now())

@@ -11,10 +11,9 @@ public class QuoteRulesTests
     [Fact]
     public void Server_constants_match_the_contract()
     {
-        Assert.Equal(5, QuoteRules.MaxFreePerWindow);
+        Assert.Equal(0, QuoteRules.MaxFreePerWindow);
         Assert.True(QuoteRules.PreviewWatermark);
         Assert.Equal(1, QuoteRules.MinTemplateVersion);
-        Assert.Equal(TimeSpan.FromHours(24), QuoteRules.FreeWindow);
         Assert.Equal(180, QuoteRules.IssueRetentionDays);
     }
 

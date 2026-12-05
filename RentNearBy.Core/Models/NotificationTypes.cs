@@ -104,8 +104,11 @@ public static class NotificationTypes
     public const string PlanHidden = "PlanHidden";
     public const string LinkJoined = "LinkJoined";
     public const string FriendJoined = "FriendJoined";
-    // One coalesced "Someone viewed your profile." push a day (Plus, NotifyProfileViews).
+    // The 08:00 IST "travellers viewed your profile yesterday" push (NotifyProfileViews), at most one a day.
     public const string ProfileViewed = "ProfileViewed";
+    // The Sunday "friend requests are waiting" push, and a waiting join request closed because the seats filled.
+    public const string FriendRequestsWaiting = "FriendRequestsWaiting";
+    public const string JoinSeatsFull = "JoinSeatsFull";
     // Travel levels (spec C): Notifications inbox row + outbox push, once per reached level (key levelup:{user}:{level}).
     public const string TravelLevelUp = "TravelLevelUp";
     // Owner roles (contract 5.3, R-0): outbox pushes with NotificationId null; the stored ones live in UserNotices.
@@ -151,6 +154,7 @@ public static class NotificationTypes
         TripPaymentWithdrawn, TripPaymentNotReceived,
         SocialJoinRequest, SocialJoinAccepted, SocialChatMessage,
         SocialTripChatMessage, SocialNearbyTrips, SocialJoinRequestsFull, PlanHidden, LinkJoined, FriendJoined, ProfileViewed,
+        FriendRequestsWaiting, JoinSeatsFull,
     ];
 
     // The lowercase-snake value sent as the FCM data payload's "notification_type" key — kept
@@ -247,6 +251,8 @@ public static class NotificationTypes
         [LinkJoined] = "link_joined",
         [FriendJoined] = "friend_joined",
         [ProfileViewed] = "profile_viewed",
+        [FriendRequestsWaiting] = "friend_requests_waiting",
+        [JoinSeatsFull] = "join_seats_full",
         [TravelLevelUp] = "travel_level_up",
         [StayEditApproved] = "stay_edit_approved",
         [StayEditRejected] = "stay_edit_rejected",

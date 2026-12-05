@@ -24,13 +24,14 @@ namespace RentNearBy.Tests.Support.Outings;
 // A real OutingService on one context with the real limit guard (owner advisory lock), for parallel create tests.
 public static class OutingServiceKit
 {
-    public static OutingService Service(ApplicationDbContext ctx, ISeekerLimits limits)
+    public static OutingService Service(ApplicationDbContext ctx, ISeekerLimits limits, ITripSpotCache? spots = null)
     {
         var reader = new OutingReader(ctx, limits, new ConfigurationBuilder().Build(), TimeProvider.System);
         var ac = SocialTestSeams.AfterCommit(ctx);
         return new OutingService(ctx, new UnitOfWork(ctx), new FakeCityCatalog(), EventDistrictFakes.Rule(),
             new OutingLimitGuard(ctx, limits), SocialTestSeams.GroupChat(ctx, ac), new NoNotices(), new NoticeWriter(ctx), new NoClosure(),
-            new SavedJourneyRepository(ctx), new RecordingLiveHints(), reader, limits, TimeProvider.System, NullLogger<OutingService>.Instance);
+            new SavedJourneyRepository(ctx), new RecordingLiveHints(), reader, limits, TimeProvider.System, NullLogger<OutingService>.Instance,
+            spots ?? null!);
     }
 
     public static CreateTripRequest Plan(string visibility, Guid? client = null) => new()

@@ -30,7 +30,7 @@ public sealed record PlanLimits(
     bool Reminders = false,
     int SpecialPrices = 1,
     bool DemandCount = false,
-    int StayQuotationsPerMonth = 2)
+    int StayQuotationsPerMonth = 5)
 {
     // Every limit refusal sends this; false while payment is OFF and for anyone who already holds a plan.
     public bool CanUpgrade => PaymentEnabled && !IsPaid;

@@ -14,7 +14,7 @@ public sealed class FriendAccountDeletion(ApplicationDbContext db) : IAccountDel
 {
     private static readonly string DeleteNoticesSql = $"""
         DELETE FROM "UserNotices" n
-        WHERE n."Kind" = '{NoticeKinds.FriendRequest}' AND n."TripId" = '{NoticeKinds.NoTrip}'
+        WHERE n."Kind" IN ('{NoticeKinds.FriendRequest}', '{NoticeKinds.FriendReqWaiting}') AND n."TripId" = '{NoticeKinds.NoTrip}'
           AND n."UserId" IN (SELECT r."ToUserId" FROM {FriendSql.FriendRequests} r WHERE r."FromUserId" = @me AND r."Status" = '{FriendRequestStatuses.Pending}')
           AND NOT EXISTS (SELECT 1 FROM {FriendSql.FriendRequests} o
                           WHERE o."ToUserId" = n."UserId" AND o."FromUserId" <> @me

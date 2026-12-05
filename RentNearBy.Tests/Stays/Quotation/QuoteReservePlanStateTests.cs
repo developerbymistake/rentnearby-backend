@@ -10,7 +10,7 @@ using RentNearBy.Tests.Support.Owner;
 namespace RentNearBy.Tests.Stays.Quotation;
 
 // Q13 / Q16 PLAN 3 STATES RULE: the cap comes from the plan key StayQuotationsPerMonth through the one entitlement maths:
-// Free 2; Plus active / cancelled-in-period / grace 30; ended (on hold, paused, expired: the applier ends the row) back to 2 with
+// Free 5; Plus active / cancelled-in-period / grace 30; ended (on hold, paused, expired: the applier ends the row) back to 5 with
 // the month's count kept; re-subscribed 30 at once; payment OFF 30 for everyone without an upsell; admin grant 30.
 public class QuoteReservePlanStateTests(TestDatabase db) : IntegrationTestBase(db)
 {
@@ -30,10 +30,10 @@ public class QuoteReservePlanStateTests(TestDatabase db) : IntegrationTestBase(d
 
     [IntegrationFact]
     [PlanKeyTest(PlanFeatureKeys.StayQuotationsPerMonth)]
-    public async Task Free_two_plus_thirty_payment_off_thirty_without_upsell()
+    public async Task Free_five_plus_thirty_payment_off_thirty_without_upsell()
     {
         var free = await QuoteKit.ReadyOwnerAsync(CreateContext);
-        Assert.Equal((2, true), await CapOf(free));
+        Assert.Equal((5, true), await CapOf(free));
 
         var plus = await QuoteKit.ReadyOwnerAsync(CreateContext);
         await using (var c = CreateContext()) await QuoteKit.PlanAsync(c, plus, UserPlanStatuses.Active, DateTime.UtcNow.AddDays(20));
@@ -62,8 +62,8 @@ public class QuoteReservePlanStateTests(TestDatabase db) : IntegrationTestBase(d
         Assert.Equal(30, (await CapOf(user, paymentOn: false)).Limit);
     }
 
-    // 7 used on Plus, then Plus ends: back to Free 2 at once with 7 kept, so the next new document is refused (never "7 of 2" on
-    // the server: data says limit 2, used 7, canUpgrade true). Re-subscribing in the same month gives 30 again with the same count.
+    // 7 used on Plus, then Plus ends: back to Free 5 at once with 7 kept, so the next new document is refused (never "7 of 5" on
+    // the server: data says limit 5, used 7, canUpgrade true). Re-subscribing in the same month gives 30 again with the same count.
     [IntegrationFact]
     public async Task Ended_plus_keeps_the_count_and_resubscribing_gives_thirty_again()
     {
@@ -77,7 +77,7 @@ public class QuoteReservePlanStateTests(TestDatabase db) : IntegrationTestBase(d
         var refused = await Reserve(user);
         Assert.Equal(QuoteErrors.MonthLimit, refused.ErrorType);
         var data = Assert.IsType<RentNearBy.Core.DTOs.Owner.Quote.QuoteLimitDataDto>(refused.Data);
-        Assert.Equal((2, 7, true), (data.Limit, data.Used, data.CanUpgrade));
+        Assert.Equal((5, 7, true), (data.Limit, data.Used, data.CanUpgrade));
 
         await using (var c = CreateContext()) await QuoteKit.PlanAsync(c, user, UserPlanStatuses.Active, DateTime.UtcNow.AddDays(30));
         var again = (await Reserve(user)).Value!;
@@ -103,15 +103,15 @@ public class QuoteReservePlanStateTests(TestDatabase db) : IntegrationTestBase(d
     }
 
     [Fact]
-    public void Catalog_seed_is_free_two_plus_thirty_and_off_takes_the_max()
+    public void Catalog_seed_is_free_five_plus_thirty_and_off_takes_the_max()
     {
         var info = PlanKeyCatalog.Of(PlanFeatureKeys.StayQuotationsPerMonth);
-        Assert.Equal((PlanKeyKind.Limit, 2, 30, "Quotations a month"), (info.Kind, info.Stay!.Free, info.Stay.Plus, info.Label));
+        Assert.Equal((PlanKeyKind.Limit, 5, 30, "Quotations a month"), (info.Kind, info.Stay!.Free, info.Stay.Plus, info.Label));
         Assert.Null(info.Taxi);
         var snapshot = OwnerPlanCatalog.Seeded();
-        Assert.Equal(2, PlanEntitlementService.Compute(snapshot, PaymentFeatureStates.On(), ListingKinds.Stay, null).StayQuotationsPerMonth);
+        Assert.Equal(5, PlanEntitlementService.Compute(snapshot, PaymentFeatureStates.On(), ListingKinds.Stay, null).StayQuotationsPerMonth);
         Assert.Equal(30, PlanEntitlementService.Compute(snapshot, PaymentFeatureStates.Off(), ListingKinds.Stay, null).StayQuotationsPerMonth);
-        Assert.Equal(2, PlanFeatureValues.Fallback.StayQuotationsPerMonth);
+        Assert.Equal(5, PlanFeatureValues.Fallback.StayQuotationsPerMonth);
     }
 
     [IntegrationFact]
@@ -131,11 +131,11 @@ public class QuoteReservePlanStateTests(TestDatabase db) : IntegrationTestBase(d
     }
 
     // I-4 / Q16: Google puts the Plus subscription on hold or pauses it. The applier ends the UserPlans row (Expired, Play link kept)
-    // and the Play row keeps the state: the cap falls back to Free 2 at once with the month's count kept, the hub says the same.
+    // and the Play row keeps the state: the cap falls back to Free 5 at once with the month's count kept, the hub says the same.
     [IntegrationTheory]
     [InlineData(PlayStates.OnHold)]
     [InlineData(PlayStates.Paused)]
-    public async Task On_hold_and_paused_fall_back_to_two_with_the_count_kept(string state)
+    public async Task On_hold_and_paused_fall_back_to_five_with_the_count_kept(string state)
     {
         var user = await QuoteKit.ReadyOwnerAsync(CreateContext);
         var now = DateTime.UtcNow;
@@ -152,7 +152,7 @@ public class QuoteReservePlanStateTests(TestDatabase db) : IntegrationTestBase(d
             });
             await c.SaveChangesAsync();
         }
-        for (var i = 0; i < 3; i++) Assert.Equal(30, (await CapOf(user)).Limit);
+        for (var i = 0; i < 6; i++) Assert.Equal(30, (await CapOf(user)).Limit);
 
         await using (var c = CreateContext())
         {
@@ -167,10 +167,10 @@ public class QuoteReservePlanStateTests(TestDatabase db) : IntegrationTestBase(d
         var refused = await Reserve(user);
         Assert.Equal(QuoteErrors.MonthLimit, refused.ErrorType);
         var data = Assert.IsType<RentNearBy.Core.DTOs.Owner.Quote.QuoteLimitDataDto>(refused.Data);
-        Assert.Equal((2, 3, true), (data.Limit, data.Used, data.CanUpgrade));
+        Assert.Equal((5, 6, true), (data.Limit, data.Used, data.CanUpgrade));
 
         await using var hubContext = CreateContext();
         var hub = (await QuoteKit.Profile(hubContext).GetHubAsync(user, null, default)).Value!.Hub!;
-        Assert.Equal((2, 3, true), (hub.Usage.Limit, hub.Usage.Used, hub.Usage.CanUpgrade));
+        Assert.Equal((5, 6, true), (hub.Usage.Limit, hub.Usage.Used, hub.Usage.CanUpgrade));
     }
 }

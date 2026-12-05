@@ -1,3 +1,4 @@
+using RentNearBy.Core.Models.Friends;
 using RentNearBy.Core.Models.Outings;
 
 namespace RentNearBy.Core.Models.Buddy;
@@ -16,6 +17,9 @@ public static class NoticeRoutes
         {
             NoticeKinds.FriendRequest => new(OutingRoutes.FriendRequests, Args()),
             NoticeKinds.FriendAccepted => new(OutingRoutes.Friends, Args()),
+            NoticeKinds.FriendReqWaiting => new(OutingRoutes.FriendRequests, Args(("tab", FriendPushCopy.TabReceived))),
+            NoticeKinds.ProfileViewsDaily => new(FriendPushCopy.ProfileViewsRoute, Args()),
+            NoticeKinds.JoinSeatsFull => new(OutingRoutes.Outing, Args(("tripId", trip))),
             NoticeKinds.PlanInvite => new(OutingRoutes.Outing, Args(("tripId", trip), ("memberId", refId?.ToString() ?? string.Empty))),
             NoticeKinds.PlanJoined or NoticeKinds.LinkJoined or NoticeKinds.FriendJoined or NoticeKinds.PlanUpdated
                 or NoticeKinds.JoinAccepted or NoticeKinds.NearbyPosted

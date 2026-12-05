@@ -22,6 +22,7 @@ namespace RentNearBy.Infrastructure.Services.Outings;
 // viewer) + ONE statement per page: cards joined to the owner and the viewer overlay (my member row, my latest request, no block
 // with the owner or any member, LivePublic re-checked, the viewer's gender and event city). Only OutingSql.LivePublic rows ever
 // enter a page, so a friends or private outing is never in a feed. No server text search; near me = catalog city keys.
+// The viewer's own outings are in the lists too, as owner cards.
 // Mixed pages (kind=all) carry plans for everybody and the events of the viewer's event scope; the scope is part of the key.
 // Every card gets one cover URL (its first chosen place photo, else the city cover): one subquery of the overlay statement
 // and in-process catalog reads, no statement per card.
@@ -119,16 +120,51 @@ public sealed class OutingFeedReader(
         ORDER BY t."FeedAt", t."Id" LIMIT @take
         """;
 
-    // Most members first (ix_trips_feed_popular; the literal > 0 proves its partial predicate): the first page.
-    private static readonly string AllPopularSql = $"""
-        SELECT t."Id", t."FeedAt" AS "SortAt", t."MemberCount" AS "Members" FROM "Trips" t
-        WHERE t."MemberCount" > 0 AND {FeedRow} AND {EventScopeSql}
-          AND (@who::text IS NULL OR t."JoinGender" = @who)
-        ORDER BY t."MemberCount" DESC, t."FeedAt", t."Id" LIMIT @take
+    // AllByStart cut at 00:00 IST of today + days; open-date (rough window) plans have no start day and are left out.
+    private static readonly string AllByStartWithinSql = $"""
+        SELECT t."Id", t."FeedAt" AS "SortAt" FROM "Trips" t
+        WHERE {FeedRow} AND {EventScopeSql}
+          AND (@who::text IS NULL OR t."JoinGender" = @who) AND (t."FeedAt", t."Id") > (@at, @id)
+          AND t."FeedAt" < @until AND t."DateMode" IS DISTINCT FROM '{OutingDateModes.Rough}'
+        ORDER BY t."FeedAt", t."Id" LIMIT @take
         """;
 
-    // The pages after (@m members, @at, @id): two ranges of the same index, never an OR across them: the rest of the rows with
-    // @m members, then the rows with fewer.
+    // The most-members list has two parts. Joined: most members, then soonest (ix_trips_feed_popular, the literal > 0 proves
+    // its predicate). New: nobody joined yet, newest created first (ix_trips_feed_new); its rows report 0 members and their
+    // creation time, so a cursor with 0 members is a position in the second part.
+    private static readonly string PopularJoinedBranch = $"""
+        (SELECT t."Id", t."FeedAt" AS "SortAt", t."MemberCount" AS "Members" FROM "Trips" t
+          WHERE t."MemberCount" > 0 AND {FeedRow} AND {EventScopeSql}
+            AND (@who::text IS NULL OR t."JoinGender" = @who)
+          ORDER BY t."MemberCount" DESC, t."FeedAt", t."Id" LIMIT @take)
+        """;
+
+    private static readonly string PopularNewBranch = $"""
+        (SELECT t."Id", t."CreatedAt" AS "SortAt", 0::smallint AS "Members" FROM "Trips" t
+          WHERE t."MemberCount" = 0 AND {FeedRow} AND {EventScopeSql}
+            AND (@who::text IS NULL OR t."JoinGender" = @who)
+          ORDER BY t."CreatedAt" DESC, t."Id" DESC LIMIT @take)
+        """;
+
+    // Joined rows (members > 0) before new rows (0); each part keeps its own order.
+    private const string PopularOrder = """
+        ORDER BY x."Members" DESC,
+          CASE WHEN x."Members" > 0 THEN x."SortAt" END, CASE WHEN x."Members" > 0 THEN x."Id" END,
+          x."SortAt" DESC, x."Id" DESC
+        LIMIT @take
+        """;
+
+    // The first page: one statement whatever the split between the two parts.
+    private static readonly string AllPopularSql = $"""
+        SELECT x."Id", x."SortAt", x."Members" FROM (
+          {PopularJoinedBranch}
+          UNION ALL
+          {PopularNewBranch}) x
+        {PopularOrder}
+        """;
+
+    // The pages after (@m > 0 members, @at, @id): two ranges of the same index, never an OR across them (the rest of the rows
+    // with @m members, then the rows with fewer), then the new part from its top.
     private static readonly string AllPopularAfterSql = $"""
         SELECT x."Id", x."SortAt", x."Members" FROM (
           (SELECT t."Id", t."FeedAt" AS "SortAt", t."MemberCount" AS "Members" FROM "Trips" t
@@ -139,8 +175,18 @@ public sealed class OutingFeedReader(
           (SELECT t."Id", t."FeedAt" AS "SortAt", t."MemberCount" AS "Members" FROM "Trips" t
            WHERE t."MemberCount" > 0 AND t."MemberCount" < @m
              AND {FeedRow} AND {EventScopeSql} AND (@who::text IS NULL OR t."JoinGender" = @who)
-           ORDER BY t."MemberCount" DESC, t."FeedAt", t."Id" LIMIT @take)) x
-        ORDER BY x."Members" DESC, x."SortAt", x."Id" LIMIT @take
+           ORDER BY t."MemberCount" DESC, t."FeedAt", t."Id" LIMIT @take)
+          UNION ALL
+          {PopularNewBranch}) x
+        {PopularOrder}
+        """;
+
+    // The pages inside the new part (the cursor has 0 members).
+    private static readonly string AllPopularNewSql = $"""
+        SELECT t."Id", t."CreatedAt" AS "SortAt", 0::smallint AS "Members" FROM "Trips" t
+        WHERE t."MemberCount" = 0 AND {FeedRow} AND {EventScopeSql}
+          AND (@who::text IS NULL OR t."JoinGender" = @who) AND (t."CreatedAt", t."Id") < (@at, @id)
+        ORDER BY t."CreatedAt" DESC, t."Id" DESC LIMIT @take
         """;
 
     // "Near <City>": one bounded range of ix_trips_feed_city_at per other city around it, merged. Plans of every key, events
@@ -220,7 +266,9 @@ public sealed class OutingFeedReader(
                  t."StartDate", t."EndDate", t."WindowMonths", t."WindowUntil", t."EventAt", t."PlaceName", t."Seats", t."MemberCount",
                  t."JoinGender", t."State", t."CreatedAt",
                  (SELECT p."ImageUrl" FROM "TripPlaces" p WHERE p."TripId" = t."Id" AND p."ImageUrl" IS NOT NULL
-                   ORDER BY p."Position", p."Id" LIMIT 1) AS "PlaceImage",
+                   ORDER BY COALESCE(t."PlaceRef" = '{OutingFields.SpotRefPrefix}' || p."SpotId", false) DESC, p."Position", p."Id"
+                   LIMIT 1) AS "PlaceImage",
+                 t."PlaceRef", COALESCE({OutingSql.IsOwner("t", "@me")}, false) AS "IsOwner",
                  o."Id" AS "OwnerId", COALESCE(o."Name", '') AS "OwnerName", o."ProfilePhotoUrl" AS "OwnerPhoto",
                  o."CompletedTripsCount" AS "OwnerTrips", op."HomeCityName" AS "OwnerHomeCity", op."BirthYear" AS "OwnerBirthYear",
                  op."BirthMonth" AS "OwnerBirthMonth", op."LastActiveDate" AS "OwnerLastActive",
@@ -238,8 +286,9 @@ public sealed class OutingFeedReader(
           LEFT JOIN LATERAL (
             SELECT r."Status", r."DecidedAt" FROM "TripJoinRequests" r
             WHERE r."TripId" = t."Id" AND r."RequesterId" = @me ORDER BY r."CreatedAt" DESC LIMIT 1) rq ON TRUE
-          WHERE {OutingSql.LivePublic("t")} AND NOT {OutingSql.IsOwner("t", "@me")}
-            AND {OutingSql.NotBlocked("t", "@me")} AND {OutingSql.NoBlockWithMembers("t", "@me")}
+          WHERE {OutingSql.LivePublic("t")}
+            AND ({OutingSql.IsOwner("t", "@me")}
+              OR ({OutingSql.NotBlocked("t", "@me")} AND {OutingSql.NoBlockWithMembers("t", "@me")}))
         ) c ON TRUE
         ORDER BY c."Ord"
         """;
@@ -345,7 +394,7 @@ public sealed class OutingFeedReader(
         var spec = sort switch
         {
             FeedSorts.Popular => FeedPageSpec.Popular(scope, null),
-            FeedSorts.Start => FeedPageSpec.ByStart(scope, null),
+            FeedSorts.Start => FeedPageSpec.ByStart(scope, null, OutingLimits.UpcomingDays),
             _ => throw new ArgumentOutOfRangeException(nameof(sort), sort, "A rail is popular or start."),
         };
         var page = await cache.GetAsync(spec.Key(FeedKinds.WireAll, null, null, OutingLimits.PageDefault), true,
@@ -415,7 +464,7 @@ public sealed class OutingFeedReader(
         {
             if (row.TripId is null) continue;
             var card = Card(row, viewer, paymentOn, now, today);
-            card.CoverUrl = OwnPhoto(CloudinaryThumb.Apply(row.PlaceImage, CloudinaryThumb.SpotCard));
+            card.CoverUrl = Cover(row.PlaceImage);
             if (card.CoverUrl is null && catalogUp && row.CityKey is { } key)
             {
                 var (available, city) = await catalog.FindAsync(key);
@@ -426,6 +475,15 @@ public sealed class OutingFeedReader(
         }
         return cards;
     }
+
+    public static string? Cover(string? image) => OwnPhoto(CloudinaryThumb.Apply(image, CloudinaryThumb.SpotCard));
+
+    // Only a plan made on a spot says so; PlaceName of a plan is that spot's name.
+    public static OutingSpotDto? SpotOf(string? kind, string? placeRef, string? placeName)
+        => kind == OutingKinds.Plan && placeRef is not null && placeName is not null
+           && placeRef.StartsWith(OutingFields.SpotRefPrefix, StringComparison.Ordinal)
+            ? new OutingSpotDto { SpotId = placeRef[OutingFields.SpotRefPrefix.Length..], Name = placeName }
+            : null;
 
     // A cover is only ever a photo of our own image host (the admin uploads); any other URL is not sent.
     public static string? OwnPhoto(string? url)
@@ -472,7 +530,8 @@ public sealed class OutingFeedReader(
 
     public static readonly IReadOnlyList<FeedPageSpec> WarmMixedSpecs =
     [
-        FeedPageSpec.ByStart(EventScope.All, null), FeedPageSpec.ByStart(EventScope.None, null),
+        FeedPageSpec.ByStart(EventScope.All, null, OutingLimits.UpcomingDays),
+        FeedPageSpec.ByStart(EventScope.None, null, OutingLimits.UpcomingDays),
         FeedPageSpec.Popular(EventScope.All, null), FeedPageSpec.Popular(EventScope.None, null),
     ];
 
@@ -499,6 +558,7 @@ public sealed class OutingFeedReader(
             ps.Add(new NpgsqlParameter("eventCity", NpgsqlDbType.Bigint) { Value = (object?)events.EventCity ?? DBNull.Value });
         }
         if (spec.DistrictId is { } district) ps.Add(Uuid("district", district));
+        if (spec.Days is { } days) ps.Add(At("until", IstTime.IstMidnightUtc(IstTime.TodayIst(clock.GetUtcNow().UtcDateTime).AddDays(days))));
         if (spec.From is { } from && spec.To is { } to)
         {
             ps.Add(new NpgsqlParameter("from", NpgsqlDbType.Date) { Value = from });
@@ -513,8 +573,8 @@ public sealed class OutingFeedReader(
             FeedShape.PlansNear => PlansNearSql,
             FeedShape.EventsCity => EventsCitySql,
             FeedShape.EventsNear => EventsNearSql,
-            FeedShape.AllByStart => AllByStartSql,
-            FeedShape.AllPopular => afterMembers is null ? AllPopularSql : AllPopularAfterSql,
+            FeedShape.AllByStart => spec.Days is null ? AllByStartSql : AllByStartWithinSql,
+            FeedShape.AllPopular => afterMembers switch { null => AllPopularSql, 0 => AllPopularNewSql, _ => AllPopularAfterSql },
             FeedShape.AllAround => spec.HasDates ? AllKeysDatesSql : AllKeysSql,
             FeedShape.AllCity => spec.HasDates ? AllCityDatesSql : AllCitySql,
             FeedShape.EventsDistrict => EventsDistrictSql,
@@ -597,7 +657,7 @@ public sealed class OutingFeedReader(
         return 2 * r * Math.Asin(Math.Min(1, Math.Sqrt(a)));
     }
 
-    // A feed card for a non-owner viewer: readOnly false (LivePublic), no lock fields, visibility public.
+    // A feed card (LivePublic, so never read-only or locked, visibility public). The viewer's own one has the owner shape.
     public static OutingCardDto Card(OverlayRow r, OverlayRow viewer, bool paymentOn, DateTime nowUtc, DateOnly todayIst)
     {
         var seats = r.Seats ?? 0;
@@ -616,9 +676,11 @@ public sealed class OutingFeedReader(
             JoinGender = r.JoinGender ?? JoinGenders.Anyone,
             Visibility = OutingVisibilities.WirePublic,
             Owner = Owner(r, paymentOn, nowUtc, todayIst),
-            MyState = MyState(r, viewer, nowUtc),
+            MyState = r.IsOwner == true ? OutingMyStates.Owner : MyState(r, viewer, nowUtc),
             Status = OutingWireStatuses.Of(r.State ?? OutingStates.Active, r.Kind!, r.DateMode, r.StartDate, r.EndDate, todayIst),
-            ReadOnly = false,
+            ReadOnly = r.IsOwner == true ? null : false,
+            Locked = r.IsOwner == true ? false : null,
+            Spot = SpotOf(r.Kind, r.PlaceRef, r.PlaceName),
             CreatedAt = DateTime.SpecifyKind(r.CreatedAt ?? default, DateTimeKind.Utc),
         };
     }
@@ -726,6 +788,8 @@ public sealed class OutingFeedReader(
         public DateTime? MyRequestDecidedAt { get; set; }
         public bool? RequestsFull { get; set; }
         public string? PlaceImage { get; set; }
+        public string? PlaceRef { get; set; }
+        public bool? IsOwner { get; set; }
     }
 }
 
@@ -738,7 +802,7 @@ public sealed record FeedCursor(DateTime At, Guid Id, int Depth, int? Members = 
 // Around = "Near <City>", only with all + cityKey.
 public sealed record FeedQuery(
     string Kind, long? CityKey, string? Who, bool Near, FeedCursor? Cursor, string? CursorText, int Limit,
-    string? Sort = null, DateOnly? From = null, DateOnly? To = null, Guid? DistrictId = null, bool Around = false);
+    string? Sort = null, DateOnly? From = null, DateOnly? To = null, Guid? DistrictId = null, bool Around = false, int? Days = null);
 
 public enum FeedShape
 {
@@ -762,12 +826,12 @@ public enum FeedShape
 public sealed record FeedPageSpec(
     FeedShape Shape, string Scope, long? CityKey, IReadOnlyList<long> Keys, string? WhoResidual,
     EventScope? Events = null, Guid? DistrictId = null, DateOnly? From = null, DateOnly? To = null,
-    IReadOnlyList<long>? EventKeys = null)
+    IReadOnlyList<long>? EventKeys = null, int? Days = null)
 {
     public bool HasDates => From is not null && To is not null;
 
-    public static FeedPageSpec ByStart(EventScope events, string? who)
-        => new(FeedShape.AllByStart, OutingFeedKeys.ScopeAll, null, [], who, events);
+    public static FeedPageSpec ByStart(EventScope events, string? who, int? days = null)
+        => new(FeedShape.AllByStart, OutingFeedKeys.ScopeAll, null, [], who, events, Days: days);
 
     public static FeedPageSpec Popular(EventScope events, string? who)
         => new(FeedShape.AllPopular, OutingFeedKeys.ScopeAll, null, [], who, events);
@@ -803,18 +867,20 @@ public sealed record FeedPageSpec(
     {
         if (q.CityKey is { } city)
             return new FeedPageSpec(FeedShape.AllCity, OutingFeedKeys.CityScope(city), city, [], q.Who, viewer.ForCity(city), null, q.From, q.To);
-        return q.Sort == FeedSorts.Popular ? Popular(viewer, q.Who) : ByStart(viewer, q.Who);
+        return q.Sort == FeedSorts.Popular ? Popular(viewer, q.Who) : ByStart(viewer, q.Who, q.Days);
     }
 
     // The page key. A dated key only names the per-process single flight: such a page is never written to the store.
     public string Key(string kind, string? who, string? cursor, int limit) => Shape switch
     {
-        FeedShape.AllByStart => OutingFeedKeys.Mixed(FeedSorts.Start, Scope, Events!.KeyPart, who, cursor, limit),
+        FeedShape.AllByStart => OutingFeedKeys.Mixed(FeedSorts.Start, Scope, Events!.KeyPart, who, cursor, limit) + DaysPart,
         FeedShape.AllPopular => OutingFeedKeys.Mixed(FeedSorts.Popular, Scope, Events!.KeyPart, who, cursor, limit),
         FeedShape.AllCity or FeedShape.AllAround => OutingFeedKeys.Mixed(FeedSorts.Start, Scope, Events!.KeyPart, who, cursor, limit) + DatesPart,
         FeedShape.EventsDistrict or FeedShape.EventsNewest => OutingFeedKeys.Page(OutingKinds.Event, Scope, who, cursor, limit),
         _ => OutingFeedKeys.Page(kind, Scope, who, cursor, limit),
     };
+
+    private string DaysPart => Days is { } days ? ":d" + days.ToString(CultureInfo.InvariantCulture) : string.Empty;
 
     private string DatesPart => HasDates
         ? ":f" + From!.Value.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ":t" + To!.Value.ToString("yyyyMMdd", CultureInfo.InvariantCulture)

@@ -25,7 +25,7 @@ public class OutingDtoPrivacyGuardTests
     public void Card_AllowedProperties()
         => Assert.Equal(
             Sorted("TripId", "Kind", "Title", "City", "When", "PlaceName", "Seats", "SeatsLeft", "GoingCount", "JoinGender", "Visibility", "Owner",
-                "MyState", "Status", "Locked", "LockReason", "ReadOnly", "CreatedAt", "CoverUrl"),
+                "MyState", "Status", "Locked", "LockReason", "ReadOnly", "CreatedAt", "CoverUrl", "Spot", "WaitingRequests"),
             Names(typeof(OutingCardDto)));
 
     [Fact]
@@ -89,7 +89,7 @@ public class OutingDtoPrivacyGuardTests
     public void InboxAndNotices_AllowedProperties()
     {
         Assert.Equal(Sorted("Kind", "Id", "Person", "TripId", "TripTitle", "TripKind", "Note", "CreatedAt"), Names(typeof(RequestInboxRowDto)));
-        Assert.Equal(Sorted("Id", "Kind", "Actor", "TripId", "TripTitle", "TripKind", "CreatedAt", "Read"), Names(typeof(NoticeRowDto)));
+        Assert.Equal(Sorted("Id", "Kind", "Actor", "TripId", "TripTitle", "TripKind", "CreatedAt", "Read", "Count"), Names(typeof(NoticeRowDto)));
         Assert.Equal(Sorted("TripId", "Scope"), Names(typeof(PlanChangedDto)));
     }
 
@@ -141,7 +141,7 @@ public class OutingDtoPrivacyGuardTests
     public void CreateAndEventCity_AllowedProperties()
     {
         Assert.Equal(
-            Sorted("ClientTripId", "Kind", "Title", "About", "Seats", "JoinGender", "Visibility", "CityKey", "When", "EventAt", "DevicePoint"),
+            Sorted("ClientTripId", "Kind", "Title", "About", "Seats", "JoinGender", "Visibility", "CityKey", "When", "EventAt", "DevicePoint", "SpotId"),
             Names(typeof(CreateTripRequest)));
         Assert.Equal(Sorted("District", "Items"), Names(typeof(DistrictCitiesDto)));
         Assert.Equal(Sorted("When", "Adults", "Children", "Version"), Names(typeof(TravelRequest)));

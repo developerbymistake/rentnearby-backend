@@ -18,7 +18,7 @@ namespace RentNearBy.Infrastructure.Services.Owner.Quote;
 // 2. One NpgsqlBatch of three statements with no explicit transaction: PostgreSQL runs it as ONE implicit transaction (one Sync),
 //    the counter row lock taken by S2 is released when S3 ends on the server and is never held across a network round trip.
 //    S3 starts its READ COMMITTED snapshot after the lock is held, so two taps / two phones are strictly serial: the first counts,
-//    the second sees the first one's issue row (Free) or takes the next number. A single statement could not: its snapshot would be
+//    the second sees the first one's issue row (Free for the same content) or takes the next number. A single statement could not: its snapshot would be
 //    taken before it waited on the lock and the second tap would count twice.
 public sealed class StayQuoteReserveService(
     ApplicationDbContext db, IPlanEntitlementService entitlements, TimeProvider clock, ILogger<StayQuoteReserveService> logger)
@@ -62,19 +62,16 @@ public sealed class StayQuoteReserveService(
         SELECT 1 FROM "StayQuoteCounters" WHERE "UserId" = $1 FOR UPDATE
         """;
 
-    // S3: decide and write. $1 user, $2 document, $3 kind, $4 month, $5 now, $6 window start (now - 24 h), $7 limit, $8 max free uses.
+    // S3: decide and write. $1 user, $2 document, $3 kind, $4 month, $5 now, $6 limit, $7 content fingerprint (null = old app).
+    // Same fingerprint as the stored one = free and nothing is written; anything else counts and stores what was downloaded.
     // The month key never moves backwards: a request that read the clock at 23:59:59 IST and then waited on the lock behind a
     // request of the new month counts in the stored (newer) month instead of resetting it.
     internal const string DecideSql = """
         WITH prior AS (
-            SELECT "Number", "IssuedAt", "WindowAt", "FreeUses" FROM "StayQuoteIssues"
+            SELECT "Number", "IssuedAt", "Fingerprint" FROM "StayQuoteIssues"
             WHERE "UserId" = $1 AND "DocumentId" = $2 AND "Kind" = $3
         ), free AS (
-            SELECT * FROM prior WHERE "WindowAt" > $6 AND "FreeUses" < $8
-        ), freeuse AS (
-            UPDATE "StayQuoteIssues" i SET "FreeUses" = i."FreeUses" + 1
-            WHERE i."UserId" = $1 AND i."DocumentId" = $2 AND i."Kind" = $3 AND EXISTS (SELECT 1 FROM free)
-            RETURNING i."Number", i."IssuedAt", i."WindowAt", i."FreeUses"
+            SELECT "Number", "IssuedAt" FROM prior WHERE "Fingerprint" = $7
         ), bump AS (
             UPDATE "StayQuoteCounters" c SET
                 "MonthKey" = GREATEST(c."MonthKey", $4),
@@ -84,28 +81,26 @@ public sealed class StayQuoteReserveService(
                 "UpdatedAt" = $5
             WHERE c."UserId" = $1
               AND NOT EXISTS (SELECT 1 FROM free)
-              AND (CASE WHEN c."MonthKey" >= $4 THEN c."Used" ELSE 0 END) < $7
+              AND (CASE WHEN c."MonthKey" >= $4 THEN c."Used" ELSE 0 END) < $6
             RETURNING c."Used", c."NextQuoteNo", c."NextProformaNo"
         ), ins AS (
-            INSERT INTO "StayQuoteIssues" ("UserId", "DocumentId", "Kind", "Number", "IssuedAt", "WindowAt", "Downloads", "FreeUses")
-            SELECT $1, $2, $3, (CASE WHEN $3 = 0 THEN b."NextQuoteNo" ELSE b."NextProformaNo" END) - 1, $5, $5, 1, 0
+            INSERT INTO "StayQuoteIssues" ("UserId", "DocumentId", "Kind", "Number", "IssuedAt", "WindowAt", "Downloads", "FreeUses", "Fingerprint")
+            SELECT $1, $2, $3, (CASE WHEN $3 = 0 THEN b."NextQuoteNo" ELSE b."NextProformaNo" END) - 1, $5, $5, 1, 0, $7
             FROM bump b WHERE NOT EXISTS (SELECT 1 FROM prior)
-            RETURNING "Number", "IssuedAt", "WindowAt", "FreeUses"
+            RETURNING "Number", "IssuedAt"
         ), again AS (
-            UPDATE "StayQuoteIssues" i SET "WindowAt" = $5, "Downloads" = i."Downloads" + 1, "FreeUses" = 0
+            UPDATE "StayQuoteIssues" i SET "WindowAt" = $5, "Downloads" = i."Downloads" + 1, "Fingerprint" = $7
             WHERE i."UserId" = $1 AND i."DocumentId" = $2 AND i."Kind" = $3
-              AND EXISTS (SELECT 1 FROM prior) AND NOT EXISTS (SELECT 1 FROM free) AND EXISTS (SELECT 1 FROM bump)
-            RETURNING i."Number", i."IssuedAt", i."WindowAt", i."FreeUses"
+              AND EXISTS (SELECT 1 FROM prior) AND EXISTS (SELECT 1 FROM bump)
+            RETURNING i."Number", i."IssuedAt"
         ), hit AS (
-            SELECT * FROM freeuse UNION ALL SELECT * FROM ins UNION ALL SELECT * FROM again
+            SELECT * FROM free UNION ALL SELECT * FROM ins UNION ALL SELECT * FROM again
         )
         SELECT
             CASE WHEN EXISTS (SELECT 1 FROM free) THEN 'Free'
                  WHEN EXISTS (SELECT 1 FROM bump) THEN 'Counted' ELSE 'Limit' END AS "Outcome",
             (SELECT "Number" FROM hit) AS "Number",
             (SELECT "IssuedAt" FROM hit) AS "IssuedAt",
-            (SELECT "WindowAt" FROM hit) AS "WindowAt",
-            (SELECT "FreeUses" FROM hit) AS "FreeUses",
             COALESCE((SELECT "Used" FROM bump),
                      (SELECT CASE WHEN "MonthKey" >= $4 THEN "Used" ELSE 0 END FROM "StayQuoteCounters" WHERE "UserId" = $1)) AS "Used"
         """;
@@ -114,9 +109,9 @@ public sealed class StayQuoteReserveService(
     public const string OutcomeCounted = "Counted";
     public const string OutcomeLimit = "Limit";
 
-    internal sealed record Decision(string Outcome, int? Number, DateTime? IssuedAt, DateTime? WindowAt, int? FreeUses, int Used);
+    internal sealed record Decision(string Outcome, int? Number, DateTime? IssuedAt, int Used);
 
-    public async Task<QuoteResult<QuoteReserveDto>> ReserveAsync(Guid userId, Guid documentId, short kind, CancellationToken ct)
+    public async Task<QuoteResult<QuoteReserveDto>> ReserveAsync(Guid userId, Guid documentId, short kind, CancellationToken ct, string? fingerprint = null)
     {
         var pre = (await db.Database.SqlQueryRaw<PreRow>(PreReadSql, new NpgsqlParameter("user", NpgsqlDbType.Uuid) { Value = userId })
             .ToListAsync(ct)).FirstOrDefault();
@@ -135,7 +130,7 @@ public sealed class StayQuoteReserveService(
         Decision decision;
         try
         {
-            decision = await PgRetry.OnceAsync(c => DecideAsync(userId, documentId, kind, month, now, limit, c), ct, logger);
+            decision = await PgRetry.OnceAsync(c => DecideAsync(userId, documentId, kind, month, now, limit, fingerprint, c), ct, logger);
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.ForeignKeyViolation)
         {
@@ -150,52 +145,51 @@ public sealed class StayQuoteReserveService(
                 QuoteLimitMessages.For(limit, limits.CanUpgrade));
 
         var number = decision.Number!.Value;
-        var windowAt = DateTime.SpecifyKind(decision.WindowAt!.Value, DateTimeKind.Utc);
         return QuoteResult<QuoteReserveDto>.Success(new QuoteReserveDto(
             number,
             QuoteKinds.Display(kind, number),
             QuoteKinds.NameOf(kind),
             decision.Outcome == OutcomeCounted,
-            windowAt + QuoteRules.FreeWindow,
-            Math.Max(0, QuoteRules.MaxFreePerWindow - (decision.FreeUses ?? 0)),
+            null,
+            null,
             DateTime.SpecifyKind(decision.IssuedAt!.Value, DateTimeKind.Utc),
             usage,
             pre.Name,
             pre.AssetsVersion ?? 0));
     }
 
-    internal static NpgsqlBatch BuildBatch(DbConnection connection, Guid userId, Guid documentId, short kind, int month, DateTime now, int limit)
+    internal static NpgsqlBatch BuildBatch(DbConnection connection, Guid userId, Guid documentId, short kind, int month, DateTime now, int limit,
+        string? fingerprint = null)
     {
         var batch = new NpgsqlBatch((NpgsqlConnection)connection) { Timeout = QuoteRules.ReserveBatchTimeoutSeconds };
         batch.BatchCommands.Add(Command(EnsureCounterSql, Uuid(userId), Int(month), Time(now)));
         batch.BatchCommands.Add(Command(LockCounterSql, Uuid(userId)));
         batch.BatchCommands.Add(Command(DecideSql,
             Uuid(userId), Uuid(documentId), new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Smallint, Value = kind }, Int(month), Time(now),
-            Time(now - QuoteRules.FreeWindow), Int(limit), new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Smallint, Value = (short)QuoteRules.MaxFreePerWindow }));
+            Int(limit), new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Varchar, Value = (object?)fingerprint ?? DBNull.Value }));
         return batch;
     }
 
-    private async Task<Decision> DecideAsync(Guid userId, Guid documentId, short kind, int month, DateTime now, int limit, CancellationToken ct)
+    private async Task<Decision> DecideAsync(Guid userId, Guid documentId, short kind, int month, DateTime now, int limit, string? fingerprint,
+        CancellationToken ct)
     {
         var connection = db.Database.GetDbConnection();
         var opened = connection.State != System.Data.ConnectionState.Open;
         if (opened) await db.Database.OpenConnectionAsync(ct);
         try
         {
-            await using var batch = BuildBatch(connection, userId, documentId, kind, month, now, limit);
+            await using var batch = BuildBatch(connection, userId, documentId, kind, month, now, limit, fingerprint);
             await using var reader = await batch.ExecuteReaderAsync(ct);
             // S1 and S2 return no rows the caller needs; the decision is the only row of the last result set.
             do
             {
-                if (reader.FieldCount == 6 && await reader.ReadAsync(ct))
+                if (reader.FieldCount == 4 && await reader.ReadAsync(ct))
                 {
                     return new Decision(
                         reader.GetString(0),
                         reader.IsDBNull(1) ? null : reader.GetInt32(1),
                         reader.IsDBNull(2) ? null : reader.GetDateTime(2),
-                        reader.IsDBNull(3) ? null : reader.GetDateTime(3),
-                        reader.IsDBNull(4) ? null : reader.GetInt16(4),
-                        reader.IsDBNull(5) ? 0 : Convert.ToInt32(reader.GetValue(5)));
+                        reader.IsDBNull(3) ? 0 : Convert.ToInt32(reader.GetValue(3)));
                 }
             } while (await reader.NextResultAsync(ct));
             throw new InvalidOperationException("Quote reserve batch returned no decision");

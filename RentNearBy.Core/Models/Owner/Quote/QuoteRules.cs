@@ -3,10 +3,10 @@ namespace RentNearBy.Core.Models.Owner.Quote;
 // Stay quotation server constants (ARCHITECTURE 3, 4.4, BUILD_PLAN 4.4). D-2 / D-3 are one constant each, no app release.
 public static class QuoteRules
 {
-    public const int MaxFreePerWindow = 5;
+    // The hub still sends it to old builds; the 24 h free window is gone (a re-download is free only with the same fingerprint).
+    public const int MaxFreePerWindow = 0;
     public const bool PreviewWatermark = true;
     public const int MinTemplateVersion = 1;
-    public static readonly TimeSpan FreeWindow = TimeSpan.FromHours(24);
     public const int IssueRetentionDays = 180;
 
     public const int SloganMax = 80;

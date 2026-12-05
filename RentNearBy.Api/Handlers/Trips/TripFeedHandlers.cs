@@ -11,10 +11,11 @@ using static RentNearBy.Api.Extensions.ApiResults;
 
 namespace RentNearBy.Api.Handlers.Trips;
 
-// GET /trips/feed?kind=plan|event|all&sort=new|start|popular&cityKey&districtId&from&to&who=A|M|F&near=true&around=true&cursor&limit. Seeker
+// GET /trips/feed?kind=plan|event|all&sort=new|start|popular&cityKey&districtId&from&to&who=A|M|F&near=true&around=true&days&cursor&limit. Seeker
 // only. Events need cityKey (a city other than the caller's event city needs travel mode) or districtId (another district than
 // the caller's own needs travel mode); near needs cityKey (the centre) and Plus near me; all = plans and the events the caller may
 // see, never refused. around = "Near <City>" (kind=all + cityKey): the other catalog cities around it, free for everyone.
+// days (kind=all, sort=start, no city) = only what starts before 00:00 IST of today + days, open-date plans left out.
 // sort=popular and around page 20 at a time (a larger limit is accepted and served as 20). No text search on the server. The first page carries a weak ETag (304 on If-None-Match). One fixed-window
 // read counter per user per minute (IReadLimiter: the per-instance bucket answers while Redis is down).
 public static class TripFeedHandlers
@@ -24,11 +25,11 @@ public static class TripFeedHandlers
     public static async Task<IResult> Feed(
         ClaimsPrincipal principal, HttpContext http, OutingFeedReader reader, TimeProvider clock, CancellationToken ct,
         string? kind = null, long? cityKey = null, string? who = null, bool? near = null, string? cursor = null, int? limit = null,
-        string? sort = null, string? districtId = null, string? from = null, string? to = null, bool? around = null)
+        string? sort = null, string? districtId = null, string? from = null, string? to = null, bool? around = null, int? days = null)
     {
         if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
         var now = clock.GetUtcNow().UtcDateTime;
-        var parsed = Parse(kind, cityKey, who, near, cursor, limit, sort, districtId, from, to, IstTime.TodayIst(now), around);
+        var parsed = Parse(kind, cityKey, who, near, cursor, limit, sort, districtId, from, to, IstTime.TodayIst(now), around, days);
         if (parsed.BadCursor) return BuddyHttp.BadCursor();
         if (parsed.Field is { } field) return SocialHttp.Error(SocialErrorTypes.InvalidPlan, new { field });
 
@@ -56,7 +57,7 @@ public static class TripFeedHandlers
     public static ParsedFeed Parse(
         string? kind, long? cityKey, string? who, bool? near, string? cursor, int? limit,
         string? sort = null, string? districtId = null, string? from = null, string? to = null, DateOnly? today = null,
-        bool? around = null)
+        bool? around = null, int? days = null)
     {
         var all = kind == FeedKinds.WireAll;
         var k = all ? FeedKinds.WireAll : string.IsNullOrEmpty(kind) ? OutingKinds.Plan : OutingKinds.FromWire(kind);
@@ -115,6 +116,11 @@ public static class TripFeedHandlers
             t = td;
         }
 
+        // days = "starting within N days": only the soonest list of everything.
+        if (days is { } window && (window < 1 || window > OutingLimits.UpcomingDaysMax || !all || s != FeedSorts.Start
+                                   || cityKey is not null || a))
+            return Invalid("days");
+
         var max = popular ? OutingLimits.PopularPageMax : OutingLimits.PageMax;
         if (limit is < 1 || limit > max) return Invalid("limit");
         FeedCursor? c = null;
@@ -134,7 +140,7 @@ public static class TripFeedHandlers
             }
         }
         return new ParsedFeed(
-            new FeedQuery(k, cityKey, w, n, c, c is null ? null : cursor, limit ?? OutingLimits.PageDefault, s, f, t, district, a),
+            new FeedQuery(k, cityKey, w, n, c, c is null ? null : cursor, limit ?? OutingLimits.PageDefault, s, f, t, district, a, days),
             null, false);
     }
 

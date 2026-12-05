@@ -29,7 +29,7 @@ public sealed class ExploreKit
 
     public ExploreKit() => Facts = new FakeFacts(this);
 
-    public int Statements => Facts.Calls + Feed.OverlayCalls + Feed.EventCalls + Counts.OwnCalls + People.Statements;
+    public int Statements => Facts.Calls + Feed.OverlayCalls + Feed.EventCalls + People.Statements;
 
     public ExploreReader Reader() => new(Facts, new LimitsOf2(this), Feed, Counts, Districts, People);
 
@@ -114,16 +114,8 @@ public sealed class ExploreKit
     public sealed class FakeCounts : IDestinationCounts
     {
         public List<DestinationDto> Top { get; set; } = [];
-        public Dictionary<long, int> Own { get; set; } = [];
-        public int OwnCalls { get; private set; }
 
         public Task<IReadOnlyList<DestinationDto>> TopAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<DestinationDto>>(Top);
-
-        public Task<IReadOnlyDictionary<long, int>> OwnAsync(Guid me, CancellationToken ct = default)
-        {
-            OwnCalls++;
-            return Task.FromResult<IReadOnlyDictionary<long, int>>(Own);
-        }
     }
 
     public sealed class FakeDistricts : IOwnDistrict
