@@ -35,7 +35,7 @@ public class OutingLimitsPinTests
         Assert.Equal(30, OutingLimits.DeletedKeepDays);
         Assert.Equal(6, OutingLimits.CreatesPerDay);
         Assert.Equal(24, OutingLimits.NewAccountHours);
-        Assert.Equal(72, OutingLimits.ReturningAccountHours);
+        Assert.Equal(48, OutingLimits.ReturningAccountHours);
         Assert.Equal(150, OutingLimits.PlansNearKm);
         Assert.Equal(50, OutingLimits.EventsNearKm);
         Assert.Equal(7, OutingLimits.InviteLinkDays);

@@ -352,7 +352,7 @@ public sealed class OutingService(
         return new PlanDatesAnswer(new PlanDates(mode, null, null, (short)months, until, OutingClock.EndsAtRough(until)), null);
     }
 
-    // New account (first 24 h): one public outing; returning account (72 h): none; a held account: none. Null = allowed.
+    // New account (first 24 h): one public outing; returning account (48 h): none; a held account: none. Null = allowed.
     public static DateTime? PublicBrake(OutingCreatorHead head, DateTime nowUtc)
     {
         if (head.HeldUntil is { } held && Utc(held) > nowUtc) return Utc(held);

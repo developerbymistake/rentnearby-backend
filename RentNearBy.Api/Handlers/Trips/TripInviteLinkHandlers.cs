@@ -46,7 +46,7 @@ public static class TripInviteLinkHandlers
         if (await SocialHttp.AttemptAsync(limiter, http, me) is { } tooMany) return tooMany;
         if (await SocialSql.GuardAsync(db, me, touchesOther: true, ct) is { } fail) return SocialHttp.Error(fail.Type, fail.Data);
         var createdAt = await TripJoinHandlers.AccountCreatedAtAsync(db, me, ct);
-        // New-account brake (ARCH 5.11): an account younger than 24 h cannot redeem; the 72 h returning brake rides the hold.
+        // New-account brake (ARCH 5.11): an account younger than 24 h cannot redeem; the 48 h returning brake rides the hold.
         var brakeEnds = DateTime.SpecifyKind(createdAt, DateTimeKind.Utc) + OutingLimits.NewAccountFor;
         if (brakeEnds > DateTime.UtcNow) return SocialHttp.Error(Core.Models.Social.SocialErrorTypes.SocialOnHold, new { until = brakeEnds });
         return await SocialHttp.WriteWithIpAsync(limiter, http, me, createdAt, OutingRateLimits.LinkRedeem(me), OutingRateLimits.LinkRedeemIp,

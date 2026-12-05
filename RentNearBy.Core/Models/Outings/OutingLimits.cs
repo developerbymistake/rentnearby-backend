@@ -28,7 +28,7 @@ public static class OutingLimits
     public const int NewAccountHours = 24;
     public const int NewAccountPublicOutings = 1;
     public const int NewAccountFriendRequests = 3;
-    public const int ReturningAccountHours = 72;
+    public const int ReturningAccountHours = 48;
     public const int PlansNearKm = 150;
     public const int EventsNearKm = 50;
     public const int InviteLinkDays = 7;

@@ -276,7 +276,7 @@ public class AccountAutoHoldEligibilityTests(TestDatabase db) : IntegrationTestB
     }
 }
 
-// ARCH 5.20: delete-and-return keeps identity, hold, blocks and bans, and brakes the new account for 72 h.
+// ARCH 5.20: delete-and-return keeps identity, hold, blocks and bans, and brakes the new account for 48 h.
 public class AccountReturningTests(TestDatabase db) : IntegrationTestBase(db)
 {
     private async Task<(Guid NewUser, string Phone, Guid Blocker, Guid Trip)> SeedAsync(string recordGender)

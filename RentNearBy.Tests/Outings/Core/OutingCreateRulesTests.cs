@@ -87,10 +87,10 @@ public class OutingCreateRulesTests
     }
 
     [Fact]
-    public void Returning_account_creates_no_public_outing_for_72_hours()
+    public void Returning_account_creates_no_public_outing_for_48_hours()
     {
         Assert.NotNull(OutingService.PublicBrake(Head(TimeSpan.FromHours(30), returning: true), Now));
-        Assert.Null(OutingService.PublicBrake(Head(TimeSpan.FromHours(73), returning: true), Now));
+        Assert.Null(OutingService.PublicBrake(Head(TimeSpan.FromHours(49), returning: true), Now));
     }
 
     [Fact]

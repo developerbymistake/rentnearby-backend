@@ -10,7 +10,7 @@ namespace RentNearBy.Infrastructure.Services.Friends;
 // A phone that deleted its account and comes back (ARCH 5.20). Runs in the caller's onboarding transaction, after the new
 // UserProfiles row is written: identity must equal the record (else IdentityLocked and the caller rolls back), the hold comes
 // back, a gender review that was open comes back (only an admin clears it), every stored blocker blocks again, every live
-// outing it was banned from bans it again, and for 72 h it cannot reach out (the brake rides the one hold column, which
+// outing it was banned from bans it again, and for 48 h it cannot reach out (the brake rides the one hold column, which
 // SocialSql.GuardAsync and the friend send already refuse on). The creates of the 24 h before the deletion keep counting
 // against the daily create cap through CarriedCreatesCte (read by the create statement, nothing is copied). The newest record
 // is enough: an account deleted before it had a profile copies the previous record forward (AccountDeletionService.CarryOverSql).

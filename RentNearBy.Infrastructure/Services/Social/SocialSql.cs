@@ -79,7 +79,7 @@ public static class SocialSql
     public sealed record GuardFail(string Type, object? Data);
 
     // touchesOther = new outbound contact only (join send, new chat, public outing, link redeem): the hold, the provisional
-    // auto-hold and the 72 h returning-account brake all ride FriendRequestsHeldUntil and stop exactly these.
+    // auto-hold and the 48 h returning-account brake all ride FriendRequestsHeldUntil and stop exactly these.
     public static async Task<GuardFail?> GuardAsync(ApplicationDbContext db, Guid me, bool touchesOther, CancellationToken ct)
     {
         var g = (await db.Database.SqlQueryRaw<GuardRow>(GuardSql, Uuid("me", me)).ToListAsync(ct))[0];
