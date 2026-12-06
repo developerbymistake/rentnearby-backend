@@ -1,5 +1,4 @@
 using NetTopologySuite.Geometries;
-using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Interfaces.Outings;
 using RentNearBy.Core.Models;
 using RentNearBy.Infrastructure.Services.Outings;
@@ -7,7 +6,7 @@ using RentNearBy.Tests.Support.Social;
 
 namespace RentNearBy.Tests.Support.Outings;
 
-// Two square districts: "Nainital" holds Nainital (with spots) and Haldwani (no spot, NotReady), "Almora" holds Almora.
+// Two square districts with Backend city rows: "Nainital" holds Nainital, Haldwani and a keyless admin city, "Almora" holds Almora.
 public static class EventDistrictFakes
 {
     public const long Haldwani = 210000009;
@@ -20,33 +19,11 @@ public static class EventDistrictFakes
             new Coordinate(minLng, maxLat), new Coordinate(minLng, minLat),
         ])) { SRID = 4326 };
 
-    private static TripCityInfo City(long key, string name, double lat, double lng, int spots, bool popular = false) => new()
-    {
-        CityKey = key, Name = name, StateName = "Uttarakhand", Latitude = lat, Longitude = lng, SpotCount = spots,
-        IsPopularDestination = popular, Status = spots > 0 ? TripSpotStatuses.Ready : TripSpotStatuses.NotReady,
-    };
+    // Backend seed key of a common (Atlas) key: the same cities.json row.
+    public static long Seed(long common) => common - (EventCityKeys.AtlasFirst - CityKeys.First);
 
-    public sealed class Catalog(bool available = true) : ITripCityCatalog
-    {
-        private readonly TripCityCatalogSnapshot _snapshot = new()
-        {
-            Version = "1",
-            Cities =
-            [
-                City(FakeCityCatalog.Almora, "Almora", 29.6, 79.66, 5),
-                City(Haldwani, "Haldwani", 29.22, 79.51, 0),
-                City(FakeCityCatalog.Nainital, "Nainital", 29.38, 79.45, 22, popular: true),
-            ],
-        };
-
-        public Task<TripCityCatalogSnapshot?> GetAsync(CancellationToken ct = default)
-            => Task.FromResult(available ? _snapshot : null);
-
-        public Task<(bool Available, TripCityInfo? City)> FindAsync(long cityKey, CancellationToken ct = default)
-            => Task.FromResult((available, _snapshot.Cities.FirstOrDefault(c => c.CityKey == cityKey)));
-
-        public Task InvalidateAsync() => Task.CompletedTask;
-    }
+    // A row without a seed key (admin-created) must never be listed.
+    public const long AdminCityKey = 0;
 
     public sealed class Districts : IDistrictAreas
     {
@@ -56,7 +33,26 @@ public static class EventDistrictFakes
             new(AlmoraDistrict, "Almora", Square(79.6, 29.5, 79.9, 29.8)),
         ];
 
+        private readonly Dictionary<Guid, DistrictCityList> _lists = new()
+        {
+            [NainitalDistrict] = new(NainitalDistrict, "Nainital", "Uttarakhand",
+            [
+                new(Seed(Haldwani), "Haldwani", 29.22, 79.51),
+                new(Seed(FakeCityCatalog.Nainital), "Nainital", 29.38, 79.45),
+                new(AdminCityKey, "Admin village", 29.3, 79.4),
+            ]),
+            [AlmoraDistrict] = new(AlmoraDistrict, "Almora", "Uttarakhand", [new(Seed(FakeCityCatalog.Almora), "Almora", 29.6, 79.66)]),
+        };
+
         public int Finds;
+        public int Lists;
+        public HashSet<Guid> Inactive { get; } = [];
+
+        public Task<DistrictCityList?> CitiesAsync(Guid districtId, CancellationToken ct = default)
+        {
+            Lists++;
+            return Task.FromResult(Inactive.Contains(districtId) ? null : _lists.GetValueOrDefault(districtId));
+        }
 
         public Task<Guid?> ContainingAsync(double latitude, double longitude, CancellationToken ct = default)
             => Task.FromResult(_areas.Where(a => a.Boundary.Contains(new Point(longitude, latitude) { SRID = 4326 }))
@@ -69,6 +65,6 @@ public static class EventDistrictFakes
         }
     }
 
-    public static EventCityRule Rule(Districts? districts = null, bool catalog = true, TimeProvider? clock = null)
-        => new(new Catalog(catalog), districts ?? new Districts(), new EventDistrictCache(clock ?? TimeProvider.System));
+    public static EventCityRule Rule(Districts? districts = null, TimeProvider? clock = null)
+        => new(districts ?? new Districts(), new EventDistrictCache(clock ?? TimeProvider.System));
 }

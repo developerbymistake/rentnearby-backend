@@ -50,10 +50,12 @@ public static class TripArrangeRules
 
     // The stay and taxi card of the trip page. The owner also keeps it while he holds anything, whatever the dates became.
     public static bool Shown(
-        string kind, string? dateMode, DateOnly? start, DateOnly? end, bool completed, DateOnly todayIst, bool isOwner, bool ownerHasAny)
+        string kind, string? dateMode, DateOnly? start, DateOnly? end, bool completed, DateOnly todayIst, bool isOwner, bool ownerHasAny,
+        DateOnly? windowUntil = null)
     {
         if (completed || (end is { } last && todayIst > last)) return false;
-        if (kind == OutingKinds.Plan && dateMode == OutingDateModes.Rough) return true;
+        if (kind == OutingKinds.Plan && dateMode == OutingDateModes.Rough)
+            return windowUntil is not { } until || todayIst >= until.AddDays(-ShowDays) || (isOwner && ownerHasAny);
         if (start is not { } first || todayIst >= first.AddDays(-ShowDays)) return true;
         return isOwner && ownerHasAny;
     }

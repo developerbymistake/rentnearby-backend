@@ -299,7 +299,7 @@ public static class TripHandlers
         return OkResponse(NearestDto(pin));
     }
 
-    // The event "where" list: the live catalog cities inside the district of the device point. The point is used once and
+    // The event "where" list: the Backend cities of the district of the device point (no Atlas list). The point is used once and
     // never logged.
     public static async Task<IResult> DistrictCities(
         NearestCityRequest request, IValidator<NearestCityRequest> validator, ClaimsPrincipal principal, EventCityRule rule,
@@ -317,7 +317,6 @@ public static class TripHandlers
         }
 
         var answer = await rule.OfPointAsync(request.Latitude, request.Longitude, httpContext.RequestAborted);
-        if (!answer.Available) return SocialHttp.Error(SocialErrorTypes.CityCatalogUnavailable);
         return OkResponse(DistrictCitiesOf(answer));
     }
 

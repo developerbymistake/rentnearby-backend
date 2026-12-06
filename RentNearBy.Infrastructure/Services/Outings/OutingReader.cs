@@ -538,7 +538,7 @@ public sealed class OutingReader(
     private static OutingArrangeDto Arrange(OutingPageRow r, bool owner, DateTime nowUtc) => new()
     {
         Show = TripArrangeRules.Shown(r.Kind, r.DateMode, r.StartDate, r.EndDate, r.State == OutingStates.Completed,
-            IstTime.TodayIst(nowUtc), owner, r.OwnerHasAny),
+            IstTime.TodayIst(nowUtc), owner, r.OwnerHasAny, r.WindowUntil),
         CanRequestTaxi = owner ? TripArrangeRules.CanRequestTaxi(OutingFields.GoingCount(r.MemberCount), r.TaxiRequestActive) : null,
     };
 

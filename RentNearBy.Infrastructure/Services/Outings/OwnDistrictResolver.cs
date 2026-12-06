@@ -36,8 +36,13 @@ public sealed class OwnDistrictResolver(ITripCityCatalog catalog, IUnitOfWork un
                 : new DistrictAnswer(DistrictLookup.Found, known, cityKey);
 
         var (available, city) = await catalog.FindAsync(cityKey, ct);
-        if (!available) return new DistrictAnswer(DistrictLookup.CatalogUnavailable, null, cityKey);
-        if (city is null) return new DistrictAnswer(DistrictLookup.UnknownCity, null, cityKey);
+        if (city is null)
+        {
+            // An event city need not be live in Atlas: its Backend row (same cities.json row) knows the district.
+            if (await OfBackendCityAsync(cityKey, ct) is { } own)
+                return new DistrictAnswer(DistrictLookup.Found, own, cityKey);
+            return new DistrictAnswer(available ? DistrictLookup.UnknownCity : DistrictLookup.CatalogUnavailable, null, cityKey);
+        }
 
         var id = await unitOfWork.Districts.FindActiveContainingAsync(city.Latitude, city.Longitude);
         var district = id is { } found ? await FindActiveAsync(found, ct) : null;
@@ -45,6 +50,16 @@ public sealed class OwnDistrictResolver(ITripCityCatalog catalog, IUnitOfWork un
         return district is null
             ? new DistrictAnswer(DistrictLookup.NoDistrict, null, cityKey)
             : new DistrictAnswer(DistrictLookup.Found, district, cityKey);
+    }
+
+    private async Task<DistrictRefDto?> OfBackendCityAsync(long commonKey, CancellationToken ct)
+    {
+        if (EventCityKeys.BackendKey(commonKey) is not { } backendKey) return null;
+        var districtId = await db.Set<City>().AsNoTracking()
+            .Where(c => c.CityKey == backendKey)
+            .Select(c => (Guid?)c.DistrictId)
+            .FirstOrDefaultAsync(ct);
+        return districtId is { } id ? await FindActiveAsync(id, ct) : null;
     }
 
     public async Task<DistrictRefDto?> FindActiveAsync(Guid districtId, CancellationToken ct = default)

@@ -108,10 +108,23 @@ public class TripArrangeRulesTests
         => Assert.Equal(expected, TripArrangeRules.Shown(OutingKinds.Plan, OutingDateModes.Exact, Today.AddDays(offset),
             Today.AddDays(offset + 2), completed: false, Today, isOwner, ownerHasAny));
 
+    [Theory]
+    [InlineData(60, false, true, false)]
+    [InlineData(16, true, false, false)]
+    [InlineData(15, true, false, true)]
+    [InlineData(1, true, false, true)]
+    [InlineData(60, true, true, true)]
+    [InlineData(60, false, true, false)]
+    [InlineData(60, false, false, false)]
+    public void Rough_plan_shows_only_within_15_days_of_its_window(int daysToWindow, bool ownerHasAny, bool isOwner, bool expected)
+        => Assert.Equal(expected && (daysToWindow <= 15 || (isOwner && ownerHasAny)), TripArrangeRules.Shown(OutingKinds.Plan,
+            OutingDateModes.Rough, null, null, false, Today, isOwner, ownerHasAny, Today.AddDays(daysToWindow)));
+
     [Fact]
     public void No_exact_date_shows_and_completed_hides()
     {
         Assert.True(TripArrangeRules.Shown(OutingKinds.Plan, OutingDateModes.Rough, null, null, false, Today, false, false));
+        Assert.False(TripArrangeRules.Shown(OutingKinds.Plan, OutingDateModes.Rough, null, null, false, Today, false, false, Today.AddDays(60)));
         Assert.False(TripArrangeRules.Shown(OutingKinds.Plan, OutingDateModes.Exact, Today, Today, true, Today, true, true));
         Assert.False(TripArrangeRules.Shown(OutingKinds.Event, null, Today.AddDays(16), Today.AddDays(16), false, Today, false, false));
         Assert.True(TripArrangeRules.Shown(OutingKinds.Event, null, Today.AddDays(15), Today.AddDays(15), false, Today, false, false));
