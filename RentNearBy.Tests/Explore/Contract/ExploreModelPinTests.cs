@@ -157,10 +157,10 @@ public class ExploreModelPinTests
     public void Seeder_adds_the_happening_row_last()
     {
         var seeder = File.ReadAllText(Path.Combine(OutingModel.Root, "RentNearBy.Infrastructure", "Data", "DataSeeder.cs"));
-        Assert.Contains("(AppTabKeys.Happening, \"Explore\", 5),", seeder);
+        Assert.Contains("(AppTabKeys.Happening, \"Nearby\", 5),", seeder);
         Assert.Contains("(AppTabKeys.Profile, \"Profile\", 4),", seeder);
         Assert.True(seeder.IndexOf("(AppTabKeys.Profile, \"Profile\", 4),", StringComparison.Ordinal)
-                    < seeder.IndexOf("(AppTabKeys.Happening, \"Explore\", 5),", StringComparison.Ordinal));
+                    < seeder.IndexOf("(AppTabKeys.Happening, \"Nearby\", 5),", StringComparison.Ordinal));
         Assert.Contains("foreach (var key in SeekerPlanKeys.All)", seeder);
     }
 

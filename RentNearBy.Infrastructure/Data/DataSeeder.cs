@@ -95,7 +95,7 @@ public static class DataSeeder
             (AppTabKeys.Jobs, "Jobs", 2),
             (AppTabKeys.Taxi, "Taxi", 3),
             (AppTabKeys.Profile, "Profile", 4),
-            (AppTabKeys.Happening, "Explore", 5),
+            (AppTabKeys.Happening, "Nearby", 5),
         };
 
         var existingRows = await db.AppTabs.ToListAsync();
