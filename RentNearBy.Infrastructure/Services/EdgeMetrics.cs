@@ -43,6 +43,7 @@ public sealed class EdgeMetrics : IDisposable
         _sessionCache = _meter.CreateCounter<long>("session.cache");
         _hubEvicted = _meter.CreateCounter<long>("hub.evicted");
         _meter.CreateObservableGauge("hub.connections", () => _hubConnections?.Invoke() ?? 0);
+        Social.ChatMetrics.Register();
     }
 
     public Meter Meter => _meter;

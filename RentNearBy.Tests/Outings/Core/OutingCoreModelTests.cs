@@ -52,10 +52,12 @@ public class OutingCoreModelTests
     }
 
     [Fact]
-    public void Seat_take_is_one_conditional_update_on_a_writable_row()
+    public void Seat_take_is_one_conditional_update_on_a_writable_row_and_stamps_the_sync_change_time()
     {
         Assert.Contains("\"MemberCount\" < t.\"Seats\"", OutingSeats.TakeSql);
         Assert.Contains(OutingSql.Writable("t"), OutingSeats.TakeSql);
         Assert.Contains("\"MemberCount\" > 0", OutingSeats.GiveBackSql);
+        foreach (var sql in new[] { OutingSeats.TakeSql, OutingSeats.GiveBackSql, OutingSeats.GiveBackEachSql })
+            Assert.Contains("\"UpdatedAt\" = now()", sql);
     }
 }

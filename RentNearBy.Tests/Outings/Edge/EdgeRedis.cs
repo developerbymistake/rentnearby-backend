@@ -55,6 +55,9 @@ public class EdgeRedisProxy : DispatchProxy
                 case "StringGetAsync" when args![0] is RedisKey key:
                     return Task.FromResult(Owner.Strings.TryGetValue(key.ToString(), out var hit) ? (RedisValue)hit.Value : RedisValue.Null);
 
+                case "StringGetAsync" when args![0] is RedisKey[] keys:
+                    return Task.FromResult(keys.Select(k => Owner.Strings.TryGetValue(k.ToString(), out var found) ? (RedisValue)found.Value : RedisValue.Null).ToArray());
+
                 case "KeyDeleteAsync" when args![0] is RedisKey key:
                     return Task.FromResult(Owner.Strings.Remove(key.ToString()));
 

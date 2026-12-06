@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using RentNearBy.Api.Extensions;
 using RentNearBy.Api.Handlers;
+using RentNearBy.Api.Handlers.Social;
 using RentNearBy.Api.Middleware;
 using RentNearBy.Api.Services;
 using RentNearBy.Core.DTOs.Social;
@@ -17,6 +18,7 @@ using RentNearBy.Core.Models.Social;
 using RentNearBy.Core.Models.TaxiRequests;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Services;
+using RentNearBy.Infrastructure.Services.Social;
 
 namespace RentNearBy.Api.Hubs;
 
@@ -38,6 +40,7 @@ public class ChatHub(HubConnectionRegistry registry, EdgeMetrics? metrics = null
             foreach (var oldest in registry.AddOrEvict(userId, Context)) // batch-loop: only the connections above the per-user cap
             {
                 metrics?.HubEvicted();
+                await TellEvictedAsync(oldest.ConnectionId);
                 oldest.Abort();
             }
             if (SeekerGate.IsSeeker(Context.User!))
@@ -45,6 +48,20 @@ public class ChatHub(HubConnectionRegistry registry, EdgeMetrics? metrics = null
         }
 
         await base.OnConnectedAsync();
+    }
+
+    // The app backs off instead of reconnecting at once into another eviction.
+    private async Task TellEvictedAsync(string connectionId)
+    {
+        if (Clients is null) return;
+        try
+        {
+            await Clients.Client(connectionId).SendAsync(HubConnectionRegistry.EvictedEvent, new { reason = "too_many_connections" });
+        }
+        catch (Exception)
+        {
+            // The socket may already be gone; it is aborted next either way.
+        }
     }
 
     public override async Task OnDisconnectedAsync(Exception? exception)
@@ -59,44 +76,77 @@ public class ChatHub(HubConnectionRegistry registry, EdgeMetrics? metrics = null
         await base.OnDisconnectedAsync(exception);
     }
 
-    // Social 1-to-1 / trip chat send (REST twin: POST /social/chat/rooms/{roomId}/messages).
-    public async Task<DmSendResultDto> DmSend(string roomId, string clientMessageId, string text, ISocialChatService chat, IRateLimitService limiter)
+    // Social 1-to-1 / trip chat send (REST twin: POST /social/chat/rooms/{roomId}/messages). The guard, permit and refusal
+    // mapping are SocialSendGuard, the same code as the REST twin. db is injected by SignalR.
+    public async Task<DmSendResultDto> DmSend(string roomId, string clientMessageId, string text, ISocialChatService chat, IRateLimitService limiter,
+        ApplicationDbContext? db = null)
     {
         if (!UsersHandlers.TryGetUserId(Context.User!, out var me)) return Fail(SocialErrorTypes.RoomNotFound);
         if (!Guid.TryParse(roomId, out var room)) return Fail(SocialErrorTypes.RoomNotFound);
         if (!Guid.TryParse(clientMessageId, out var client) || client == Guid.Empty) return Fail(SocialErrorTypes.RoomNotFound);
-        // Same permit rule as the REST twin (BuddyHttp.ActionLimitAsync): a send that wrote nothing gives its permit back.
-        var limit = SocialRateLimits.ChatSend(me);
-        var lease = new RateLimitPermits(limiter);
-        var taken = await lease.TakeAsync(limit.Key, limit.Max, limit.Window);
-        if (!taken.IsAllowed) return Fail(SocialErrorTypes.TooManyRequests, RateLimitRetry.Data(taken.RetryAfter, limit.Window));
+        var (permit, denied) = await SocialSendGuard.TakePermitAsync(limiter, SocialRateLimits.ChatSend(me), me, client);
+        if (denied is not null) return denied.ToHub();
+        SendRefusal? refused;
+        try
+        {
+            refused = await SocialSendGuard.PreflightAsync(db, me, Context.ConnectionAborted);
+        }
+        catch
+        {
+            await permit!.GiveBackAsync();
+            throw;
+        }
+        if (refused is not null)
+        {
+            await permit!.GiveBackAsync();
+            return refused.ToHub();
+        }
         BuddyResult<ChatMessageDto> result;
         try
         {
-            result = await chat.SendAsync(me, room, client, text ?? string.Empty, Context.ConnectionAborted);
+            result = await SocialSendGuard.SendAsync(permit!,
+                () => chat.SendAsync(me, room, client, text ?? string.Empty, Context.ConnectionAborted), ct: Context.ConnectionAborted);
         }
         catch (Exception ex) when (LockTimeoutMiddleware.IsLockTimeout(ex))
         {
-            await lease.ReleaseAllAsync();
             metrics?.LockTimedOut();
             return Fail(SocialErrorTypes.TooManyRequests);
+        }
+        if (result.Ok) return new DmSendResultDto { Ok = true, Message = result.Value };
+        if (SocialRateLimits.ChatSendGivesBack(result.ErrorType!)) await permit!.GiveBackAsync();
+        return new SendRefusal(result.ErrorType!, result.ErrorData).ToHub();
+    }
+
+    // Never silent: a mark that was not stored answers throttled + retryAfterMs, the client keeps its highest seq and retries.
+    public async Task<DmReadResultDto> DmRead(string roomId, long seq, ISocialChatService chat, IRateLimitService limiter)
+    {
+        if (!UsersHandlers.TryGetUserId(Context.User!, out var me) || !Guid.TryParse(roomId, out var room))
+            return new DmReadResultDto { Ok = false, Seq = seq };
+        var (taken, lease) = await SocialSendGuard.TakeReadAsync(limiter, me, room);
+        if (taken is not null)
+        {
+            ChatMetrics.ReadLimited();
+            return new DmReadResultDto { Ok = false, Seq = seq, Throttled = true, RetryAfterMs = SocialSendGuard.RetryAfterMs(taken.RetryAfter) };
+        }
+        try
+        {
+            var result = await chat.ReadAsync(me, room, seq, Context.ConnectionAborted);
+            return new DmReadResultDto { Ok = result.Ok, Seq = seq };
+        }
+        catch (Exception ex) when (LockTimeoutMiddleware.IsLockTimeout(ex))
+        {
+            metrics?.LockTimedOut();
+            return new DmReadResultDto
+            {
+                Ok = false, Seq = seq, Throttled = true,
+                RetryAfterMs = OutingRateLimits.LockTimeoutRetryAfterSeconds * 1000,
+            };
         }
         catch
         {
             await lease.ReleaseAllAsync();
             throw;
         }
-        if (result.Ok) return new DmSendResultDto { Ok = true, Message = result.Value };
-        if (SocialRateLimits.ChatSendGivesBack(result.ErrorType!)) await lease.ReleaseAllAsync();
-        return Fail(result.ErrorType!, result.ErrorData);
-    }
-
-    public async Task DmRead(string roomId, long seq, ISocialChatService chat, IRateLimitService limiter)
-    {
-        if (!UsersHandlers.TryGetUserId(Context.User!, out var me) || !Guid.TryParse(roomId, out var room)) return;
-        var limit = OutingRateLimits.DmRead(me);
-        if (!(await limiter.CheckAsync(limit.Key, limit.Max, limit.Window)).IsAllowed) return;
-        await chat.ReadAsync(me, room, seq, Context.ConnectionAborted);
     }
 
     private static DmSendResultDto Fail(string type, object? data = null)

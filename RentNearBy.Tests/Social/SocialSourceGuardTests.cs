@@ -46,6 +46,7 @@ public class SocialSourceGuardTests
         ["UnreadSql"] = "reads only the member rows of the given users (their own rows), never a room by id",
         ["InsertRoomSql"] = "creates the room before any member row exists",
         ["InsertPairMembersSql"] = "creates the two member rows of the room the caller just started (RequestedByUserId = @me)",
+        ["RoomFanSql"] = "after-commit fan-out of an already stored message (send path and ChatPushSweepJob): the send authorized the sender, who may have left since; reads the live receivers of that room only",
         ["ChargedSql"] = "counts only the rooms the caller started (RequestedByUserId = @me) for the chat-start limit",
     };
 

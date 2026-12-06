@@ -20,11 +20,13 @@ namespace RentNearBy.Infrastructure.Services.Outings;
 // the payment switch (ReconcileAllAsync) and by the keyset sweep. Kept, never deleted; deleting or completing never unlocks.
 public sealed class OutingLockReconcile(
     ApplicationDbContext db, ISeekerLimits seekerLimits, IBuddyLiveHints hints, INoticeWriter notices,
-    ILogger<OutingLockReconcile> logger) : IOutingLockReconcile
+    ILogger<OutingLockReconcile> logger, ISocialRealtime? realtime = null) : IOutingLockReconcile
 {
     private readonly HashSet<Guid> _owners = [];
     private readonly HashSet<Guid> _requesters = [];
     private readonly HashSet<Guid> _trips = [];
+    private readonly HashSet<Guid> _lockedTrips = [];
+    private readonly HashSet<Guid> _unlockedTrips = [];
 
     private sealed class RowSql
     {
@@ -48,7 +50,7 @@ public sealed class OutingLockReconcile(
 
     // ONE statement for every change: @lock rows get the lock time, @unlock and @stale rows lose it.
     internal const string ApplySql = """
-        UPDATE "Trips" SET "LockedAt" = CASE WHEN "Id" = ANY(@lock) THEN now() ELSE NULL END
+        UPDATE "Trips" SET "LockedAt" = CASE WHEN "Id" = ANY(@lock) THEN now() ELSE NULL END, "UpdatedAt" = now()
         WHERE "OwnerUserId" = @me
           AND (("Id" = ANY(@lock) AND "LockedAt" IS NULL) OR ("Id" = ANY(@clear) AND "LockedAt" IS NOT NULL))
         """;
@@ -122,8 +124,8 @@ public sealed class OutingLockReconcile(
             await notices.DeleteAsync(NoticeKinds.PlanLimitsChanged, NoticeKinds.NoTrip, [userId], ct);
 
         _owners.Add(userId);
-        foreach (var id in toLock) _trips.Add(id);
-        foreach (var id in targets.Unlock) _trips.Add(id);
+        foreach (var id in toLock) { _trips.Add(id); _lockedTrips.Add(id); _unlockedTrips.Remove(id); }
+        foreach (var id in targets.Unlock) { _trips.Add(id); _unlockedTrips.Add(id); _lockedTrips.Remove(id); }
         logger.LogInformation("outing.lock.reconciled {UserId} locked {Locked} unlocked {Unlocked} left {LockedPlans}/{LockedEvents}",
             userId, targets.Lock.Count, targets.Unlock.Count, targets.LockedPlans, targets.LockedEvents);
         return result;
@@ -243,6 +245,8 @@ public sealed class OutingLockReconcile(
         var owners = _owners.ToList();
         var requesters = _requesters.ToList();
         var trips = _trips.ToList();
+        var lockedTrips = _lockedTrips.ToList();
+        var unlockedTrips = _unlockedTrips.ToList();
         DropAfterCommit();
         if (owners.Count == 0) return;
         try
@@ -251,6 +255,7 @@ public sealed class OutingLockReconcile(
             await hints.SocialChangedAsync(SocialLiveScopes.JoinRequests, owners);
             if (requesters.Count > 0) await hints.SocialChangedAsync(SocialLiveScopes.MyJoinRequests, requesters);
             foreach (var trip in trips) await hints.PlanWatchersAsync(trip, OutingLive.Page);
+            if (realtime is not null) await TripGroupChat.SendLockHintsAsync(db, realtime, lockedTrips, unlockedTrips);
         }
         catch (Exception ex)
         {
@@ -263,5 +268,7 @@ public sealed class OutingLockReconcile(
         _owners.Clear();
         _requesters.Clear();
         _trips.Clear();
+        _lockedTrips.Clear();
+        _unlockedTrips.Clear();
     }
 }

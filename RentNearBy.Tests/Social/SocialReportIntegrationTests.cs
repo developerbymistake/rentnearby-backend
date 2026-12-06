@@ -48,7 +48,7 @@ public class SocialReportIntegrationTests(TestDatabase db) : IntegrationTestBase
     private static SocialChatService Chat(ApplicationDbContext ctx, bool plus = false)
     {
         var afterCommit = SocialTestSeams.AfterCommit(ctx);
-        return new(ctx, SocialTestSeams.Limits(10, plus), new NoticeWriter(ctx), afterCommit, TimeProvider.System,
+        return new(ctx, SocialTestSeams.Limits(10, plus), afterCommit, TimeProvider.System,
             NullLogger<SocialChatService>.Instance, SocialTestSeams.GroupChat(ctx, afterCommit), new RentNearBy.Infrastructure.Services.InMemoryRateLimitService(),
             SocialTestSeams.DirectQuota(ctx));
     }

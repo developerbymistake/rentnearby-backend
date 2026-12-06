@@ -75,7 +75,7 @@ public class TripGroupChatPlusIntegrationTests(TestDatabase db) : IntegrationTes
     private static SocialChatService Chat(ApplicationDbContext ctx, bool plus)
     {
         var afterCommit = SocialTestSeams.AfterCommit(ctx);
-        return new(ctx, SocialTestSeams.Limits(10, plus), new NoticeWriter(ctx), afterCommit, TimeProvider.System,
+        return new(ctx, SocialTestSeams.Limits(10, plus), afterCommit, TimeProvider.System,
             NullLogger<SocialChatService>.Instance, SocialTestSeams.GroupChat(ctx, afterCommit), new InMemoryRateLimitService(),
             SocialTestSeams.DirectQuota(ctx));
     }

@@ -58,6 +58,37 @@ public sealed class SessionCache(ApplicationDbContext db, RedisGuarded redis, Ed
         return row.RoleId;
     }
 
+    // Ids per multi-key read and per `= ANY(@ids)` statement.
+    public const int LookupBatch = 500;
+
+    public async Task<IReadOnlySet<Guid>?> InactiveAsync(IReadOnlyCollection<Guid> sessionIds, CancellationToken ct = default)
+    {
+        var inactive = new HashSet<Guid>();
+        if (sessionIds.Count == 0) return inactive;
+        if (redis.Configured && !redis.Available) return null; // Redis down: no cache to trust and no stampede onto the database
+        var misses = new List<Guid>();
+        foreach (var batch in sessionIds.Chunk(LookupBatch)) // batch-loop: one multi-key read per LookupBatch ids
+        {
+            if (!redis.Configured)
+            {
+                misses.AddRange(batch);
+                continue;
+            }
+            var (ran, values) = await redis.TryRunAsync(r => r.StringGetAsync(batch.Select(id => (RedisKey)Key(id)).ToArray()), Array.Empty<RedisValue>());
+            if (!ran || values.Length != batch.Length) return null;
+            for (var i = 0; i < batch.Length; i++)
+                if (!(values[i].HasValue && Guid.TryParse((string?)values[i], out _))) misses.Add(batch[i]);
+        }
+        foreach (var batch in misses.Chunk(LookupBatch)) // batch-loop: one statement per LookupBatch cache misses
+        {
+            var ids = batch;
+            var active = await db.Sessions.AsNoTracking().Where(s => ids.Contains(s.Id) && s.IsActive && s.ExpiresAt > DateTime.UtcNow)
+                .Select(s => s.Id).ToListAsync(ct);
+            inactive.UnionWith(batch.Except(active));
+        }
+        return inactive;
+    }
+
     public Task RemoveAsync(Guid sessionId, CancellationToken ct = default)
         => redis.TryAsync(r => r.KeyDeleteAsync(Key(sessionId)), false);
 

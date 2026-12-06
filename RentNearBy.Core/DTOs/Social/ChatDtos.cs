@@ -17,6 +17,8 @@ public class RoomTripDto
     public string OutingKind { get; set; } = "plan";
     // The outing takes no messages (locked, hidden, or completed more than 48 h ago); members still read.
     public bool ReadOnly { get; set; }
+    // The moment the room stops taking messages after the outing completed (null = no end yet); additive, null from an old server.
+    public DateTime? ChatOpenUntil { get; set; }
 }
 
 // Contract 2.1 Room.
@@ -41,6 +43,8 @@ public class ChatRoomDto
     public string? Preview { get; set; }
     public bool CanSend { get; set; }
     public string Lock { get; set; } = "none";
+    // Why a group room is closed to the caller: none | left | removed | closed (additive; null from an old server reads as none).
+    public string? LockReason { get; set; }
     // Direct room of a sender on the daily free text (null for Plus, payment off and group rooms): a "plus" lock lifts at
     // resetsAt only when used >= limit and the caller does not wait on his own request (iStarted and status "Request").
     public FreeDirectTextDto? FreeText { get; set; }
@@ -132,6 +136,55 @@ public class ChatMessagesPageDto
     public List<ChatMessageDto> Items { get; set; } = [];
     public long LastSeq { get; set; }
     public long? PeerLastReadSeq { get; set; }
+    // Additive: more older messages exist, the first live seq of the room, and the server clock for the client's offset.
+    public bool? HasMore { get; set; }
+    public long? FirstLiveSeq { get; set; }
+    public DateTime? ServerNow { get; set; }
+}
+
+// Hub answer of DmRead: the stored read seq and whether the write was throttled.
+public class DmReadResultDto
+{
+    public bool Ok { get; set; }
+    public long Seq { get; set; }
+    public bool Throttled { get; set; }
+    public int? RetryAfterMs { get; set; }
+}
+
+// GET /social/chat/sync: the rooms that changed since the cursor, newest heads only.
+public class ChatSyncDto
+{
+    public DateTime ServerNow { get; set; }
+    public string? Cursor { get; set; }
+    // True only while a cursor call has more changed rooms to page. The first call (no cursor) returns the newest 100 rooms and
+    // always reads false; the rest of the list comes from the room list endpoint.
+    public bool HasMore { get; set; }
+    public List<SyncRoomHeadDto> Heads { get; set; } = [];
+}
+
+public class SyncRoomHeadDto
+{
+    public Guid RoomId { get; set; }
+    public long LastSeq { get; set; }
+    public int Unread { get; set; }
+    public string Status { get; set; } = "Active";
+    public string Lock { get; set; } = "none";
+    public string? LockReason { get; set; }
+    public DateTime? LastMessageAt { get; set; }
+}
+
+// POST /social/chat/telemetry: counters only, no free text.
+public class ChatTelemetryBatchDto
+{
+    public List<ChatTelemetryEventDto> Events { get; set; } = [];
+}
+
+public class ChatTelemetryEventDto
+{
+    public string Name { get; set; } = string.Empty;
+    public long? Value { get; set; }
+    public Dictionary<string, string>? Tags { get; set; }
+    public Guid? ClientMessageId { get; set; }
 }
 
 // Hub answer of DmSend: {ok:true, message:Message} or {ok:false, type, message, data}.

@@ -20,7 +20,7 @@ public class SocialPushExpiryTests
     [Fact]
     public void Direct_and_trip_chat_pushes_expire_one_hour_after_the_write()
     {
-        foreach (var spec in new[] { SocialPushCopy.DirectMessage(User, Room, "Aman", Now), OutingPushCopy.ChatMessage(User, Room, OutingKinds.Plan, Now) })
+        foreach (var spec in new[] { SocialPushCopy.DirectMessage(User, Room, "Aman", 0, Now), OutingPushCopy.ChatMessage(User, Room, "Aman", "Kasol", 3, DateTime.UtcNow) })
         {
             Assert.Equal(TimeSpan.FromHours(1), spec.Expires);
             Assert.Equal(Now.AddHours(1), Parse(NoticeWriter.Payload(spec, Now)).ExpiresAtUtc);
@@ -47,7 +47,7 @@ public class SocialPushExpiryTests
     [Fact]
     public void A_delayed_push_expires_after_its_delay()
     {
-        var spec = SocialPushCopy.DirectMessage(User, Room, "Aman", Now) with { Delay = TimeSpan.FromMinutes(10) };
+        var spec = SocialPushCopy.DirectMessage(User, Room, "Aman", 0, Now) with { Delay = TimeSpan.FromMinutes(10) };
         Assert.Equal(Now.AddMinutes(70), NoticeWriter.ExpiresAt(spec, Now));
     }
 }

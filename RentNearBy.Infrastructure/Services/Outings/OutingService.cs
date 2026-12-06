@@ -13,6 +13,7 @@ using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.Social;
 using RentNearBy.Core.Models.TaxiRequests;
 using RentNearBy.Infrastructure.Data;
+using RentNearBy.Infrastructure.Services.Social;
 using RentNearBy.Infrastructure.Services.Buddy;
 using RentNearBy.Infrastructure.Services.Outings.Join;
 using RentNearBy.Infrastructure.Services.TaxiRequests;
@@ -49,7 +50,8 @@ public sealed class OutingService(
     ApplicationDbContext db, IUnitOfWork unitOfWork, ITripCityCatalog catalog, EventCityRule eventCity,
     IOutingLimitGuard limitGuard, ITripGroupChat groupChat, IOutingNotices notices, INoticeWriter noticeWriter,
     ITripEnquiryClosure closure, ISavedJourneyRepository journeys, IBuddyLiveHints hints, OutingReader reader, ISeekerLimits seekerLimits,
-    TimeProvider clock, ILogger<OutingService> logger, ITripSpotCache spots, ITripMoneyGuard? moneyGuard = null)
+    TimeProvider clock, ILogger<OutingService> logger, ITripSpotCache spots, ITripMoneyGuard? moneyGuard = null,
+    SocialAfterCommit? afterCommit = null)
 {
     public const string ClientIdIndex = "ix_trips_owner_client";
     internal const string LockTimeoutSql = "SET LOCAL lock_timeout = '1s'";
@@ -443,6 +445,7 @@ public sealed class OutingService(
         var tellMembers = eventAt is not null;
         IReadOnlyList<Guid> closed = [];
         int? newVersion;
+        afterCommit?.Clear();
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
             await db.Database.ExecuteSqlRawAsync(LockTimeoutSql, ct);
@@ -464,6 +467,7 @@ public sealed class OutingService(
             if (tellMembers) await OutingMemberTell.TellAsync(db, noticeWriter, me, tripId, own.Kind, now, ct);
             await tx.CommitAsync(ct);
         }
+        if (afterCommit is not null) await afterCommit.FlushAsync(ct);
         if (tellMembers || closed.Count > 0) noticeWriter.Wake();
         if (closed.Count > 0)
         {
@@ -509,6 +513,7 @@ public sealed class OutingService(
     public async Task<OutingResult<bool>> DeleteAsync(Guid me, Guid tripId, CancellationToken ct = default)
     {
         IReadOnlyList<TripClosurePush> pushes;
+        afterCommit?.Clear();
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
             await db.Database.ExecuteSqlRawAsync(LockTimeoutSql, ct);
@@ -532,6 +537,7 @@ public sealed class OutingService(
             await notices.NeutraliseAsync(null, tripId, ct);
             await tx.CommitAsync(ct);
         }
+        if (afterCommit is not null) await afterCommit.FlushAsync(ct);
         await closure.AfterCommitAsync(pushes);
         await hints.PlanChangedAsync(null, OutingLive.Limits, [me]);
         logger.LogInformation("outing.delete {UserId} {TripId}", me, tripId);
@@ -546,6 +552,7 @@ public sealed class OutingService(
     {
         // A deadlock with the lock reconcile (Users then Trips) is retried once, never answered 500.
         if (await PgRetry.OnceAsync(db, c => CompleteInTxAsync(me, tripId, Now, c), ct, logger) is { } answer) return answer;
+        if (afterCommit is not null) await afterCommit.FlushAsync(ct);
         await hints.PlanWatchersAsync(tripId, OutingLive.Page);
         await hints.PlanChangedAsync(null, OutingLive.Limits, [me]);
         logger.LogInformation("outing.complete {UserId} {TripId}", me, tripId);
@@ -555,6 +562,7 @@ public sealed class OutingService(
     // null = completed now; else the answer (a refusal, or the page of an outing completed before).
     private async Task<OutingResult<OutingPageDto>?> CompleteInTxAsync(Guid me, Guid tripId, DateTime now, CancellationToken ct)
     {
+        afterCommit?.Clear();
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.Database.ExecuteSqlRawAsync(LockTimeoutSql, ct);
         var own = await OwnRowAsync(me, tripId, lockRow: true, ct);
@@ -571,6 +579,7 @@ public sealed class OutingService(
         await db.Database.ExecuteSqlRawAsync(CompleteSql, [Uuid("trip", tripId), Uuid("me", me)], ct);
         await db.Database.ExecuteSqlRawAsync(CloseWaitingSql, [Uuids("trips", [tripId])], ct);
         await TripCompletionCounter.CountCompletedTripInTxAsync(db, tripId, IstTime.TodayIst(now), ct);
+        await groupChat.OnOutingChangedAsync(tripId, ct);
         await tx.CommitAsync(ct);
         return null;
     }

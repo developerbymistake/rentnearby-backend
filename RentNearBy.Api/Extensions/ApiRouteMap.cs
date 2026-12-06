@@ -110,7 +110,7 @@ public static class ApiRouteMap
         app.MapSocialFeature();
         app.MapOwnerFeature();
 
-        app.MapHub<ChatHub>("/hubs/chat");
+        app.MapHub<ChatHub>("/hubs/chat", EdgeExtensions.ConfigureHubEndpoint);
         app.MapEdge();
 
         return app;

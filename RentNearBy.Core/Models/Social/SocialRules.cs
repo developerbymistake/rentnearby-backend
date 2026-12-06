@@ -91,6 +91,9 @@ public static class SocialRules
         return parts.Length == 1 ? parts[0] : $"{parts[0]} {char.ToUpperInvariant(parts[^1][0])}";
     }
 
+    // The one sender name in a room-list preview, used by the live path and the list path alike.
+    public static string PreviewName(string? senderName) => FirstName(senderName);
+
     public static string Preview(string text, string? senderFirstName = null)
     {
         var line = senderFirstName == null ? text : $"{senderFirstName}: {text}";

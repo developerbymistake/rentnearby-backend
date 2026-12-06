@@ -130,12 +130,11 @@ public class WatchOutingTests
     }
 
     [Fact]
-    public void The_watch_limit_is_60_a_minute_per_user_like_dm_read()
+    public void The_watch_limit_is_60_a_minute_per_user()
     {
         var me = Guid.NewGuid();
         var limit = OutingRateLimits.WatchOuting(me);
         Assert.Equal($"outing:watch:{me}", limit.Key);
-        Assert.Equal(OutingRateLimits.DmRead(me).Max, limit.Max);
         Assert.Equal(60, limit.Max);
         Assert.Equal(TimeSpan.FromMinutes(1), limit.Window);
     }

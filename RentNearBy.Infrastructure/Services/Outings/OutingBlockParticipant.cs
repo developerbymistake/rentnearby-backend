@@ -48,7 +48,7 @@ public sealed class OutingBlockParticipant(
             await seats.GiveBackAsync(r.TripId, ct);
             if (r.ByOwner && via == TripJoinedVia.Link)
                 await OutingInviteLinkService.RotateAfterRemoveAsync(db, r.TripId, ct);
-            await groupChat.OnMemberGoneAsync(r.TripId, r.UserId, ct);
+            await groupChat.OnMemberGoneAsync(r.TripId, r.UserId, r.ByOwner ? ChatLockReasons.Removed : ChatLockReasons.Left, ct);
             await outingNotices.NeutraliseAsync(r.UserId, r.TripId, ct);
             // The live watch group ends now (never throws); after a rollback the app simply watches again on its next page open.
             if (watch is not null) await watch.EndAsync(r.UserId, r.TripId, ct);

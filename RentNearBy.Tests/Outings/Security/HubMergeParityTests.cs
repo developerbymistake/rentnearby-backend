@@ -145,7 +145,7 @@ public class HubMergeParityTests
     public void Only_the_chat_socket_path_is_mapped()
     {
         var api = string.Join('\n', OutingModel.Sources("RentNearBy.Api").Select(s => s.Text));
-        Assert.Contains($"MapHub<ChatHub>(\"{OldPath("chat")}\")", api);
+        Assert.Contains($"MapHub<ChatHub>(\"{OldPath("chat")}\", EdgeExtensions.ConfigureHubEndpoint)", api);
         Assert.DoesNotContain($"\"{OldPath("banner")}\"", api);
         Assert.DoesNotContain($"\"{OldPath("notification")}\"", api);
     }
@@ -198,6 +198,21 @@ public class HubConnectionCapTests
 
         Assert.True(callers[0].Aborted);
         Assert.All(callers.Skip(1), c => Assert.False(c.Aborted));
+    }
+
+    [Fact]
+    public async Task The_evicted_client_is_told_before_it_is_aborted()
+    {
+        var registry = new HubConnectionRegistry();
+        var user = Guid.NewGuid();
+        var groups = new HubGroupLog();
+        var clients = new RecordingCallerClients();
+        var callers = Enumerable.Range(1, 6).Select(i => new HubCaller("c" + i, HubKit.Seeker(user))).ToList();
+
+        foreach (var caller in callers) await HubKit.Hub(caller, groups, registry, clients).OnConnectedAsync();
+
+        Assert.Equal([("c1", HubConnectionRegistry.EvictedEvent)], clients.Sent);
+        Assert.True(callers[0].Aborted);
     }
 
     [Fact]

@@ -36,6 +36,12 @@ public static class OutingRateLimits
     // Traveller profile opens of one user on one IST day (OutingLimits.ProfileOpensPerDay); the key lives ProfileDayTtl.
     public static string ProfileDayKey(Guid userId, DateOnly istDay) => $"profile:day:{userId}:{istDay:yyyyMMdd}";
 
+    // Chat list sync and the afterSeq catch-up read have their own counters, so list refreshes cannot starve a gap fill.
+    public const int ChatSyncPerMinute = 30;
+    public const int ChatCatchupPerMinute = 240;
+    public static string ChatSyncWindowKey(Guid userId, DateTime nowUtc) => $"outing:chatsync:{userId}:{MinuteBucket(nowUtc)}";
+    public static string ChatCatchupWindowKey(Guid userId, DateTime nowUtc) => $"outing:chatcatch:{userId}:{MinuteBucket(nowUtc)}";
+
     public static long MinuteBucket(DateTime nowUtc) => OutingPushKeys.Bucket(nowUtc, 60);
 
     // Refundable route quotas.
@@ -48,7 +54,13 @@ public static class OutingRateLimits
     public static BuddyRateLimit Travel(Guid userId) => new($"outing:travel:{userId}", 30, Hour);
     public static BuddyRateLimit EventCity(Guid userId) => new($"outing:eventcity:{userId}", 30, Day);
     public static BuddyRateLimit Feedback(Guid userId) => new($"outing:feedback:{userId}", OutingLimits.FeedbackPerDay, Day);
-    public static BuddyRateLimit DmRead(Guid userId) => new($"outing:dmread:{userId}", 60, Minute);
+    // Read marks: one busy room cannot spend the budget of the others (room first, then the whole user).
+    public const int DmReadsPerRoomPerMinute = 30;
+    public const int DmReadsPerUserPerMinute = 240;
+    public static BuddyRateLimit DmReadRoom(Guid userId, Guid roomId) => new($"outing:dmread:r:{roomId}:{userId}", DmReadsPerRoomPerMinute, Minute);
+    public static BuddyRateLimit DmReadUser(Guid userId) => new($"outing:dmread:{userId}", DmReadsPerUserPerMinute, Minute);
+    // Replays of an already sent clientMessageId cost no send permit but are bounded here.
+    public static BuddyRateLimit ChatReplay(Guid userId) => new($"outing:chatreplay:{userId}", 60, Minute);
     public static BuddyRateLimit WatchOuting(Guid userId) => new($"outing:watch:{userId}", 60, Minute);
     public static BuddyRateLimit TripRoomSend(Guid userId, Guid roomId) => new($"outing:roomsend:{roomId}:{userId}", 12, Minute);
     public static BuddyRateLimit TripRoomFlood(Guid roomId) => new($"outing:roomflood:{roomId}", 120, Minute);

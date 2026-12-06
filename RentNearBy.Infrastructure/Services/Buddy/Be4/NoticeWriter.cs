@@ -142,15 +142,17 @@ public sealed class NoticeWriter(ApplicationDbContext db, IOutboxSignal? signal 
     {
         var rows = pushes.GroupBy(p => p.Key).Select(g => g.Last()).ToList();
         if (rows.Count == 0) return;
-        await db.Database.ExecuteSqlRawAsync(PushSql,
-        [
-            new NpgsqlParameter("exchange", NpgsqlDbType.Varchar) { Value = OutboxTargets.PushExchange },
-            new NpgsqlParameter("routing", NpgsqlDbType.Varchar) { Value = OutboxTargets.PushRoutingKey },
-            new NpgsqlParameter("keys", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = rows.Select(r => r.Key).ToArray() },
-            new NpgsqlParameter("payloads", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = rows.Select(r => Payload(r)).ToArray() },
-            new NpgsqlParameter("delays", NpgsqlDbType.Array | NpgsqlDbType.Double) { Value = rows.Select(r => Math.Max(0, (r.Delay ?? TimeSpan.Zero).TotalSeconds)).ToArray() },
-        ], ct);
+        await db.Database.ExecuteSqlRawAsync(PushSql, PushParams(rows), ct);
     }
+
+    internal static NpgsqlParameter[] PushParams(IReadOnlyList<PushSpec> rows) =>
+    [
+        new NpgsqlParameter("exchange", NpgsqlDbType.Varchar) { Value = OutboxTargets.PushExchange },
+        new NpgsqlParameter("routing", NpgsqlDbType.Varchar) { Value = OutboxTargets.PushRoutingKey },
+        new NpgsqlParameter("keys", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = rows.Select(r => r.Key).ToArray() },
+        new NpgsqlParameter("payloads", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = rows.Select(r => Payload(r)).ToArray() },
+        new NpgsqlParameter("delays", NpgsqlDbType.Array | NpgsqlDbType.Double) { Value = rows.Select(r => Math.Max(0, (r.Delay ?? TimeSpan.Zero).TotalSeconds)).ToArray() },
+    ];
 
     public void Wake() => signal?.Wake();
 

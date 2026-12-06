@@ -8,6 +8,7 @@ using RentNearBy.Api.Services;
 using RentNearBy.Core.Interfaces.Outings;
 using RentNearBy.Core.Interfaces.Social;
 using RentNearBy.Infrastructure.Services;
+using StackExchange.Redis;
 
 namespace RentNearBy.Api.Extensions;
 
@@ -19,6 +20,10 @@ public static class EdgeExtensions
     public static readonly TimeSpan HubKeepAlive = TimeSpan.FromSeconds(20);
     public static readonly TimeSpan HubClientTimeout = TimeSpan.FromSeconds(60);
     public static readonly TimeSpan HubHandshakeTimeout = TimeSpan.FromSeconds(10);
+    public const long HubStatefulReconnectBytes = 64 * 1024;
+    public const string BackplaneConnectionKey = "Chat:Backplane:RedisConnection";
+    public const string BackplanePrefixKey = "Chat:Backplane:ChannelPrefix";
+    public const string DefaultBackplanePrefix = "rnb-chat";
 
     public static IServiceCollection AddEdge(this IServiceCollection services, IConfiguration configuration)
     {
@@ -26,7 +31,8 @@ public static class EdgeExtensions
         services.TryAddSingleton<HubConnectionRegistry>();
 
         // Configured once, here. A chat message is at most 500 characters, so 8 KB per message is enough.
-        services.AddSignalR(ConfigureHub);
+        var signalR = services.AddSignalR(ConfigureHub);
+        AddBackplane(services, signalR, configuration);
 
         // Banner and notification senders reach the one ChatHub socket through their own hub context type.
         services.AddSingleton<IHubContext<BannerHub>, MergedHubContext<BannerHub>>();
@@ -38,6 +44,38 @@ public static class EdgeExtensions
         return services;
     }
 
+    // Off by default (empty connection = the in-memory hub, one instance). With a Redis connection every instance shares
+    // the hub groups and the revoke bus, so the API can run as N replicas. The app uses WebSockets only (skipNegotiation),
+    // so no sticky session is needed.
+    private static void AddBackplane(IServiceCollection services, ISignalRServerBuilder signalR, IConfiguration configuration)
+    {
+        services.TryAddSingleton<LocalSessionEnder>();
+        services.AddHostedService<HubSessionSweeper>(); // both branches: without a backplane the DB-side revoke has no other path
+        var connection = configuration[BackplaneConnectionKey]?.Trim();
+        if (string.IsNullOrEmpty(connection))
+        {
+            services.TryAddSingleton<IHubRevokeBus, LocalHubRevokeBus>();
+            return;
+        }
+
+        var prefix = configuration[BackplanePrefixKey]?.Trim();
+        if (string.IsNullOrEmpty(prefix)) prefix = DefaultBackplanePrefix;
+        signalR.AddStackExchangeRedis(connection, o => o.Configuration.ChannelPrefix = RedisChannel.Literal(prefix));
+        services.AddSingleton(sp => new RedisHubRevokeBus(connection, prefix,
+            sp.GetRequiredService<LocalSessionEnder>(), sp.GetRequiredService<ILogger<RedisHubRevokeBus>>()));
+        services.AddSingleton<IHubRevokeBus>(sp => sp.GetRequiredService<RedisHubRevokeBus>());
+        services.AddHostedService(sp => sp.GetRequiredService<RedisHubRevokeBus>());
+        services.AddSingleton(sp => new RentNearBy.Infrastructure.Services.Social.RedisUnreadInvalidationSignal(connection, prefix,
+            sp.GetRequiredService<ILogger<RentNearBy.Infrastructure.Services.Social.RedisUnreadInvalidationSignal>>()));
+        services.AddHostedService(sp => sp.GetRequiredService<RentNearBy.Infrastructure.Services.Social.RedisUnreadInvalidationSignal>());
+    }
+
+    // Applied where the hub is mapped (ApiRouteMap): a socket ends with its token.
+    public static void ConfigureHubEndpoint(Microsoft.AspNetCore.Http.Connections.HttpConnectionDispatcherOptions options)
+    {
+        options.CloseOnAuthenticationExpiration = true;
+    }
+
     public static void ConfigureHub(HubOptions options)
     {
         options.MaximumReceiveMessageSize = HubReceiveBytes;
@@ -46,6 +84,7 @@ public static class EdgeExtensions
         options.HandshakeTimeout = HubHandshakeTimeout;
         options.StreamBufferCapacity = 5;
         options.MaximumParallelInvocationsPerClient = 1;
+        options.StatefulReconnectBufferSize = HubStatefulReconnectBytes;
     }
 
     // IHubSessionRevoker is what logout, role change, admin pause and account deletion call after commit: the wrapper

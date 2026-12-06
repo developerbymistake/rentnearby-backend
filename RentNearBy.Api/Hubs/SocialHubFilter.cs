@@ -14,6 +14,9 @@ public sealed class SocialHubFilter : IHubFilter
 
     public static bool IsSocialMethod(string name) => name.StartsWith(Prefix, StringComparison.Ordinal);
 
+    // A send or a read mark is activity: the connection becomes the most recently used one, so the per-user cap evicts an idle socket.
+    public static bool IsActivityMethod(string name) => name is nameof(ChatHub.DmSend) or nameof(ChatHub.DmRead);
+
     public static bool IsSeekerMethod(string name)
         => IsSocialMethod(name) || name is nameof(ChatHub.WatchOuting) or nameof(ChatHub.UnwatchOuting);
 
@@ -29,6 +32,9 @@ public sealed class SocialHubFilter : IHubFilter
                 _ => null,
             };
         }
+        if (invocationContext.Hub is ChatHub && IsActivityMethod(invocationContext.HubMethodName)
+            && Handlers.UsersHandlers.TryGetUserId(invocationContext.Context.User!, out var me))
+            invocationContext.ServiceProvider.GetService<HubConnectionRegistry>()?.Touch(me, invocationContext.Context.ConnectionId);
         return await next(invocationContext);
     }
 }

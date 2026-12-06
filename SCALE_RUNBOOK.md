@@ -116,6 +116,17 @@ Log event 7110 `taxi.due.parked`, 7111 `taxi.due.lag`, 7120 `taxi.match.pass_fai
 |---|---|---|---|---|
 | none | none | none | none | none |
 
+## Chat backplane and replicas (chat regression, BE-SCALE)
+
+- Config `Chat:Backplane:RedisConnection` (env `Chat__Backplane__RedisConnection`), empty = off = the in-memory hub, ONE instance. `Chat:Backplane:ChannelPrefix` (default `rnb-chat`). Set it and SignalR groups and events cross instances; the session revoke (logout, role change, pause, delete) is published on `<prefix>:revoke` and every instance ends its own sockets of that user (`IHubRevokeBus`).
+- Replicas rule: 1 while the backplane is empty; N when it is configured. The in-process caches of the table below, and the hosted services, still need their own solution before N > 1 (see the next section).
+- Sticky sessions are NOT needed: the app connects with `skipNegotiation` and WebSockets only. Never enable long-polling fallback behind several replicas.
+- Traefik: WebSocket idle timeout at least 75 s (server keep-alive 20 s, client timeout 60 s). Rolling deploy: start new, wait for `/health`, then stop old; the app reconnects with jitter and calls sync.
+- A socket ends with its JWT (`CloseOnAuthenticationExpiration`, set where the hub is mapped); the app refreshes the token before reconnecting. The token in the query is read only on `/hubs/*`; other routes use the header.
+- Per user cap: 5 sockets; the least recently active one goes (`HubConnectionRegistry.Touch` on heartbeat or invocation) and receives `ConnectionEvicted` before it is aborted.
+- Redis cost: one channel per `dm_{userId}` and `user_{userId}` group on the backplane; plan Redis memory and CPU for 2 channels x connected users. If Redis is down the backplane drops events (no buffer): after recovery clients must resync (sync endpoint on reconnect / timer). Group size bound: the design assumes about 51 members per room; larger rooms need a SignalR group per room.
+- Capacity to size before turning N > 1 on (not measured): Npgsql `MaxPoolSize` x replicas must stay under Postgres `max_connections`; Redis ops per second of the rate limiters (ChatSend, ChatSync, ChatCatchup, DmRead) plus the backplane publish rate.
+
 ## Single API instance rule (FB-64, D-26)
 
 The API runs as ONE instance. These caches live in the process memory, so a second instance would serve stale values until

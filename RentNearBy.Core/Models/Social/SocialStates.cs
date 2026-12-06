@@ -185,6 +185,21 @@ public static class SocialLiveScopes
 }
 
 // SignalR events of the social chat (always to dm_{userId} groups).
+public static class DmResyncReasons
+{
+    public const string Overflow = "overflow";
+    public const string Restart = "restart";
+    public const string Manual = "manual";
+}
+
+public static class ChatLockReasons
+{
+    public const string None = "none";
+    public const string Left = "left";
+    public const string Removed = "removed";
+    public const string Closed = "closed";
+}
+
 public static class SocialHubEventNames
 {
     public const string DmMessage = "DmMessage";
@@ -194,6 +209,12 @@ public static class SocialHubEventNames
     // Hint {roomId, onlyOwnerSends, ownerName}: the trip owner changed who can send; the app re-reads its room.
     public const string DmRoomSettings = "DmRoomSettings";
     public const string SessionEnded = "SessionEnded";
+    // Hint {roomId, seq, unread}: the caller read a room on another device; this device clears its badge.
+    public const string DmSelfRead = "DmSelfRead";
+    // Hint {reason, retryAfterMs?}: the client must sync its rooms (see DmResyncReasons).
+    public const string DmResync = "DmResync";
+    // Hint {roomId, tripId}: the room's lock, membership or trip window changed; the app re-reads that room.
+    public const string DmRoomRefresh = "DmRoomRefresh";
 
     public static string Group(Guid userId) => $"dm_{userId}";
 }

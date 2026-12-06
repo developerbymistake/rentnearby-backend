@@ -75,6 +75,7 @@ public sealed class UserBlockService(
         }, ct, logger);
 
         if (outcome.Result != BlockResult.Done) return outcome;
+        RentNearBy.Infrastructure.Services.Social.ChatUnreadCache.Invalidate(blockerId, blockedId);
         try
         {
             await tripClosure.OnBlockAsync(blockerId, blockedId);
@@ -93,7 +94,7 @@ public sealed class UserBlockService(
     public async Task<BlockOutcome> UnblockAsync(Guid blockerId, Guid blockedId, CancellationToken ct = default)
     {
         if (blockerId == blockedId) return BlockOutcome.Missing;
-        return await PgRetry.OnceAsync(db, async c =>
+        var outcome = await PgRetry.OnceAsync(db, async c =>
         {
             await using var tx = await db.Database.BeginTransactionAsync(c);
             await LockTimeout.SetAsync(db, c);
@@ -108,6 +109,8 @@ public sealed class UserBlockService(
             await tx.CommitAsync(c);
             return new BlockOutcome(BlockResult.Done, flipped);
         }, ct, logger);
+        RentNearBy.Infrastructure.Services.Social.ChatUnreadCache.Invalidate(blockerId, blockedId);
+        return outcome;
     }
 
     private static Npgsql.NpgsqlParameter Me(Guid id) => FriendDb.Uuid("me", id);

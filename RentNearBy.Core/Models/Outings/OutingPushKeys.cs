@@ -5,6 +5,7 @@ namespace RentNearBy.Core.Models.Outings;
 public static class OutingPushKeys
 {
     public const int ChatBucketSeconds = 60;
+    public const int ChatGroupBucketSeconds = 600;
     public const int JoinBucketSeconds = 300;
     public const int UpdatedBucketSeconds = 900;
     public const int FriendRequestBucketSeconds = 3600 / 5;
@@ -16,7 +17,16 @@ public static class OutingPushKeys
     // One "plan updated" push per member per outing per 15 minutes.
     public static string Updated(Guid tripId, Guid memberId, DateTime nowUtc) => $"planupd:{tripId:N}:{memberId:N}:{Bucket(nowUtc, UpdatedBucketSeconds)}";
 
-    // One chat push per room per receiver per 60 seconds.
+    // One chat push per room per receiver per 60 seconds, and a fresh key once the receiver's read floor (readSeq) moves.
+    public static string Chat(Guid roomId, Guid receiverId, DateTime nowUtc, long readSeq)
+        => $"chat:{roomId:N}:{receiverId:N}:{Bucket(nowUtc, ChatBucketSeconds)}:{readSeq}";
+
+    // Group chat: one push per receiver per read floor per 10 minutes. A new push goes out again once the receiver has read something
+    // or the bucket turns; inside it the next messages collapse (ON CONFLICT DO NOTHING) and the phone tag dm:<room> keeps one line.
+    public static string ChatByRead(Guid roomId, Guid receiverId, long readSeq, DateTime nowUtc)
+        => $"chat:{roomId:N}:{receiverId:N}:r{readSeq}:{Bucket(nowUtc, ChatGroupBucketSeconds)}";
+
+    [Obsolete("Pass the receiver read floor so a push after a read is not dropped.")]
     public static string Chat(Guid roomId, Guid receiverId, DateTime nowUtc) => $"chat:{roomId:N}:{receiverId:N}:{Bucket(nowUtc, ChatBucketSeconds)}";
 
     // At most 5 friend-request pushes per receiver per hour (one per 12 minute bucket).

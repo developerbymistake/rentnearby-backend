@@ -25,7 +25,7 @@ public class SocialVisualDataIntegrationTests(TestDatabase db) : IntegrationTest
     private static SocialChatService Chat(ApplicationDbContext ctx)
     {
         var afterCommit = SocialTestSeams.AfterCommit(ctx);
-        return new(ctx, SocialTestSeams.Limits(10), new NoticeWriter(ctx), afterCommit, TimeProvider.System,
+        return new(ctx, SocialTestSeams.Limits(10), afterCommit, TimeProvider.System,
             NullLogger<SocialChatService>.Instance, SocialTestSeams.GroupChat(ctx, afterCommit), new RentNearBy.Infrastructure.Services.InMemoryRateLimitService(),
             SocialTestSeams.DirectQuota(ctx));
     }

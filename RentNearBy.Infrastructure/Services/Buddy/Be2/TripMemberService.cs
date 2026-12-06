@@ -203,7 +203,7 @@ public sealed class TripMemberService(
             await seats.GiveBackAsync(tripId, c);
             if (via == TripJoinedVia.Link) await OutingInviteLinkService.RotateAfterRemoveAsync(db, tripId, c);
             var shares = (await db.Database.SqlQueryRaw<int>(ShareCountSql, Uuid("trip", tripId), Uuid("user", userId)).ToListAsync(c)).FirstOrDefault();
-            await groupChat.OnMemberGoneAsync(tripId, userId, c);
+            await groupChat.OnMemberGoneAsync(tripId, userId, ChatLockReasons.Removed, c);
             await outingNotices.NeutraliseAsync(userId, tripId, c);
             await notices.UpsertAsync([new NoticeUpsert(userId, NoticeKinds.MemberRemoved, tripId, ownerId)], c);
             await notices.PushAsync([OutingPushCopy.Removed(userId, tripId, trip.Kind, Now)], c);

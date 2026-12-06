@@ -178,7 +178,8 @@ public class OutingLimitsPinTests
         Assert.Equal(TimeSpan.FromSeconds(10), OutingRateLimits.JoinGate(trip).Window);
         Assert.Equal($"outing:join:{trip}", OutingRateLimits.JoinGate(trip).Key);
         Assert.Equal(30, OutingRateLimits.RedeemGate(trip).Max);
-        Assert.Equal(60, OutingRateLimits.DmRead(user).Max);
+        Assert.Equal(240, OutingRateLimits.DmReadUser(user).Max);
+        Assert.Equal(30, OutingRateLimits.DmReadRoom(user, trip).Max);
         Assert.Equal(12, OutingRateLimits.TripRoomSend(user, trip).Max);
         Assert.Equal(120, OutingRateLimits.TripRoomFlood(trip).Max);
         Assert.Equal(5, OutingRateLimits.Feedback(user).Max);

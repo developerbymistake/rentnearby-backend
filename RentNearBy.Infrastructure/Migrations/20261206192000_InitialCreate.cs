@@ -2867,6 +2867,26 @@ namespace RentNearBy.Infrastructure.Migrations
                 });
 
             migrationBuilder.CreateTable(
+                name: "ChatPushPending",
+                columns: table => new
+                {
+                    RoomId = table.Column<Guid>(type: "uuid", nullable: false),
+                    Seq = table.Column<long>(type: "bigint", nullable: false),
+                    CreatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false, defaultValueSql: "now()")
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_ChatPushPending", x => new { x.RoomId, x.Seq });
+                    table.ForeignKey(
+                        name: "FK_ChatPushPending_ChatRooms_RoomId",
+                        column: x => x.RoomId,
+                        principalTable: "ChatRooms",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                })
+                .Annotation("Npgsql:StorageParameter:autovacuum_vacuum_scale_factor", 0.02);
+
+            migrationBuilder.CreateTable(
                 name: "ChatRoomMembers",
                 columns: table => new
                 {
@@ -3397,11 +3417,23 @@ namespace RentNearBy.Infrastructure.Migrations
                 column: "ExpiresAt");
 
             migrationBuilder.CreateIndex(
+                name: "ix_chatmessages_live",
+                table: "ChatMessages",
+                columns: new[] { "RoomId", "Seq" },
+                filter: "\"SystemKind\" IS NULL")
+                .Annotation("Npgsql:IndexInclude", new[] { "ExpiresAt", "SenderId" });
+
+            migrationBuilder.CreateIndex(
                 name: "ux_chatmessages_client",
                 table: "ChatMessages",
                 columns: new[] { "RoomId", "SenderId", "ClientMessageId" },
                 unique: true,
                 filter: "\"ClientMessageId\" IS NOT NULL");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_chatpushpending_created",
+                table: "ChatPushPending",
+                columns: new[] { "CreatedAt", "RoomId", "Seq" });
 
             migrationBuilder.CreateIndex(
                 name: "ix_chatmembers_list",
@@ -5534,6 +5566,9 @@ namespace RentNearBy.Infrastructure.Migrations
 
             migrationBuilder.DropTable(
                 name: "ChatMessages");
+
+            migrationBuilder.DropTable(
+                name: "ChatPushPending");
 
             migrationBuilder.DropTable(
                 name: "ChatRoomMembers");

@@ -175,7 +175,7 @@ public class JoinRulesTests
             OutingPushCopy.Updated(Me, trip, OutingKinds.Event, "Aman Rawat", now),
             OutingPushCopy.Deleted(Me, trip, OutingKinds.Plan, "Aman Rawat"),
             OutingPushCopy.Hidden(Me, trip),
-            OutingPushCopy.ChatMessage(Me, Guid.NewGuid(), OutingKinds.Plan, now),
+            OutingPushCopy.ChatMessage(Me, Guid.NewGuid(), "Neha Bisht", "Kasol weekend", 4, DateTime.UtcNow),
         ];
     }
 
@@ -250,8 +250,8 @@ public class JoinRulesTests
         Assert.Equal(OutingPushCopy.JoinRequest(Owner, trip, OutingKinds.Plan, "A", at).Key,
             OutingPushCopy.JoinRequest(Owner, trip, OutingKinds.Plan, "B", at.AddMinutes(4)).Key);
         var room = Guid.NewGuid();
-        Assert.Equal(OutingPushCopy.ChatMessage(Me, room, OutingKinds.Plan, at).Key, OutingPushCopy.ChatMessage(Me, room, OutingKinds.Plan, at.AddSeconds(50)).Key);
-        Assert.NotEqual(OutingPushCopy.ChatMessage(Me, room, OutingKinds.Plan, at).Key, OutingPushCopy.ChatMessage(Me, room, OutingKinds.Plan, at.AddSeconds(61)).Key);
+        Assert.Equal(OutingPushCopy.ChatMessage(Me, room, "A", "T", 4, at).Key, OutingPushCopy.ChatMessage(Me, room, "B", "T", 4, at).Key);
+        Assert.NotEqual(OutingPushCopy.ChatMessage(Me, room, "A", "T", 4, at).Key, OutingPushCopy.ChatMessage(Me, room, "A", "T", 9, at).Key);
     }
 
     [Fact]

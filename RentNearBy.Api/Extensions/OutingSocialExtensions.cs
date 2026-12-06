@@ -34,6 +34,7 @@ public static class OutingSocialExtensions
         services.AddScoped<IBuddyFeatureJob, OutingJoinExpiryJob>();
         services.AddScoped<IBuddyFeatureJob, ChatExpiryPurgeJob>();
 
+        services.AddHostedService<ChatPushSweepJob>();
         services.AddSingleton<LiveHintGate>();
         services.AddSingleton<Services.BuddyLiveHints>();
         services.AddSingleton<IBuddyLiveHints>(sp => sp.GetRequiredService<Services.BuddyLiveHints>());

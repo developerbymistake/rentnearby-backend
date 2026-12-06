@@ -99,9 +99,10 @@ public static class OutingPushCopy
         "Plan not available", "A plan you joined is no longer available.",
         OutingRoutes.MyOutings, Args(), $"planhid:{N(tripId)}");
 
-    // One per room per receiver per 60 seconds; the tag collapses the room's pushes on the phone. Never the message text.
-    public static PushSpec ChatMessage(Guid toUserId, Guid roomId, string kind, DateTime nowUtc) => new(
-        toUserId, NotificationTypes.SocialTripChatMessage, OutingPushKeys.Chat(roomId, toUserId, nowUtc),
-        "New message", $"New message in your {KindWord(kind)} chat.",
+    // Group chat: the title is the plan or event name, the body names the sender's first name. Never the message text. One push per
+    // receiver per read floor; the tag collapses the room's pushes on the phone.
+    public static PushSpec ChatMessage(Guid toUserId, Guid roomId, string? senderName, string? tripTitle, long readSeq, DateTime nowUtc) => new(
+        toUserId, NotificationTypes.SocialTripChatMessage, OutingPushKeys.ChatByRead(roomId, toUserId, readSeq, nowUtc),
+        string.IsNullOrWhiteSpace(tripTitle) ? "New message" : tripTitle.Trim(), $"{First(senderName)} sent a message",
         OutingRoutes.DmRoom, Args(("roomId", roomId.ToString())), $"dm:{N(roomId)}", Expires: ChatPushLife);
 }

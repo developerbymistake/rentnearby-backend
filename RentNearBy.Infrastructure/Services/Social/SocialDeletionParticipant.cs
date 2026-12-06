@@ -15,6 +15,8 @@ public sealed class SocialDeletionParticipant(ApplicationDbContext db, IHubSessi
 {
     public int Order => 25;
 
+    private readonly List<Guid> _peers = [];
+
     private static readonly string JoinSql = $"""
         WITH r AS (
           UPDATE "TripJoinRequests" SET "Status" = '{JoinRequestStatuses.Cancelled}', "EndedAt" = now()
@@ -25,10 +27,12 @@ public sealed class SocialDeletionParticipant(ApplicationDbContext db, IHubSessi
 
     internal static readonly string RoomsLowSql = $"""
         DELETE FROM "ChatRooms" WHERE "Kind" = '{ChatKinds.Direct}' AND "PairLowId" = @me
+        RETURNING "PairHighId" AS "Value"
         """;
 
     internal static readonly string RoomsHighSql = $"""
         DELETE FROM "ChatRooms" WHERE "Kind" = '{ChatKinds.Direct}' AND "PairHighId" = @me
+        RETURNING "PairLowId" AS "Value"
         """;
 
     private const string SnapshotsSql = """
@@ -46,12 +50,16 @@ public sealed class SocialDeletionParticipant(ApplicationDbContext db, IHubSessi
     public async Task OnDeletingAsync(Guid userId, CancellationToken ct = default)
     {
         await db.Database.ExecuteSqlRawAsync(JoinSql, [Uuid("me", userId)], ct);
-        await db.Database.ExecuteSqlRawAsync(RoomsLowSql, [Uuid("me", userId)], ct);
-        await db.Database.ExecuteSqlRawAsync(RoomsHighSql, [Uuid("me", userId)], ct);
+        _peers.AddRange(await db.Database.SqlQueryRaw<Guid>(RoomsLowSql, Uuid("me", userId)).ToListAsync(ct));
+        _peers.AddRange(await db.Database.SqlQueryRaw<Guid>(RoomsHighSql, Uuid("me", userId)).ToListAsync(ct));
         await db.Database.ExecuteSqlRawAsync(SnapshotsSql, [Uuid("me", userId)], ct);
     }
 
-    // His live chat sockets end after the deletion commits (contract 3.1).
+    // His live chat sockets end after the deletion commits (contract 3.1); the peers of the deleted direct rooms lose that unread.
     public Task AfterCommitAsync(Guid userId, CancellationToken ct = default)
-        => hubSessions is null ? Task.CompletedTask : hubSessions.RevokeAsync(userId, "accountDeleted");
+    {
+        ChatUnreadCache.Invalidate(_peers.Distinct().ToList());
+        _peers.Clear();
+        return hubSessions is null ? Task.CompletedTask : hubSessions.RevokeAsync(userId, "accountDeleted");
+    }
 }

@@ -717,9 +717,29 @@ public static class OutingCompletionSweep
             var ids = await RunBatchWithRetryAsync(db, logger, ct);
             total += ids.Count;
             if (ids.Count > 0) logger.LogInformation("outing.completed {Count} sweep", ids.Count);
+            await HintRoomsAsync(sp, ids, logger);
             if (ids.Count < BatchSize) break;
         }
         return total;
+    }
+
+    // The rooms of the completed plans learn of it (DmRoomRefresh); a failure never stops the sweep, the app re-reads on its next open.
+    internal static async Task HintRoomsAsync(IServiceProvider sp, IReadOnlyList<Guid> tripIds, ILogger logger)
+    {
+        if (tripIds.Count == 0) return;
+        var chat = sp.GetService<RentNearBy.Core.Interfaces.Social.ITripGroupChat>();
+        var after = sp.GetService<RentNearBy.Infrastructure.Services.Social.SocialAfterCommit>();
+        if (chat is null || after is null) return;
+        try
+        {
+            after.Clear();
+            foreach (var id in tripIds) await chat.OnOutingChangedAsync(id, CancellationToken.None);
+            await after.FlushAsync();
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "outing.completed chat hint failed");
+        }
     }
 
     public static Task<IReadOnlyList<Guid>> RunBatchWithRetryAsync(ApplicationDbContext db, ILogger logger, CancellationToken ct)

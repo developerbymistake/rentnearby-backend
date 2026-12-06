@@ -11,6 +11,7 @@ using RentNearBy.Core.Models.Buddy;
 using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Data;
+using RentNearBy.Infrastructure.Services.Social;
 using RentNearBy.Infrastructure.Services.Buddy;
 
 namespace RentNearBy.Infrastructure.Services.Outings;
@@ -28,7 +29,7 @@ public sealed record HideOutcome(bool Found, bool Changed)
 // changes nothing and writes no audit row. Admin path: lock_timeout 3 s.
 public sealed class OutingHideService(
     ApplicationDbContext db, ITripGroupChat groupChat, IOutingNotices notices, INoticeWriter writer, IBuddyLiveHints hints,
-    OutingMetrics metrics, ILogger<OutingHideService> logger)
+    OutingMetrics metrics, ILogger<OutingHideService> logger, SocialAfterCommit? afterCommit = null)
 {
     public const string PushTitle = "Plan not available";
     public const string PushBody = "A plan you joined is no longer available";
@@ -81,6 +82,7 @@ public sealed class OutingHideService(
     private async Task<HideOutcome> ApplyAsync(Guid tripId, bool hidden, Func<CancellationToken, Task> audit, CancellationToken ct)
     {
         HideRow row;
+        afterCommit?.Clear();
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
             await db.Database.ExecuteSqlRawAsync(LockTimeoutSql, ct);
@@ -111,6 +113,7 @@ public sealed class OutingHideService(
             await audit(ct);
             await tx.CommitAsync(ct);
         }
+        if (afterCommit is not null) await afterCommit.FlushAsync(ct);
         if (hidden) writer.Wake();
         await hints.PlanWatchersAsync(tripId, OutingLive.Page);
         var members = new HashSet<Guid>(row.Members ?? []);

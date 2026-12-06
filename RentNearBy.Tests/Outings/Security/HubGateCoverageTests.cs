@@ -1,6 +1,7 @@
 using System.Reflection;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection;
+using RentNearBy.Api.Handlers.Social;
 using RentNearBy.Api.Hubs;
 using RentNearBy.Core.DTOs.Social;
 using RentNearBy.Core.Models.Buddy;
@@ -47,9 +48,11 @@ public class HubGateCoverageTests
         Assert.Equal(type, result.Type);
         Assert.NotNull(result.Data);
         Assert.Equal(1, chat.Sends);
-        // 401 / 403 / 404 keep the permit (a probe is never free); a business refusal gives it back.
+        // 401 / 403 / 404 keep the permits (a probe is never free); a business refusal gives back BOTH: the send permit and the
+        // clientMessageId marker (one permit per user and clientMessageId), so the retry of a message that stored nothing is fresh.
         var keeps = SocialErrorTypes.StatusOf(type) is 401 or 403 or 404;
-        Assert.Equal(keeps ? 0 : 1, limiter.Released.Count);
+        if (keeps) Assert.Empty(limiter.Released);
+        else Assert.Equal(new[] { SocialSendGuard.CidKey(Me, Guid.Parse(Client)), SocialRateLimits.ChatSend(Me).Key }.Order(), limiter.Released.Order());
     }
 
     [Fact]
@@ -61,7 +64,9 @@ public class HubGateCoverageTests
         var result = await Hub().DmSend(Room, Client, "hello", chat, limiter);
 
         Assert.True(result.Ok);
-        Assert.Equal([SocialRateLimits.ChatSend(Me).Key], limiter.Taken);
+        Assert.Equal(SocialSendGuard.CidKey(Me, Guid.Parse(Client)), limiter.Taken[0]);
+        Assert.Equal(SocialRateLimits.ChatSend(Me).Key, limiter.Taken[1]);
+        Assert.Equal(2, limiter.Taken.Count);
         Assert.Empty(limiter.Released);
     }
 
@@ -104,23 +109,28 @@ public class HubGateCoverageTests
         var result = await Hub().DmSend(Room, Client, "hello", chat, limiter);
 
         Assert.Equal(SocialErrorTypes.TooManyRequests, result.Type);
-        Assert.Single(limiter.Released);
+        Assert.Equal(2, chat.Sends);
+        Assert.Equal(2, limiter.Released.Count);
     }
 
     [Fact]
-    public async Task DmRead_is_limited_to_60_a_minute_per_user_and_then_does_no_work()
+    public async Task DmRead_asks_the_room_budget_then_the_user_budget_and_answers_throttled_when_spent()
     {
         var chat = new FakeChat(() => BuddyResult<ChatMessageDto>.Success(new ChatMessageDto()));
         var limiter = new RecordingLimiter();
+        var room = Guid.Parse(Room);
 
-        await Hub().DmRead(Room, 5, chat, limiter);
+        var ok = await Hub().DmRead(Room, 5, chat, limiter);
+        Assert.True(ok.Ok);
         Assert.Equal(1, chat.Reads);
-        Assert.Equal([OutingRateLimits.DmRead(Me).Key], limiter.Taken);
-        Assert.Equal(60, OutingRateLimits.DmRead(Me).Max);
-        Assert.Equal(TimeSpan.FromMinutes(1), OutingRateLimits.DmRead(Me).Window);
+        Assert.Equal([OutingRateLimits.DmReadRoom(Me, room).Key, OutingRateLimits.DmReadUser(Me).Key], limiter.Taken);
+        Assert.Equal(30, OutingRateLimits.DmReadRoom(Me, room).Max);
+        Assert.Equal(240, OutingRateLimits.DmReadUser(Me).Max);
+        Assert.Equal(TimeSpan.FromMinutes(1), OutingRateLimits.DmReadUser(Me).Window);
 
         limiter.Deny.Add("outing:dmread:");
-        await Hub().DmRead(Room, 6, chat, limiter);
+        var throttled = await Hub().DmRead(Room, 6, chat, limiter);
+        Assert.True(throttled.Throttled);
         Assert.Equal(1, chat.Reads);
     }
 
@@ -175,7 +185,10 @@ public class HubGateCoverageTests
 
         Assert.Contains("chat.SendAsync(me, room, client, text ?? string.Empty, Context.ConnectionAborted)", send);
         Assert.Contains("chat.ReadAsync(me, room, seq, Context.ConnectionAborted)", send);
-        Assert.DoesNotContain("ApplicationDbContext", send);
+        // The db is only handed through to the shared guard (one place for REST and hub), never queried by the hub itself.
+        Assert.Equal(1, System.Text.RegularExpressions.Regex.Matches(send, "ApplicationDbContext").Count);
+        Assert.Contains("SocialSendGuard.PreflightAsync(db, me,", send);
+        Assert.DoesNotContain("db.", send);
         Assert.DoesNotContain("SqlQueryRaw", send);
         Assert.DoesNotContain("LockedAt", send);
         Assert.DoesNotContain("HiddenByAdminAt", send);

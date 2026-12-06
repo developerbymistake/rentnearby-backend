@@ -46,6 +46,45 @@ public class SessionCacheTests
     }
 
     [Fact]
+    public async Task The_inactive_check_reads_all_cached_sessions_with_one_multi_key_command_per_batch_and_no_sql()
+    {
+        var redis = new EdgeRedis();
+        var ids = Enumerable.Range(0, SessionCache.LookupBatch + 20).Select(_ => Guid.NewGuid()).ToList();
+        foreach (var id in ids) redis.Strings[SessionCache.Key(id)] = (UserRoles.SeekerId.ToString("N"), 60);
+        await using var db = UnreachableDb();
+
+        var inactive = await new SessionCache(db, new RedisGuarded(redis.Connection)).InactiveAsync(ids, TestContext.Current.CancellationToken);
+
+        Assert.Empty(inactive!);
+        Assert.Equal(["StringGetAsync", "StringGetAsync"], redis.Log);
+    }
+
+    [Fact]
+    public async Task The_inactive_check_says_nothing_when_redis_is_down_and_touches_no_database()
+    {
+        var redis = new EdgeRedis();
+        redis.Down();
+        var guard = new RedisGuarded(redis.Connection);
+        await using var db = UnreachableDb();
+        var cache = new SessionCache(db, guard);
+
+        Assert.Null(await cache.InactiveAsync([Guid.NewGuid()], TestContext.Current.CancellationToken));
+        Assert.True(guard.IsOpen);
+        Assert.Null(await cache.InactiveAsync([Guid.NewGuid()], TestContext.Current.CancellationToken));
+        Assert.Single(redis.Log);
+    }
+
+    [Fact]
+    public async Task The_inactive_check_of_no_ids_does_nothing()
+    {
+        var redis = new EdgeRedis();
+        await using var db = UnreachableDb();
+
+        Assert.Empty((await new SessionCache(db, new RedisGuarded(redis.Connection)).InactiveAsync([], TestContext.Current.CancellationToken))!);
+        Assert.Empty(redis.Log);
+    }
+
+    [Fact]
     public async Task Remove_deletes_the_session_key()
     {
         var redis = new EdgeRedis();

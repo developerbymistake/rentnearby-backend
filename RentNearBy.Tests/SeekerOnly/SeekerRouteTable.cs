@@ -221,6 +221,8 @@ public static class SeekerRouteTable
         "POST /api/v1/social/me/guidelines",
         "GET /api/v1/social/travellers/{userId:guid}",
         "GET /api/v1/social/chat/rooms",
+        "GET /api/v1/social/chat/sync",
+        "POST /api/v1/social/chat/telemetry",
         "GET /api/v1/social/chat/with/{userId:guid}",
         "GET /api/v1/social/chat/trip/{tripId:guid}",
         "GET /api/v1/social/chat/rooms/{roomId:guid}",

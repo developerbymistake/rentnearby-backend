@@ -1,0 +1,16 @@
+{
+  "roomId": "11111111-1111-1111-1111-111111111111",
+  "kind": "T",
+  "roomStatus": "Active",
+  "message": {
+    "seq": 7,
+    "senderId": "22222222-2222-2222-2222-222222222222",
+    "senderName": "Aman",
+    "text": "Hello",
+    "masked": false,
+    "system": null,
+    "createdAt": "2026-12-06T10:00:00Z",
+    "expiresAt": "2026-12-07T10:00:00Z",
+    "clientMessageId": "44444444-4444-4444-4444-444444444444"
+  }
+}

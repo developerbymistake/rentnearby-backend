@@ -114,6 +114,7 @@ public class ProfilePhotoGuardTests
         // Bakhli social: faces of people rows, posts, chats and notice actors (always the PersonFace thumb).
         "RentNearBy.Infrastructure/Services/Buddy/Be4/NoticeReader.cs",
         "RentNearBy.Infrastructure/Services/Social/SocialChatService.cs",
+        "RentNearBy.Infrastructure/Services/Social/SocialChatService.Messages.cs",
         "RentNearBy.Infrastructure/Services/Social/SocialProfileService.cs",
         // Recommended Travellers order only: has a picture or not (IS NULL); the url itself is never selected here.
         "RentNearBy.Infrastructure/Services/People/PeopleSql.cs",

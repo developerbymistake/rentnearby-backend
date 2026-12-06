@@ -17,7 +17,15 @@ public interface ITripGroupChat
     // not grow with the number of outings.
     Task OnMemberGoneFromAsync(Guid userId, IReadOnlyCollection<Guid> tripIds, CancellationToken ct = default);
 
-    // Title, dates, place or seats changed: members refresh the room head.
+    // The same with the reason the leaver sees (ChatLockReasons: left | removed | closed). The default keeps an older implementer
+    // (a test fake) on the plain leave path.
+    Task OnMemberGoneAsync(Guid tripId, Guid userId, string reason, CancellationToken ct = default)
+        => OnMemberGoneAsync(tripId, userId, ct);
+
+    Task OnMemberGoneFromAsync(Guid userId, IReadOnlyCollection<Guid> tripIds, string reason, CancellationToken ct = default)
+        => OnMemberGoneFromAsync(userId, tripIds, ct);
+
+    // Title, dates, place, seats or the completion of the plan changed: members get DmRoomRefresh and re-read the room.
     Task OnOutingChangedAsync(Guid tripId, CancellationToken ct = default);
 
     // Owner delete and account tombstone: the room is closed for everyone.

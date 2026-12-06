@@ -2,14 +2,16 @@ using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Logging.Abstractions;
 using RentNearBy.Api.Hubs;
 using RentNearBy.Core.Interfaces.Social;
+using RentNearBy.Core.Models.Social;
 
 namespace RentNearBy.Tests.Outings.Security;
 
 // R-M18: the request only enqueues. The queue holds 10,000 flushes; one more drops the OLDEST and is counted.
+[Collection(RentNearBy.Tests.Support.ChatProcessStateCollection.Name)]
 public class HubFlushQueueTests
 {
     private static SocialFlushQueue Queue(HubSendLog sink)
-        => new(new SocialHubEvents(sink, NullLogger<SocialHubEvents>.Instance), NullLogger<SocialFlushQueue>.Instance);
+        => new(new SocialHubEvents(sink, NullLogger<SocialHubEvents>.Instance), NullLogger<SocialFlushQueue>.Instance, null, new SocialFlushOptions { Shards = 1 });
 
     private static SocialHubEvent[] Flush(int number) => [new SocialHubEvent(Guid.NewGuid(), "e", number)];
 
@@ -20,7 +22,7 @@ public class HubFlushQueueTests
         while (sink.Log.Count < expected && DateTime.UtcNow < deadline)
             await Task.Delay(20, TestContext.Current.CancellationToken);
         await queue.StopAsync(TestContext.Current.CancellationToken);
-        return sink.Log.Sent.Select(s => (int)s.Args[0]!).ToList();
+        return sink.Log.Sent.Where(s => s.Event == "e").Select(s => (int)s.Args[0]!).ToList();
     }
 
     [Fact]
@@ -50,6 +52,35 @@ public class HubFlushQueueTests
         // Flush 0 (the oldest) is the one that went; 1..10,000 arrive in order.
         Assert.Equal(Enumerable.Range(1, SocialFlushQueue.Capacity), numbers);
         Assert.Equal(1, Interlocked.Read(ref dropped));
+    }
+
+    [Fact]
+    public void The_queue_runs_four_shards_by_default_and_the_options_can_change_it()
+    {
+        var sink = new HubSendLog();
+        var sender = new SocialHubEvents(sink, NullLogger<SocialHubEvents>.Instance);
+        using var def = new SocialFlushQueue(sender, NullLogger<SocialFlushQueue>.Instance);
+        using var two = new SocialFlushQueue(sender, NullLogger<SocialFlushQueue>.Instance, null, new SocialFlushOptions { Shards = 2 });
+        Assert.Equal(SocialFlushQueue.DefaultShards, def.ShardCount);
+        Assert.Equal(2, two.ShardCount);
+    }
+
+    [Fact]
+    public async Task A_drop_sets_the_resync_flag_and_the_hurt_user_gets_one_overflow_resync()
+    {
+        var sink = new HubSendLog();
+        using var queue = new SocialFlushQueue(new SocialHubEvents(sink, NullLogger<SocialHubEvents>.Instance), NullLogger<SocialFlushQueue>.Instance, null,
+            new SocialFlushOptions { Shards = 1, ShardCapacity = 1, OverflowPoll = TimeSpan.FromMilliseconds(10) });
+        var hurt = Guid.NewGuid();
+        await queue.SendAsync([new SocialHubEvent(hurt, "e", 0)]);
+        await queue.SendAsync([new SocialHubEvent(Guid.NewGuid(), "e", 1)]);
+
+        await queue.StartAsync(TestContext.Current.CancellationToken);
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (sink.Log.Count < 2 && DateTime.UtcNow < deadline) await Task.Delay(10, TestContext.Current.CancellationToken);
+        await queue.StopAsync(TestContext.Current.CancellationToken);
+
+        Assert.Contains(sink.Log.Sent, s => s.Event == "DmResync" && s.Target.Contains(SocialHubEventNames.Group(hurt)));
     }
 
     [Fact]

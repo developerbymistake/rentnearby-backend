@@ -47,7 +47,7 @@ public sealed class OutingJoinKit
             new NullTripMoneyCards(), Notices, Chat, AfterCommit, payment, Watch, TimeProvider.System, NullLogger<TripMemberService>.Instance);
         Inbox = new RequestsInboxReader(ctx, payment, TimeProvider.System);
         NoticeReader = new NoticeReader(ctx, payment, TimeProvider.System);
-        ChatService = new SocialChatService(ctx, Limits, Notices, AfterCommit, TimeProvider.System, NullLogger<SocialChatService>.Instance,
+        ChatService = new SocialChatService(ctx, Limits, AfterCommit, TimeProvider.System, NullLogger<SocialChatService>.Instance,
             Chat, Limiter, SocialTestSeams.DirectQuota(ctx));
     }
 

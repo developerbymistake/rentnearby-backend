@@ -127,6 +127,32 @@ internal sealed class FakeChat(Func<BuddyResult<ChatMessageDto>> send) : ISocial
     }
 }
 
+internal sealed class RecordingCallerClients : IHubCallerClients
+{
+    public List<(string Conn, string Method)> Sent { get; } = [];
+    public IClientProxy Client(string connectionId) => new Proxy(this, connectionId);
+    public IClientProxy Caller => throw new NotSupportedException();
+    public IClientProxy Others => throw new NotSupportedException();
+    public IClientProxy All => throw new NotSupportedException();
+    public IClientProxy AllExcept(IReadOnlyList<string> excludedConnectionIds) => throw new NotSupportedException();
+    public IClientProxy Clients(IReadOnlyList<string> connectionIds) => throw new NotSupportedException();
+    public IClientProxy Group(string groupName) => throw new NotSupportedException();
+    public IClientProxy GroupExcept(string groupName, IReadOnlyList<string> excludedConnectionIds) => throw new NotSupportedException();
+    public IClientProxy Groups(IReadOnlyList<string> groupNames) => throw new NotSupportedException();
+    public IClientProxy OthersInGroup(string groupName) => throw new NotSupportedException();
+    public IClientProxy User(string userId) => throw new NotSupportedException();
+    public IClientProxy Users(IReadOnlyList<string> userIds) => throw new NotSupportedException();
+
+    private sealed class Proxy(RecordingCallerClients owner, string conn) : IClientProxy
+    {
+        public Task SendCoreAsync(string method, object?[] args, CancellationToken cancellationToken = default)
+        {
+            owner.Sent.Add((conn, method));
+            return Task.CompletedTask;
+        }
+    }
+}
+
 internal static class HubKit
 {
     public static ClaimsPrincipal Seeker(Guid id) => Caller(id, UserRoles.Seeker);
@@ -138,6 +164,6 @@ internal static class HubKit
         return new ClaimsPrincipal(new ClaimsIdentity(claims, "test"));
     }
 
-    public static ChatHub Hub(HubCaller caller, IGroupManager groups, HubConnectionRegistry? registry = null)
-        => new(registry ?? new HubConnectionRegistry()) { Context = caller, Groups = groups };
+    public static ChatHub Hub(HubCaller caller, IGroupManager groups, HubConnectionRegistry? registry = null, IHubCallerClients? clients = null)
+        => new(registry ?? new HubConnectionRegistry()) { Context = caller, Groups = groups, Clients = clients! };
 }

@@ -18,6 +18,8 @@ public static class SocialEndpoints
         group.MapGet("/travellers/{userId:guid}", ProfileHandlers.GetTraveller).SeekerOnly();
 
         group.MapGet("/chat/rooms", SocialChatHandlers.Rooms).SeekerOnly();
+        group.MapGet("/chat/sync", SocialChatSyncHandlers.Sync).SeekerOnly();
+        group.MapPost("/chat/telemetry", SocialChatTelemetryHandlers.Ingest).SeekerOnly();
         group.MapGet("/chat/with/{userId:guid}", SocialChatHandlers.WithUser).SeekerOnly();
         group.MapGet("/chat/trip/{tripId:guid}", SocialChatHandlers.TripRoom).SeekerOnly();
         group.MapGet("/chat/rooms/{roomId:guid}", SocialChatHandlers.Room).SeekerOnly();

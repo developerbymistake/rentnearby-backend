@@ -17,9 +17,9 @@ public static class SocialPushCopy
 
     private static string Args(params (string Key, string Value)[] pairs) => JsonSerializer.Serialize(pairs.ToDictionary(p => p.Key, p => p.Value));
 
-    // One per room per receiver per minute; the tag collapses the room's pushes on the phone.
-    public static PushSpec DirectMessage(Guid toUserId, Guid roomId, string? senderName, DateTime nowUtc) => new(
-        toUserId, NotificationTypes.SocialChatMessage, OutingPushKeys.Chat(roomId, toUserId, nowUtc),
+    // One per room per receiver per minute and read floor; the tag collapses the room's pushes on the phone.
+    public static PushSpec DirectMessage(Guid toUserId, Guid roomId, string? senderName, long readSeq, DateTime nowUtc) => new(
+        toUserId, NotificationTypes.SocialChatMessage, OutingPushKeys.Chat(roomId, toUserId, nowUtc, readSeq),
         ChatTitle, $"{OutingPushCopy.First(senderName)} sent you a message",
         UserNotificationRoutes.DmRoom, Args(("roomId", roomId.ToString())), $"dm:{N(roomId)}", Expires: ChatPushLife);
 

@@ -3710,6 +3710,11 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     b.HasIndex(new[] { "ExpiresAt" }, "ix_chatmessages_expiry");
 
+                    b.HasIndex(new[] { "RoomId", "Seq" }, "ix_chatmessages_live")
+                        .HasFilter("\"SystemKind\" IS NULL");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "RoomId", "Seq" }, "ix_chatmessages_live"), new[] { "ExpiresAt", "SenderId" });
+
                     b.HasIndex(new[] { "RoomId", "SenderId", "ClientMessageId" }, "ux_chatmessages_client")
                         .IsUnique()
                         .HasFilter("\"ClientMessageId\" IS NOT NULL");
@@ -3718,6 +3723,28 @@ namespace RentNearBy.Infrastructure.Migrations
                         {
                             t.HasCheckConstraint("ck_chatmessages_system", "\"SystemKind\" IS NULL OR \"SystemKind\" IN ('joined', 'left', 'sendmode')");
                         });
+                });
+
+            modelBuilder.Entity("RentNearBy.Core.Entities.Social.ChatPushPending", b =>
+                {
+                    b.Property<Guid>("RoomId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("Seq")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("now()");
+
+                    b.HasKey("RoomId", "Seq");
+
+                    b.HasIndex(new[] { "CreatedAt", "RoomId", "Seq" }, "ix_chatpushpending_created");
+
+                    b.ToTable("ChatPushPending", (string)null);
+
+                    b.HasAnnotation("Npgsql:StorageParameter:autovacuum_vacuum_scale_factor", 0.02);
                 });
 
             modelBuilder.Entity("RentNearBy.Core.Entities.Social.ChatRoom", b =>
@@ -7957,6 +7984,15 @@ namespace RentNearBy.Infrastructure.Migrations
                 });
 
             modelBuilder.Entity("RentNearBy.Core.Entities.Social.ChatMessage", b =>
+                {
+                    b.HasOne("RentNearBy.Core.Entities.Social.ChatRoom", null)
+                        .WithMany()
+                        .HasForeignKey("RoomId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("RentNearBy.Core.Entities.Social.ChatPushPending", b =>
                 {
                     b.HasOne("RentNearBy.Core.Entities.Social.ChatRoom", null)
                         .WithMany()

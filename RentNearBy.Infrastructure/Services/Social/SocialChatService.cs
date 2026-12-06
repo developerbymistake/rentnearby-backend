@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -23,17 +24,19 @@ namespace RentNearBy.Infrastructure.Services.Social;
 // and hub: membership, the outing write state (completed chat open 48 h), the sender hold and the owner-only mode are its
 // predicates. A trip-room send writes ONE ChatRooms row + the message + the sender's own member row; receivers' unread is
 // computed (LastSeq vs LastReadSeq / JoinedSeq / FirstLiveSeq), never written per member.
-public sealed class SocialChatService(
-    ApplicationDbContext db, ISeekerLimits seekerLimits, INoticeWriter notices, SocialAfterCommit afterCommit,
+public sealed partial class SocialChatService(
+    ApplicationDbContext db, ISeekerLimits seekerLimits, SocialAfterCommit afterCommit,
     TimeProvider clock, ILogger<SocialChatService> logger, ITripGroupChat groupChat, IRateLimitService limiter,
-    IDirectTextQuota directQuota) : ISocialChatService
+    IDirectTextQuota directQuota, IChatPushClaim? pushClaim = null) : ISocialChatService
 {
+    private readonly IChatPushClaim _pushClaim = pushClaim ?? new DbChatPushClaim(db);
+
     // The caller is a live member of room {room}.
     public static string MemberOf(string room) =>
         $"""EXISTS (SELECT 1 FROM "ChatRoomMembers" mo WHERE mo."RoomId" = {room} AND mo."UserId" = @me AND mo."LeftAt" IS NULL)""";
 
     // The caller is still an active seeker (role change or pause refuses with the socket still open).
-    public static readonly string SeekerSql = $"""EXISTS (SELECT 1 FROM "Users" su WHERE su."Id" = @me AND {ActiveSeeker("su")})""";
+    public static string SeekerSql => $"""EXISTS (SELECT 1 FROM "Users" su WHERE su."Id" = @me AND {ActiveSeeker("su")})""";
 
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
 
@@ -45,7 +48,7 @@ public sealed class SocialChatService(
     };
 
     // A plan / event room takes no message: the outing is hidden, locked, deleted, or completed more than 48 h ago.
-    public static readonly string TripReadOnlySql = $"""
+    public static string TripReadOnlySql => $"""
         (r."Kind" = '{ChatKinds.Trip}' AND NOT EXISTS (
            SELECT 1 FROM "Trips" wt WHERE wt."Id" = r."TripId" AND wt."HiddenByAdminAt" IS NULL AND wt."LockedAt" IS NULL
              AND (wt."State" = '{OutingStates.Active}'
@@ -56,146 +59,6 @@ public sealed class SocialChatService(
     public const string HeldSql = """
         EXISTS (SELECT 1 FROM "Users" hu WHERE hu."Id" = @me AND hu."FriendRequestsHeldUntil" > now())
         """;
-
-    // Unread of one member row (alias mu): computed for trip rooms, stored for direct rooms. A trip-room message of a sender in a
-    // block with the member (either way) is hidden from him, so it is not unread either; the count runs only for a member who
-    // has any block row.
-    private static readonly string UnreadOf = $"""
-        (CASE WHEN r."Kind" = '{ChatKinds.Trip}' THEN GREATEST(0, r."LastSeq" - GREATEST(mu."LastReadSeq", mu."JoinedSeq", r."FirstLiveSeq" - 1)
-                - (CASE WHEN EXISTS (SELECT 1 FROM "UserBlocks" ua WHERE ua."BlockerId" = mu."UserId")
-                              OR EXISTS (SELECT 1 FROM "UserBlocks" ua WHERE ua."BlockedId" = mu."UserId")
-                        THEN (SELECT count(*) FROM "ChatMessages" bx
-                              WHERE bx."RoomId" = r."Id" AND bx."Seq" > GREATEST(mu."LastReadSeq", mu."JoinedSeq", r."FirstLiveSeq" - 1)
-                                AND bx."SenderId" IS NOT NULL AND {BlockedEitherWay("mu.\"UserId\"", "bx.\"SenderId\"")})
-                        ELSE 0 END))::int
-              ELSE mu."UnreadCount" END)
-        """;
-
-    // ------------------------------------------------------------------ unread
-
-    private static readonly string UnreadSql = $"""
-        SELECT mu."UserId",
-               COALESCE(sum({UnreadOf}) FILTER (WHERE mu."ListBucket" = '{ChatBuckets.People}'), 0)::int AS "People",
-               COALESCE(sum({UnreadOf}) FILTER (WHERE mu."ListBucket" = '{ChatBuckets.Trips}'), 0)::int AS "Trips",
-               COALESCE(sum({UnreadOf}) FILTER (WHERE mu."ListBucket" = '{ChatBuckets.Requests}'), 0)::int AS "Requests"
-        FROM "ChatRoomMembers" mu
-        JOIN "ChatRooms" r ON r."Id" = mu."RoomId"
-        WHERE mu."UserId" = ANY(@users) AND mu."LeftAt" IS NULL AND (mu."UnreadCount" > 0 OR mu."ListBucket" = '{ChatBuckets.Trips}')
-        GROUP BY mu."UserId"
-        """;
-
-    public static async Task<Dictionary<Guid, ChatUnreadDto>> UnreadManyAsync(ApplicationDbContext db, IReadOnlyCollection<Guid> users, CancellationToken ct = default)
-    {
-        if (users.Count == 0) return [];
-        var rows = await db.Database.SqlQueryRaw<UnreadRow>(UnreadSql, Uuids("users", users.Distinct().ToArray())).ToListAsync(ct);
-        return rows.ToDictionary(r => r.UserId, r => new ChatUnreadDto
-        {
-            People = r.People, Trips = r.Trips, Requests = r.Requests, Total = r.People + r.Trips + r.Requests,
-        });
-    }
-
-    public static async Task<ChatUnreadDto> UnreadAsync(ApplicationDbContext db, Guid me, CancellationToken ct = default)
-        => (await UnreadManyAsync(db, [me], ct)).GetValueOrDefault(me) ?? new ChatUnreadDto();
-
-    // ------------------------------------------------------------------ rooms
-
-    // Both face arrays read the same members in the same order (photo first), so photo i and name i are one person. A member in
-    // a block with the caller is left out.
-    private static readonly string FacesFrom = $"""
-        FROM "ChatRoomMembers" x JOIN "Users" u2 ON u2."Id" = x."UserId"
-                     WHERE x."RoomId" = r."Id" AND x."LeftAt" IS NULL AND x."UserId" <> @me AND r."Kind" = '{ChatKinds.Trip}'
-                       AND NOT {BlockedEitherWay("@me", "x.\"UserId\"")}
-                     ORDER BY (NULLIF(btrim(u2."ProfilePhotoUrl"), '') IS NULL), x."JoinedSeq", x."UserId" LIMIT {SocialLimits.RoomFacesMax}
-        """;
-
-    internal static readonly string RoomSelect = $"""
-        SELECT r."Id" AS "RoomId", r."Kind", r."Status", r."RequestedByUserId", r."LastSeq", r."LastPreview", r."LastMessageAt", r."TripId",
-               r."BlockedAt", r."OnlyOwnerSends", t."OwnerUserId" AS "TripOwnerId", COALESCE(ou."Name", '') AS "TripOwnerName",
-               mm."LastReadSeq", {UnreadOf.Replace("mu.", "mm.")} AS "UnreadCount", mm."SortAt", mm."LeftAt", mm."SentCount", mm."Muted",
-               (CASE WHEN r."Kind" = '{ChatKinds.Trip}' THEN COALESCE(r."LastMessageAt", r."CreatedAt") ELSE mm."SortAt" END) AS "ListAt",
-               peer."Id" AS "PeerId", COALESCE(peer."Name", '') AS "PeerName",
-               (CASE WHEN peer."Id" IS NOT NULL AND {FriendSql.AreFriends("@me", "peer.\"Id\"")} THEN peer."Username" END) AS "PeerUsername",
-               EXISTS (SELECT 1 FROM "ChatMessages" lm WHERE lm."RoomId" = r."Id" AND lm."Seq" = r."LastSeq" AND lm."SenderId" IS NOT NULL
-                       AND lm."SenderId" <> @me AND {BlockedEitherWay("@me", "lm.\"SenderId\"")}) AS "LastSenderBlocked",
-               peer."ProfilePhotoUrl" AS "PeerPhoto", pp."HomeCityName" AS "PeerHomeCity", pp."Gender" AS "PeerGender", pm."LastReadSeq" AS "PeerLastReadSeq",
-               (peer."Id" IS NOT NULL AND {FriendSql.AreFriends("@me", "peer.\"Id\"")}) AS "PeerIsFriend",
-               t."Title" AS "TripTitle", t."Kind" AS "TripKind", {TripReadOnlySql} AS "ReadOnly",
-               (SELECT count(*) FROM "ChatRoomMembers" x WHERE x."RoomId" = r."Id" AND x."LeftAt" IS NULL)::int AS "MemberCount",
-               t."CityKey" AS "TripCityKey",
-               ARRAY(SELECT u2."ProfilePhotoUrl" {FacesFrom}) AS "MemberPhotos",
-               ARRAY(SELECT COALESCE(u2."Name", '') {FacesFrom}) AS "MemberNames"
-        FROM "ChatRoomMembers" mm
-        JOIN "ChatRooms" r ON r."Id" = mm."RoomId"
-        LEFT JOIN "ChatRoomMembers" pm ON r."Kind" = '{ChatKinds.Direct}' AND pm."RoomId" = r."Id" AND pm."UserId" <> @me
-        LEFT JOIN "Users" peer ON peer."Id" = pm."UserId"
-        LEFT JOIN "UserProfiles" pp ON pp."UserId" = peer."Id"
-        LEFT JOIN "Trips" t ON t."Id" = r."TripId"
-        LEFT JOIN "Users" ou ON ou."Id" = t."OwnerUserId"
-        WHERE mm."UserId" = @me
-        """;
-
-    private const string ListFilter = """ AND mm."ListBucket" = @bucket""";
-    internal const string ListKeyset = """ AND (mm."SortAt", mm."RoomId") < (@at, @id)""";
-    internal const string ListOrder = """ ORDER BY mm."SortAt" DESC, mm."RoomId" DESC LIMIT @take""";
-    // Trip rooms are ordered by the room's last message (a send never writes the members' SortAt).
-    private const string TripKeyset = """ AND (COALESCE(r."LastMessageAt", r."CreatedAt"), r."Id") < (@at, @id)""";
-    private const string TripOrder = """ ORDER BY COALESCE(r."LastMessageAt", r."CreatedAt") DESC, r."Id" DESC LIMIT @take""";
-    private const string ByIdFilter = """ AND r."Id" = @room""";
-    private const string ByTripFilter = """ AND r."TripId" = @trip AND r."Kind" = 'T'""";
-
-    // The Unread chip, the Friends chip and the name search, inside the caller's own bucket rows. Unread is the DTO's
-    // Unread > 0 (a left room has none); the search matches the peer's name, for trips the title of a room not left.
-    internal static string RoomsSql(string bucket, bool after, bool unread = false, bool friends = false, bool search = false)
-    {
-        var trips = bucket == ChatBuckets.Trips;
-        var filter = ListFilter;
-        if (unread) filter += $""" AND mm."LeftAt" IS NULL AND {UnreadOf.Replace("mu.", "mm.")} > 0""";
-        if (friends && !trips) filter += $""" AND peer."Id" IS NOT NULL AND {FriendSql.AreFriends("@me", "peer.\"Id\"")}""";
-        if (search) filter += trips ? """ AND mm."LeftAt" IS NULL AND t."Title" ILIKE @q""" : """ AND peer."Name" ILIKE @q""";
-        return RoomSelect + filter + (!after ? string.Empty : trips ? TripKeyset : ListKeyset) + (trips ? TripOrder : ListOrder);
-    }
-
-    public async Task<RoomsPageDto> RoomsAsync(Guid me, string bucket, (DateTime At, Guid Id)? cursor, int limit, CancellationToken ct = default,
-        bool unread = false, bool friends = false, string? q = null)
-    {
-        var ps = new List<object> { Uuid("me", me), Text("bucket", bucket), Int("take", limit + 1) };
-        if (cursor is { } c)
-        {
-            ps.Add(At("at", c.At));
-            ps.Add(Uuid("id", c.Id));
-        }
-        var trips = bucket == ChatBuckets.Trips;
-        var like = ListSearch.Pattern(q);
-        if (like is not null) ps.Add(Text("q", like));
-        var sql = RoomsSql(bucket, cursor is not null, unread, friends, like is not null);
-        var rows = await db.Database.SqlQueryRaw<RoomRow>(sql, ps.ToArray()).ToListAsync(ct);
-        var page = rows.Take(limit).ToList();
-        var limits = await seekerLimits.GetAsync(me, ct);
-        var spent = !trips && await DirectSpentAsync(me, limits, ct);
-        var freeText = trips ? null : FreeTextOf(limits, spent);
-        return new RoomsPageDto
-        {
-            Items = page.Select(r => ToRoom(r, me, limits.IsPlus, TripFree(limits), DirectFree(limits), spent, freeText)).ToList(),
-            NextCursor = KeysetCursor.EncodeLast(page, rows.Count > limit, r => r.ListAt, r => r.RoomId),
-            Unread = await UnreadAsync(db, me, ct),
-            FreeText = freeText,
-        };
-    }
-
-    public async Task<ChatRoomDto?> RoomAsync(Guid me, Guid roomId, CancellationToken ct = default)
-    {
-        var limits = await seekerLimits.GetAsync(me, ct);
-        return await RoomAsync(me, roomId, limits, null, ct);
-    }
-
-    private async Task<ChatRoomDto?> RoomAsync(Guid me, Guid roomId, SeekerLimits limits, bool? directSpent, CancellationToken ct)
-    {
-        var r = (await db.Database.SqlQueryRaw<RoomRow>(RoomSelect + ByIdFilter, Uuid("me", me), Uuid("room", roomId)).ToListAsync(ct)).FirstOrDefault();
-        if (r is null) return null;
-        var direct = r.Kind == ChatKinds.Direct;
-        var spent = direct && (directSpent ?? await DirectSpentAsync(me, limits, ct));
-        return ToRoom(r, me, limits.IsPlus, TripFree(limits), DirectFree(limits), spent, direct ? FreeTextOf(limits, spent) : null);
-    }
 
     // The day's free Direct text is used up (never asked for a sender who sends freely): one counter read.
     private async Task<bool> DirectSpentAsync(Guid me, SeekerLimits limits, CancellationToken ct)
@@ -218,26 +81,36 @@ public sealed class SocialChatService(
     private async Task<DirectTextSlot?> TakeDirectAsync(Guid me, Guid clientMessageId, SeekerLimits limits, CancellationToken ct)
         => DirectFree(limits) ? null : await directQuota.TakeAsync(me, clientMessageId, ct);
 
-    // stored: the message is in the room (by this call or by its twin with the same client id).
-    private async Task SettleDirectAsync(Guid me, Guid clientMessageId, DirectTextSlot? slot, bool stored)
+    // stored: the message is in the room (by this call or by its twin with the same client id). The message is committed by now:
+    // a counter-store failure here is logged and counted, never thrown.
+    internal async Task SettleDirectAsync(Guid me, Guid clientMessageId, DirectTextSlot? slot, bool stored)
     {
         if (slot is not { } s) return;
-        if (!stored && s.State == DirectTextTake.Taken) await directQuota.ReleaseAsync(me, clientMessageId, s.Day);
-        else if (stored && s.State is DirectTextTake.Held or DirectTextTake.Unknown) await directQuota.TakeAsync(me, clientMessageId);
+        try
+        {
+            if (!stored && s.State == DirectTextTake.Taken) await directQuota.ReleaseAsync(me, clientMessageId, s.Day);
+            else if (stored && s.State is DirectTextTake.Held or DirectTextTake.Unknown) await directQuota.TakeAsync(me, clientMessageId);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Direct text counter settle failed for user {UserId}", me);
+            ChatMetrics.Failed("directquota");
+        }
     }
 
     // The database refused a slot the counter store had granted: texts stored while the store was down go back into it.
-    private Task RestoreDirectAsync(Guid me, DirectTextSlot? slot, BuddyResult<ChatMessageDto>? result, CancellationToken ct)
-        => slot is { State: DirectTextTake.Taken } && result is { Ok: false, ErrorType: SocialErrorTypes.PlusRequired }
-            ? directQuota.RestoreAsync(me, ct)
-            : Task.CompletedTask;
-
-    public async Task<ChatRoomDto?> TripRoomAsync(Guid me, Guid tripId, CancellationToken ct = default)
+    internal async Task RestoreDirectAsync(Guid me, DirectTextSlot? slot, BuddyResult<ChatMessageDto>? result, CancellationToken ct)
     {
-        var r = (await db.Database.SqlQueryRaw<RoomRow>(RoomSelect + ByTripFilter, Uuid("me", me), Uuid("trip", tripId)).ToListAsync(ct)).FirstOrDefault();
-        if (r is null) return null;
-        var limits = await seekerLimits.GetAsync(me, ct);
-        return ToRoom(r, me, limits.IsPlus, TripFree(limits), DirectFree(limits));
+        if (slot is not { State: DirectTextTake.Taken } || result is not { Ok: false, ErrorType: SocialErrorTypes.PlusRequired }) return;
+        try
+        {
+            await directQuota.RestoreAsync(me, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Direct text counter restore failed for user {UserId}", me);
+            ChatMetrics.Failed("directquota");
+        }
     }
 
     // freeText: the day fact of the caller's free Direct text, put on Direct rooms only (the page / room read computes it once).
@@ -280,6 +153,7 @@ public sealed class SocialChatService(
             // The last line is from someone in a block with the caller: his messages page hides it, so the list does too.
             Preview = r.LastSenderBlocked ? null : r.LastPreview,
             CanSend = locked == ChatLocks.None,
+            LockReason = trip && locked == ChatLocks.Left ? r.GoneReason ?? ChatLockReasons.Left : null,
             Lock = locked,
             FreeText = direct ? freeText : null,
         };
@@ -447,6 +321,7 @@ public sealed class SocialChatService(
                 : BuddyResult<StartedChatDto>.Fail(SocialErrorTypes.PersonNotFound);
         }
         if (outcome.Error is { Ok: false } failed) return BuddyResult<StartedChatDto>.Fail(failed.ErrorType!, failed.ErrorData);
+        await FanOutAfterCommitAsync(me, outcome.Room!.Value, outcome.Error!.Value!, myName, withEvents: false);
         await afterCommit.FlushAsync(ct);
         var room = await RoomAsync(me, outcome.Room!.Value, ct);
         return BuddyResult<StartedChatDto>.Success(new StartedChatDto { Room = room!, Message = outcome.Error!.Value! });
@@ -520,9 +395,11 @@ public sealed class SocialChatService(
          AND NOT EXISTS (SELECT 1 FROM "Trips" ot WHERE ot."Id" = r."TripId" AND ot."OwnerUserId" = @me))
         """;
 
+    // B5: the message time is taken inside the statement that wins the room lock (clock_timestamp, not the transaction start) and the
+    // insert reuses it, so time follows seq. Seq stays the only order key.
     internal static readonly string BumpSql = $"""
         WITH old AS (SELECT r0."Status" FROM "ChatRooms" r0 WHERE r0."Id" = @room)
-        UPDATE "ChatRooms" r SET "LastSeq" = r."LastSeq" + 1, "LastMessageAt" = now(), "LastPreview" = @preview,
+        UPDATE "ChatRooms" r SET "LastSeq" = r."LastSeq" + 1, "LastMessageAt" = clock_timestamp(), "LastPreview" = @preview,
                "Status" = CASE WHEN r."Status" = '{ChatRoomStatuses.Request}' AND r."RequestedByUserId" <> @me THEN '{ChatRoomStatuses.Active}' ELSE r."Status" END
         WHERE r."Id" = @room AND {MemberOf("r.\"Id\"")} AND {SeekerSql}
           AND NOT (r."Status" = '{ChatRoomStatuses.Request}' AND r."RequestedByUserId" = @me AND r."LastSeq" >= 1 AND NOT @plus)
@@ -553,28 +430,35 @@ public sealed class SocialChatService(
         RETURNING m."SentCount" AS "SentCount", (SELECT old."LastReadSeq" FROM old) AS "ReadBefore"
         """;
 
-    // Group ticks: every live member of a trip room with the lowest read mark among them. A sender's own send lifts his mark
-    // past his message, so this one value serves every viewer.
-    private static readonly string TripReadFloorSql = $"""
-        SELECT m."UserId", min(m."LastReadSeq") OVER () AS "Floor"
+    // After the commit, one read for both room kinds: the live members with whether each gets a push. Trip rooms: a member in a block
+    // with the sender (either way) gets no event and no push; a muted member gets the event but no push; NotifyMessages does not
+    // silence a trip room (P9). Direct rooms: the receiver's NotifyMessages switch and his per-room mute. The send already authorized
+    // the sender, so a sender who left right after sending must not suppress the receivers' push (also used by the sweep job).
+    internal static readonly string RoomFanSql = $"""
+        SELECT m."UserId", r."Kind", r."Status", (r."BlockedAt" IS NOT NULL) AS "Blocked", t."Kind" AS "TripKind",
+               t."Title" AS "TripTitle", m."LastReadSeq" AS "ReadSeq",
+               (m."UserId" <> @me AND m."LastReadSeq" < @seq AND NOT m."Muted" AND (r."Kind" = '{ChatKinds.Trip}' OR COALESCE(p."NotifyMessages", FALSE))) AS "Push"
         FROM "ChatRoomMembers" m
-        WHERE m."RoomId" = @room AND m."LeftAt" IS NULL AND {MemberOf("m.\"RoomId\"")}
+        JOIN "ChatRooms" r ON r."Id" = m."RoomId"
+        LEFT JOIN "Trips" t ON t."Id" = r."TripId"
+        LEFT JOIN "UserProfiles" p ON p."UserId" = m."UserId"
+        WHERE m."RoomId" = @room AND m."LeftAt" IS NULL AND m."JoinedSeq" < @seq
+          AND (r."Kind" <> '{ChatKinds.Trip}' OR NOT {BlockedEitherWay("@me", "m.\"UserId\"")})
         """;
 
-    // Trip rooms: ONE read of the receivers, no member write. A member in a block with the sender (either way) gets no event and
-    // no push; a muted member gets the event but no push. NotifyMessages does not silence a trip room (P9): only Muted does.
-    private static readonly string TripReceiversSql = $"""
-        SELECT m."UserId", (m."UserId" <> @me AND NOT m."Muted") AS "Push"
-        FROM "ChatRoomMembers" m
-        WHERE m."RoomId" = @room AND m."LeftAt" IS NULL AND NOT {BlockedEitherWay("@me", "m.\"UserId\"")} AND {MemberOf("@room")}
-        """;
-
-    private static readonly string InsertMessageSql = $"""
-        INSERT INTO "ChatMessages" ("RoomId", "Seq", "SenderId", "ClientMessageId", "Body", "Masked", "CreatedAt", "ExpiresAt")
-        SELECT @room, @seq, @me, @client, @body, @masked, now(), now() + make_interval(secs => @life)
-        WHERE {MemberOf("@room")}
-        ON CONFLICT ("RoomId", "SenderId", "ClientMessageId") WHERE "ClientMessageId" IS NOT NULL DO NOTHING
-        RETURNING "CreatedAt", "ExpiresAt"
+    // The message and its push marker in ONE statement and the message's own transaction: a crash after the commit leaves the marker
+    // for ChatPushSweepJob. No message row (client id replay) = no marker. @pending is false for a blocked room (nothing is pushed).
+    internal static readonly string InsertMessageSql = $"""
+        WITH ins AS (
+          INSERT INTO "ChatMessages" ("RoomId", "Seq", "SenderId", "ClientMessageId", "Body", "Masked", "CreatedAt", "ExpiresAt")
+          SELECT @room, @seq, @me, @client, @body, @masked, r."LastMessageAt", r."LastMessageAt" + make_interval(secs => @life)
+          FROM "ChatRooms" r WHERE r."Id" = @room AND {MemberOf("@room")}
+          ON CONFLICT ("RoomId", "SenderId", "ClientMessageId") WHERE "ClientMessageId" IS NOT NULL DO NOTHING
+          RETURNING "CreatedAt", "ExpiresAt"),
+        pend AS (
+          INSERT INTO "ChatPushPending" ("RoomId", "Seq") SELECT @room, @seq FROM ins WHERE @pending
+          ON CONFLICT ("RoomId", "Seq") DO NOTHING)
+        SELECT "CreatedAt", "ExpiresAt" FROM ins
         """;
 
     // A reply (or a decline) brings the waiting first message back to the normal 24 hour life.
@@ -593,13 +477,6 @@ public sealed class SocialChatService(
         RETURNING m."UserId" AS "Value"
         """;
 
-    // Direct rooms: the receiver's NotifyMessages switch and his per-room mute (in the receiver statement).
-    private static readonly string NotifySql = $"""
-        SELECT p."UserId" AS "Value" FROM "UserProfiles" p
-        JOIN "ChatRoomMembers" cm ON cm."RoomId" = @room AND cm."UserId" = p."UserId" AND NOT cm."Muted"
-        WHERE p."UserId" = ANY(@users) AND p."NotifyMessages" AND {MemberOf("@room")}
-        """;
-
     // Spec 25: every send (first message, a receiver's reply, a trip group line) needs the accepted guidelines, checked before
     // any limit is charged and before anything is stored.
     public async Task<BuddyResult<ChatMessageDto>> SendAsync(Guid me, Guid roomId, Guid clientMessageId, string text, CancellationToken ct = default)
@@ -611,14 +488,19 @@ public sealed class SocialChatService(
 
     private async Task<BuddyResult<ChatMessageDto>> SendCoreAsync(Guid me, Guid roomId, Guid clientMessageId, string text, CancellationToken ct)
     {
+        var started = Stopwatch.GetTimestamp();
         var clean = CleanText(text);
-        if (clean is null) return BuddyResult<ChatMessageDto>.Fail(SocialErrorTypes.TextTooLong);
+        if (clean is null) return Refused(BuddyResult<ChatMessageDto>.Fail(SocialErrorTypes.TextTooLong));
         var replay = await ReplayAsync(me, roomId, clientMessageId, ct);
-        if (replay != null) return BuddyResult<ChatMessageDto>.Success(replay);
+        if (replay != null)
+        {
+            await RepublishAsync(me, roomId, replay);
+            return BuddyResult<ChatMessageDto>.Success(replay);
+        }
         // Trip rooms: the flood gates (per sender, per room) before any transaction; no network call inside it.
         var pre = (await db.Database.SqlQueryRaw<StateRow>(StateSql, Uuid("me", me), Uuid("room", roomId)).ToListAsync(ct)).FirstOrDefault();
-        if (pre is null) return BuddyResult<ChatMessageDto>.Fail(SocialErrorTypes.RoomNotFound);
-        if (Refusal(pre) is { } refused) return BuddyResult<ChatMessageDto>.Fail(refused, RefusalData(refused, pre));
+        if (pre is null) return Refused(BuddyResult<ChatMessageDto>.Fail(SocialErrorTypes.RoomNotFound));
+        if (Refusal(pre) is { } refused) return Refused(BuddyResult<ChatMessageDto>.Fail(refused, RefusalData(refused, pre)));
         if (pre.Kind == ChatKinds.Trip)
         {
             var flood = OutingRateLimits.TripRoomFlood(roomId);
@@ -629,14 +511,14 @@ public sealed class SocialChatService(
                 var data = gate.Key == flood.Key && taken.RetryAfter is { } wait
                     ? new { scope = "room", retryAfterSeconds = RateLimitRetry.Seconds(wait) }
                     : RateLimitRetry.Data(taken.RetryAfter, gate.Window);
-                return BuddyResult<ChatMessageDto>.Fail(SocialErrorTypes.TooManyRequests, data);
+                return Refused(BuddyResult<ChatMessageDto>.Fail(SocialErrorTypes.TooManyRequests, data));
             }
         }
         var limits = await seekerLimits.GetAsync(me, ct);
         var myName = await MyNameAsync(me, ct);
         var slot = pre.Kind == ChatKinds.Direct ? await TakeDirectAsync(me, clientMessageId, limits, ct) : null;
         _senderCaughtUp = null;
-        if (slot is { State: DirectTextTake.Spent } gone) return DirectTextSpent(gone.ResetsAtUtc);
+        if (slot is { State: DirectTextTake.Spent } gone) return Refused(DirectTextSpent(gone.ResetsAtUtc));
         BuddyResult<ChatMessageDto> result;
         try
         {
@@ -664,8 +546,11 @@ public sealed class SocialChatService(
         await RestoreDirectAsync(me, slot, result, ct);
         if (result.Ok)
         {
+            _ = await FanOutAfterCommitAsync(me, roomId, result.Value!, myName, withEvents: pre.Kind == ChatKinds.Trip);
             await afterCommit.FlushAsync(ct);
+            ChatMetrics.Sent(Stopwatch.GetElapsedTime(started), pre.Kind == ChatKinds.Trip ? "trip" : "direct");
             if (_senderCaughtUp is { } caughtUp) await TellSenderCaughtUpAsync(me, roomId, caughtUp, ct);
+            // A stored message always answers Ok. A failed fan-out is already logged and counted; the resync path repairs the clients.
             return result;
         }
         // A parallel send with the same client id won: answer with the stored message.
@@ -673,10 +558,131 @@ public sealed class SocialChatService(
             return await ReplayAsync(me, roomId, clientMessageId, ct) is { } stored
                 ? BuddyResult<ChatMessageDto>.Success(stored)
                 : BuddyResult<ChatMessageDto>.Fail(SocialErrorTypes.RoomNotFound);
-        return result;
+        return Refused(result);
     }
 
     private const string ReplayMarker = "__replay";
+
+    private static BuddyResult<ChatMessageDto> Refused(BuddyResult<ChatMessageDto> result)
+    {
+        if (result.ErrorType is { } type) ChatMetrics.Refused(type);
+        return result;
+    }
+
+    // A retry with the same client id inside this window re-publishes the stored message (hub events and the keyed push), so a
+    // fan-out lost after the commit heals. The client dedupes by seq / client id; the gate keeps a retry storm from amplifying.
+    private static readonly TimeSpan RepublishWindow = TimeSpan.FromMinutes(10);
+    private const int RepublishPerRoom = 10;
+    private static readonly TimeSpan RepublishGate = TimeSpan.FromSeconds(10);
+
+    private async Task RepublishAsync(Guid me, Guid roomId, ChatMessageDto message)
+    {
+        ChatMetrics.Replayed();
+        try
+        {
+            if (message.CreatedAt < Now - RepublishWindow) return;
+            if (!(await limiter.CheckAsync($"chat:republish:{roomId:N}", RepublishPerRoom, RepublishGate)).IsAllowed) return;
+            afterCommit.Clear();
+            await FanOutAfterCommitAsync(me, roomId, message, await MyNameAsync(me, CancellationToken.None), withEvents: true);
+            await afterCommit.FlushAsync();
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Replay re-publish failed for room {RoomId}", roomId);
+            ChatMetrics.Failed("replay");
+        }
+    }
+
+    // After the commit (no caller token: the message is stored, a dropped socket must not stop the fan-out). Reads the members once,
+    // queues the hub events first, then writes the receivers' pushes in their own short statement keyed by the message time (same key on a
+    // re-publish, so the outbox insert is idempotent). Nothing here can fail the send.
+    private async Task<bool> FanOutAfterCommitAsync(Guid me, Guid roomId, ChatMessageDto message, string myName, bool withEvents)
+    {
+        FanOutPlan plan;
+        try
+        {
+            var rows = await LoadFanAsync(me, roomId, message.Seq);
+            if (rows.Count == 0 || rows[0].Blocked)
+            {
+                afterCommit.PushSettled(roomId, message.Seq);
+                return true;
+            }
+            plan = PlanFanOut(rows, me, roomId, message, myName, withEvents);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Chat fan-out read failed for room {RoomId}", roomId);
+            ChatMetrics.Failed("fanout");
+            return false;
+        }
+        return await DeliverAsync(plan, roomId, message.Seq);
+    }
+
+    // Queues the plan's events and writes the pushes. The pushes and the pending marker go in ONE statement (claim-then-push), so no
+    // crash can leave a push without its marker removed; a throwing statement leaves both untouched (one immediate retry, then the
+    // marker stays for ChatPushSweepJob). Only "nothing to push" drops the marker in the flush: a lost delete there makes the sweep
+    // re-evaluate at the current state, which its filters make safe.
+    internal async Task<bool> DeliverAsync(FanOutPlan plan, Guid roomId, long seq)
+    {
+        afterCommit.AddRange(plan.Events);
+        if (plan.IsTrip) afterCommit.RoomUnreadFor(roomId, seq, plan.UnreadUsers);
+        else afterCommit.UnreadFor(plan.UnreadUsers);
+        if (plan.Pushes.Count > 0) return await TryPushAsync(plan.Pushes, roomId, seq, retry: true);
+        afterCommit.PushSettled(roomId, seq);
+        return true;
+    }
+
+    private async Task<bool> TryPushAsync(List<PushSpec> pushes, Guid roomId, long seq, bool retry)
+    {
+        try
+        {
+            await _pushClaim.ClaimAndPushAsync(roomId, seq, pushes, CancellationToken.None);
+            afterCommit.Wake();
+            return true;
+        }
+        catch (Exception ex) when (retry)
+        {
+            logger.LogWarning(ex, "Chat push insert retried for room {RoomId}", roomId);
+            return await TryPushAsync(pushes, roomId, seq, retry: false);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Chat push insert failed for room {RoomId}; ChatPushSweepJob repairs it", roomId);
+            ChatMetrics.Failed("push");
+            return false;
+        }
+    }
+
+    private async Task<List<FanRow>> LoadFanAsync(Guid me, Guid roomId, long seq)
+    {
+        try
+        {
+            return await db.Database.SqlQueryRaw<FanRow>(RoomFanSql, Uuid("me", me), Uuid("room", roomId), Long("seq", seq)).ToListAsync(CancellationToken.None);
+        }
+        catch (Exception first) when (first is not OperationCanceledException)
+        {
+            logger.LogWarning(first, "Chat fan-out read retried for room {RoomId}", roomId);
+            return await db.Database.SqlQueryRaw<FanRow>(RoomFanSql, Uuid("me", me), Uuid("room", roomId), Long("seq", seq)).ToListAsync(CancellationToken.None);
+        }
+    }
+
+    internal const int UnreadEventCap = 100;
+
+    internal sealed record FanOutPlan(bool IsTrip, List<SocialHubEvent> Events, List<PushSpec> Pushes, List<Guid> UnreadUsers);
+
+    // Pure: what one stored message sends to the live members. The sender gets the DmMessage (his other devices) but never a push
+    // or a DmUnread. withEvents = false for a Direct first send, whose events were queued inside the transaction.
+    internal static FanOutPlan PlanFanOut(IReadOnlyList<FanRow> rows, Guid me, Guid roomId, ChatMessageDto message, string myName, bool withEvents)
+    {
+        var trip = rows[0].Kind == ChatKinds.Trip;
+        var payload = new { roomId, kind = rows[0].Kind, roomStatus = rows[0].Status, message };
+        var events = withEvents ? rows.Select(r => new SocialHubEvent(r.UserId, SocialHubEventNames.DmMessage, payload)).ToList() : new List<SocialHubEvent>();
+        var pushes = rows.Where(r => r.Push).Select(r => trip
+            ? OutingPushCopy.ChatMessage(r.UserId, roomId, myName, r.TripTitle, r.ReadSeq, message.CreatedAt)
+            : SocialPushCopy.DirectMessage(r.UserId, roomId, myName, r.ReadSeq, message.CreatedAt)).ToList();
+        var unread = trip || withEvents ? rows.Where(r => r.UserId != me).Select(r => r.UserId).Take(UnreadEventCap).ToList() : new List<Guid>();
+        return new FanOutPlan(trip, events, pushes, unread);
+    }
 
     // The sender's read mark before a trip send that also caught him up on others' messages; null = nothing to tell.
     private long? _senderCaughtUp;
@@ -693,15 +699,6 @@ public sealed class SocialChatService(
         {
             logger.LogWarning(ex, "Group read hint failed for room {RoomId}", roomId);
         }
-    }
-
-    // One DmRead to the other members, only when the room's lowest read mark moved past this member's old mark.
-    private async Task AddTripReadAsync(Guid reader, Guid roomId, long readBefore, CancellationToken ct)
-    {
-        var rows = await db.Database.SqlQueryRaw<FloorRow>(TripReadFloorSql, Uuid("me", reader), Uuid("room", roomId)).ToListAsync(ct);
-        if (rows.Count == 0 || rows[0].Floor <= readBefore) return;
-        var payload = new { roomId, userId = reader, seq = rows[0].Floor };
-        afterCommit.AddRange(rows.Where(x => x.UserId != reader).Select(x => new SocialHubEvent(x.UserId, SocialHubEventNames.DmRead, payload)));
     }
 
     private static object? RefusalData(string type, StateRow s)
@@ -761,7 +758,7 @@ public sealed class SocialChatService(
         var life = bumped.Status == ChatRoomStatuses.Request ? SocialLimits.RequestFirstMessageLife : SocialLimits.MessageLife;
         var inserted = (await db.Database.SqlQueryRaw<InsertedRow>(InsertMessageSql,
             Uuid("room", roomId), Long("seq", bumped.Seq), Uuid("me", me), Uuid("client", clientMessageId), Text("body", body),
-            Bool("masked", masked), Double("life", life.TotalSeconds)).ToListAsync(c)).FirstOrDefault();
+            Bool("masked", masked), Double("life", life.TotalSeconds), Bool("pending", bumped.BlockedAt == null)).ToListAsync(c)).FirstOrDefault();
         if (inserted is null) return BuddyResult<ChatMessageDto>.Fail(ReplayMarker);
         if (activated) await db.Database.ExecuteSqlRawAsync(ShortenSql, [Uuid("me", me), Uuid("room", roomId)], c);
 
@@ -780,18 +777,7 @@ public sealed class SocialChatService(
         if (bumped.Kind == ChatKinds.Trip)
         {
             if (counted.ReadBefore < bumped.Seq - 1) _senderCaughtUp = counted.ReadBefore;
-            var receivers = await db.Database.SqlQueryRaw<ReceiverRow>(TripReceiversSql, Uuid("me", me), Uuid("room", roomId)).ToListAsync(c);
-            var now = Now;
-            var pushes = receivers.Where(r => r.Push)
-                .Select(r => OutingPushCopy.ChatMessage(r.UserId, roomId, kind.TripKind ?? OutingKinds.Plan, now)).ToList();
-            if (pushes.Count > 0)
-            {
-                await notices.PushAsync(pushes, c);
-                afterCommit.Wake();
-            }
-            // One payload object for every receiver: the hub flush sends it in ONE Groups call.
-            var payload = new { roomId, kind = bumped.Kind, roomStatus = bumped.Status, message };
-            afterCommit.AddRange(receivers.Select(r => new SocialHubEvent(r.UserId, SocialHubEventNames.DmMessage, payload)));
+            // Receivers, pushes, DmMessage and DmUnread follow the commit (FanOutAfterCommitAsync): the room lock is held for the seq and the row only.
             if (myLock == ChatLocks.Plus)
                 afterCommit.Add(new SocialHubEvent(me, SocialHubEventNames.DmRoomChanged, new { roomId, status = bumped.Status, @lock = myLock }));
             return BuddyResult<ChatMessageDto>.Success(message);
@@ -801,17 +787,6 @@ public sealed class SocialChatService(
             Uuid("me", me), Uuid("room", roomId), Long("seq", bumped.Seq), Bool("activated", activated),
             Text("bucket", bumped.Kind == ChatKinds.Trip ? ChatBuckets.Trips : ChatBuckets.People)).ToListAsync(c);
         var others = members.Where(u => u != me).ToList();
-        if (others.Count > 0)
-        {
-            var notify = await db.Database.SqlQueryRaw<Guid>(NotifySql, Uuid("me", me), Uuids("users", others), Uuid("room", roomId)).ToListAsync(c);
-            var now = Now;
-            var pushes = notify.Select(u => SocialPushCopy.DirectMessage(u, roomId, myName, now)).ToList();
-            if (pushes.Count > 0)
-            {
-                await notices.PushAsync(pushes, c);
-                afterCommit.Wake();
-            }
-        }
         var roomStatus = bumped.Status;
         var directPayload = new { roomId, kind = bumped.Kind, roomStatus, message };
         afterCommit.AddRange(members.Select(u => new SocialHubEvent(u, SocialHubEventNames.DmMessage, directPayload)));
@@ -829,82 +804,6 @@ public sealed class SocialChatService(
             afterCommit.Add(new SocialHubEvent(me, SocialHubEventNames.DmRoomChanged, new { roomId, status = roomStatus, @lock = myLock }));
         afterCommit.UnreadFor(others);
         return BuddyResult<ChatMessageDto>.Success(message);
-    }
-
-    private static readonly string ReadSql = $"""
-        WITH old AS (SELECT o."LastReadSeq" FROM "ChatRoomMembers" o WHERE o."RoomId" = @room AND o."UserId" = @me)
-        UPDATE "ChatRoomMembers" m
-        SET "LastReadSeq" = GREATEST(m."LastReadSeq", LEAST(@seq, (SELECT r."LastSeq" FROM "ChatRooms" r WHERE r."Id" = m."RoomId"))),
-            "UnreadCount" = CASE WHEN (SELECT r."Kind" FROM "ChatRooms" r WHERE r."Id" = m."RoomId") = '{ChatKinds.Trip}' THEN 0
-                            ELSE (SELECT count(*)::int FROM "ChatMessages" x
-                             WHERE x."RoomId" = m."RoomId" AND x."ExpiresAt" > now() AND x."Seq" > m."JoinedSeq"
-                               AND x."Seq" > GREATEST(m."LastReadSeq", LEAST(@seq, (SELECT r."LastSeq" FROM "ChatRooms" r WHERE r."Id" = m."RoomId")))
-                               AND (x."SenderId" IS NULL OR x."SenderId" <> @me)) END
-        WHERE m."RoomId" = @room AND m."UserId" = @me AND m."LeftAt" IS NULL AND {SeekerSql}
-        RETURNING m."LastReadSeq" AS "Seq",
-                  (SELECT old."LastReadSeq" FROM old) AS "ReadBefore",
-                  (SELECT r."Kind" FROM "ChatRooms" r WHERE r."Id" = m."RoomId") AS "Kind",
-                  (SELECT r."Status" FROM "ChatRooms" r WHERE r."Id" = m."RoomId") AS "Status",
-                  (SELECT x."UserId" FROM "ChatRoomMembers" x WHERE x."RoomId" = m."RoomId" AND x."UserId" <> @me AND x."LeftAt" IS NULL LIMIT 1) AS "PeerId",
-                  (SELECT r."BlockedAt" FROM "ChatRooms" r WHERE r."Id" = m."RoomId") AS "BlockedAt"
-        """;
-
-    public async Task<BuddyResult<ChatUnreadDto>> ReadAsync(Guid me, Guid roomId, long seq, CancellationToken ct = default)
-    {
-        afterCommit.Clear();
-        var r = (await db.Database.SqlQueryRaw<ReadRow>(ReadSql, Uuid("me", me), Uuid("room", roomId), Long("seq", Math.Max(0, seq))).ToListAsync(ct))
-            .FirstOrDefault();
-        if (r is null) return BuddyResult<ChatUnreadDto>.Fail(SocialErrorTypes.RoomNotFound);
-        // A Request room never tells the starter it was read.
-        if (r.Kind == ChatKinds.Direct && r.Status == ChatRoomStatuses.Active && r.PeerId is { } peer && r.BlockedAt is null)
-            afterCommit.Add(new SocialHubEvent(peer, SocialHubEventNames.DmRead, new { roomId, userId = me, seq = r.Seq }));
-        if (r.Kind == ChatKinds.Trip && r.Seq > r.ReadBefore) await AddTripReadAsync(me, roomId, r.ReadBefore, ct);
-        afterCommit.UnreadFor([me]);
-        await afterCommit.FlushAsync(ct);
-        return BuddyResult<ChatUnreadDto>.Success(await UnreadAsync(db, me, ct));
-    }
-
-    // ------------------------------------------------------------------ messages page
-
-    private static readonly string MessagesSql = $"""
-        SELECT m."Seq", m."SenderId", su2."Name" AS "SenderName", m."Body", m."Masked", m."SystemKind", m."CreatedAt", m."ExpiresAt", m."ClientMessageId"
-        FROM "ChatMessages" m
-        JOIN "ChatRoomMembers" mm ON mm."RoomId" = m."RoomId" AND mm."UserId" = @me AND mm."LeftAt" IS NULL
-        LEFT JOIN "Users" su2 ON su2."Id" = m."SenderId"
-        WHERE m."RoomId" = @room AND m."ExpiresAt" > now() AND m."Seq" > mm."ClearedUpToSeq" AND m."Seq" > mm."JoinedSeq"
-          AND m."Seq" > @after AND m."Seq" < @before AND {MemberOf("m.\"RoomId\"")}
-          AND (m."SenderId" IS NULL OR NOT {BlockedEitherWay("@me", "m.\"SenderId\"")})
-        ORDER BY m."Seq" {"{0}"}
-        LIMIT @take
-        """;
-
-    // Trip rooms: the lowest read mark of the OTHER live members (null = nobody else). A joiner starts at the seq of his join.
-    private static readonly string RoomHeadSql = $"""
-        SELECT r."LastSeq" AS "Seq", r."Kind", r."Status",
-               (CASE WHEN r."Kind" = '{ChatKinds.Trip}'
-                     THEN (SELECT min(t."LastReadSeq") FROM "ChatRoomMembers" t WHERE t."RoomId" = r."Id" AND t."UserId" <> @me AND t."LeftAt" IS NULL)
-                     ELSE (SELECT x."LastReadSeq" FROM "ChatRoomMembers" x WHERE x."RoomId" = r."Id" AND x."UserId" <> @me LIMIT 1)
-                END) AS "PeerLastReadSeq"
-        FROM "ChatRooms" r WHERE r."Id" = @room AND {MemberOf("r.\"Id\"")}
-        """;
-
-    public async Task<BuddyResult<ChatMessagesPageDto>> MessagesAsync(Guid me, Guid roomId, long? beforeSeq, long? afterSeq, int? limit, CancellationToken ct = default)
-    {
-        var head = (await db.Database.SqlQueryRaw<HeadRow>(RoomHeadSql, Uuid("me", me), Uuid("room", roomId)).ToListAsync(ct)).FirstOrDefault();
-        if (head is null) return BuddyResult<ChatMessagesPageDto>.Fail(SocialErrorTypes.RoomNotFound);
-        var take = limit is null ? SocialLimits.MessagesPageDefault : Math.Clamp(limit.Value, 1, SocialLimits.MessagesPageMax);
-        // afterSeq reads forward (gap fill); otherwise the newest page before beforeSeq.
-        var forward = afterSeq != null && beforeSeq == null;
-        var sql = string.Format(MessagesSql, forward ? "ASC" : "DESC");
-        var rows = await db.Database.SqlQueryRaw<MessageRow>(sql, Uuid("me", me), Uuid("room", roomId),
-            Long("after", afterSeq ?? 0), Long("before", beforeSeq ?? long.MaxValue), Int("take", take)).ToListAsync(ct);
-        var items = rows.Select(ToMessage).OrderBy(m => m.Seq).ToList();
-        return BuddyResult<ChatMessagesPageDto>.Success(new ChatMessagesPageDto
-        {
-            Items = items,
-            LastSeq = head.Seq,
-            PeerLastReadSeq = head.Kind == ChatKinds.Trip || head.Status == ChatRoomStatuses.Active ? head.PeerLastReadSeq : null,
-        });
     }
 
     // ------------------------------------------------------------------ mute (per member, per room)
@@ -932,6 +831,14 @@ public sealed class SocialChatService(
         RETURNING r."Id" AS "Value"
         """;
 
+    // Moves the change time the sync heads read (Trips.UpdatedAt). Runs BEFORE SetSql: the join path locks the trip row and then the
+    // room row, so this keeps that one order (trip, then room). A no-change call rolls back with the transaction.
+    internal static readonly string TouchTripSql = $"""
+        UPDATE "Trips" t SET "UpdatedAt" = now() FROM "ChatRooms" r
+        WHERE r."Id" = @room AND r."Kind" = '{ChatKinds.Trip}' AND t."Id" = r."TripId" AND t."OwnerUserId" = @me
+          AND {MemberOf("r.\"Id\"")}
+        """;
+
     internal static readonly string SettingSql = $"""
         SELECT r."Kind", r."OnlyOwnerSends", COALESCE(t."OwnerUserId" = @me, FALSE) AS "IsOwner"
         FROM "ChatRooms" r LEFT JOIN "Trips" t ON t."Id" = r."TripId"
@@ -946,6 +853,7 @@ public sealed class SocialChatService(
             afterCommit.Clear();
             await using var tx = await db.Database.BeginTransactionAsync(c);
             await LockTimeout.SetAsync(db, c);
+            await db.Database.ExecuteSqlRawAsync(TouchTripSql, [Uuid("me", me), Uuid("room", roomId)], c);
             var changed = (await db.Database.SqlQueryRaw<Guid>(SetSql, Uuid("me", me), Uuid("room", roomId), Bool("on", onlyOwner))
                 .ToListAsync(c)).Count > 0;
             if (changed)
@@ -1058,6 +966,7 @@ public sealed class SocialChatService(
         public string? TripTitle { get; set; }
         public string? TripKind { get; set; }
         public bool ReadOnly { get; set; }
+        public string? GoneReason { get; set; }
         public bool Muted { get; set; }
         public DateTime ListAt { get; set; }
         public int MemberCount { get; set; }
@@ -1107,10 +1016,16 @@ public sealed class SocialChatService(
         public DateTime? Oldest { get; set; }
     }
 
-    private sealed class ReceiverRow
+    internal sealed class FanRow
     {
         public Guid UserId { get; set; }
+        public string Kind { get; set; } = string.Empty;
+        public string Status { get; set; } = string.Empty;
+        public bool Blocked { get; set; }
+        public string? TripKind { get; set; }
         public bool Push { get; set; }
+        public string? TripTitle { get; set; }
+        public long ReadSeq { get; set; }
     }
 
     private sealed class StateRow
@@ -1157,35 +1072,4 @@ public sealed class SocialChatService(
         public long ReadBefore { get; set; }
     }
 
-    private sealed class FloorRow
-    {
-        public Guid UserId { get; set; }
-        public long Floor { get; set; }
-    }
-
-    private sealed class ReadRow
-    {
-        public long Seq { get; set; }
-        public long ReadBefore { get; set; }
-        public string Kind { get; set; } = string.Empty;
-        public string Status { get; set; } = string.Empty;
-        public Guid? PeerId { get; set; }
-        public DateTime? BlockedAt { get; set; }
-    }
-
-    private sealed class HeadRow
-    {
-        public long Seq { get; set; }
-        public string Kind { get; set; } = string.Empty;
-        public string Status { get; set; } = string.Empty;
-        public long? PeerLastReadSeq { get; set; }
-    }
-
-    private sealed class UnreadRow
-    {
-        public Guid UserId { get; set; }
-        public int People { get; set; }
-        public int Trips { get; set; }
-        public int Requests { get; set; }
-    }
 }

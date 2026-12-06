@@ -2,7 +2,7 @@ using static RentNearBy.Tests.SeekerOnly.SeekerRouteTable;
 
 namespace RentNearBy.Tests.Social;
 
-// ARCHITECTURE section 4: 23 /api/v1/social routes, all SeekerOnly except onboarding (any logged-in role); the admin routes are AdminOnly.
+// ARCHITECTURE section 4: 25 /api/v1/social routes, all SeekerOnly except onboarding (any logged-in role); the admin routes are AdminOnly.
 public class SocialRouteGuardTests
 {
     private const string Onboarding = "PUT /api/v1/social/me/onboarding";
@@ -25,7 +25,7 @@ public class SocialRouteGuardTests
     public void Social_routes_are_seeker_only_except_onboarding()
     {
         var social = Routes.Where(r => IsSocial(r.Key)).ToList();
-        Assert.Equal(23, social.Count);
+        Assert.Equal(25, social.Count);
         foreach (var (key, route) in social.Where(r => r.Key != Onboarding))
             Assert.True(route.Policies.SequenceEqual([AuthPolicies.SeekerOnly]), key);
         var onboarding = Route(Onboarding);
@@ -48,12 +48,12 @@ public class SocialRouteGuardTests
     ];
 
     [Fact]
-    public void Seeker_lists_hold_22_social_routes_and_the_gate_total_is_126()
+    public void Seeker_lists_hold_24_social_routes_and_the_gate_total_is_128()
     {
-        Assert.Equal(17, SeekerOnly.SeekerRouteTable.Social.Length);
-        Assert.Equal(22, Seeker.Count(IsSocial));
-        // GET /trips/next-up (the Home card, trip reminders 2026-12-04) is the 126th.
-        Assert.Equal(126, Seeker.Length);
+        Assert.Equal(19, SeekerOnly.SeekerRouteTable.Social.Length);
+        Assert.Equal(24, Seeker.Count(IsSocial));
+        // GET /trips/next-up (the Home card, trip reminders 2026-12-04) is the 126th; the chat sync and telemetry routes (2026-12-06) make 128.
+        Assert.Equal(128, Seeker.Length);
         foreach (var key in ExploreRoutes)
         {
             Assert.Contains(key, Seeker);

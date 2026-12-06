@@ -45,6 +45,15 @@ public static class SocialHttp
         return await action(me);
     }
 
+    // GET messages with afterSeq (gap fill after a missed event): its own counter, never the shared read budget.
+    public static async Task<IResult> CatchupReadAsync(ClaimsPrincipal principal, HttpContext http, Func<Guid, Task<IResult>> action)
+    {
+        if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
+        if (await ReadLimitAsync(http, OutingRateLimits.ChatCatchupWindowKey(me, DateTime.UtcNow), OutingRateLimits.ChatCatchupPerMinute) is { } denied)
+            return denied;
+        return await action(me);
+    }
+
     public static async Task<IResult?> ReadLimitAsync(HttpContext http, string windowKey, int max)
     {
         var reads = http.RequestServices.GetRequiredService<IReadLimiter>();

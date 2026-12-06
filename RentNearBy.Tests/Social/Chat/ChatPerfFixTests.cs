@@ -72,7 +72,7 @@ public class ChatPerfFixIntegrationTests(TestDatabase db) : IntegrationTestBase(
     private static SocialChatService Chat(ApplicationDbContext ctx)
     {
         var afterCommit = SocialTestSeams.AfterCommit(ctx);
-        return new(ctx, SocialTestSeams.Limits(10, true), new NoticeWriter(ctx), afterCommit, TimeProvider.System,
+        return new(ctx, SocialTestSeams.Limits(10, true), afterCommit, TimeProvider.System,
             NullLogger<SocialChatService>.Instance, SocialTestSeams.GroupChat(ctx, afterCommit), new RentNearBy.Infrastructure.Services.InMemoryRateLimitService(),
             SocialTestSeams.DirectQuota(ctx));
     }

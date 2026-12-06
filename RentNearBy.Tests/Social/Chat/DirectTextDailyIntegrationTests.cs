@@ -29,7 +29,7 @@ public class DirectTextDailyIntegrationTests(TestDatabase db) : IntegrationTestB
         RecordingSocialRealtime? realtime = null)
     {
         var afterCommit = SocialTestSeams.AfterCommit(ctx, realtime);
-        return new(ctx, limits ?? SocialTestSeams.Limits(10), new NoticeWriter(ctx), afterCommit, TimeProvider.System,
+        return new(ctx, limits ?? SocialTestSeams.Limits(10), afterCommit, TimeProvider.System,
             NullLogger<SocialChatService>.Instance, SocialTestSeams.GroupChat(ctx, afterCommit), new InMemoryRateLimitService(),
             SocialTestSeams.DirectQuota(ctx, redis: redis?.Connection));
     }
@@ -517,7 +517,7 @@ public class DirectTextDailyIntegrationTests(TestDatabase db) : IntegrationTestB
     private static SocialChatService RealRedisChat(ApplicationDbContext ctx)
     {
         var afterCommit = SocialTestSeams.AfterCommit(ctx);
-        return new(ctx, SocialTestSeams.Limits(10), new NoticeWriter(ctx), afterCommit, TimeProvider.System,
+        return new(ctx, SocialTestSeams.Limits(10), afterCommit, TimeProvider.System,
             NullLogger<SocialChatService>.Instance, SocialTestSeams.GroupChat(ctx, afterCommit), new InMemoryRateLimitService(),
             SocialTestSeams.DirectQuota(ctx, redis: RedisTestServer.Connection));
     }

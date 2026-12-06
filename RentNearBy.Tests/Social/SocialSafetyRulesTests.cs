@@ -35,7 +35,7 @@ public class SocialSafetyRulesTests
     public void Me_dto_carries_guidelines_accepted()
         => Assert.NotNull(typeof(SocialMeDto).GetProperty(nameof(SocialMeDto.GuidelinesAccepted)));
 
-    // The service refuses before anything is charged; the handlers refuse before a rate-limit permit is taken.
+    // The service refuses before anything is charged; the handlers refuse right after the cheap permit and give it back.
     [Fact]
     public void Every_send_path_checks_the_guidelines_first()
     {
@@ -52,7 +52,8 @@ public class SocialSafetyRulesTests
         {
             var body = handlers[handlers.IndexOf(name, StringComparison.Ordinal)..];
             var next = body.IndexOf("public static", name.Length, StringComparison.Ordinal);
-            Assert.Contains("GuidelinesAcceptedAsync", next < 0 ? body : body[..next]);
+            var text = next < 0 ? body : body[..next];
+            Assert.True(text.Contains("GuidelinesAcceptedAsync") || (name.Contains(" Send(") && text.Contains("SocialSendGuard.PreflightAsync")));
         }
     }
 

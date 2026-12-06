@@ -198,6 +198,21 @@ public static class SocialFeatureModel
              .IsUnique()
              .HasFilter("\"ClientMessageId\" IS NOT NULL");
             e.HasIndex(x => x.ExpiresAt, "ix_chatmessages_expiry");
+            e.HasIndex(x => new { x.RoomId, x.Seq }, "ix_chatmessages_live")
+             .IncludeProperties(x => new { x.ExpiresAt, x.SenderId })
+             .HasFilter("\"SystemKind\" IS NULL");
+        });
+
+        modelBuilder.Entity<ChatPushPending>(e =>
+        {
+            e.ToTable("ChatPushPending");
+            e.HasKey(x => new { x.RoomId, x.Seq });
+            e.Property(x => x.Seq).ValueGeneratedNever();
+            e.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
+            // Rows are inserted and deleted within minutes: vacuum early.
+            e.HasAnnotation(StorageParameters.VacuumScaleFactor, StorageParameters.BusyVacuumScaleFactor);
+            e.HasOne<ChatRoom>().WithMany().HasForeignKey(x => x.RoomId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.CreatedAt, x.RoomId, x.Seq }, "ix_chatpushpending_created");
         });
 
         modelBuilder.Entity<MessageSnapshot>(e =>

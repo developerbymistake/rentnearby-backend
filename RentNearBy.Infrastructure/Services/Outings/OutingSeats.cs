@@ -5,7 +5,7 @@ using RentNearBy.Infrastructure.Data;
 
 namespace RentNearBy.Infrastructure.Services.Outings;
 
-// IOutingSeats: the ONLY writer of Trips.MemberCount. The conditional UPDATE is the seat check, and ck_trips_members backs it.
+// IOutingSeats: the ONLY writer of Trips.MemberCount (it stamps Trips.UpdatedAt: the sync ChangedAt reads it, and the join / leave system line only raises LastSeq). The conditional UPDATE is the seat check, and ck_trips_members backs it.
 public sealed class OutingSeats(ApplicationDbContext db) : IOutingSeats
 {
     internal static readonly string TakeSql = $"""

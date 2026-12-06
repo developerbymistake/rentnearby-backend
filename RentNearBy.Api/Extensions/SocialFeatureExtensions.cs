@@ -20,6 +20,7 @@ public static class SocialFeatureExtensions
         services.AddOutingSocialServices();
         services.AddOutingTravelServices();
 
+        services.AddScoped<ISocialChatSync, SocialChatSync>();
         services.AddScoped<SocialProfileService>();
         services.AddScoped<INameChangeGate, NameChangeGate>();
         services.AddScoped<IUserBlockParticipant, SocialBlockParticipant>();

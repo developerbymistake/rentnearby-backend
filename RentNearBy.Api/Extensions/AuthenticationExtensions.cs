@@ -25,6 +25,15 @@ public static class AuthenticationExtensions
         Error = new RentNearBy.Core.DTOs.Responses.ApiError { Message = SessionRevokeReasons.MessageOf(reason), Type = reason },
     };
 
+    public const string HubPathPrefix = "/hubs";
+
+    // Only a hub socket may carry the token in the query (a header cannot ride the WebSocket handshake); every other
+    // route reads the Authorization header only, so a token never lands in the access log of an API call.
+    public static string? ReadHubQueryToken(HttpRequest request)
+        => request.Path.StartsWithSegments(HubPathPrefix, StringComparison.OrdinalIgnoreCase)
+            ? request.Query["access_token"].FirstOrDefault()
+            : null;
+
     public static IServiceCollection AddJwtAuthentication(this IServiceCollection services, IConfiguration configuration)
     {
         var key = configuration["Jwt:Key"] ?? throw new InvalidOperationException("JWT Key not configured");
@@ -55,7 +64,7 @@ public static class AuthenticationExtensions
                 // read token from query string instead.
                 OnMessageReceived = context =>
                 {
-                    var token = context.Request.Query["access_token"].FirstOrDefault();
+                    var token = ReadHubQueryToken(context.Request);
                     if (!string.IsNullOrEmpty(token))
                         context.Token = token;
                     return Task.CompletedTask;

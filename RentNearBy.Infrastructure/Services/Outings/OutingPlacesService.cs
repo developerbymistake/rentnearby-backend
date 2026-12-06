@@ -32,7 +32,7 @@ public sealed class OutingPlacesService(
         """;
 
     private const string BumpSql = """
-        UPDATE "Trips" t SET "PlacesVersion" = t."PlacesVersion" + 1, "UpdatedAt" = now()
+        UPDATE "Trips" t SET "PlacesVersion" = t."PlacesVersion" + 1
         WHERE t."Id" = @trip
         RETURNING t."PlacesVersion" AS "Value"
         """;

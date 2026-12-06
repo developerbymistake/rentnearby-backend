@@ -21,7 +21,7 @@ public class TripSendModeIntegrationTests(TestDatabase db) : IntegrationTestBase
     private static SocialChatService Chat(ApplicationDbContext ctx, bool plus = true, RecordingSocialRealtime? realtime = null)
     {
         var afterCommit = SocialTestSeams.AfterCommit(ctx, realtime);
-        return new(ctx, SocialTestSeams.Limits(10, plus), new NoticeWriter(ctx), afterCommit, TimeProvider.System,
+        return new(ctx, SocialTestSeams.Limits(10, plus), afterCommit, TimeProvider.System,
             NullLogger<SocialChatService>.Instance, SocialTestSeams.GroupChat(ctx, afterCommit), new InMemoryRateLimitService(),
             SocialTestSeams.DirectQuota(ctx));
     }

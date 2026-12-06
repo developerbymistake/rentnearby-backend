@@ -1,9 +1,11 @@
 using System.Security.Claims;
 using FluentValidation;
 using RentNearBy.Api.Handlers.Buddy;
+using RentNearBy.Api.Middleware;
 using RentNearBy.Core.DTOs.Social;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Services.Social;
@@ -76,7 +78,12 @@ public static class SocialChatHandlers
     public static Task<IResult> Messages(
         Guid roomId, ClaimsPrincipal principal, SocialChatService chat, IRateLimitService limiter, HttpContext http, CancellationToken ct,
         long? beforeSeq = null, long? afterSeq = null, int? limit = null)
-        => SocialHttp.ReadAsync(principal, limiter, http, async me => SocialHttp.From(await chat.MessagesAsync(me, roomId, beforeSeq, afterSeq, limit, ct)));
+    {
+        async Task<IResult> Page(Guid me) => SocialHttp.From(await chat.MessagesAsync(me, roomId, beforeSeq, afterSeq, limit, ct));
+        return afterSeq is null
+            ? SocialHttp.ReadAsync(principal, limiter, http, Page)
+            : SocialHttp.CatchupReadAsync(principal, http, Page);
+    }
 
     public static async Task<IResult> Send(
         Guid roomId, SendChatMessageRequest request, IValidator<SendChatMessageRequest> validator, ClaimsPrincipal principal,
@@ -85,23 +92,32 @@ public static class SocialChatHandlers
         var validation = await validator.ValidateAsync(request, ct);
         if (!validation.IsValid) return SocialHttp.Invalid(validation);
         if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
-        // Spec 25: refused before the per-sender send permit is taken.
-        if (!await SocialSql.GuidelinesAcceptedAsync(db, me, ct)) return SocialHttp.Error(SocialErrorTypes.GuidelinesNotAccepted);
-        if (await SocialSql.GuardAsync(db, me, false, ct) is { } fail) return SocialHttp.Error(fail.Type, fail.Data);
-        var lease = new RateLimitPermits(limiter);
-        if (await BuddyHttp.TakeAsync(lease, http, SocialRateLimits.ChatSend(me)) is { } denied) return denied;
-        RentNearBy.Core.Models.Buddy.BuddyResult<ChatMessageDto> result;
+        var (permit, denied) = await SocialSendGuard.TakePermitAsync(limiter, SocialRateLimits.ChatSend(me), me, request.ClientMessageId);
+        if (denied is not null)
+        {
+            if (denied.Data is null) http.Items[LockTimeoutMiddleware.NoDefaultRetryKey] = true;
+            SocialHttp.StampWait(http, denied.Data);
+            return denied.ToHttp();
+        }
+        // Spec 25 and the profile guard are SocialSendGuard.PreflightAsync, after the permit (same order as the hub twin).
+        SendRefusal? refused;
         try
         {
-            result = await chat.SendAsync(me, roomId, request.ClientMessageId, request.Text, ct);
+            refused = await SocialSendGuard.PreflightAsync(db, me, ct);
         }
         catch
         {
-            await lease.ReleaseAllAsync();
+            await permit!.GiveBackAsync();
             throw;
         }
+        if (refused is not null)
+        {
+            await permit!.GiveBackAsync();
+            return refused.ToHttp();
+        }
+        var result = await SocialSendGuard.SendAsync(permit!, () => chat.SendAsync(me, roomId, request.ClientMessageId, request.Text, ct), ct: ct);
         // Same permit rule as the hub twin: a send that stored nothing gives its permit back (PlusRequired keeps costing).
-        if (!result.Ok && SocialRateLimits.ChatSendGivesBack(result.ErrorType!)) await lease.ReleaseAllAsync();
+        if (!result.Ok && SocialRateLimits.ChatSendGivesBack(result.ErrorType!)) await permit!.GiveBackAsync();
         SocialHttp.StampWait(http, result.ErrorData);
         return SocialHttp.From(result);
     }
@@ -109,11 +125,11 @@ public static class SocialChatHandlers
     public static Task<IResult> Read(
         Guid roomId, ChatReadRequest request, ClaimsPrincipal principal, SocialChatService chat, ApplicationDbContext db,
         IRateLimitService limiter, HttpContext http, CancellationToken ct)
-        => SocialHttp.WriteAsync(principal, db, limiter, http, SocialRateLimits.Write(ProfileHandlers.BuddyCaller(principal)), false,
+        => SocialHttp.WriteAsync(principal, db, limiter, http, OutingRateLimits.DmReadRoom(ProfileHandlers.BuddyCaller(principal), roomId), false,
             async me =>
             {
                 var result = await chat.ReadAsync(me, roomId, request.Seq, ct);
-                return result.Ok ? OkResponse(new ChatReadResultDto { Unread = result.Value! }) : SocialHttp.Error(result.ErrorType!, result.ErrorData);
+                return result.Ok ? OkResponse(new ChatReadAckDto { Unread = result.Value!, Seq = request.Seq }) : SocialHttp.Error(result.ErrorType!, result.ErrorData);
             }, ct);
 
     // I-39: the trip owner sets who can send (Everyone / Only me); answers the caller's room.

@@ -34,7 +34,7 @@ public class TripReadTicksSqlTests
     [Fact]
     public void Live_hint_floor_counts_live_members_only_and_both_writes_return_the_old_mark()
     {
-        Assert.Contains("min(m.\"LastReadSeq\") OVER ()", Sql("TripReadFloorSql"));
+        Assert.Contains("min(m.\"LastReadSeq\")", Sql("TripReadFloorSql"));
         Assert.Contains("m.\"LeftAt\" IS NULL", Sql("TripReadFloorSql"));
         Assert.Contains("AS \"ReadBefore\"", Sql("ReadSql"));
         Assert.Contains("AS \"ReadBefore\"", Sql("CountSendSql"));
@@ -47,7 +47,7 @@ public class TripReadTicksIntegrationTests(TestDatabase db) : IntegrationTestBas
     private static SocialChatService Chat(ApplicationDbContext ctx, RecordingSocialRealtime? realtime = null)
     {
         var afterCommit = SocialTestSeams.AfterCommit(ctx, realtime);
-        return new(ctx, SocialTestSeams.Limits(10, true), new NoticeWriter(ctx), afterCommit, TimeProvider.System,
+        return new(ctx, SocialTestSeams.Limits(10, true), afterCommit, TimeProvider.System,
             NullLogger<SocialChatService>.Instance, SocialTestSeams.GroupChat(ctx, afterCommit), new InMemoryRateLimitService(),
             SocialTestSeams.DirectQuota(ctx));
     }

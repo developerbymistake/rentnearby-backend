@@ -6,7 +6,7 @@ using RentNearBy.Infrastructure.Data;
 namespace RentNearBy.Infrastructure.Services.Social;
 
 // Contract 3.7: every 10 minutes, expired chat messages go in batches: direct rooms get the stored unread correction, trip rooms
-// move FirstLiveSeq up in the same statement (their unread is computed from it); then previews of rooms whose newest message
+// move FirstLiveSeq up in the same statement (trip unread already skips expired rows, so this is housekeeping and a client refresh, not correctness); then previews of rooms whose newest message
 // expired are cleared and every affected user gets one DmUnread.
 public sealed class ChatExpiryPurgeJob(ApplicationDbContext db, SocialAfterCommit afterCommit) : IBuddyFeatureJob
 {
