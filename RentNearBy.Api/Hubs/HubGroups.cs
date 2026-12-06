@@ -106,8 +106,15 @@ public sealed class MergedHubContext<THub>(IHubContext<ChatHub> chat) : IHubCont
     public IGroupManager Groups => chat.Groups;
 }
 
-// Ends a user's watch of one outing on every socket he has (leave, remove, block: after commit). Never throws.
-public sealed class OutingWatch(HubConnectionRegistry registry, IHubContext<ChatHub> hub, ILogger<OutingWatch> logger) : IOutingWatch
+// Sends the watch end to the OTHER instances (the Redis bus); absent without a backplane, where the local sockets are all sockets.
+public interface IWatchEndAnnouncer
+{
+    Task AnnounceWatchEndAsync(Guid userId, Guid tripId);
+}
+
+// Ends a user's watch of one outing on the sockets THIS instance holds: forgets it on the connection and leaves the group. Never throws;
+// one socket failing never stops the others. Idempotent.
+public sealed class LocalWatchEnder(HubConnectionRegistry registry, IHubContext<ChatHub> hub, ILogger<LocalWatchEnder> logger)
 {
     public async Task EndAsync(Guid userId, Guid tripId, CancellationToken ct = default)
     {
@@ -122,6 +129,30 @@ public sealed class OutingWatch(HubConnectionRegistry registry, IHubContext<Chat
             {
                 logger.LogWarning(ex, "outing.watch.end_failed {UserId} {TripId}", userId, tripId);
             }
+        }
+    }
+}
+
+// Ends a user's watch of one outing on every socket he has, on every instance (leave, remove, block: after commit). Local first, then
+// the announcement to the other instances. Never throws.
+public sealed class OutingWatch(LocalWatchEnder local, ILogger<OutingWatch> logger, IWatchEndAnnouncer? announcer = null) : IOutingWatch
+{
+    internal OutingWatch(HubConnectionRegistry registry, IHubContext<ChatHub> hub, ILogger<OutingWatch> logger, IWatchEndAnnouncer? announcer = null)
+        : this(new LocalWatchEnder(registry, hub, Microsoft.Extensions.Logging.Abstractions.NullLogger<LocalWatchEnder>.Instance), logger, announcer)
+    {
+    }
+
+    public async Task EndAsync(Guid userId, Guid tripId, CancellationToken ct = default)
+    {
+        await local.EndAsync(userId, tripId, ct);
+        if (announcer is null) return;
+        try
+        {
+            await announcer.AnnounceWatchEndAsync(userId, tripId);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "outing.watch.announce_failed {UserId} {TripId}", userId, tripId);
         }
     }
 }

@@ -896,31 +896,6 @@ namespace RentNearBy.Infrastructure.Migrations
                 });
 
             migrationBuilder.CreateTable(
-                name: "QuestionTemplates",
-                columns: table => new
-                {
-                    Id = table.Column<Guid>(type: "uuid", nullable: false, defaultValueSql: "gen_random_uuid()"),
-                    Key = table.Column<string>(type: "text", nullable: false),
-                    ListingType = table.Column<string>(type: "text", nullable: false),
-                    StayTypeId = table.Column<Guid>(type: "uuid", nullable: true),
-                    QuestionText = table.Column<string>(type: "text", nullable: false),
-                    AnswerOptionsJson = table.Column<string>(type: "jsonb", nullable: false),
-                    SortOrder = table.Column<int>(type: "integer", nullable: false),
-                    IsActive = table.Column<bool>(type: "boolean", nullable: false, defaultValue: true),
-                    CreatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false, defaultValueSql: "now()")
-                },
-                constraints: table =>
-                {
-                    table.PrimaryKey("PK_QuestionTemplates", x => x.Id);
-                    table.ForeignKey(
-                        name: "FK_QuestionTemplates_StayTypes_StayTypeId",
-                        column: x => x.StayTypeId,
-                        principalTable: "StayTypes",
-                        principalColumn: "Id",
-                        onDelete: ReferentialAction.Restrict);
-                });
-
-            migrationBuilder.CreateTable(
                 name: "TaxiRatings",
                 columns: table => new
                 {
@@ -4148,17 +4123,6 @@ namespace RentNearBy.Infrastructure.Migrations
                 column: "ViewerUserId");
 
             migrationBuilder.CreateIndex(
-                name: "IX_QuestionTemplates_Key",
-                table: "QuestionTemplates",
-                column: "Key",
-                unique: true);
-
-            migrationBuilder.CreateIndex(
-                name: "IX_QuestionTemplates_StayTypeId",
-                table: "QuestionTemplates",
-                column: "StayTypeId");
-
-            migrationBuilder.CreateIndex(
                 name: "ix_reportreasons_scope_name",
                 table: "ReportReasons",
                 columns: new[] { "Scope", "Name" },
@@ -5638,9 +5602,6 @@ namespace RentNearBy.Infrastructure.Migrations
 
             migrationBuilder.DropTable(
                 name: "ProfileViews");
-
-            migrationBuilder.DropTable(
-                name: "QuestionTemplates");
 
             migrationBuilder.DropTable(
                 name: "RoleChangeRequests");

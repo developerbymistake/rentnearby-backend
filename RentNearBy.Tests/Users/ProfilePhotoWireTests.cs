@@ -53,7 +53,6 @@ public class ProfilePhotoWireTests
         { new TripJoinedPersonDto { PhotoUrl = "u" }, "photoUrl" },
         { new TripInvitedPersonDto { PhotoUrl = "u" }, "photoUrl" },
         { new TripOwnerRefDto { PhotoUrl = "u" }, "photoUrl" },
-        { new ConversationDto { OtherPartyPhotoUrl = "u" }, "otherPartyPhotoUrl" },
         { new AdminUserDto { ProfilePhotoUrl = "u" }, "profilePhotoUrl" },
     };
 

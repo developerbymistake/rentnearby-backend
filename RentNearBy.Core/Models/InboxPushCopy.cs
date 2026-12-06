@@ -55,7 +55,6 @@ public static class InboxPushKeys
     public static string JobClosed(Guid jobId) => $"jobclosed:{N(jobId)}";
     public static string JobRemoved(Guid jobId) => $"jobremoved:{N(jobId)}";
     public static string Report(Guid listingId, Guid reportId) => $"report:{N(listingId)}:{N(reportId)}";
-    public static string Chat(Guid messageId) => $"chatmsg:{N(messageId)}";
     public static string BroadcastPage(Guid broadcastId, int page) => $"bc:{N(broadcastId)}:{page}";
 
     // Change request / price proposal reminders and lapses (also TripPushLog keys, at most 80 characters).

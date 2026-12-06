@@ -161,7 +161,6 @@ public class HubGateCoverageTests
     [Theory]
     [InlineData(nameof(ChatHub.DmSend), true)]
     [InlineData(nameof(ChatHub.JoinDistrict), false)]
-    [InlineData(nameof(ChatHub.JoinConversation), false)]
     [InlineData(nameof(ChatHub.SubscribeTaxiRequest), false)]
     public void The_filter_covers_exactly_the_seeker_methods(string method, bool seekerOnly)
         => Assert.Equal(seekerOnly, SocialHubFilter.IsSeekerMethod(method));
@@ -201,7 +200,7 @@ public class HubGateCoverageTests
         var methods = typeof(ChatHub).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly).Where(m => !m.IsSpecialName && !m.IsVirtual).ToList();
         var src = EdgeSources.Read("RentNearBy.Api", "Hubs", "ChatHub.cs");
         // Joining a group needs the caller id (and a membership answer); leaving one never does.
-        foreach (var joining in new[] { "DmSend", "DmRead", "JoinConversation", "WatchOuting", "SubscribeTaxiRequest" })
+        foreach (var joining in new[] { "DmSend", "DmRead", "WatchOuting", "SubscribeTaxiRequest" })
         {
             Assert.Contains(methods, m => m.Name == joining);
             var start = src.IndexOf($" {joining}(", StringComparison.Ordinal);

@@ -138,9 +138,8 @@ public static class NotificationTypes
     public const string StayJobClosedByAdmin = "StayJobClosedByAdmin";
     public const string StayJobRemovedByAdmin = "StayJobRemovedByAdmin";
     public const string TaxiSelectionMissed = "TaxiSelectionMissed";
-    // Their wire values "report", "chat_message" and "broadcast" are what the app reads.
+    // Their wire values "report" and "broadcast" are what the app reads.
     public const string ListingReported = "ListingReported";
-    public const string ChatMessage = "ChatMessage";
     public const string Broadcast = "Broadcast";
 
     public static readonly IReadOnlyList<string> OwnerPushKinds =
@@ -278,7 +277,6 @@ public static class NotificationTypes
         [StayJobRemovedByAdmin] = "stay_job_removed_by_admin",
         [TaxiSelectionMissed] = "taxi_selection_missed",
         [ListingReported] = "report",
-        [ChatMessage] = "chat_message",
         [Broadcast] = "broadcast",
     };
 

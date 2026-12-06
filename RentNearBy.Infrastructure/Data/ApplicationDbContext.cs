@@ -44,7 +44,6 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<Conversation> Conversations { get; set; }
     public DbSet<Message> Messages { get; set; }
     public DbSet<UserBlock> UserBlocks { get; set; }
-    public DbSet<QuestionTemplate> QuestionTemplates { get; set; }
     public DbSet<AppFeatureFlag> AppFeatureFlags { get; set; }
     public DbSet<AppTab> AppTabs { get; set; }
     public DbSet<AppVersionConfig> AppVersionConfigs { get; set; }
@@ -421,24 +420,6 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.HasIndex(b => new { b.BlockerId, b.CreatedAt, b.Id }, "ix_userblocks_blocker_created").IsDescending(false, true, true);
             e.HasIndex(b => b.BlockedId, "ix_userblocks_blocked");
             e.ToTable(t => t.HasCheckConstraint("ck_userblocks_not_self", "\"BlockerId\" <> \"BlockedId\""));
-        });
-
-        modelBuilder.Entity<QuestionTemplate>(e =>
-        {
-            e.HasKey(q => q.Id);
-            e.Property(q => q.Id).HasDefaultValueSql("gen_random_uuid()");
-            e.Property(q => q.CreatedAt).HasDefaultValueSql("now()");
-            e.Property(q => q.AnswerOptionsJson).HasColumnType("jsonb");
-            e.Property(q => q.IsActive).HasDefaultValue(true);
-
-            e.HasIndex(q => q.Key).IsUnique();
-
-            e.HasOne<StayType>()
-             .WithMany()
-             .HasForeignKey(q => q.StayTypeId)
-             .OnDelete(DeleteBehavior.Restrict);
-
-            e.HasIndex(q => q.StayTypeId);
         });
 
         modelBuilder.Entity<AppFeatureFlag>(e =>

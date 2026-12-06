@@ -42,6 +42,7 @@ public class ChatPushSweepJobTests
         public readonly ConcurrentBag<(Guid Room, long Seq)> FanCalls = [];
         public int PendingCalls, ExpireCalls, PushCalls, PendingFailures, PushFailures;
         public bool SettleLost;
+        public readonly HashSet<Guid> FailRooms = [];
         public Lock Gate = new();
 
         public Task<IAsyncDisposable?> TryLockAsync(CancellationToken ct) => Task.FromResult<IAsyncDisposable?>(Locked ? Gate : null);
@@ -78,6 +79,7 @@ public class ChatPushSweepJobTests
             lock (Markers)
             {
                 if (PushFailures > 0) { PushFailures--; throw new InvalidOperationException("db"); }
+                if (FailRooms.Contains(roomId)) throw new InvalidOperationException("db");
                 if (Markers.RemoveAll(m => m.RoomId == roomId && m.Seq == seq) == 0) return Task.FromResult(false);
                 foreach (var p in pushes) if (Outbox.Add(p.Key)) Pushed.Add(p); // ON CONFLICT ("Key") DO NOTHING
                 return Task.FromResult(true);
@@ -274,6 +276,109 @@ public class ChatPushSweepJobTests
         Assert.Equal(total, s.FanCalls.Count);
         Assert.Equal(0, await job.TickAsync(default));
         Assert.Empty(s.Markers);
+    }
+
+    // ---- failure backoff: persistent failures must not starve newer markers
+
+    private static (List<Guid> Failing, List<(PendingPush Marker, Guid Receiver)> Fresh) Starved(FakeStore s, int failing, int fresh)
+    {
+        var bad = new List<Guid>();
+        for (var i = 0; i < failing; i++)
+        {
+            var room = Guid.NewGuid();
+            bad.Add(room);
+            s.FailRooms.Add(room);
+            Add(s, room, 1, Now.AddMinutes(-25).AddMilliseconds(i));
+        }
+        var good = new List<(PendingPush, Guid)>();
+        for (var i = 0; i < fresh; i++) good.Add(Add(s, Guid.NewGuid(), 1, Now.AddMinutes(-5).AddMilliseconds(i)));
+        return (bad, good);
+    }
+
+    [Fact]
+    public async Task Fifteen_hundred_failing_markers_do_not_starve_ten_newer_ones()
+    {
+        var s = new FakeStore();
+        var (_, fresh) = Starved(s, 1500, 10);
+        var job = Job(s, new Clock(Now));
+
+        await job.TickAsync(default);
+        await job.TickAsync(default);
+
+        foreach (var (m, him) in fresh) Assert.Contains(KeyOf(m, him, 0), s.Outbox);
+        Assert.Equal(1500, s.Markers.Count);
+    }
+
+    [Fact]
+    public async Task A_backed_off_marker_is_retried_later_and_pushed_once_it_works_again()
+    {
+        var s = new FakeStore();
+        var (bad, fresh) = Starved(s, 1500, 10);
+        var skipped = CountOutcome("backoff_skipped");
+        var job = Job(s, new Clock(Now));
+
+        await job.TickAsync(default);
+        await job.TickAsync(default);
+        Assert.True(skipped() > 0);
+        s.FailRooms.Clear();
+        for (var i = 0; i < 6 && s.Markers.Count > 0; i++) await job.TickAsync(default);
+
+        Assert.Empty(s.Markers);
+        Assert.Equal(1510, s.Outbox.Count);
+        Assert.Equal(1500, bad.Count);
+        Assert.Equal(10, fresh.Count);
+    }
+
+    [Fact]
+    public async Task With_spare_capacity_a_failing_marker_is_still_retried_every_tick_and_a_success_clears_its_hint()
+    {
+        var s = new FakeStore();
+        Starved(s, 3, 0);
+        var job = Job(s, new Clock(Now));
+
+        await job.TickAsync(default);
+        var after = s.PushCalls;
+        await job.TickAsync(default);
+        Assert.Equal(after * 2, s.PushCalls);
+        Assert.Equal(3, job.BackoffHints);
+
+        s.FailRooms.Clear();
+        await job.TickAsync(default);
+
+        Assert.Empty(s.Markers);
+        Assert.Equal(0, job.BackoffHints);
+    }
+
+    [Fact]
+    public async Task The_failure_hint_map_is_bounded()
+    {
+        var s = new FakeStore();
+        Starved(s, 300, 0);
+        var job = new ChatPushSweepJob(s, new Clock(Now), NullLogger.Instance, maxHints: 50);
+
+        for (var i = 0; i < 6; i++)
+        {
+            await job.TickAsync(default);
+            Assert.True(job.BackoffHints <= 50);
+        }
+
+        Assert.Equal(50, job.BackoffHints);
+        Assert.Equal(300, s.Markers.Count);
+    }
+
+    [Fact]
+    public async Task Hints_of_markers_that_vanished_are_dropped()
+    {
+        var s = new FakeStore();
+        Starved(s, 5, 0);
+        var job = Job(s, new Clock(Now));
+        await job.TickAsync(default);
+        Assert.Equal(5, job.BackoffHints);
+
+        s.Markers.Clear();
+        for (var i = 0; i < 40; i++) await job.TickAsync(default);
+
+        Assert.Equal(0, job.BackoffHints);
     }
 
     [Fact]

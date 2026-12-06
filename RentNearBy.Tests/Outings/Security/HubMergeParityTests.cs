@@ -71,7 +71,7 @@ public class HubMergeParityTests
 
         foreach (var name in new[]
                  {
-                     "DmSend", "DmRead", "JoinConversation", "LeaveConversation",
+                     "DmSend", "DmRead",
                      nameof(NotificationHub.SubscribeTaxiRequest), nameof(NotificationHub.UnsubscribeTaxiRequest),
                      OutingLive.JoinDistrictMethod, OutingLive.WatchMethod, OutingLive.UnwatchMethod,
                  })
@@ -126,7 +126,7 @@ public class HubMergeParityTests
     public void Existing_senders_still_name_their_events_and_groups()
     {
         var api = string.Join('\n', OutingModel.Sources("RentNearBy.Api").Select(s => s.Text));
-        foreach (var name in new[] { "BannerActivated", "BannerDeactivated", "NotificationReceived", "ConversationStatusChanged", "UnreadCountChanged", "MessagesRead" })
+        foreach (var name in new[] { "BannerActivated", "BannerDeactivated", "NotificationReceived", "ConversationStatusChanged", "UnreadCountChanged" })
             Assert.Contains($"SendAsync(\"{name}\"", api);
         Assert.Contains("SendAsync(TaxiRequestRoutes.HubEvent", api);
         Assert.Contains("Group($\"district_{banner.DistrictId}\")", api);

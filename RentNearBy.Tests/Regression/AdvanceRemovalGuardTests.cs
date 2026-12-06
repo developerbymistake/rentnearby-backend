@@ -59,20 +59,29 @@ public class AdvanceRemovalGuardTests
         Assert.DoesNotContain(routes, r => r.Template.Contains("/advance", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(routes, r => r.Template.Contains("proof", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(routes, r => r.Template.EndsWith("/stays/me/share-details") && r.Method == "PUT");
-        Assert.Contains(routes, r => r.Template.EndsWith("/chat/conversations/{conversationId:guid}/messages") && r.Method == "POST");
+        Assert.Contains(routes, r => r.Template.EndsWith("/chat/users/{userId:guid}/block") && r.Method == "POST");
+    }
+
+    // Owner decision 2026-12-07: the old stay enquiry chat (conversation list, send, read, unread count, contact and visit
+    // replies, question templates) is gone; the enquiry flow and block/unblock stay.
+    [Fact]
+    public void The_old_stay_enquiry_chat_routes_are_not_mapped()
+    {
+        var routes = Routes();
+        Assert.DoesNotContain(routes, r => r.Template.Contains("/chat/conversations", StringComparison.Ordinal));
+        Assert.DoesNotContain(routes, r => r.Template.EndsWith("/chat/unread-count", StringComparison.Ordinal));
+        Assert.DoesNotContain(routes, r => r.Template.Contains("/chat/messages/", StringComparison.Ordinal));
+        Assert.DoesNotContain(routes, r => r.Template.Contains("question-templates", StringComparison.Ordinal));
+        Assert.Contains(routes, r => r.Template.EndsWith("/chat/users/{userId:guid}/unblock") && r.Method == "POST");
     }
 
     private static readonly Regex Banned = new(@"(?i)advance|proofsent|proof-sent|holduntil|holdexpired", RegexOptions.Compiled);
 
-    // Exact lines that may keep the word: guest safety report reason and chat question templates (judgment call J2), the
+    // Exact lines that may keep the word: guest safety report reason (judgment call J2), the
     // proxy comment in Program.cs. A later private own-record feature adds its own folder here.
     private static readonly string[] Allowed =
     [
         "Name = \"Asked for advance payment\"",
-        "Key = \"stay_advance_needed\"",
-        "QuestionText = \"Is an advance needed?\"",
-        "\\\"key\\\":\\\"advance_needed\\\"",
-        "\\\"key\\\":\\\"pay_arrival_advance\\\"",
         "known-in-advance",
     ];
 

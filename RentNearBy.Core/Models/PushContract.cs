@@ -85,17 +85,6 @@ public static class PushContract
         return TimeSpan.FromSeconds(Math.Clamp(Math.Floor((expires - utcNow).TotalSeconds), 1, MaxTtl.TotalSeconds));
     }
 
-    // Extras of a listing chat push (type ChatMessage); title and body come from the payload.
-    public static Dictionary<string, string> ChatData(Guid conversationId, Guid? messageId, DateTime? createdAtUtc)
-    {
-        var data = new Dictionary<string, string> { ["conversation_id"] = conversationId.ToString() };
-        if (messageId is { } id) data["message_id"] = id.ToString();
-        if (createdAtUtc is { } at)
-            data["created_at"] = new DateTimeOffset(DateTime.SpecifyKind(at, DateTimeKind.Utc)).ToUnixTimeMilliseconds()
-                .ToString(CultureInfo.InvariantCulture);
-        return data;
-    }
-
     // Extras of the report-to-owner push (type ListingReported).
     public static Dictionary<string, string> ReportData(Guid listingId, string listingType, string listingTitle) => new()
     {

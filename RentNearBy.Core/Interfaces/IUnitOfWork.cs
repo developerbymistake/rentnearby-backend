@@ -23,7 +23,6 @@ public interface IUnitOfWork : IDisposable
     IConversationRepository Conversations { get; }
     IMessageRepository Messages { get; }
     IUserBlockRepository UserBlocks { get; }
-    IQuestionTemplateRepository QuestionTemplates { get; }
     IAppFeatureFlagRepository AppFeatureFlags { get; }
     IAppTabRepository AppTabs { get; }
     IAppVersionConfigRepository AppVersionConfigs { get; }

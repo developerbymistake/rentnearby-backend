@@ -37,6 +37,7 @@ public static class EdgeExtensions
         // Banner and notification senders reach the one ChatHub socket through their own hub context type.
         services.AddSingleton<IHubContext<BannerHub>, MergedHubContext<BannerHub>>();
         services.AddSingleton<IHubContext<NotificationHub>, MergedHubContext<NotificationHub>>();
+        services.TryAddSingleton<LocalWatchEnder>();
         services.AddSingleton<IOutingWatch, OutingWatch>();
 
         WrapSessionRevoker(services);
@@ -62,7 +63,8 @@ public static class EdgeExtensions
         if (string.IsNullOrEmpty(prefix)) prefix = DefaultBackplanePrefix;
         signalR.AddStackExchangeRedis(connection, o => o.Configuration.ChannelPrefix = RedisChannel.Literal(prefix));
         services.AddSingleton(sp => new RedisHubRevokeBus(connection, prefix,
-            sp.GetRequiredService<LocalSessionEnder>(), sp.GetRequiredService<ILogger<RedisHubRevokeBus>>()));
+            sp.GetRequiredService<LocalSessionEnder>(), sp.GetRequiredService<ILogger<RedisHubRevokeBus>>(), sp.GetRequiredService<LocalWatchEnder>()));
+        services.AddSingleton<IWatchEndAnnouncer>(sp => sp.GetRequiredService<RedisHubRevokeBus>());
         services.AddSingleton<IHubRevokeBus>(sp => sp.GetRequiredService<RedisHubRevokeBus>());
         services.AddHostedService(sp => sp.GetRequiredService<RedisHubRevokeBus>());
         services.AddSingleton(sp => new RentNearBy.Infrastructure.Services.Social.RedisUnreadInvalidationSignal(connection, prefix,

@@ -81,7 +81,7 @@ public class HubReadLimitWalkTests
     {
         Assert.Equal(Hubs().OrderBy(t => t.Name), Makers.Keys.OrderBy(t => t.Name));
         var found = Found().Select(f => $"{f.Hub}.{f.Method}").ToList();
-        foreach (var name in new[] { "ChatHub.DmSend", "ChatHub.DmRead", "ChatHub.JoinConversation", "ChatHub.WatchOuting", "ChatHub.SubscribeTaxiRequest", "NotificationHub.SubscribeTaxiRequest" })
+        foreach (var name in new[] { "ChatHub.DmSend", "ChatHub.DmRead", "ChatHub.WatchOuting", "ChatHub.SubscribeTaxiRequest", "NotificationHub.SubscribeTaxiRequest" })
             Assert.Contains(name, found);
     }
 
@@ -115,7 +115,6 @@ public class HubReadLimitWalkTests
     // The joins that only read share ONE budget with WatchOuting: five sockets and three method names spend the same 60.
     [Theory]
     [InlineData(typeof(ChatHub), nameof(ChatHub.WatchOuting))]
-    [InlineData(typeof(ChatHub), nameof(ChatHub.JoinConversation))]
     [InlineData(typeof(ChatHub), nameof(ChatHub.SubscribeTaxiRequest))]
     [InlineData(typeof(NotificationHub), nameof(NotificationHub.SubscribeTaxiRequest))]
     public async Task The_read_only_joins_spend_the_watch_budget_of_the_user(Type type, string methodName)
@@ -226,7 +225,6 @@ public class HubReadLimitWalkTests
     {
         Assert.Equal("SubscribeTaxiRequest", TaxiRequestRoutes.HubSubscribe);
         Assert.Equal(nameof(ChatHub.SubscribeTaxiRequest), TaxiRequestRoutes.HubSubscribe);
-        Assert.Equal("JoinConversation", nameof(ChatHub.JoinConversation));
         Assert.Equal(nameof(ChatHub.WatchOuting), OutingLive.WatchMethod);
     }
 }

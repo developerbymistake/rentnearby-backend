@@ -58,20 +58,6 @@ public class TripEnquiryRepository(ApplicationDbContext context) : Repository<Tr
             .ThenByDescending(e => e.CreatedAt)
             .FirstOrDefaultAsync();
 
-    public async Task<Dictionary<Guid, TripEnquiry>> GetLatestByConversationsAsync(IReadOnlyCollection<Guid> conversationIds)
-    {
-        if (conversationIds.Count == 0) return new Dictionary<Guid, TripEnquiry>();
-        var ids = conversationIds.Distinct().ToList();
-        var rows = await _dbSet.AsNoTracking()
-            .Where(e => e.ConversationId != null && ids.Contains(e.ConversationId.Value))
-            .ToListAsync();
-        return rows
-            .GroupBy(e => e.ConversationId!.Value)
-            .ToDictionary(
-                g => g.Key,
-                g => g.OrderBy(e => TripEnquiryStatuses.IsOpen(e.Status) ? 0 : 1).ThenByDescending(e => e.CreatedAt).First());
-    }
-
     public async Task<int> TryTransitionAsync(Guid id, string[] fromStatuses, string toStatus, string? failReason, DateTime nowUtc)
     {
         // Owner calendar (contract 8.1): a move into or out of ConfirmedByBoth goes through a tracked save, so the save hook writes

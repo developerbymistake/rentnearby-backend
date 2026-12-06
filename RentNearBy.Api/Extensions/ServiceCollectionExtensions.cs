@@ -156,6 +156,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<LocalRateLimitFallback>();
         services.AddSingleton<RedisGuarded>();
         services.AddScoped<ISessionCache, SessionCache>();
+        services.AddScoped<IAdminSessionLiveness, AdminSessionLiveness>();
 
         var redisUrl = configuration["REDIS_URL"];
         if (!string.IsNullOrWhiteSpace(redisUrl))

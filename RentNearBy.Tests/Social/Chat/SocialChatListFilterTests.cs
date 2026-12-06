@@ -1,23 +1,11 @@
-using Microsoft.EntityFrameworkCore;
-using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Social;
-using RentNearBy.Infrastructure.Data;
-using RentNearBy.Infrastructure.Repositories;
 using RentNearBy.Infrastructure.Services.Social;
 
 namespace RentNearBy.Tests.Social.Chat;
 
-// The Unread chip, the Friends chip and the name search of the three chat sources, read from the SQL (no database).
-public class ChatListFilterTests
+// The Unread chip, the Friends chip and the name search of the social chat list, read from the SQL (no database).
+public class SocialChatListFilterTests
 {
-    private static string Conversations(bool unread, string? q)
-    {
-        using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>()
-            .UseNpgsql("Host=localhost;Database=design_only", o => o.UseNetTopologySuite())
-            .Options);
-        var me = Guid.NewGuid();
-        return ConversationRepository.Filtered(db.Conversations.Where(c => c.RenterId == me || c.OwnerId == me), db, me, unread, q).ToQueryString();
-    }
 
     [Fact]
     public void The_search_pattern_is_a_contains_match_with_typed_wildcards_escaped()
@@ -29,26 +17,6 @@ public class ChatListFilterTests
         Assert.Equal(ListSearch.MaxLength + 2, ListSearch.Pattern(new string('a', 500))!.Length);
     }
 
-    [Fact]
-    public void Stay_conversations_filter_the_callers_own_unread_counter()
-    {
-        var sql = Conversations(unread: true, q: null);
-        Assert.Contains("\"UnreadCountForRenter\" > 0", sql);
-        Assert.Contains("\"UnreadCountForOwner\" > 0", sql);
-        Assert.DoesNotContain("ILIKE", sql);
-    }
-
-    [Fact]
-    public void Stay_conversations_search_the_other_person_the_stay_name_and_the_place()
-    {
-        var sql = Conversations(unread: false, q: "deodar");
-        Assert.Contains("\"Users\"", sql);
-        Assert.Contains("\"StayListings\"", sql);
-        Assert.Contains("\"Cities\"", sql);
-        Assert.Contains("\"Districts\"", sql);
-        Assert.Contains("ILIKE", sql);
-        Assert.DoesNotContain("\"UnreadCountForRenter\" > 0", sql);
-    }
 
     [Theory]
     [InlineData(ChatBuckets.People)]

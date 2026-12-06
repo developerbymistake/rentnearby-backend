@@ -152,25 +152,6 @@ public class ChatHub(HubConnectionRegistry registry, EdgeMetrics? metrics = null
     private static DmSendResultDto Fail(string type, object? data = null)
         => new() { Ok = false, Type = type, Message = SocialErrorTypes.MessageOf(type), Data = data };
 
-    // Verifies the caller actually owns this conversation (renter or owner) before adding them to
-    // its broadcast group.
-    public async Task JoinConversation(string conversationId, IUnitOfWork unitOfWork, IRateLimitService limiter)
-    {
-        if (!UsersHandlers.TryGetUserId(Context.User!, out var userId)) return;
-        if (!Guid.TryParse(conversationId, out var id)) return;
-        if (!await HubGroups.ReadAllowedAsync(limiter, userId)) return;
-
-        var conversation = await unitOfWork.Conversations.GetByIdAsync(id);
-        if (conversation == null || (conversation.RenterId != userId && conversation.OwnerId != userId)) return;
-
-        await Groups.AddToGroupAsync(Context.ConnectionId, $"conversation_{conversationId}");
-    }
-
-    public async Task LeaveConversation(string conversationId)
-    {
-        await Groups.RemoveFromGroupAsync(Context.ConnectionId, $"conversation_{conversationId}");
-    }
-
     // Banner events of one district (was the districtId query string of the banner socket).
     public Task JoinDistrict(string districtId) => HubGroups.JoinDistrictAsync(Context, Groups, districtId);
 

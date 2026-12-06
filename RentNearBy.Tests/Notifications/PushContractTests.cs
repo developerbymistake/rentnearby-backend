@@ -99,7 +99,7 @@ public class PushContractTests
             InboxPushKeys.MemberLeft(id, id, Now), InboxPushKeys.PlanHiddenOwner(id, Now), InboxPushKeys.HostShared(id),
             InboxPushKeys.TravellerEve("StayEnquiry", id, date), InboxPushKeys.TravellerEve("TaxiBooking", id, date),
             InboxPushKeys.StayRemoved(id), InboxPushKeys.TaxiRemoved(id), InboxPushKeys.JobClosed(id), InboxPushKeys.JobRemoved(id),
-            InboxPushKeys.Report(id, id), InboxPushKeys.Chat(id), InboxPushKeys.BroadcastPage(id, int.MaxValue),
+            InboxPushKeys.Report(id, id), InboxPushKeys.BroadcastPage(id, int.MaxValue),
         ];
         Assert.All(keys, k => Assert.True(k.Length <= 120, k));
         Assert.Equal(keys.Length, keys.Distinct().Count());

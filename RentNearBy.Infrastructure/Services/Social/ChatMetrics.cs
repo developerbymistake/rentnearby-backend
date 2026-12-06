@@ -19,6 +19,7 @@ public static class ChatMetrics
     private static readonly Counter<long> FlushDroppedCounter = Meter.CreateCounter<long>("chat.flush.dropped");
     private static readonly Counter<long> FlushDroppedAlias = Meter.CreateCounter<long>("hub.flush.dropped");
     private static readonly Counter<long> RevokePublishFailedCounter = Meter.CreateCounter<long>("hub.revoke.publish_failed");
+    private static readonly Counter<long> WatchEndPublishFailedCounter = Meter.CreateCounter<long>("hub.watchend.publish_failed");
     private static readonly Counter<long> RevokeHealedCounter = Meter.CreateCounter<long>("hub.revoke.healed");
     private static readonly Counter<long> PushSweepCounter = Meter.CreateCounter<long>("chat.push.sweep");
     private static readonly Histogram<double> PushSweepLagSeconds = Meter.CreateHistogram<double>("chat.push.sweep.lag", "s");
@@ -58,13 +59,16 @@ public static class ChatMetrics
     // A session end that could not be announced to the other instances (cause: not_connected or error).
     public static void RevokePublishFailed(string cause) => RevokePublishFailedCounter.Add(1, Tag("cause", cause));
 
+    // An outing watch end that could not be announced to the other instances (cause: not_connected or error).
+    public static void WatchEndPublishFailed(string cause) => WatchEndPublishFailedCounter.Add(1, Tag("cause", cause));
+
     // A session found revoked by the sweep (its revoke message never arrived): its sockets were ended.
     public static void RevokeHealed() => RevokeHealedCounter.Add(1);
 
     // Age of the oldest pending push marker found by a sweep tick (0 when there is none): the alert signal for a push backlog.
     public static void PushSweepLag(TimeSpan age) => PushSweepLagSeconds.Record(Math.Max(0, age.TotalSeconds));
 
-    // The chat push sweep (outcome: swept, pushed, skipped, failed, giveup, window_expired).
+    // The chat push sweep (outcome: swept, pushed, skipped, failed, giveup, window_expired, backoff_skipped).
     public static void PushSweep(string outcome, long count = 1) => PushSweepCounter.Add(count, Tag("outcome", outcome));
 
     public static void ReadLimited() => ReadRateLimited.Add(1);

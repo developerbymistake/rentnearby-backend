@@ -43,7 +43,10 @@ internal interface IChatPushSweepStore
 // re-runs the real fan-out (SocialChatService.RoomFanSql) at the CURRENT state, so read floor, mute, left and blocked are applied now
 // and a message read in the meantime pushes nothing, then the same push builder, with the push life taken from the message age.
 // "Nothing to push" markers (read, muted, message gone, too old) are deleted in one statement per chunk. A failing marker stays and is
-// retried every tick; only the loud window_expired (30 min) ends a marker, because a chat push that late is worthless.
+// retried; only the loud window_expired (30 min) ends a marker, because a chat push that late is worthless. So persistent failures cannot
+// starve newer markers, a per-instance in-memory hint (ChatPushBackoff, bounded, lost on restart: the marker and the window stay in the
+// database) puts a marker that failed behind the others for an exponentially growing number of ticks: a backed-off marker is read and
+// tried only with the budget the fresh markers left over, so with spare capacity it is still retried every tick.
 public sealed class ChatPushSweepJob : BackgroundService
 {
     public const string LockName = "chat-push-sweep";
@@ -55,20 +58,25 @@ public sealed class ChatPushSweepJob : BackgroundService
     public const int MaxChunksPerTick = 5;
     public const int Parallelism = 4;
     public const int MaxFailureLogsPerTick = 5;
+    public const int MaxReadChunksPerTick = 20;
 
     private readonly IChatPushSweepStore _store;
     private readonly TimeProvider _clock;
     private readonly ILogger _logger;
+    private readonly ChatPushBackoff _backoff;
     private int _pushed;
     private int _failureLogs;
+
+    internal int BackoffHints => _backoff.Count;
 
     public ChatPushSweepJob(IJobDb jobs, IOutboxSignal signal, TimeProvider clock, ILogger<ChatPushSweepJob> logger)
         : this(new ChatPushSweepStore(jobs, signal), clock, logger)
     {
     }
 
-    internal ChatPushSweepJob(IChatPushSweepStore store, TimeProvider clock, ILogger logger)
+    internal ChatPushSweepJob(IChatPushSweepStore store, TimeProvider clock, ILogger logger, int maxHints = ChatPushBackoff.MaxHints)
     {
+        _backoff = new ChatPushBackoff(maxHints);
         _store = store;
         _clock = clock;
         _logger = logger;
@@ -123,21 +131,56 @@ public sealed class ChatPushSweepJob : BackgroundService
         var first = true;
         _pushed = 0;
         _failureLogs = 0;
-        for (var chunk = 0; chunk < MaxChunksPerTick; chunk++) // batch-loop: at most MaxChunksPerTick chunks of ChunkSize per tick
+        var tick = _backoff.NextTick();
+        var budget = ChunkSize * MaxChunksPerTick;
+        var deferred = new List<PendingPush>();
+        var skipped = 0;
+        for (var read = 0; read < MaxReadChunksPerTick && budget > 0; read++) // batch-loop: bounded reads; only fresh markers use the work budget
         {
             var batch = await _store.PendingAsync(cursor, now - Grace, ChunkSize, ct);
             if (first) ChatMetrics.PushSweepLag(batch.Count == 0 ? TimeSpan.Zero : now - batch[0].MarkerAt);
             first = false;
             if (batch.Count == 0) break;
-            var nothingToPush = new bool[batch.Count];
-            await Parallel.ForEachAsync(Enumerable.Range(0, batch.Count), new ParallelOptions { MaxDegreeOfParallelism = Parallelism, CancellationToken = ct },
-                async (i, token) => nothingToPush[i] = await SweepOneAsync(batch[i], now, token));
-            var done = batch.Where((_, i) => nothingToPush[i]).Select(p => (p.RoomId, p.Seq)).ToList();
-            if (done.Count > 0) await _store.SettleAsync(done, ct);
-            cursor = PendingCursor.From(batch[^1]);
+            var fresh = new List<PendingPush>(batch.Count);
+            foreach (var marker in batch) // batch-loop: one chunk
+            {
+                if (!_backoff.IsBackedOff(marker, tick)) fresh.Add(marker);
+                else if (deferred.Count < ChunkSize * MaxChunksPerTick) deferred.Add(marker);
+                else skipped++;
+            }
+            if (fresh.Count > budget)
+            {
+                fresh.RemoveRange(budget, fresh.Count - budget);
+                cursor = PendingCursor.From(fresh[^1]);
+                budget = 0;
+            }
+            else
+            {
+                cursor = PendingCursor.From(batch[^1]);
+                budget -= fresh.Count;
+            }
+            await ProcessAsync(fresh, now, ct);
             if (batch.Count < ChunkSize) break;
         }
+        if (budget > 0 && deferred.Count > 0)
+        {
+            var retry = deferred.OrderBy(_backoff.DueTick).Take(budget).ToList();
+            skipped += deferred.Count - retry.Count;
+            await ProcessAsync(retry, now, ct);
+        }
+        else skipped += deferred.Count;
+        if (skipped > 0) ChatMetrics.PushSweep("backoff_skipped", skipped);
         return _pushed;
+    }
+
+    private async Task ProcessAsync(List<PendingPush> batch, DateTime now, CancellationToken ct)
+    {
+        if (batch.Count == 0) return;
+        var nothingToPush = new bool[batch.Count];
+        await Parallel.ForEachAsync(Enumerable.Range(0, batch.Count), new ParallelOptions { MaxDegreeOfParallelism = Parallelism, CancellationToken = ct },
+            async (i, token) => nothingToPush[i] = await SweepOneAsync(batch[i], now, token));
+        var done = batch.Where((_, i) => nothingToPush[i]).Select(p => (p.RoomId, p.Seq)).ToList();
+        if (done.Count > 0) await _store.SettleAsync(done, ct);
     }
 
     // true = nothing to push: the marker is deleted by the chunk's settle. false = the pushes were claimed (marker already taken in
@@ -147,15 +190,16 @@ public sealed class ChatPushSweepJob : BackgroundService
         try
         {
             ChatMetrics.PushSweep("swept");
-            if (marker.SenderId is not { } sender || marker.MessageAt is not { } sentAt) return Skipped();
+            if (marker.SenderId is not { } sender || marker.MessageAt is not { } sentAt) return Skipped(marker);
             var remaining = sentAt + SocialPushCopy.ChatPushLife - now;
-            if (remaining <= TimeSpan.Zero) return Skipped();
+            if (remaining <= TimeSpan.Zero) return Skipped(marker);
             var rows = await _store.FanAsync(marker, ct);
-            if (rows.Count == 0 || rows[0].Blocked) return Skipped();
+            if (rows.Count == 0 || rows[0].Blocked) return Skipped(marker);
             var plan = SocialChatService.PlanFanOut(rows, sender, marker.RoomId,
                 new ChatMessageDto { Seq = marker.Seq, CreatedAt = sentAt }, marker.SenderName, withEvents: false);
-            if (plan.Pushes.Count == 0) return Skipped();
+            if (plan.Pushes.Count == 0) return Skipped(marker);
             var claimed = await _store.ClaimAndPushAsync(marker, plan.Pushes.Select(p => p with { Expires = remaining }).ToList(), ct);
+            _backoff.Forget(marker);
             if (!claimed) return false;
             Interlocked.Add(ref _pushed, plan.Pushes.Count);
             ChatMetrics.PushSweep("pushed", plan.Pushes.Count);
@@ -168,16 +212,84 @@ public sealed class ChatPushSweepJob : BackgroundService
         catch (Exception ex)
         {
             ChatMetrics.PushSweep("failed");
+            _backoff.Failed(marker);
             if (Interlocked.Increment(ref _failureLogs) <= MaxFailureLogsPerTick)
                 _logger.LogWarning(ex, "chat.push.sweep message failed {RoomId} {Seq}", marker.RoomId, marker.Seq);
             return false;
         }
     }
 
-    private bool Skipped()
+    private bool Skipped(PendingPush marker)
     {
+        _backoff.Forget(marker);
         ChatMetrics.PushSweep("skipped");
         return true;
+    }
+}
+
+// Per-instance failure hint (not state of record): which markers failed in recent ticks and from which tick they are due again. Bounded
+// (MaxHints); when full and nothing is stale a new failure is simply not recorded, so that marker stays an ordinary fresh one.
+internal sealed class ChatPushBackoff
+{
+    public const int MaxHints = 5000;
+    public const int MaxSkipExponent = 4;
+    private const int StaleAfterTicks = 8;
+
+    private readonly Dictionary<(Guid, long), (int Strikes, long Due)> _hints = new();
+    private readonly int _max;
+    private long _tick;
+
+    public ChatPushBackoff(int max = MaxHints) => _max = max;
+
+    public int Count
+    {
+        get { lock (_hints) return _hints.Count; }
+    }
+
+    public long NextTick()
+    {
+        lock (_hints)
+        {
+            _tick++;
+            Prune();
+            return _tick;
+        }
+    }
+
+    public bool IsBackedOff(PendingPush marker, long tick)
+    {
+        lock (_hints) return _hints.TryGetValue((marker.RoomId, marker.Seq), out var h) && h.Due > tick;
+    }
+
+    public long DueTick(PendingPush marker)
+    {
+        lock (_hints) return _hints.TryGetValue((marker.RoomId, marker.Seq), out var h) ? h.Due : 0;
+    }
+
+    public void Failed(PendingPush marker)
+    {
+        var key = (marker.RoomId, marker.Seq);
+        lock (_hints)
+        {
+            var strikes = _hints.TryGetValue(key, out var h) ? h.Strikes + 1 : 1;
+            if (!_hints.ContainsKey(key) && _hints.Count >= _max) Prune();
+            if (!_hints.ContainsKey(key) && _hints.Count >= _max) return;
+            _hints[key] = (strikes, _tick + (1L << Math.Min(strikes, MaxSkipExponent)));
+        }
+    }
+
+    public void Forget(PendingPush marker)
+    {
+        lock (_hints) _hints.Remove((marker.RoomId, marker.Seq));
+    }
+
+    // A hint long past its due tick was not retried: the marker is gone (pushed by another instance, window) or the sweep was starved.
+    private void Prune()
+    {
+        List<(Guid, long)>? stale = null;
+        foreach (var (key, h) in _hints)
+            if (h.Due + StaleAfterTicks < _tick) (stale ??= []).Add(key);
+        if (stale is not null) foreach (var key in stale) _hints.Remove(key);
     }
 }
 

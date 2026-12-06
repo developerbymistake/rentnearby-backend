@@ -55,15 +55,6 @@ public class ChatPerfFixGuardTests
         Assert.Equal(90, GroupARetentionRules.NotificationEvents.DefaultDays);
         Assert.Equal("NotificationEvents", GroupARetentionRules.NotificationEvents.Table);
     }
-
-    [Fact]
-    public void Old_stay_chat_messages_have_an_id_tie_breaker()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "RentNearBy.sln"))) dir = dir.Parent;
-        var src = File.ReadAllText(Path.Combine(dir!.FullName, "RentNearBy.Infrastructure", "Repositories", "MessageRepository.cs"));
-        Assert.Contains(".OrderByDescending(m => m.CreatedAt)\n            .ThenByDescending(m => m.Id)", src.Replace("\r\n", "\n"));
-    }
 }
 
 // Needs RENTNEARBY_TEST_DB; skipped without it.
@@ -137,31 +128,5 @@ public class ChatPerfFixIntegrationTests(TestDatabase db) : IntegrationTestBase(
 
         var left = await ctx.Set<ChatRoom>().AsNoTracking().Where(r => ids.Contains(r.Id)).Select(r => r.Id).ToListAsync();
         Assert.Equal([ids[2]], left);
-    }
-
-    [IntegrationFact]
-    public async Task Old_stay_chat_messages_with_the_same_time_come_back_in_the_same_order()
-    {
-        await using var ctx = CreateContext();
-        var at = DateTime.UtcNow.AddMinutes(-1);
-        var conv = new Conversation
-        {
-            Id = Guid.NewGuid(), RenterId = Guid.NewGuid(), OwnerId = Guid.NewGuid(), ListingType = "Stay", ListingId = Guid.NewGuid(),
-            CreatedAt = at, LastMessageAt = at,
-        };
-        ctx.Conversations.Add(conv);
-        await ctx.SaveChangesAsync();
-        ctx.Messages.AddRange(Enumerable.Range(0, 4).Select(_ => new Message
-        {
-            Id = Guid.NewGuid(), ConversationId = conv.Id, SenderId = conv.RenterId, Type = "quick_reply", CreatedAt = at,
-        }));
-        await ctx.SaveChangesAsync();
-
-        var repo = new MessageRepository(ctx);
-        var first = (await repo.GetPagedForConversationAsync(conv.Id, null, null, 3)).Select(m => m.Id).ToList();
-        for (var i = 0; i < 5; i++)
-            Assert.Equal(first, (await repo.GetPagedForConversationAsync(conv.Id, null, null, 3)).Select(m => m.Id).ToList());
-        var all = (await repo.GetPagedForConversationAsync(conv.Id, null, null, 10)).Select(m => m.Id).ToList();
-        Assert.Equal(first, all.Take(3));
     }
 }

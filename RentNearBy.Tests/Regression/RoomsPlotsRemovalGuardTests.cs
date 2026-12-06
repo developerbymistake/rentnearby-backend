@@ -147,107 +147,6 @@ public class RoomsPlotsRemovalGuardTests
         Assert.DoesNotContain(method.GetParameters(), p => p.ParameterType == typeof(IRabbitMqPublisher));
     }
 
-    // G8
-    [Fact]
-    public void CreateConversation_Stay_Valid()
-    {
-        var result = new CreateConversationRequestValidator().Validate(
-            new CreateConversationRequest { ListingType = ListingKinds.Stay, ListingId = Guid.NewGuid() });
-
-        ValidationAssert.Valid(result);
-    }
-
-    [Theory]
-    [InlineData("Room")]
-    [InlineData("Plot")]
-    [InlineData("Both")]
-    [InlineData("Taxi")]
-    [InlineData("stay")]
-    [InlineData("")]
-    public void CreateConversation_OtherKinds_Rejected(string listingType)
-    {
-        var result = new CreateConversationRequestValidator().Validate(
-            new CreateConversationRequest { ListingType = listingType, ListingId = Guid.NewGuid() });
-
-        Assert.False(result.IsValid);
-        ValidationAssert.HasMessage(result, "ListingType must be 'Stay'");
-    }
-
-    [Fact]
-    public void ConversationDto_KeepsStayFields()
-    {
-        var t = typeof(ConversationDto);
-
-        Assert.NotNull(t.GetProperty(nameof(ConversationDto.StayTypeId)));
-        Assert.NotNull(t.GetProperty(nameof(ConversationDto.ListingTitle)));
-        Assert.NotNull(t.GetProperty(nameof(ConversationDto.Area)));
-        Assert.NotNull(t.GetProperty(nameof(ConversationDto.ListingThumbnailUrl)));
-        Assert.NotNull(t.GetProperty(nameof(ConversationDto.Status)));
-        Assert.NotNull(t.GetProperty(nameof(ConversationDto.TripEnquiry)));
-        Assert.Null(t.GetProperty("RoomTypeId"));
-        Assert.Null(t.GetProperty("PlotTypeId"));
-    }
-
-    // G9
-    private static CreateQuestionTemplateRequest Template(string listingType, Guid? stayTypeId) => new()
-    {
-        Key = "is_available",
-        ListingType = listingType,
-        StayTypeId = stayTypeId,
-        QuestionText = "Is it available?",
-        AnswerOptionsJson = """[{"key":"yes","text":"Yes"},{"key":"no","text":"No"}]""",
-    };
-
-    [Fact]
-    public void QuestionTemplate_DefaultListingType_IsStay()
-    {
-        Assert.Equal(ListingKinds.Stay, new CreateQuestionTemplateRequest().ListingType);
-        Assert.Equal(ListingKinds.Stay, new QuestionTemplate().ListingType);
-        Assert.Equal(ListingKinds.Stay, new QuestionTemplateDto().ListingType);
-    }
-
-    [Fact]
-    public void QuestionTemplate_StayWithStayType_Valid()
-        => ValidationAssert.Valid(new CreateQuestionTemplateRequestValidator().Validate(
-            Template(ListingKinds.Stay, new Guid("e1000000-0000-0000-0000-000000000001"))));
-
-    [Fact]
-    public void QuestionTemplate_StayWithoutStayType_Valid()
-        => ValidationAssert.Valid(new CreateQuestionTemplateRequestValidator().Validate(Template(ListingKinds.Stay, null)));
-
-    [Theory]
-    [InlineData("Room")]
-    [InlineData("Plot")]
-    [InlineData("Both")]
-    [InlineData("")]
-    public void QuestionTemplate_OtherScopes_Rejected(string listingType)
-    {
-        var result = new CreateQuestionTemplateRequestValidator().Validate(Template(listingType, null));
-
-        Assert.False(result.IsValid);
-        ValidationAssert.HasMessage(result, "ListingType must be 'Stay'");
-    }
-
-    [Fact]
-    public void QuestionTemplate_StayTypeOnOtherScope_Rejected()
-    {
-        var result = new CreateQuestionTemplateRequestValidator().Validate(
-            Template("Room", new Guid("e1000000-0000-0000-0000-000000000001")));
-
-        ValidationAssert.HasMessage(result, "StayTypeId can only be set when ListingType is 'Stay'");
-    }
-
-    [Fact]
-    public void QuestionTemplate_HasNoRoomOrPlotScope()
-    {
-        foreach (var t in new[] { typeof(QuestionTemplate), typeof(CreateQuestionTemplateRequest), typeof(QuestionTemplateDto) })
-        {
-            Assert.NotNull(t.GetProperty("StayTypeId"));
-            Assert.Null(t.GetProperty("RoomTypeId"));
-            Assert.Null(t.GetProperty("PlotTypeId"));
-        }
-    }
-
     // G11
     [Fact]
     public void AppTabKeys_KeptSets()
@@ -382,7 +281,7 @@ public class RoomsPlotsRemovalGuardTests
 
         foreach (var removed in new[] { "RoomListings", "RoomPhotos", "RoomTypes", "PlotListings", "PlotPhotos", "PlotTypes" })
             Assert.DoesNotContain(removed, tables);
-        foreach (var kept in new[] { "Users", "Roles", "Conversations", "ListingReports", "QuestionTemplates", "StayListings", "StayRooms", "TaxiListings", "AppTabs", "Plans", "UserPlans", "DistrictBanners", "Trips", "TripEnquiries" })
+        foreach (var kept in new[] { "Users", "Roles", "Conversations", "ListingReports", "StayListings", "StayRooms", "TaxiListings", "AppTabs", "Plans", "UserPlans", "DistrictBanners", "Trips", "TripEnquiries" })
             Assert.Contains(kept, tables);
     }
 
@@ -393,10 +292,6 @@ public class RoomsPlotsRemovalGuardTests
         var model = DesignModel(db);
 
         Assert.NotNull(model.FindEntityType(typeof(StayRoom))!.FindProperty(nameof(StayRoom.Floor)));
-        var template = model.FindEntityType(typeof(QuestionTemplate))!;
-        Assert.NotNull(template.FindProperty("StayTypeId"));
-        Assert.Null(template.FindProperty("RoomTypeId"));
-        Assert.Null(template.FindProperty("PlotTypeId"));
     }
 
     private static ApplicationDbContext DesignContext()

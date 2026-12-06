@@ -165,7 +165,7 @@ public class SeekerInviteRulesTests
         NotificationTypes.StayEnquiryRing, NotificationTypes.StayEnquiryRingEnded, NotificationTypes.StayEnquiryRingMissed,
         NotificationTypes.StayRemovedByAdmin, NotificationTypes.TaxiRemovedByAdmin, NotificationTypes.StayJobClosedByAdmin,
         NotificationTypes.StayJobRemovedByAdmin, NotificationTypes.TaxiSelectionMissed, NotificationTypes.ListingReported,
-        NotificationTypes.ChatMessage, NotificationTypes.Broadcast,
+        NotificationTypes.Broadcast,
     ];
 
     [Fact]

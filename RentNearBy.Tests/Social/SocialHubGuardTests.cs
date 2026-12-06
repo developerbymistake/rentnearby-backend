@@ -23,8 +23,8 @@ public class SocialHubGuardTests
     [Fact]
     public void Non_dm_methods_are_untouched_by_the_filter()
     {
-        Assert.False(SocialHubFilter.IsSocialMethod("JoinConversation"));
-        Assert.False(SocialHubFilter.IsSocialMethod("LeaveConversation"));
+        Assert.False(SocialHubFilter.IsSocialMethod("JoinDistrict"));
+        Assert.False(SocialHubFilter.IsSocialMethod("WatchOuting"));
     }
 
     [Fact]

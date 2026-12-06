@@ -47,7 +47,6 @@ public class NotificationTypesTests
     [InlineData(NotificationTypes.StayJobRemovedByAdmin, "stay_job_removed_by_admin")]
     [InlineData(NotificationTypes.TaxiSelectionMissed, "taxi_selection_missed")]
     [InlineData(NotificationTypes.ListingReported, "report")]
-    [InlineData(NotificationTypes.ChatMessage, "chat_message")]
     [InlineData(NotificationTypes.Broadcast, "broadcast")]
     public void ToWireValue_KnownType_SnakeValue(string type, string expected)
         => Assert.Equal(expected, NotificationTypes.ToWireValue(type));

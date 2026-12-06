@@ -29,7 +29,6 @@ public class UnitOfWork : IUnitOfWork
     private IConversationRepository? _conversations;
     private IMessageRepository? _messages;
     private IUserBlockRepository? _userBlocks;
-    private IQuestionTemplateRepository? _questionTemplates;
     private IAppFeatureFlagRepository? _appFeatureFlags;
     private IAppTabRepository? _appTabs;
     private IAppVersionConfigRepository? _appVersionConfigs;
@@ -75,7 +74,6 @@ public class UnitOfWork : IUnitOfWork
     public IConversationRepository Conversations => _conversations ??= new ConversationRepository(_context);
     public IMessageRepository Messages => _messages ??= new MessageRepository(_context);
     public IUserBlockRepository UserBlocks => _userBlocks ??= new UserBlockRepository(_context);
-    public IQuestionTemplateRepository QuestionTemplates => _questionTemplates ??= new QuestionTemplateRepository(_context);
     public IAppFeatureFlagRepository AppFeatureFlags => _appFeatureFlags ??= new AppFeatureFlagRepository(_context);
     public IAppTabRepository AppTabs => _appTabs ??= new AppTabRepository(_context);
     public IAppVersionConfigRepository AppVersionConfigs => _appVersionConfigs ??= new AppVersionConfigRepository(_context);

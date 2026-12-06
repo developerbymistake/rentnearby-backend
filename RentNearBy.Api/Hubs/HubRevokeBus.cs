@@ -62,10 +62,12 @@ public sealed class LocalHubRevokeBus(LocalSessionEnder ender) : IHubRevokeBus
 
 // Several instances: this instance always ends its own sockets directly (never depends on its subscription); the Redis channel
 // only carries the revoke to the OTHER instances, each message tagged with the sender so the sender ignores its own echo.
-public sealed class RedisHubRevokeBus : IHubRevokeBus, IHostedService, IAsyncDisposable
+public sealed class RedisHubRevokeBus : IHubRevokeBus, IWatchEndAnnouncer, IHostedService, IAsyncDisposable
 {
     private readonly string _connection;
     private readonly RedisChannel _channel;
+    private readonly RedisChannel _watchChannel;
+    private readonly LocalWatchEnder? _watchEnder;
     private readonly LocalSessionEnder _ender;
     private readonly ILogger<RedisHubRevokeBus> _logger;
     private IConnectionMultiplexer? _redis;
@@ -73,10 +75,12 @@ public sealed class RedisHubRevokeBus : IHubRevokeBus, IHostedService, IAsyncDis
     private Task? _connecting;
     public string Origin { get; } = Guid.NewGuid().ToString("N");
 
-    public RedisHubRevokeBus(string connection, string channelPrefix, LocalSessionEnder ender, ILogger<RedisHubRevokeBus> logger)
+    public RedisHubRevokeBus(string connection, string channelPrefix, LocalSessionEnder ender, ILogger<RedisHubRevokeBus> logger, LocalWatchEnder? watchEnder = null)
     {
         _connection = connection;
         _channel = RedisChannel.Literal(channelPrefix + ":revoke");
+        _watchChannel = RedisChannel.Literal(channelPrefix + ":watchend"); // own channel: an older instance on a rolling deploy never reads it as a session revoke
+        _watchEnder = watchEnder;
         _ender = ender;
         _logger = logger;
     }
@@ -97,6 +101,55 @@ public sealed class RedisHubRevokeBus : IHubRevokeBus, IHostedService, IAsyncDis
         origin = message[33..65];
         reason = message[66..];
         return true;
+    }
+
+    public static string EncodeWatch(Guid userId, string origin, Guid tripId) => userId.ToString("N") + "|" + origin + "|" + tripId.ToString("N");
+
+    public static bool TryDecodeWatch(string? message, out Guid userId, out string origin, out Guid tripId)
+    {
+        userId = tripId = Guid.Empty;
+        origin = string.Empty;
+        if (message is null || message.Length != 98 || message[32] != '|' || message[65] != '|'
+            || !Guid.TryParseExact(message[..32], "N", out var user)
+            || !Guid.TryParseExact(message[33..65], "N", out _)
+            || !Guid.TryParseExact(message[66..], "N", out var trip))
+            return false;
+        userId = user;
+        tripId = trip;
+        origin = message[33..65];
+        return true;
+    }
+
+    // A watch end from another instance: forgets the watch and leaves the group on this instance's sockets of that user only. Never throws.
+    public async Task OnWatchMessageAsync(string? message)
+    {
+        if (!TryDecodeWatch(message, out var userId, out var origin, out var tripId) || origin == Origin || _watchEnder is null) return;
+        try
+        {
+            await _watchEnder.EndAsync(userId, tripId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "outing.watch.message_failed {UserId} {TripId}", userId, tripId);
+        }
+    }
+
+    // The caller (OutingWatch) already ended the local sockets; this only announces. A message that cannot be sent is logged and counted;
+    // the member is already out in the database, so the ping on the other instance stops at the latest when that socket reconnects.
+    public async Task AnnounceWatchEndAsync(Guid userId, Guid tripId)
+    {
+        var cause = "not_connected";
+        try
+        {
+            if (await SendAsync(_watchChannel, EncodeWatch(userId, Origin, tripId), WatchTransport)) return;
+        }
+        catch (Exception ex)
+        {
+            cause = "error";
+            _logger.LogWarning(ex, "outing.watch.publish_failed {UserId} {TripId}", userId, tripId);
+        }
+        ChatMetrics.WatchEndPublishFailed(cause);
+        _logger.LogWarning("outing.watch.not_announced {UserId} {TripId} {Cause}", userId, tripId, cause);
     }
 
     // A message from another instance ends this instance's sockets; our own echo was already handled at publish time.
@@ -131,7 +184,9 @@ public sealed class RedisHubRevokeBus : IHubRevokeBus, IHostedService, IAsyncDis
                 var options = ConfigurationOptions.Parse(_connection);
                 options.AbortOnConnectFail = false; // SE.Redis reconnects and resubscribes by itself after an outage
                 _redis ??= await ConnectionMultiplexer.ConnectAsync(options);
-                await _redis.GetSubscriber().SubscribeAsync(_channel, (channel, value) => { _ = OnMessageAsync(value); }); // OnMessageAsync never throws
+                var subscriber = _redis.GetSubscriber();
+                await subscriber.SubscribeAsync(_channel, (channel, value) => { _ = OnMessageAsync(value); }); // OnMessageAsync never throws
+                await subscriber.SubscribeAsync(_watchChannel, (channel, value) => { _ = OnWatchMessageAsync(value); }); // never throws
                 return;
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -146,11 +201,15 @@ public sealed class RedisHubRevokeBus : IHubRevokeBus, IHostedService, IAsyncDis
     // Test seam: the real transport is the Redis subscriber; returns false when there is no connection.
     internal Func<string, Task<bool>>? Transport { get; set; }
 
-    private async Task<bool> SendAsync(string message)
+    internal Func<string, Task<bool>>? WatchTransport { get; set; }
+
+    private Task<bool> SendAsync(string message) => SendAsync(_channel, message, Transport);
+
+    private async Task<bool> SendAsync(RedisChannel channel, string message, Func<string, Task<bool>>? custom)
     {
-        if (Transport is { } custom) return await custom(message);
+        if (custom is not null) return await custom(message);
         if (_redis is not { IsConnected: true } redis) return false;
-        await redis.GetSubscriber().PublishAsync(_channel, message);
+        await redis.GetSubscriber().PublishAsync(channel, message);
         return true;
     }
 
@@ -212,6 +271,7 @@ public sealed class HubSessionSweeper(HubConnectionRegistry registry, IServiceSc
     internal TimeSpan Budget { get; set; } = CloseBudget;
 
     private HashSet<Guid> _previousDead = [];
+    private HashSet<Guid> _previousDeadAdmin = [];
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -239,34 +299,38 @@ public sealed class HubSessionSweeper(HubConnectionRegistry registry, IServiceSc
     internal async Task<IReadOnlyCollection<Guid>> SweepOnceAsync(CancellationToken ct)
     {
         var bySession = new Dictionary<Guid, (Guid UserId, List<HubCallerContext> Sockets)>();
+        var byAdminSession = new Dictionary<Guid, (Guid UserId, List<HubCallerContext> Sockets)>();
         foreach (var (userId, context) in registry.Snapshot()) // batch-loop: this instance's sockets, bounded by the connection count
         {
             var principal = context.User;
-            // An admin token's session lives in the admin session store, not in Sessions: checking it here would end every admin socket.
-            if (principal?.FindFirst("actor_type")?.Value == "admin") continue;
             if (!Guid.TryParse(principal?.FindFirst("session_id")?.Value, out var sessionId)) continue;
-            if (!bySession.TryGetValue(sessionId, out var entry)) bySession[sessionId] = entry = (userId, []);
+            // An admin token's session lives in AdminSessions, not in Sessions: it is checked against that store, never the user one.
+            var target = principal?.FindFirst("actor_type")?.Value == "admin" ? byAdminSession : bySession;
+            if (!target.TryGetValue(sessionId, out var entry)) target[sessionId] = entry = (userId, []);
             entry.Sockets.Add(context);
         }
-        if (bySession.Count == 0) return [];
-        IReadOnlySet<Guid>? dead;
-        try
+        if (bySession.Count == 0 && byAdminSession.Count == 0) return [];
+        var closing = new Dictionary<Guid, (Guid UserId, List<HubCallerContext> Sockets)>();
+        if (bySession.Count > 0)
         {
-            await using var scope = scopes.CreateAsyncScope();
-            dead = await scope.ServiceProvider.GetRequiredService<ISessionCache>().InactiveAsync(bySession.Keys.ToList(), ct);
+            var dead = await LookupAsync(bySession, (sp, ids) => sp.GetRequiredService<ISessionCache>().InactiveAsync(ids, ct), "session cache unhealthy", ct);
+            if (dead is not null)
+            {
+                foreach (var id in dead.Where(id => _previousDead.Contains(id))) closing[id] = bySession[id];
+                _previousDead = dead.ToHashSet();
+            }
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        if (byAdminSession.Count > 0)
         {
-            logger.LogWarning(ex, "social.hub.sweep_check_failed");
-            return [];
+            var dead = await LookupAsync(byAdminSession, async (sp, ids) =>
+                sp.GetService<IAdminSessionLiveness>() is { } admin ? await admin.InactiveAsync(ids, ct) : null, "admin session store unavailable", ct);
+            if (dead is not null)
+            {
+                foreach (var id in dead.Where(id => _previousDeadAdmin.Contains(id))) closing[id] = byAdminSession[id];
+                _previousDeadAdmin = dead.ToHashSet();
+            }
         }
-        if (dead is null)
-        {
-            logger.LogWarning("social.hub.sweep_skipped session cache unhealthy");
-            return [];
-        }
-        var confirmed = dead.Where(id => bySession.ContainsKey(id) && _previousDead.Contains(id)).ToList();
-        _previousDead = dead.Where(bySession.ContainsKey).ToHashSet();
+        var confirmed = closing.Keys.ToList();
         if (confirmed.Count == 0) return [];
         var ended = new System.Collections.Concurrent.ConcurrentBag<Guid>();
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -276,7 +340,7 @@ public sealed class HubSessionSweeper(HubConnectionRegistry registry, IServiceSc
             await Parallel.ForEachAsync(confirmed, new ParallelOptions { MaxDegreeOfParallelism = CloseParallelism, CancellationToken = budget.Token },
                 async (sessionId, token) => // batch-loop: only the sessions confirmed dead twice, 32 at a time
                 {
-                    var entry = bySession[sessionId];
+                    var entry = closing[sessionId];
                     var end = ender.EndAsync(entry.Sockets, EndedReason);
                     try
                     {
@@ -300,5 +364,29 @@ public sealed class HubSessionSweeper(HubConnectionRegistry registry, IServiceSc
             logger.LogWarning("social.hub.sweep_budget_exhausted {Budget}; the rest goes first on the next tick", Budget);
         }
         return ended.Distinct().ToList();
+    }
+
+    // The ids of this instance's sessions found dead by one lookup; null = the lookup failed or cannot say, so nothing changes (the
+    // previous strike set is left as it was).
+    private async Task<HashSet<Guid>?> LookupAsync(Dictionary<Guid, (Guid UserId, List<HubCallerContext> Sockets)> sessions,
+        Func<IServiceProvider, IReadOnlyCollection<Guid>, Task<IReadOnlySet<Guid>?>> inactive, string unhealthy, CancellationToken ct)
+    {
+        IReadOnlySet<Guid>? dead;
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            dead = await inactive(scope.ServiceProvider, sessions.Keys.ToList());
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "social.hub.sweep_check_failed");
+            return null;
+        }
+        if (dead is null)
+        {
+            logger.LogWarning("social.hub.sweep_skipped {Why}", unhealthy);
+            return null;
+        }
+        return dead.Where(sessions.ContainsKey).ToHashSet();
     }
 }

@@ -80,21 +80,10 @@ public class ProfilePhotoGuardTests
         if (photoColumns > 0 && !src.Contains("Be2Sql")) Assert.Contains("CloudinaryThumb.PersonFace", src);
     }
 
-    [Fact]
-    public void Chat_reads_name_and_photo_in_the_same_lookups()
-    {
-        var src = Src("RentNearBy.Api", "Handlers", "ChatHandlers.cs");
-        Assert.Contains("Select(u => new { u.Id, u.Name, u.ProfilePhotoUrl })", src);
-        Assert.Contains("Select(u => new { u.Name, u.ProfilePhotoUrl })", src);
-        Assert.DoesNotContain("Select(u => u.Name)", Method(src, "internal static async Task<ConversationDto> BuildConversationDtoAsync("));
-        Assert.Contains("OtherPartyPhotoUrl = CloudinaryThumb.Apply(otherPartyPhoto, CloudinaryThumb.PersonFace)", src);
-    }
-
     private static readonly string[] AllowedPhotoFiles =
     [
         "RentNearBy.Api/Handlers/AdminHandlers.cs",
         "RentNearBy.Api/Handlers/AdminUserPhotoHandlers.cs",
-        "RentNearBy.Api/Handlers/ChatHandlers.cs",
         "RentNearBy.Api/Handlers/UserPhotoHandlers.cs",
         "RentNearBy.Api/Mappings/DtoMappings.cs",
         "RentNearBy.Core/DTOs/Responses/AdminUserDto.cs",

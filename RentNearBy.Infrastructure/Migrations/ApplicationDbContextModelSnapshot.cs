@@ -3200,55 +3200,6 @@ namespace RentNearBy.Infrastructure.Migrations
                         });
                 });
 
-            modelBuilder.Entity("RentNearBy.Core.Entities.QuestionTemplate", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid")
-                        .HasDefaultValueSql("gen_random_uuid()");
-
-                    b.Property<string>("AnswerOptionsJson")
-                        .IsRequired()
-                        .HasColumnType("jsonb");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("timestamp with time zone")
-                        .HasDefaultValueSql("now()");
-
-                    b.Property<bool>("IsActive")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("boolean")
-                        .HasDefaultValue(true);
-
-                    b.Property<string>("Key")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<string>("ListingType")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<string>("QuestionText")
-                        .IsRequired()
-                        .HasColumnType("text");
-
-                    b.Property<int>("SortOrder")
-                        .HasColumnType("integer");
-
-                    b.Property<Guid?>("StayTypeId")
-                        .HasColumnType("uuid");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("Key")
-                        .IsUnique();
-
-                    b.HasIndex("StayTypeId");
-
-                    b.ToTable("QuestionTemplates");
-                });
-
             modelBuilder.Entity("RentNearBy.Core.Entities.ReportReason", b =>
                 {
                     b.Property<Guid>("Id")
@@ -7898,14 +7849,6 @@ namespace RentNearBy.Infrastructure.Migrations
                         .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.SetNull);
-                });
-
-            modelBuilder.Entity("RentNearBy.Core.Entities.QuestionTemplate", b =>
-                {
-                    b.HasOne("RentNearBy.Core.Entities.StayType", null)
-                        .WithMany()
-                        .HasForeignKey("StayTypeId")
-                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("RentNearBy.Core.Entities.RoleChangeRequest", b =>

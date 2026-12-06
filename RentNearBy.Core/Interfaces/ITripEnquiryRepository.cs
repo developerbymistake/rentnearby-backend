@@ -17,7 +17,6 @@ public interface ITripEnquiryRepository : IRepository<TripEnquiry>
     Task<IReadOnlyList<TripEnquiry>> GetByClientRequestAsync(Guid travellerId, Guid clientRequestId, IReadOnlyCollection<Guid> listingIds);
     // AsNoTracking; open first, else newest.
     Task<TripEnquiry?> GetLatestByConversationAsync(Guid conversationId);
-    Task<Dictionary<Guid, TripEnquiry>> GetLatestByConversationsAsync(IReadOnlyCollection<Guid> conversationIds);
     // Set-based conditional status change (timer); also bumps UpdatedAt. Returns rows affected.
     Task<int> TryTransitionAsync(Guid id, string[] fromStatuses, string toStatus, string? failReason, DateTime nowUtc);
     // AsNoTracking; unconfirmed rows with ExpiresAt <= now or CheckIn < today (IST), as a UNION of two range scans.

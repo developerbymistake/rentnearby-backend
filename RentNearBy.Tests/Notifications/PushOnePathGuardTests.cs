@@ -94,14 +94,6 @@ public class PushOnePathGuardTests
         Assert.Contains("if (isFirstPending)", src);
     }
 
-    [Fact]
-    public void Every_chat_send_stages_its_push_before_the_save()
-    {
-        var src = Src("RentNearBy.Api", "Handlers", "ChatHandlers.cs");
-        Assert.Equal(4, Regex.Matches(src, @"await StageChatPushAsync\(outbox, db,[^\n]*\r?\n\r?\n\s*try").Count);
-        Assert.Equal(4, Regex.Matches(src, @"outbox\.Wake\(\);").Count);
-    }
-
     // Taxi festival rows were dropped by the app: their route has no festivalId, so the dates were never added.
     [Fact]
     public void A_taxi_festival_notice_carries_the_festival_dates()

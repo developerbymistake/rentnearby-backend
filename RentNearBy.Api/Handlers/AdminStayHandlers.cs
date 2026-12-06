@@ -397,7 +397,7 @@ public static class AdminStayHandlers
         return OkResponse(stayType.Adapt<StayTypeDto>());
     }
 
-    // StayListing and QuestionTemplate both hold a Restrict FK, so any referencing row blocks the delete.
+    // StayListing holds a Restrict FK, so any referencing row blocks the delete.
     public static async Task<IResult> DeleteStayType(Guid id, IUnitOfWork unitOfWork, IMemoryCache cache, ApplicationDbContext db)
     {
         var stayType = await unitOfWork.StayTypes.GetByIdAsync(id);
@@ -405,8 +405,6 @@ public static class AdminStayHandlers
 
         if (await db.StayListings.AnyAsync(s => s.StayTypeId == id))
             return BadRequestResponse("Cannot delete a stay type used by stays");
-        if (await db.QuestionTemplates.AnyAsync(q => q.StayTypeId == id))
-            return BadRequestResponse("Cannot delete a stay type used by chat questions");
 
         await unitOfWork.StayTypes.DeleteAsync(stayType);
         await unitOfWork.SaveChangesAsync();
