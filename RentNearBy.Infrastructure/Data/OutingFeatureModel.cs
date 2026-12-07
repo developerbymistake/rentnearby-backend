@@ -131,13 +131,14 @@ public static class OutingFeatureModel
              .IncludeProperties(t => new { t.EndsAt, t.JoinGender, t.OwnerUserId, t.MemberCount, t.Seats })
              .HasFilter($"\"Kind\" = '{P}' AND \"JoinGender\" = '{JoinGenders.Women}' AND {feed}");
 
-            // Mixed lists (plans and events by FeedAt), the same index-only rule: a key column is never repeated in INCLUDE.
+            // Trending and Upcoming without a city (plans only), the same index-only rule: a key column is never repeated in INCLUDE.
             e.HasIndex(t => new { t.FeedAt, t.Id }, "ix_trips_feed_at")
              .IncludeProperties(t => new
              {
                  t.EndsAt, t.JoinGender, t.OwnerUserId, t.MemberCount, t.Seats, t.Kind, t.CityKey, t.DateMode, t.StartDate, t.EndDate, t.WindowUntil, t.DistrictId,
              })
-             .HasFilter(feed);
+             .HasFilter($"\"Kind\" = '{P}' AND {feed}");
+            // City lists (plans and events by FeedAt).
             e.HasIndex(t => new { t.CityKey, t.FeedAt, t.Id }, "ix_trips_feed_city_at")
              .IncludeProperties(t => new
              {
@@ -150,7 +151,7 @@ public static class OutingFeatureModel
              {
                  t.EndsAt, t.JoinGender, t.OwnerUserId, t.Seats, t.Kind, t.CityKey, t.DateMode, t.StartDate, t.EndDate, t.WindowUntil, t.DistrictId,
              })
-             .HasFilter($"{feed} AND \"MemberCount\" > 0");
+             .HasFilter($"\"Kind\" = '{P}' AND {feed} AND \"MemberCount\" > 0");
             // The second part of the most-members list: outings nobody joined yet, newest first.
             e.HasIndex(t => new { t.CreatedAt, t.Id }, "ix_trips_feed_new")
              .IsDescending(true, true)
@@ -158,7 +159,7 @@ public static class OutingFeatureModel
              {
                  t.EndsAt, t.JoinGender, t.OwnerUserId, t.Seats, t.Kind, t.CityKey, t.DateMode, t.StartDate, t.EndDate, t.WindowUntil, t.DistrictId,
              })
-             .HasFilter($"{feed} AND \"MemberCount\" = 0");
+             .HasFilter($"\"Kind\" = '{P}' AND {feed} AND \"MemberCount\" = 0");
             e.HasIndex(t => new { t.DistrictId, t.EventAt, t.Id }, "ix_trips_feed_district_events")
              .IncludeProperties(t => new { t.EndsAt, t.JoinGender, t.OwnerUserId, t.MemberCount, t.Seats })
              .HasFilter($"\"Kind\" = '{E}' AND \"DistrictId\" IS NOT NULL AND {feed}");

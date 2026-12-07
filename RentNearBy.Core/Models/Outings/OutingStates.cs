@@ -332,6 +332,7 @@ public static class AdminAuditActions
     public const string PasswordResetSent = "PasswordResetSent";
     public const string PasswordResetFailed = "PasswordResetFailed";
     public const string PasswordReset = "PasswordReset";
+    public const string FeedbackClear = "FeedbackClear";
 
     public const int ActionMax = 40;
     public const int TargetTypeMax = 20;
@@ -342,6 +343,7 @@ public static class AdminAuditActions
     public const string TargetUser = "User";
     public const string TargetReport = "Report";
     public const string TargetAdmin = "Admin";
+    public const string TargetFeedback = "Feedback";
 
     // A reason of at least ReasonMin characters is a DB rule for these.
     public static readonly IReadOnlyList<string> ReasonRequired = [OutingHide, SocialHold];

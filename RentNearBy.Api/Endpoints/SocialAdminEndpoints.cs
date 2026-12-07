@@ -14,6 +14,7 @@ public static class SocialAdminEndpoints
         group.MapPost("/trips/{id:guid}/unhide", SocialAdminHandlers.Unhide).RequireAuthorization("AdminOnly");
         group.MapGet("/outings/health", OutingHealthHandler.Health).RequireAuthorization("AdminOnly");
         group.MapGet("/feedback", SocialAdminHandlers.Feedback).RequireAuthorization("AdminOnly");
+        group.MapDelete("/feedback", SocialAdminHandlers.ClearFeedback).RequireAuthorization("AdminOnly");
         group.MapPut("/users/{id:guid}/identity", SocialAdminHandlers.SetIdentity).RequireAuthorization("AdminOnly");
         return group;
     }

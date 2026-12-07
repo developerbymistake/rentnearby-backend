@@ -115,7 +115,7 @@ public class MixedFeedIntegrationTests(TestDatabase db) : IntegrationTestBase(db
     }
 
     [IntegrationFact]
-    public async Task Soonest_carries_plans_for_everybody_and_events_by_scope()
+    public async Task Soonest_without_a_city_carries_plans_only_for_every_viewer()
     {
         var city = FeedKit.NewCity();
         var other = FeedKit.NewCity();
@@ -130,19 +130,12 @@ public class MixedFeedIntegrationTests(TestDatabase db) : IntegrationTestBase(db
         var evThere = await FeedKit.EventAsync(ctx, owner, other, t => { t.DistrictId = there; At(t, soon.AddMinutes(1)); });
         var query = FeedKit.All() with { Limit = OutingLimits.PageMax };
 
-        var cityView = await IdsAsync(inCity, query);
-        Assert.Contains(plan, cityView);
-        Assert.Contains(evHere, cityView);
-        Assert.DoesNotContain(evThere, cityView);
-
-        var plain = await IdsAsync(nowhere, query);
-        Assert.Contains(plan, plain);
-        Assert.DoesNotContain(evHere, plain);
-        Assert.DoesNotContain(evThere, plain);
-
-        var travel = await IdsAsync(nowhere, query, plus: true);
-        Assert.Contains(evHere, travel);
-        Assert.Contains(evThere, travel);
+        foreach (var view in new[] { await IdsAsync(inCity, query), await IdsAsync(nowhere, query), await IdsAsync(nowhere, query, plus: true) })
+        {
+            Assert.Contains(plan, view);
+            Assert.DoesNotContain(evHere, view);
+            Assert.DoesNotContain(evThere, view);
+        }
     }
 
     [IntegrationFact]

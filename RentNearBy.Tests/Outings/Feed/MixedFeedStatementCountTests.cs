@@ -66,11 +66,11 @@ public class MixedFeedStatementCountTests(TestDatabase db) : IntegrationTestBase
 
         await using var ctx = Db.CreateCountingContext(out var counter);
         var reader = FeedKit.Reader(Db, ctx, store: store, pageContext: PageContext);
-        var popular = await reader.RailIdsAsync(viewer, FeedSorts.Popular, EventScope.None, 10);
-        var start = await reader.RailIdsAsync(viewer, FeedSorts.Start, EventScope.None, 10);
+        var popular = await reader.RailIdsAsync(viewer, FeedSorts.Popular, 10);
+        var start = await reader.RailIdsAsync(viewer, FeedSorts.Start, 10);
         Assert.Equal(2, pageCounter.Count);
         Assert.Equal(2, counter.Count);
-        await reader.RailIdsAsync(viewer, FeedSorts.Start, EventScope.None, 10);
+        await reader.RailIdsAsync(viewer, FeedSorts.Start, 10);
         Assert.Equal(2, pageCounter.Count);
         counter.Reset();
         Assert.InRange(popular.Count, 0, 10);

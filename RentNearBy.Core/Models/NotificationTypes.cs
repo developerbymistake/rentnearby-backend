@@ -30,6 +30,8 @@ public static class NotificationTypes
     // Push-only admin pushes (plan.purchase.admin), no NotificationEvent row.
     public const string PlanPurchased = "PlanPurchased";
     public const string PlanChargebackReview = "PlanChargebackReview";
+    // Push-only admin push (feedback.admin), no NotificationEvent row.
+    public const string FeedbackReceived = "FeedbackReceived";
     public const string TripEnquiryReceived = "TripEnquiryReceived";
     public const string TripOfferReceived = "TripOfferReceived";
     public const string TripOfferAccepted = "TripOfferAccepted";
@@ -183,6 +185,7 @@ public static class NotificationTypes
         [StayJobPosted] = "stay_job_posted",
         [PlanPurchased] = "plan_purchased",
         [PlanChargebackReview] = "plan_chargeback_review",
+        [FeedbackReceived] = "feedback_received",
         [TripEnquiryReceived] = "trip_enquiry_received",
         [TripOfferReceived] = "trip_offer_received",
         [TripOfferAccepted] = "trip_offer_accepted",

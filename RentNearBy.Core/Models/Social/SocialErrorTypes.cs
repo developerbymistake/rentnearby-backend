@@ -95,6 +95,8 @@ public static class SocialErrorTypes
     public const string JoinRequestLimit = "JoinRequestLimit";
     // {limit, used, canUpgrade, availableAt, serverNow}; a rolling 24 h window.
     public const string NewChatLimit = "NewChatLimit";
+    // {nextAllowedAt, retryAfterSeconds}: one feedback a week.
+    public const string FeedbackTooSoon = "FeedbackTooSoon";
 
     // 503
     public const string CityCatalogUnavailable = "CityCatalogUnavailable";
@@ -185,6 +187,7 @@ public static class SocialErrorTypes
         [CreateLimit] = (429, "You have created a lot today. Try again later."),
         [JoinRequestLimit] = (429, "You have reached your open join requests."),
         [NewChatLimit] = (429, "You have used your new chats for today."),
+        [FeedbackTooSoon] = (429, "You can send feedback once a week. Try again later."),
 
         [CityCatalogUnavailable] = (503, "Cities are not available right now. Try again."),
     };
@@ -209,7 +212,7 @@ public static class SocialErrorTypes
         [FriendErrorTypes.RequestEnded] = 409,
         [PlaceOutsideCity] = 422,
         [CreateLimit] = 429, [JoinRequestLimit] = 429, [FriendErrorTypes.FriendDailyLimit] = 429, [NewChatLimit] = 429,
-        [TooManyRequests] = 429,
+        [TooManyRequests] = 429, [FeedbackTooSoon] = 429,
         [CityCatalogUnavailable] = 503,
     };
 

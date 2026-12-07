@@ -19,7 +19,7 @@ using static RentNearBy.Api.Extensions.ApiResults;
 namespace RentNearBy.Api.Handlers.Social;
 
 // Admin side of the social feature (AdminOnly): report snapshot read (audited), outing hide / unhide with a required reason
-// (audited in the same transaction), identity correction, the feedback list.
+// (audited in the same transaction), identity correction, the feedback list and clear.
 public static class SocialAdminHandlers
 {
     public static async Task<IResult> Snapshot(Guid id, HttpContext http, ApplicationDbContext db, SocialReportService reports, CancellationToken ct)
@@ -69,8 +69,20 @@ public static class SocialAdminHandlers
         ORDER BY f."CreatedAt" DESC, f."Id" DESC LIMIT @take
         """;
 
-    private static readonly DateTime NewestAt = new(9999, 12, 31, 0, 0, 0, DateTimeKind.Utc);
-    private static readonly Guid NewestId = new("ffffffff-ffff-ffff-ffff-ffffffffffff");
+    public static readonly DateTime NewestAt = new(9999, 12, 31, 0, 0, 0, DateTimeKind.Utc);
+    public static readonly Guid NewestId = new("ffffffff-ffff-ffff-ffff-ffffffffffff");
+
+    public const string FeedbackClearSql = """DELETE FROM "UserFeedback" """;
+
+    // DELETE /admin/feedback: every row, for good, with its audit row. Users.LastFeedbackAt stays, so the weekly rule holds.
+    public static async Task<IResult> ClearFeedback(HttpContext http, ApplicationDbContext db, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var deleted = await db.Database.ExecuteSqlRawAsync(FeedbackClearSql, ct);
+        await AdminActionLog.AuditAsync(http, db, AdminAuditActions.FeedbackClear, AdminAuditActions.TargetFeedback, null, null, ct);
+        await tx.CommitAsync(ct);
+        return OkResponse(new { deleted });
+    }
 
     // GET /admin/feedback?cursor&limit: one keyset read (ix_userfeedback_created), newest first.
     public static async Task<IResult> Feedback(ApplicationDbContext db, CancellationToken ct, string? cursor = null, int? limit = null)
@@ -81,13 +93,19 @@ public static class SocialAdminHandlers
         var after = NewestId;
         var depth = 1;
         if (!string.IsNullOrEmpty(cursor) && !KeysetCursor.TryRead(cursor, out at, out after, out depth)) return BuddyHttp.BadCursor();
+        return OkResponse(await FeedbackPageAsync(db, at, after, depth, take, ct));
+    }
+
+    public static async Task<PageDto<AdminFeedbackRowDto>> FeedbackPageAsync(
+        ApplicationDbContext db, DateTime at, Guid after, int depth, int take, CancellationToken ct)
+    {
         var rows = await db.Database.SqlQueryRaw<AdminFeedbackRowDto>(FeedbackPageSql,
             new NpgsqlParameter("at", NpgsqlDbType.TimestampTz) { Value = DateTime.SpecifyKind(at, DateTimeKind.Utc) },
             new NpgsqlParameter("id", NpgsqlDbType.Uuid) { Value = after },
             new NpgsqlParameter("take", NpgsqlDbType.Integer) { Value = take + 1 }).ToListAsync(ct);
         var page = rows.Take(take).Select(r => { r.CreatedAt = DateTime.SpecifyKind(r.CreatedAt, DateTimeKind.Utc); return r; }).ToList();
         var next = rows.Count > take ? KeysetCursor.Sign(page[^1].CreatedAt, page[^1].Id, depth + 1) : null;
-        return OkResponse(new PageDto<AdminFeedbackRowDto> { Items = page, NextCursor = next });
+        return new PageDto<AdminFeedbackRowDto> { Items = page, NextCursor = next };
     }
 
     private static Guid AdminId(ClaimsPrincipal principal) => UsersHandlers.TryGetUserId(principal, out var id) ? id : Guid.Empty;

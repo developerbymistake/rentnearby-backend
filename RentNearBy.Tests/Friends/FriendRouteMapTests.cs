@@ -19,7 +19,7 @@ using RentNearBy.Infrastructure.Services.Social;
 namespace RentNearBy.Tests.Friends;
 
 // The routes of lane BE-4 as MapFriendFeature maps them: every route once, SeekerOnly (AdminOnly on the social-hold route),
-// no /buddies relationship route and no follow or discover route. GET /admin/feedback is mapped by SocialAdminEndpoints and
+// no /buddies relationship route and no follow or discover route. GET and DELETE /admin/feedback are mapped by SocialAdminEndpoints and
 // pinned AdminOnly there (SocialRouteGuardTests, SeekerRouteTable).
 public class FriendRouteMapTests
 {

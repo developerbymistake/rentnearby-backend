@@ -113,6 +113,9 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.HasIndex(u => u.CreatedAt);
             e.Property(u => u.RoleId).HasDefaultValue(UserRoles.SeekerId);
             e.Property(u => u.RoleCorrectionUsed).HasDefaultValue(false);
+            e.Property(u => u.IsProfileVerified).HasDefaultValue(false);
+            // A tracked update of a user read before the send must not write the old time back.
+            e.Property(u => u.LastFeedbackAt).Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
             e.HasIndex(u => u.RoleId);
             e.Property(u => u.PlayAccountKey).HasMaxLength(64);
             e.HasIndex(u => u.PlayAccountKey, "ix_users_play_account_key")

@@ -126,6 +126,49 @@ public class ExploreReaderTests
         Assert.Equal([latest[1], latest[3], latest[4], latest[5], latest[6]], home.LatestEvents.Select(c => c.TripId));
     }
 
+    [Fact]
+    public async Task Latest_events_build_only_the_first_read_when_five_of_it_are_visible()
+    {
+        var kit = Kit();
+        var latest = Latest(kit, OutingLimits.PageDefault);
+        var home = (await kit.Reader().HomeAsync(kit.Me)).Value!;
+        Assert.Equal(latest.Take(OutingLimits.LatestEventsMax), home.LatestEvents.Select(c => c.TripId));
+        Assert.Equal(latest.Take(OutingLimits.LatestEventsFirstRead), Assert.Single(kit.Feed.OverlayIds));
+    }
+
+    [Fact]
+    public async Task Latest_events_read_the_rest_of_the_page_when_blocked_ones_leave_fewer_than_five()
+    {
+        var kit = Kit();
+        var latest = Latest(kit, OutingLimits.PageDefault);
+        foreach (var id in latest.Take(OutingLimits.LatestEventsFirstRead - 2)) kit.Feed.HiddenForViewer.Add(id);
+        var home = (await kit.Reader().HomeAsync(kit.Me)).Value!;
+        Assert.Equal(latest.Skip(OutingLimits.LatestEventsFirstRead - 2).Take(OutingLimits.LatestEventsMax),
+            home.LatestEvents.Select(c => c.TripId));
+        Assert.Equal(2, kit.Feed.OverlayIds.Count);
+        Assert.Equal(latest.Skip(OutingLimits.LatestEventsFirstRead), kit.Feed.OverlayIds[1]);
+    }
+
+    [Fact]
+    public async Task Destinations_and_the_shared_pages_start_before_the_rails_and_do_not_block_them()
+    {
+        var kit = Kit();
+        Rail(kit, FeedSorts.Popular, 2);
+        kit.Counts.Hold = new TaskCompletionSource();
+        kit.Counts.Top = [City(210000001, "Almora", 3)];
+
+        var home = kit.Reader().HomeAsync(kit.Me, TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, kit.Counts.Calls);
+        Assert.Equal([EventScope.InDistrict(DistrictA)], kit.Feed.PagesStarted);
+        Assert.Equal(0, kit.Feed.RailsAskedAtStart);
+        Assert.Single(kit.Feed.OverlayIds);
+        Assert.False(home.IsCompleted);
+
+        kit.Counts.Hold.SetResult();
+        Assert.Single((await home).Value!.Destinations);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -140,18 +183,19 @@ public class ExploreReaderTests
     }
 
     [Fact]
-    public async Task An_event_may_be_latest_and_upcoming_with_one_overlay_over_the_union()
+    public async Task Rails_and_latest_events_cost_one_overlay_over_the_union()
     {
         var kit = Kit();
-        var upcoming = Rail(kit, FeedSorts.Start, 3, OutingKinds.Event);
+        var upcoming = Rail(kit, FeedSorts.Start, 3);
+        var trending = Rail(kit, FeedSorts.Popular, 2);
         var latest = Latest(kit, 2);
-        kit.Feed.Latest.Add(upcoming[1]);
         var home = (await kit.Reader().HomeAsync(kit.Me)).Value!;
 
         Assert.Equal(upcoming, home.Upcoming.Select(c => c.TripId));
-        Assert.Equal([latest[0], latest[1], upcoming[1]], home.LatestEvents.Select(c => c.TripId));
+        Assert.Equal(trending, home.Trending.Select(c => c.TripId));
+        Assert.Equal(latest, home.LatestEvents.Select(c => c.TripId));
         Assert.Single(kit.Feed.OverlayIds);
-        Assert.Equal(5, kit.Feed.OverlayIds[0].Count);
+        Assert.Equal(7, kit.Feed.OverlayIds[0].Count);
     }
 
     [Fact]
@@ -164,22 +208,23 @@ public class ExploreReaderTests
         Assert.Equal([trending[0], trending[2], trending[3]], home.Trending.Select(c => c.TripId));
     }
 
+    // Events are served by Latest Events only: the rails are plans only and carry no event scope.
     [Fact]
-    public async Task Without_travel_mode_the_rails_and_latest_events_carry_the_public_events_of_the_own_district_only()
+    public async Task The_rails_are_asked_without_an_event_scope_and_only_latest_events_carry_one()
     {
         var kit = Kit();
         await kit.Reader().HomeAsync(kit.Me);
-        Assert.Equal(3, kit.Feed.ScopesSeen.Count);
-        Assert.All(kit.Feed.ScopesSeen, s => Assert.Equal(EventScope.InDistrict(DistrictA), s));
+        Assert.Equal([FeedSorts.Popular, FeedSorts.Start], kit.Feed.RailsAsked);
+        Assert.Equal([EventScope.InDistrict(DistrictA)], kit.Feed.ScopesSeen);
     }
 
     [Fact]
-    public async Task With_travel_mode_the_rails_carry_every_event()
+    public async Task With_travel_mode_latest_events_carry_every_event()
     {
         var kit = Kit();
         kit.Limits = LimitsOf(travelMode: true);
         await kit.Reader().HomeAsync(kit.Me);
-        Assert.All(kit.Feed.ScopesSeen, s => Assert.Equal(EventScope.All, s));
+        Assert.Equal([EventScope.All], kit.Feed.ScopesSeen);
     }
 
     [Fact]
@@ -188,7 +233,7 @@ public class ExploreReaderTests
         var kit = Kit();
         kit.OwnDistrict = null;
         await kit.Reader().HomeAsync(kit.Me);
-        Assert.All(kit.Feed.ScopesSeen, s => Assert.Equal(EventScope.None, s));
+        Assert.Equal([EventScope.None], kit.Feed.ScopesSeen);
     }
 
     [Fact]
@@ -235,6 +280,9 @@ public class ExploreReaderTests
         Assert.Equal(ExploreReader.NoUser, outcome.ErrorType);
         Assert.Equal(1, kit.Statements);
         Assert.Empty(kit.Feed.ScopesSeen);
+        Assert.Empty(kit.Feed.RailsAsked);
+        Assert.Empty(kit.Feed.PagesStarted);
+        Assert.Equal(0, kit.Counts.Calls);
     }
 
     [Fact]

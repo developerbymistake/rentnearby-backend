@@ -43,9 +43,13 @@ public sealed record ExploreOutcome<T>(T? Value, string? ErrorType, object? Erro
 // feed (list rule re-checked; the viewer's own outing as an owner card; of the others, no block with the owner or a member).
 public interface IExploreFeed
 {
-    // First ids (at most take) of a mixed shape: sort = FeedSorts.Popular (trending) or FeedSorts.Start (upcoming: only what
-    // starts within OutingLimits.UpcomingDays). One per-viewer statement.
-    Task<IReadOnlyList<Guid>> RailIdsAsync(Guid me, string sort, EventScope scope, int take, CancellationToken ct = default);
+    // Starts the shared public first pages of the two rails and of Latest Events together (none of them uses the request's
+    // DbContext). RailIdsAsync and LatestEventIdsAsync then take them; the per-viewer statements stay one after another.
+    void StartHomePages(EventScope scope, CancellationToken ct = default);
+
+    // First ids (at most take) of a plans-only rail: sort = FeedSorts.Popular (trending) or FeedSorts.Start (upcoming: only
+    // what starts within OutingLimits.UpcomingDays). Events are served by LatestEventIdsAsync only. One per-viewer statement.
+    Task<IReadOnlyList<Guid>> RailIdsAsync(Guid me, string sort, int take, CancellationToken ct = default);
 
     // The newest created events: the shared public page of the scope plus the viewer's own, friends' and invited events from
     // anywhere. More ids than the rail shows, because the overlay still drops blocked ones. One per-viewer statement.

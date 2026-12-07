@@ -69,6 +69,7 @@
   {"type": "ExpenseNotFound", "status": 404, "dataKeys": []},
   {"type": "ExpenseVersionConflict", "status": 409, "dataKeys": ["conflicts"]},
   {"type": "FareEditLimit", "status": 409, "dataKeys": []},
+  {"type": "FeedbackTooSoon", "status": 429, "dataKeys": ["nextAllowedAt", "retryAfterSeconds"]},
   {"type": "Forbidden", "status": 403, "dataKeys": []},
   {"type": "FriendDailyLimit", "status": 429, "dataKeys": ["availableAt", "canUpgrade", "max", "retryAfterSeconds", "serverNow", "used"]},
   {"type": "FriendLimit", "status": 409, "dataKeys": ["max"]},

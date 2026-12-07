@@ -429,6 +429,7 @@ public static class SeekerRouteTable
     public static readonly string[] Admin =
     [
         "GET /api/v1/admin/feedback",
+        "DELETE /api/v1/admin/feedback",
         "GET /api/v1/admin/outings/health",
         "POST /api/v1/admin/trips/{id:guid}/hide",
         "POST /api/v1/admin/trips/{id:guid}/unhide",

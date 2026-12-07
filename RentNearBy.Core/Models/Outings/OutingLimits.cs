@@ -58,7 +58,7 @@ public static class OutingLimits
 
     public const int FeedbackMin = 10;
     public const int FeedbackMax = 2000;
-    public const int FeedbackPerDay = 5;
+    public const int FeedbackEveryDays = 7;
     public const int FeedbackKeepDays = 180;
     public const int AppVersionMax = 20;
 
@@ -71,6 +71,8 @@ public static class OutingLimits
 
     // "Latest Events" of Explore home.
     public const int LatestEventsMax = 5;
+    // Latest event ids that get a card at once; the rest of the page only when blocked ones leave fewer than LatestEventsMax.
+    public const int LatestEventsFirstRead = 2 * LatestEventsMax;
     public const int RecommendedMin = 1;
     public const int RecommendedHomeMax = 5;
     public const int RecommendedPoolMax = 200;

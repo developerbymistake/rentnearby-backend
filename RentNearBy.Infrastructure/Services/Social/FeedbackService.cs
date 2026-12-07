@@ -1,6 +1,9 @@
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.EntityFrameworkCore;
-using RentNearBy.Core.DTOs.Buddy;
+using Microsoft.Extensions.Logging;
 using RentNearBy.Core.DTOs.Outings;
+using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Buddy;
 using RentNearBy.Core.Models.Outings;
@@ -10,30 +13,36 @@ using StackExchange.Redis;
 
 namespace RentNearBy.Infrastructure.Services.Social;
 
-// POST /social/feedback (frame P11) and the admin list. Text through PlainText (10..2000). At most 5 per rolling 24 h, counted in
-// SQL inside the insert (a Redis flush never lifts it). A replayed clientRequestId is answered 200 by a Redis SET NX memo.
-public sealed class FeedbackService(ApplicationDbContext db, RedisGuarded redis)
+// POST /social/feedback (frame P11). Text through PlainText (10..2000). One per user per 7 days: the claim of
+// Users.LastFeedbackAt and the insert are ONE statement, so parallel sends give one row and a failed save keeps the week.
+// A repeat of a SAVED send (same clientRequestId and text) is answered 200 by a Redis memo written only after the save.
+public sealed class FeedbackService(
+    ApplicationDbContext db, RedisGuarded redis, IRabbitMqPublisher? publisher = null, ILogger<FeedbackService>? logger = null)
 {
     public static readonly TimeSpan MemoFor = TimeSpan.FromHours(24);
 
     public static string MemoKey(Guid userId, Guid clientRequestId) => $"fb:{userId:N}:{clientRequestId:N}";
 
+    private static string MemoValue(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+
     internal static readonly string InsertSql = $"""
+        WITH claim AS (
+            UPDATE "Users" SET "LastFeedbackAt" = now()
+            WHERE "Id" = @me AND ("LastFeedbackAt" IS NULL OR "LastFeedbackAt" <= now() - interval '{OutingLimits.FeedbackEveryDays} days')
+            RETURNING "Id"
+        )
         INSERT INTO "UserFeedback" ("Id", "UserId", "Text", "AppVersion", "CreatedAt")
-        SELECT gen_random_uuid(), @me, @text, @version, now()
-        WHERE EXISTS (SELECT 1 FROM "Users" u WHERE u."Id" = @me)
-          AND (SELECT count(*) FROM "UserFeedback" f WHERE f."UserId" = @me AND f."CreatedAt" > now() - interval '24 hours') < {OutingLimits.FeedbackPerDay}
+        SELECT @id, claim."Id", @text, @version, now() FROM claim
         """;
 
-    internal const string AdminPageSql = """
-        SELECT f."Id", f."UserId", COALESCE(u."Name", '') AS "Name", f."Text", f."AppVersion", f."CreatedAt"
-        FROM "UserFeedback" f JOIN "Users" u ON u."Id" = f."UserId"
-        WHERE TRUE /*cursor*/
-        ORDER BY f."CreatedAt" DESC, f."Id" DESC
-        LIMIT @take
-        """;
+    public static DateTime NextAllowedAt(DateTime lastSentUtc)
+        => DateTime.SpecifyKind(lastSentUtc, DateTimeKind.Utc).AddDays(OutingLimits.FeedbackEveryDays);
 
-    private const string CursorFilter = """AND (f."CreatedAt", f."Id") < (@at, @id)""";
+    public static object TooSoonData(DateTime lastSentUtc, DateTime nowUtc)
+    {
+        var nextAllowedAt = NextAllowedAt(lastSentUtc);
+        return new { nextAllowedAt, retryAfterSeconds = RateLimitRetry.Seconds(nextAllowedAt, nowUtc) };
+    }
 
     public static string? CleanVersion(string? header)
     {
@@ -47,36 +56,32 @@ public sealed class FeedbackService(ApplicationDbContext db, RedisGuarded redis)
     {
         var text = OutingFields.Feedback(request.Text);
         if (!text.Ok) return BuddyResult<object>.Fail(text.Error!.ErrorType, text.Error.Data);
-        var first = await redis.TryAsync(d => d.StringSetAsync(MemoKey(me, request.ClientRequestId), 1, MemoFor, When.NotExists), true);
-        if (!first) return BuddyResult<object>.Success(new { });
+        var key = MemoKey(me, request.ClientRequestId);
+        var memo = MemoValue(text.Value!);
+        if (await SavedBeforeAsync(key, memo)) return BuddyResult<object>.Success(new { });
+        ct.ThrowIfCancellationRequested();
+        var id = Guid.NewGuid();
+        // Not the request token: a client that gives up must not leave the write half known.
         var n = await db.Database.ExecuteSqlRawAsync(InsertSql,
         [
-            SocialSql.Uuid("me", me), SocialSql.Text("text", text.Value), SocialSql.NullText("version", CleanVersion(appVersionHeader)),
-        ], ct);
+            SocialSql.Uuid("id", id), SocialSql.Uuid("me", me), SocialSql.Text("text", text.Value!),
+            SocialSql.NullText("version", CleanVersion(appVersionHeader)),
+        ], CancellationToken.None);
         if (n == 0)
         {
-            await redis.TryAsync(d => d.KeyDeleteAsync(MemoKey(me, request.ClientRequestId)), false);
-            return BuddyResult<object>.Fail(SocialErrorTypes.TooManyRequests);
+            // The same send may have been saved while this one waited on the row.
+            if (await SavedBeforeAsync(key, memo)) return BuddyResult<object>.Success(new { });
+            var last = await db.Users.AsNoTracking().Where(u => u.Id == me).Select(u => u.LastFeedbackAt).FirstOrDefaultAsync(ct);
+            return last is { } at
+                ? BuddyResult<object>.Fail(SocialErrorTypes.FeedbackTooSoon, TooSoonData(at, DateTime.UtcNow))
+                : BuddyResult<object>.Fail(SocialErrorTypes.ProfileRequired);
         }
+        await redis.TryAsync(d => d.StringSetAsync(key, memo, MemoFor), false);
+        if (publisher is not null)
+            await FeedbackAdminPublisher.PublishAsync(publisher, new FeedbackAdminMessage { FeedbackId = id }, logger);
         return BuddyResult<object>.Success(new { });
     }
 
-    public async Task<PageDto<AdminFeedbackRowDto>> AdminPageAsync((DateTime At, Guid Id)? cursor, int limit, CancellationToken ct = default)
-    {
-        var ps = new List<object> { SocialSql.Int("take", limit + 1) };
-        if (cursor is { } c)
-        {
-            ps.Add(SocialSql.At("at", c.At));
-            ps.Add(SocialSql.Uuid("id", c.Id));
-        }
-        var rows = await db.Database.SqlQueryRaw<AdminFeedbackRowDto>(AdminPageSql.Replace("/*cursor*/", cursor is null ? string.Empty : CursorFilter),
-            ps.ToArray()).ToListAsync(ct);
-        var page = rows.Take(limit).ToList();
-        foreach (var r in page) r.CreatedAt = DateTime.SpecifyKind(r.CreatedAt, DateTimeKind.Utc); // batch-loop: in-memory, one page
-        return new PageDto<AdminFeedbackRowDto>
-        {
-            Items = page,
-            NextCursor = KeysetCursor.EncodeLast(page, rows.Count > limit, r => r.CreatedAt, r => r.Id),
-        };
-    }
+    private async Task<bool> SavedBeforeAsync(string key, string memo)
+        => await redis.TryAsync(async d => (string?)await d.StringGetAsync(key) == memo, false);
 }

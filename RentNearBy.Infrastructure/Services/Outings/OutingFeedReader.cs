@@ -95,10 +95,13 @@ public sealed class OutingFeedReader(
     // Plans for everybody; public events of the viewer's event scope (none, one district, all).
     private const string EventScopeSql = "(t.\"Kind\" = 'P' OR @allEvents OR t.\"DistrictId\" = @eventDistrict)";
 
+    // The Trending and Upcoming rails and their see-all lists: plans only (events are served by Latest Events).
+    private static readonly string RailKind = $"t.\"Kind\" = '{OutingKinds.Plan}'";
+
     // Soonest first from the start of the IST day (@at, @id = that instant and the empty id on the first page; ix_trips_feed_at).
     private static readonly string AllByStartSql = $"""
         SELECT t."Id", t."FeedAt" AS "SortAt" FROM "Trips" t
-        WHERE {FeedRow} AND {EventScopeSql}
+        WHERE {FeedRow} AND {RailKind}
           AND (@who::text IS NULL OR t."JoinGender" = @who) AND (t."FeedAt", t."Id") > (@at, @id)
         ORDER BY t."FeedAt", t."Id" LIMIT @take
         """;
@@ -106,7 +109,7 @@ public sealed class OutingFeedReader(
     // AllByStart cut at 00:00 IST of today + days; open-date (rough window) plans have no start day and are left out.
     private static readonly string AllByStartWithinSql = $"""
         SELECT t."Id", t."FeedAt" AS "SortAt" FROM "Trips" t
-        WHERE {FeedRow} AND {EventScopeSql}
+        WHERE {FeedRow} AND {RailKind}
           AND (@who::text IS NULL OR t."JoinGender" = @who) AND (t."FeedAt", t."Id") > (@at, @id)
           AND t."FeedAt" < @until AND t."DateMode" IS DISTINCT FROM '{OutingDateModes.Rough}'
         ORDER BY t."FeedAt", t."Id" LIMIT @take
@@ -117,14 +120,14 @@ public sealed class OutingFeedReader(
     // creation time, so a cursor with 0 members is a position in the second part.
     private static readonly string PopularJoinedBranch = $"""
         (SELECT t."Id", t."FeedAt" AS "SortAt", t."MemberCount" AS "Members" FROM "Trips" t
-          WHERE t."MemberCount" > 0 AND {FeedRow} AND {EventScopeSql}
+          WHERE t."MemberCount" > 0 AND {FeedRow} AND {RailKind}
             AND (@who::text IS NULL OR t."JoinGender" = @who)
           ORDER BY t."MemberCount" DESC, t."FeedAt", t."Id" LIMIT @take)
         """;
 
     private static readonly string PopularNewBranch = $"""
         (SELECT t."Id", t."CreatedAt" AS "SortAt", 0::smallint AS "Members" FROM "Trips" t
-          WHERE t."MemberCount" = 0 AND {FeedRow} AND {EventScopeSql}
+          WHERE t."MemberCount" = 0 AND {FeedRow} AND {RailKind}
             AND (@who::text IS NULL OR t."JoinGender" = @who)
           ORDER BY t."CreatedAt" DESC, t."Id" DESC LIMIT @take)
         """;
@@ -152,12 +155,12 @@ public sealed class OutingFeedReader(
         SELECT x."Id", x."SortAt", x."Members" FROM (
           (SELECT t."Id", t."FeedAt" AS "SortAt", t."MemberCount" AS "Members" FROM "Trips" t
            WHERE t."MemberCount" > 0 AND t."MemberCount" = @m AND (t."FeedAt", t."Id") > (@at, @id)
-             AND {FeedRow} AND {EventScopeSql} AND (@who::text IS NULL OR t."JoinGender" = @who)
+             AND {FeedRow} AND {RailKind} AND (@who::text IS NULL OR t."JoinGender" = @who)
            ORDER BY t."MemberCount" DESC, t."FeedAt", t."Id" LIMIT @take)
           UNION ALL
           (SELECT t."Id", t."FeedAt" AS "SortAt", t."MemberCount" AS "Members" FROM "Trips" t
            WHERE t."MemberCount" > 0 AND t."MemberCount" < @m
-             AND {FeedRow} AND {EventScopeSql} AND (@who::text IS NULL OR t."JoinGender" = @who)
+             AND {FeedRow} AND {RailKind} AND (@who::text IS NULL OR t."JoinGender" = @who)
            ORDER BY t."MemberCount" DESC, t."FeedAt", t."Id" LIMIT @take)
           UNION ALL
           {PopularNewBranch}) x
@@ -167,7 +170,7 @@ public sealed class OutingFeedReader(
     // The pages inside the new part (the cursor has 0 members).
     private static readonly string AllPopularNewSql = $"""
         SELECT t."Id", t."CreatedAt" AS "SortAt", 0::smallint AS "Members" FROM "Trips" t
-        WHERE t."MemberCount" = 0 AND {FeedRow} AND {EventScopeSql}
+        WHERE t."MemberCount" = 0 AND {FeedRow} AND {RailKind}
           AND (@who::text IS NULL OR t."JoinGender" = @who) AND (t."CreatedAt", t."Id") < (@at, @id)
         ORDER BY t."CreatedAt" DESC, t."Id" DESC LIMIT @take
         """;
@@ -280,9 +283,9 @@ public sealed class OutingFeedReader(
         $"{IsEvent} AND t.\"CityKey\" = ANY(@keys) AND t.\"DistrictId\" = @district AND {Who}");
     private static readonly string MineEventsDistrict = MineSoonest($"{IsEvent} AND t.\"DistrictId\" = @district AND {Who}");
     private static readonly string MineEventsNewest = MineNewest(IsEvent, OwnOutsideScope, OwnOutsideScope);
-    private static readonly string MineByStart = MineSoonest(Who, OwnOutsideScope, OwnOutsideScope);
+    private static readonly string MineByStart = MineSoonest($"{IsPlan} AND {Who}");
     private static readonly string MineByStartWithin = MineSoonest(
-        $"{Who} AND t.\"FeedAt\" < @until AND t.\"DateMode\" IS DISTINCT FROM '{OutingDateModes.Rough}'", OwnOutsideScope, OwnOutsideScope);
+        $"{IsPlan} AND {Who} AND t.\"FeedAt\" < @until AND t.\"DateMode\" IS DISTINCT FROM '{OutingDateModes.Rough}'");
     private static readonly string MineCity = MineSoonest($"t.\"CityKey\" = @city AND {Who}", OwnOutsideScope);
     private static readonly string MineCityDates = MineSoonest($"t.\"CityKey\" = @city AND {Who} AND {DateRange}", OwnOutsideScope);
     private static readonly string MineAround = MineSoonest($"{AroundArea} AND {Who}", OwnOutsideScope);
@@ -292,7 +295,7 @@ public sealed class OutingFeedReader(
     private static readonly string MinePopular = $"""
         SELECT x."Id", x."SortAt", x."Members" FROM (
           SELECT c."Id", CASE WHEN c."MemberCount" > 0 THEN c."FeedAt" ELSE c."CreatedAt" END AS "SortAt", c."MemberCount" AS "Members"
-          {MineFrom(Who, OwnOutsideScope, OwnOutsideScope)}) x
+          {MineFrom($"{IsPlan} AND {Who}", null)}) x
         WHERE @m::smallint IS NULL
            OR (@m::smallint > 0 AND ((x."Members" = @m::smallint AND (x."SortAt", x."Id") > (@at, @id)) OR x."Members" < @m::smallint))
            OR (@m::smallint = 0 AND x."Members" = 0 AND (x."SortAt", x."Id") < (@at, @id))
@@ -433,7 +436,8 @@ public sealed class OutingFeedReader(
         }
         else
         {
-            spec = FeedPageSpec.Mixed(query, await ViewerEventsAsync(me, ct));
+            // The rails' see-all lists (no city) are plans only: no event scope to read.
+            spec = FeedPageSpec.Mixed(query, query.CityKey is null ? EventScope.None : await ViewerEventsAsync(me, ct));
         }
         var (items, page) = await PageCardsAsync(me, spec, FeedKinds.WireAll, query.Who, query.Cursor, query.CursorText, query.Position,
             query.Limit, ct);
@@ -465,14 +469,27 @@ public sealed class OutingFeedReader(
 
     // ---------------------------------------------------------------- IExploreFeed (Explore and What's Happening)
 
-    public async Task<IReadOnlyList<Guid>> RailIdsAsync(Guid me, string sort, EventScope scope, int take, CancellationToken ct = default)
+    // Shared first pages already being read for Home, by page key; MergedAsync takes each one once.
+    private readonly Dictionary<string, Task<FeedIdPage>> _started = new(StringComparer.Ordinal);
+
+    public void StartHomePages(EventScope scope, CancellationToken ct = default)
     {
-        var spec = sort switch
-        {
-            FeedSorts.Popular => FeedPageSpec.Popular(scope, null),
-            FeedSorts.Start => FeedPageSpec.ByStart(scope, null, OutingLimits.UpcomingDays),
-            _ => throw new ArgumentOutOfRangeException(nameof(sort), sort, "A rail is popular or start."),
-        };
+        FeedPageSpec[] specs = [RailSpec(FeedSorts.Popular), RailSpec(FeedSorts.Start), FeedPageSpec.LatestEvents(scope)];
+        foreach (var spec in specs) // batch-loop: the three Home lists, started together
+            _started[spec.Key(FeedKinds.WireAll, null, null, OutingLimits.PageDefault)] =
+                SharedAsync(spec, FeedKinds.WireAll, null, null, null, OutingLimits.PageDefault, ct);
+    }
+
+    private static FeedPageSpec RailSpec(string sort) => sort switch
+    {
+        FeedSorts.Popular => FeedPageSpec.Popular(null),
+        FeedSorts.Start => FeedPageSpec.ByStart(null, OutingLimits.UpcomingDays),
+        _ => throw new ArgumentOutOfRangeException(nameof(sort), sort, "A rail is popular or start."),
+    };
+
+    public async Task<IReadOnlyList<Guid>> RailIdsAsync(Guid me, string sort, int take, CancellationToken ct = default)
+    {
+        var spec = RailSpec(sort);
         var page = await MergedAsync(me, spec, FeedKinds.WireAll, null, null, null, null, OutingLimits.PageDefault, ct);
         return page.Ids.Take(Math.Max(0, take)).ToList();
     }
@@ -521,7 +538,9 @@ public sealed class OutingFeedReader(
     {
         var order = OrderOf(spec.Shape);
         var at = position ?? cursor;
-        var first = await SharedAsync(spec, kind, who, cursor, cursorText, limit, ct);
+        var first = await (at is null && _started.Remove(spec.Key(kind, who, cursorText, limit), out var started)
+            ? started
+            : SharedAsync(spec, kind, who, cursor, cursorText, limit, ct));
         var mine = await PersonalAsync(me, spec, at, limit, ct);
         return await FeedMerge.MergeAsync(order, at is null ? null : RankOf(at), cursorText ?? string.Empty, first, mine, limit,
             next => TryReadCursor(next, order == FeedOrder.Popular, spec.WhoResidual, out var following)
@@ -686,7 +705,7 @@ public sealed class OutingFeedReader(
         await cache.WarmAsync(OutingFeedKeys.Page(OutingKinds.Plan, OutingFeedKeys.ScopeAll, null, null, OutingLimits.PageDefault),
             _ => LoadPageAsync(FeedPageSpec.Of(plans, []), null, 1, OutingLimits.PageDefault), ct);
 
-        foreach (var spec in WarmMixedSpecs) // batch-loop: five first pages, once at startup
+        foreach (var spec in WarmMixedSpecs) // batch-loop: three first pages, once at startup
             await WarmSpecAsync(spec, ct);
 
         var districts = await db.Database.SqlQueryRaw<Guid>(TopEventDistrictsSql, Int("take", topDistricts)).ToListAsync(ct);
@@ -706,9 +725,7 @@ public sealed class OutingFeedReader(
 
     public static readonly IReadOnlyList<FeedPageSpec> WarmMixedSpecs =
     [
-        FeedPageSpec.ByStart(EventScope.All, null, OutingLimits.UpcomingDays),
-        FeedPageSpec.ByStart(EventScope.None, null, OutingLimits.UpcomingDays),
-        FeedPageSpec.Popular(EventScope.All, null), FeedPageSpec.Popular(EventScope.None, null),
+        FeedPageSpec.ByStart(null, OutingLimits.UpcomingDays), FeedPageSpec.Popular(null),
         FeedPageSpec.LatestEvents(EventScope.All),
     ];
 
@@ -982,11 +999,15 @@ public sealed record FeedPageSpec(
 {
     public bool HasDates => From is not null && To is not null;
 
-    public static FeedPageSpec ByStart(EventScope events, string? who, int? days = null)
-        => new(FeedShape.AllByStart, OutingFeedKeys.ScopeAll, null, [], who, events, Days: days);
+    // The Upcoming and Trending lists: plans only, the same page for every viewer.
+    public static FeedPageSpec ByStart(string? who, int? days = null)
+        => new(FeedShape.AllByStart, OutingFeedKeys.ScopeAll, null, [], who, Days: days);
 
-    public static FeedPageSpec Popular(EventScope events, string? who)
-        => new(FeedShape.AllPopular, OutingFeedKeys.ScopeAll, null, [], who, events);
+    public static FeedPageSpec Popular(string? who)
+        => new(FeedShape.AllPopular, OutingFeedKeys.ScopeAll, null, [], who);
+
+    // The event part of the page key of the plans-only lists.
+    public const string PlansOnlyKeyPart = "p";
 
     public static FeedPageSpec District(Guid districtId, string? who)
         => new(FeedShape.EventsDistrict, OutingFeedKeys.DistrictScope(districtId), null, [], who, null, districtId);
@@ -1000,19 +1021,19 @@ public sealed record FeedPageSpec(
         => new(FeedShape.AllAround, OutingFeedKeys.AroundScope(q.CityKey!.Value), null, planKeys, q.Who, viewer, null,
             q.From, q.To, viewer == EventScope.None ? [] : nearEventKeys, null, nearEventKeys);
 
-    // kind=all: a city list (public events of that city only inside the viewer's scope), else popular or soonest.
+    // kind=all: a city list (public events of that city only inside the viewer's scope), else popular or soonest (plans only).
     public static FeedPageSpec Mixed(FeedQuery q, EventScope viewer)
     {
         if (q.CityKey is { } city)
             return new FeedPageSpec(FeedShape.AllCity, OutingFeedKeys.CityScope(city), city, [], q.Who, viewer, null, q.From, q.To);
-        return q.Sort == FeedSorts.Popular ? Popular(viewer, q.Who) : ByStart(viewer, q.Who, q.Days);
+        return q.Sort == FeedSorts.Popular ? Popular(q.Who) : ByStart(q.Who, q.Days);
     }
 
     // The page key. A dated key only names the per-process single flight: such a page is never written to the store.
     public string Key(string kind, string? who, string? cursor, int limit) => Shape switch
     {
-        FeedShape.AllByStart => OutingFeedKeys.Mixed(FeedSorts.Start, Scope, Events!.KeyPart, who, cursor, limit) + DaysPart,
-        FeedShape.AllPopular => OutingFeedKeys.Mixed(FeedSorts.Popular, Scope, Events!.KeyPart, who, cursor, limit),
+        FeedShape.AllByStart => OutingFeedKeys.Mixed(FeedSorts.Start, Scope, PlansOnlyKeyPart, who, cursor, limit) + DaysPart,
+        FeedShape.AllPopular => OutingFeedKeys.Mixed(FeedSorts.Popular, Scope, PlansOnlyKeyPart, who, cursor, limit),
         FeedShape.AllCity or FeedShape.AllAround => OutingFeedKeys.Mixed(FeedSorts.Start, Scope, Events!.KeyPart, who, cursor, limit) + DatesPart,
         FeedShape.EventsDistrict or FeedShape.EventsNewest => OutingFeedKeys.Page(OutingKinds.Event, Scope, who, cursor, limit),
         _ => OutingFeedKeys.Page(kind, Scope, who, cursor, limit),

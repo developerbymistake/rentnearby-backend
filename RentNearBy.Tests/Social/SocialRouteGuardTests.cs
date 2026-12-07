@@ -13,6 +13,7 @@ public class SocialRouteGuardTests
         "POST /api/v1/admin/trips/{id:guid}/hide",
         "POST /api/v1/admin/trips/{id:guid}/unhide",
         "GET /api/v1/admin/feedback",
+        "DELETE /api/v1/admin/feedback",
         "GET /api/v1/admin/outings/health",
         "PUT /api/v1/admin/users/{id:guid}/social-hold",
         "PUT /api/v1/admin/users/{id:guid}/identity",

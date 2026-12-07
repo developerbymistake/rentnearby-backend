@@ -19,4 +19,5 @@ public static class AdminNotificationRoutes
     public const string StayJobs = "/admin/stay-jobs";
     public const string Taxis = "/admin/taxis";
     public const string Purchases = "/admin/purchases";
+    public const string Feedback = "/admin/feedback";
 }

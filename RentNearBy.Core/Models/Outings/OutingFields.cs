@@ -77,7 +77,8 @@ public static class OutingFields
         var r = PlainText.Clean(input, keepLineBreaks: true);
         if (!r.Ok) return Fail(SocialErrorTypes.TextNotAllowed, FieldText, r.Error);
         if (r.Text.Length > OutingLimits.FeedbackMax) return TooLong(FieldText, OutingLimits.FeedbackMax);
-        if (r.Text.Length < OutingLimits.FeedbackMin) return Fail(SocialErrorTypes.TextNotAllowed, FieldText, PlainText.ReasonShort);
+        // Counted in code points, like the DB check char_length("Text").
+        if (r.Text.EnumerateRunes().Count() < OutingLimits.FeedbackMin) return Fail(SocialErrorTypes.TextNotAllowed, FieldText, PlainText.ReasonShort);
         return new OutingText(r.Text, null);
     }
 

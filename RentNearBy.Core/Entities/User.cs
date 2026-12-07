@@ -10,6 +10,9 @@ public class User
     public string? Username { get; set; }
     public bool IsActive { get; set; } = true;
     public bool IsPhoneVerified { get; set; } = false;
+    public bool IsProfileVerified { get; set; } = false;
+    // Last saved feedback (one a week). Written only by FeedbackService's SQL; clearing feedback never resets it.
+    public DateTime? LastFeedbackAt { get; set; }
     public bool HasUsedPhoneChange { get; set; } = false;
     public bool RoleCorrectionUsed { get; set; } = false;
     public bool IsContactVisible { get; set; } = false;

@@ -53,7 +53,6 @@ public static class OutingRateLimits
     public static BuddyRateLimit LinkRotate(Guid userId) => new($"outing:rotate:{userId}", 5, Day);
     public static BuddyRateLimit Travel(Guid userId) => new($"outing:travel:{userId}", 30, Hour);
     public static BuddyRateLimit EventCity(Guid userId) => new($"outing:eventcity:{userId}", 30, Day);
-    public static BuddyRateLimit Feedback(Guid userId) => new($"outing:feedback:{userId}", OutingLimits.FeedbackPerDay, Day);
     // Read marks: one busy room cannot spend the budget of the others (room first, then the whole user).
     public const int DmReadsPerRoomPerMinute = 30;
     public const int DmReadsPerUserPerMinute = 240;

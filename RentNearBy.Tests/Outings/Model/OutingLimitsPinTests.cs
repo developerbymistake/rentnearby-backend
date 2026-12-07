@@ -53,7 +53,7 @@ public class OutingLimitsPinTests
         Assert.Equal(5, OutingLimits.CachedFeedPages);
         Assert.Equal(10, OutingLimits.FeedbackMin);
         Assert.Equal(2000, OutingLimits.FeedbackMax);
-        Assert.Equal(5, OutingLimits.FeedbackPerDay);
+        Assert.Equal(7, OutingLimits.FeedbackEveryDays);
         Assert.Equal(180, OutingLimits.FeedbackKeepDays);
         Assert.Equal(1000, OutingLimits.DeletedAccountBlockersMax);
         Assert.Equal(5, OutingLimits.AdminMaxFailedLogins);
@@ -182,8 +182,6 @@ public class OutingLimitsPinTests
         Assert.Equal(30, OutingRateLimits.DmReadRoom(user, trip).Max);
         Assert.Equal(12, OutingRateLimits.TripRoomSend(user, trip).Max);
         Assert.Equal(120, OutingRateLimits.TripRoomFlood(trip).Max);
-        Assert.Equal(5, OutingRateLimits.Feedback(user).Max);
-        Assert.Equal(TimeSpan.FromHours(24), OutingRateLimits.Feedback(user).Window);
         Assert.Equal(30, OutingRateLimits.Invite(user).Max);
         Assert.Equal(120, OutingRateLimits.ReadsPerMinute);
     }
@@ -267,7 +265,7 @@ public class OutingLimitsPinTests
             ["plansNearKm"] = OutingLimits.PlansNearKm, ["eventsNearKm"] = OutingLimits.EventsNearKm,
             ["goingPreviewMax"] = OutingLimits.GoingPreviewMax, ["pageMax"] = OutingLimits.PageMax,
             ["feedbackMin"] = OutingLimits.FeedbackMin, ["feedbackMax"] = OutingLimits.FeedbackMax,
-            ["feedbackPerDay"] = OutingLimits.FeedbackPerDay, ["maxFriends"] = FriendLimits.MaxFriends,
+            ["feedbackEveryDays"] = OutingLimits.FeedbackEveryDays, ["maxFriends"] = FriendLimits.MaxFriends,
             ["maxWaitingSent"] = FriendLimits.MaxWaitingSent, ["maxPendingReceived"] = FriendLimits.MaxPendingReceived,
         };
         foreach (var (key, value) in expected)

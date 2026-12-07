@@ -28,7 +28,7 @@
   "pageMax": 50,
   "feedbackMin": 10,
   "feedbackMax": 2000,
-  "feedbackPerDay": 5,
+  "feedbackEveryDays": 7,
   "maxFriends": 500,
   "maxWaitingSent": 20,
   "maxPendingReceived": 100,

@@ -865,6 +865,8 @@ namespace RentNearBy.Infrastructure.Migrations
                     Username = table.Column<string>(type: "character varying(24)", maxLength: 24, nullable: true),
                     IsActive = table.Column<bool>(type: "boolean", nullable: false),
                     IsPhoneVerified = table.Column<bool>(type: "boolean", nullable: false),
+                    IsProfileVerified = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
+                    LastFeedbackAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
                     HasUsedPhoneChange = table.Column<bool>(type: "boolean", nullable: false),
                     RoleCorrectionUsed = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
                     IsContactVisible = table.Column<bool>(type: "boolean", nullable: false),
@@ -5094,7 +5096,7 @@ namespace RentNearBy.Infrastructure.Migrations
                 name: "ix_trips_feed_at",
                 table: "Trips",
                 columns: new[] { "FeedAt", "Id" },
-                filter: "\"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL")
+                filter: "\"Kind\" = 'P' AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL")
                 .Annotation("Npgsql:IndexInclude", new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil", "DistrictId" });
 
             migrationBuilder.CreateIndex(
@@ -5139,7 +5141,7 @@ namespace RentNearBy.Infrastructure.Migrations
                 table: "Trips",
                 columns: new[] { "CreatedAt", "Id" },
                 descending: new bool[0],
-                filter: "\"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL AND \"MemberCount\" = 0")
+                filter: "\"Kind\" = 'P' AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL AND \"MemberCount\" = 0")
                 .Annotation("Npgsql:IndexInclude", new[] { "EndsAt", "JoinGender", "OwnerUserId", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil", "DistrictId" });
 
             migrationBuilder.CreateIndex(
@@ -5163,7 +5165,7 @@ namespace RentNearBy.Infrastructure.Migrations
                 table: "Trips",
                 columns: new[] { "MemberCount", "FeedAt", "Id" },
                 descending: new[] { true, false, false },
-                filter: "\"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL AND \"MemberCount\" > 0")
+                filter: "\"Kind\" = 'P' AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL AND \"MemberCount\" > 0")
                 .Annotation("Npgsql:IndexInclude", new[] { "EndsAt", "JoinGender", "OwnerUserId", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil", "DistrictId" });
 
             migrationBuilder.CreateIndex(

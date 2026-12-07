@@ -78,13 +78,11 @@ public class ExploreFeedQueryPlanTests(TestDatabase db, ITestOutputHelper output
         var oldest = new Dictionary<string, string>(Args(false)) { ["@at"] = "'0001-01-01T00:00:00Z'::timestamptz" };
         var cases = new (string Field, string Index, Dictionary<string, string> Args)[]
         {
-            ("AllByStartSql", "ix_trips_feed_at", Args(true)),
-            ("AllByStartSql", "ix_trips_feed_at", Args(false, ScaleDistrict)),
-            ("AllPopularSql", "ix_trips_feed_popular", Args(true)),
+            ("AllByStartSql", "ix_trips_feed_at", Args(false)),
             ("AllPopularSql", "ix_trips_feed_popular", Args(false)),
             ("AllPopularSql", "ix_trips_feed_new", Args(false)),
-            ("AllPopularNewSql", "ix_trips_feed_new", new(Args(true)) { ["@at"] = At(DateTime.UtcNow) }),
-            ("AllByStartWithinSql", "ix_trips_feed_at", new(Args(true)) { ["@until"] = At(IstTime.IstMidnightUtc(IstTime.TodayIst(DateTime.UtcNow).AddDays(20))) }),
+            ("AllPopularNewSql", "ix_trips_feed_new", new(Args(false)) { ["@at"] = At(DateTime.UtcNow) }),
+            ("AllByStartWithinSql", "ix_trips_feed_at", new(Args(false)) { ["@until"] = At(IstTime.IstMidnightUtc(IstTime.TodayIst(DateTime.UtcNow).AddDays(20))) }),
             ("AllCitySql", "ix_trips_feed_city_at", new(oldest) { ["@allEvents"] = "true" }),
             ("AllCitySql", "ix_trips_feed_city_at", oldest),
             ("AllCityDatesSql", "ix_trips_feed_city_at", new(oldest) { ["@allEvents"] = "true" }),
@@ -109,7 +107,7 @@ public class ExploreFeedQueryPlanTests(TestDatabase db, ITestOutputHelper output
         var oldest = "'0001-01-01T00:00:00Z'::timestamptz";
         var cases = new (string Field, string Index, Dictionary<string, string> Args)[]
         {
-            ("AllPopularAfterSql", "ix_trips_feed_popular", new(Args(true)) { ["@m"] = "2::smallint" }),
+            ("AllPopularAfterSql", "ix_trips_feed_popular", new(Args(false)) { ["@m"] = "2::smallint" }),
             ("AllPopularAfterSql", "ix_trips_feed_popular", new(Args(false)) { ["@m"] = "1::smallint" }),
             ("AllKeysSql", "ix_trips_feed_city_at", new(Args(false)) { ["@at"] = oldest, ["@keys"] = keys, ["@eventKeys"] = "'{}'::bigint[]" }),
             ("AllKeysSql", "ix_trips_feed_city_at", new(Args(true)) { ["@at"] = oldest, ["@keys"] = keys, ["@eventKeys"] = keys }),
@@ -123,14 +121,14 @@ public class ExploreFeedQueryPlanTests(TestDatabase db, ITestOutputHelper output
         }
     }
 
-    // The seed's newest rows ended; the events among them are the soonest by FeedAt, so the first soonest page starts right
-    // after them and must skip them inside the index (EndsAt is INCLUDEd).
+    // The seed's newest rows ended; the plans among them are the soonest by FeedAt, so the first soonest page starts right
+    // after them and must skip them inside the plans-only index (EndsAt is INCLUDEd; events are not in it).
     [IntegrationFact]
     public async Task The_soonest_page_right_after_the_ended_rows_stays_under_the_buffer_budget()
     {
         await using var ctx = await SeededAsync();
         var plan = await PlanAsync(ctx, "AllByStartSql",
-            new Dictionary<string, string>(Args(true)) { ["@at"] = "'0001-01-01T00:00:00Z'::timestamptz" });
+            new Dictionary<string, string>(Args(false)) { ["@at"] = "'0001-01-01T00:00:00Z'::timestamptz" });
         Assert.Contains("ix_trips_feed_at", plan);
         Assert.InRange(ScaleFeedQueryPlanTests.TopBuffers(plan), 0, ScaleFeedQueryPlanTests.BufferBudget);
     }

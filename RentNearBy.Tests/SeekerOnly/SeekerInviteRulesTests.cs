@@ -152,6 +152,7 @@ public class SeekerInviteRulesTests
         NotificationTypes.PlanExpiring, NotificationTypes.PlanExpired, NotificationTypes.PlanRenewed,
         NotificationTypes.PlanPaymentIssue, NotificationTypes.PlanOnHold, NotificationTypes.PlanPaused,
         NotificationTypes.PlanCarryOverActivated, NotificationTypes.StayJobPosted, NotificationTypes.PlanPurchased,
+        NotificationTypes.FeedbackReceived,
         NotificationTypes.PlanChargebackReview, NotificationTypes.TripEnquiryReceived, NotificationTypes.TripOfferAccepted,
         NotificationTypes.TripOfferDeclined, NotificationTypes.TripTravellerLeft, NotificationTypes.TripTravellerCancelled,
         NotificationTypes.TripLeadReceived, NotificationTypes.TripTaxiBookedByTraveller, NotificationTypes.TripBookingChanged,

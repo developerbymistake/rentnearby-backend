@@ -28,21 +28,32 @@ public sealed class ExploreReader(
         var mine = await ownDistrict.OfViewerAsync(head.Profile?.OwnDistrictId, ct);
         var scope = EventScope.Of(mine.District?.Id, limits.TravelMode);
 
-        var trendingIds = await feed.RailIdsAsync(me, FeedSorts.Popular, scope, OutingLimits.RailMax, ct);
-        var upcomingIds = await feed.RailIdsAsync(me, FeedSorts.Start, scope, OutingLimits.RailMax, ct);
+        // Neither of these uses the request's DbContext, so both run beside the per-viewer statements below.
+        var cities = destinations.TopAsync(ct);
+        feed.StartHomePages(scope, ct);
+
+        var trendingIds = await feed.RailIdsAsync(me, FeedSorts.Popular, OutingLimits.RailMax, ct);
+        var upcomingIds = await feed.RailIdsAsync(me, FeedSorts.Start, OutingLimits.RailMax, ct);
         var latestIds = await feed.LatestEventIdsAsync(me, scope, ct);
-        var cards = await feed.CardsAsync(me, trendingIds.Concat(upcomingIds).Concat(latestIds).Distinct().ToList(), ct);
+        var latestFirst = latestIds.Take(OutingLimits.LatestEventsFirstRead).ToList();
+        var cards = await feed.CardsAsync(me, trendingIds.Concat(upcomingIds).Concat(latestFirst).Distinct().ToList(), ct);
         var byId = new Dictionary<Guid, OutingCardDto>(cards.Count);
         foreach (var card in cards) byId.TryAdd(card.TripId, card);
+        var latest = InOrder(latestFirst, byId);
+        if (latest.Count < OutingLimits.LatestEventsMax && latestIds.Count > latestFirst.Count)
+        {
+            foreach (var card in await feed.CardsAsync(me, latestIds.Skip(latestFirst.Count).ToList(), ct)) byId.TryAdd(card.TripId, card);
+            latest = InOrder(latestIds, byId);
+        }
 
         var travellers = await people.RecommendedAsync(PeopleViewer.Of(head, limits), ct);
-        var top = DestinationRules.Home(await destinations.TopAsync(ct), OutingLimits.RailMax);
+        var top = DestinationRules.Home(await cities, OutingLimits.RailMax);
 
         return ExploreOutcome<ExploreHomeDto>.Success(new ExploreHomeDto
         {
             Travellers = travellers,
             Trending = InOrder(trendingIds, byId),
-            LatestEvents = InOrder(latestIds, byId).Take(OutingLimits.LatestEventsMax).ToList(),
+            LatestEvents = latest.Take(OutingLimits.LatestEventsMax).ToList(),
             Upcoming = InOrder(upcomingIds, byId),
             Destinations = top,
         });

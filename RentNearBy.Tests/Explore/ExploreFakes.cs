@@ -86,9 +86,19 @@ public sealed class ExploreKit
         public int OverlayCalls { get; private set; }
         public int EventCalls { get; private set; }
 
-        public Task<IReadOnlyList<Guid>> RailIdsAsync(Guid me, string sort, EventScope scope, int take, CancellationToken ct = default)
+        public List<string> RailsAsked { get; } = [];
+        public List<EventScope> PagesStarted { get; } = [];
+        public int RailsAskedAtStart { get; private set; } = -1;
+
+        public void StartHomePages(EventScope scope, CancellationToken ct = default)
         {
-            ScopesSeen.Add(scope);
+            PagesStarted.Add(scope);
+            RailsAskedAtStart = RailsAsked.Count;
+        }
+
+        public Task<IReadOnlyList<Guid>> RailIdsAsync(Guid me, string sort, int take, CancellationToken ct = default)
+        {
+            RailsAsked.Add(sort);
             return Task.FromResult<IReadOnlyList<Guid>>(Rails[sort].Take(take).ToList());
         }
 
@@ -118,7 +128,16 @@ public sealed class ExploreKit
     {
         public List<DestinationDto> Top { get; set; } = [];
 
-        public Task<IReadOnlyList<DestinationDto>> TopAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<DestinationDto>>(Top);
+        // Set = the read stays pending until the test completes it.
+        public TaskCompletionSource? Hold { get; set; }
+        public int Calls { get; private set; }
+
+        public async Task<IReadOnlyList<DestinationDto>> TopAsync(CancellationToken ct = default)
+        {
+            Calls++;
+            if (Hold is not null) await Hold.Task;
+            return Top;
+        }
     }
 
     public sealed class FakeDistricts : IOwnDistrict

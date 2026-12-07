@@ -325,6 +325,7 @@ public class ExploreContractSampleTests
         Assert.InRange(home["travellers"]!.AsArray().Count, OutingLimits.RecommendedMin, OutingLimits.RecommendedHomeMax);
         Assert.InRange(home["trending"]!.AsArray().Count, 0, OutingLimits.RailMax);
         Assert.InRange(home["upcoming"]!.AsArray().Count, 0, OutingLimits.RailMax);
+        Assert.All(home["trending"]!.AsArray().Concat(home["upcoming"]!.AsArray()), p => Assert.Equal("plan", (string)p!["kind"]!));
         var latest = home["latestEvents"]!.AsArray();
         Assert.InRange(latest.Count, 1, OutingLimits.LatestEventsMax);
         Assert.All(latest, e => Assert.Equal("event", (string)e!["kind"]!));
@@ -342,9 +343,10 @@ public class ExploreContractSampleTests
         Assert.True(JsonNode.DeepEquals(Sample("explore_home_empty.json"), JsonNode.Parse(JsonSerializer.Serialize(new ExploreHomeDto(), OutingModel.Wire))));
     }
 
-    // A mixed page carries plans and events; every card is a public card of another person (no lock fields).
+    // A city list (kind=all with a cityKey) carries plans and events; without a city (Trending, Upcoming see-all) the server
+    // sends plans only, and the app drops an event card there. Every card is a public card of another person (no lock fields).
     [Fact]
-    public void MixedPage_HoldsPlansAndEvents_AsVisitorCards()
+    public void CityMixedPage_HoldsPlansAndEvents_AsVisitorCards()
     {
         var items = Sample("feed_all_page.json")["items"]!.AsArray();
         Assert.Contains(items, i => (string)i!["kind"]! == "plan");

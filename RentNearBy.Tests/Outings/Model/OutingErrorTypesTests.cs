@@ -44,7 +44,7 @@ public class OutingErrorTypesTests
             "TripHasOpenBalances", "AlreadyFriends", "FriendWaitingLimit", "FriendResendCooldown", "FriendLimit", "CannotAddNow",
             "RequestEnded",
             "PlaceOutsideCity",
-            "CreateLimit", "JoinRequestLimit", "FriendDailyLimit", "NewChatLimit", "TooManyRequests",
+            "CreateLimit", "JoinRequestLimit", "FriendDailyLimit", "NewChatLimit", "TooManyRequests", "FeedbackTooSoon",
             "CityCatalogUnavailable",
         ];
         Assert.Equal(expected.OrderBy(t => t, StringComparer.Ordinal).ToArray(),
@@ -68,6 +68,7 @@ public class OutingErrorTypesTests
     [InlineData("JoinRequestLimit", 429)]
     [InlineData("FriendDailyLimit", 429)]
     [InlineData("NewChatLimit", 429)]
+    [InlineData("FeedbackTooSoon", 429)]
     [InlineData("CityCatalogUnavailable", 503)]
     public void Statuses_ArePinned(string type, int status) => Assert.Equal(status, SocialErrorTypes.StatusOf(type));
 
@@ -184,6 +185,7 @@ public class OutingErrorTypesTests
     [InlineData("JoinRequestLimit", "canUpgrade,max,open")]
     [InlineData("FriendDailyLimit", "availableAt,canUpgrade,max,retryAfterSeconds,serverNow,used")]
     [InlineData("NewChatLimit", "availableAt,canUpgrade,limit,retryAfterSeconds,serverNow,used")]
+    [InlineData("FeedbackTooSoon", "nextAllowedAt,retryAfterSeconds")]
     public void ErrorSampleData_HasExactlyTheContractMembers(string type, string members)
     {
         var data = OutingModel.Sample($"error_{type}.json")["data"]!.AsObject();

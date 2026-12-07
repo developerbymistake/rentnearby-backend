@@ -24,17 +24,46 @@ public class MixedFeedShapeTests
     private const string DistrictPart = "edfdd36ed490b2547ca735ba175ca0e511";
     private static readonly EventScope Own = EventScope.InDistrict(District);
 
+    // Trending and Upcoming (rails and see-all) are plans only: one page for every viewer whatever his event scope.
     [Fact]
-    public void Soonest_and_popular_are_the_all_scope_with_the_viewer_event_scope()
+    public void Soonest_and_popular_are_plans_only_and_ignore_the_viewer_event_scope()
     {
-        var byStart = FeedPageSpec.Mixed(All(), Own);
-        Assert.Equal(FeedShape.AllByStart, byStart.Shape);
-        Assert.Equal($"pf2:a:s:all:{DistrictPart}:x:0", byStart.Key(FeedKinds.WireAll, null, null, OutingLimits.PageDefault));
-        var popular = FeedPageSpec.Mixed(All(sort: FeedSorts.Popular), EventScope.All);
-        Assert.Equal(FeedShape.AllPopular, popular.Shape);
-        Assert.Equal("pf2:a:p:all:ea:x:0", popular.Key(FeedKinds.WireAll, null, null, OutingLimits.PageDefault));
-        Assert.Equal("pf2:a:p:all:e0:x:0:l30", FeedPageSpec.Mixed(All(sort: FeedSorts.Popular), EventScope.None)
-            .Key(FeedKinds.WireAll, null, null, 30));
+        foreach (var viewer in new[] { Own, EventScope.All, EventScope.None })
+        {
+            var byStart = FeedPageSpec.Mixed(All(), viewer);
+            Assert.Equal(FeedShape.AllByStart, byStart.Shape);
+            Assert.Null(byStart.Events);
+            Assert.Equal("pf2:a:s:all:p:x:0", byStart.Key(FeedKinds.WireAll, null, null, OutingLimits.PageDefault));
+            var popular = FeedPageSpec.Mixed(All(sort: FeedSorts.Popular), viewer);
+            Assert.Equal(FeedShape.AllPopular, popular.Shape);
+            Assert.Null(popular.Events);
+            Assert.Equal("pf2:a:p:all:p:x:0", popular.Key(FeedKinds.WireAll, null, null, OutingLimits.PageDefault));
+        }
+        Assert.Equal("pf2:a:p:all:p:x:0:l30", FeedPageSpec.Popular(null).Key(FeedKinds.WireAll, null, null, 30));
+    }
+
+    [Fact]
+    public void Soonest_and_popular_statements_read_plans_only_public_and_personal()
+    {
+        foreach (var name in new[] { "AllByStartSql", "AllByStartWithinSql", "AllPopularSql", "AllPopularAfterSql", "AllPopularNewSql" })
+        {
+            var sql = Sql(name);
+            Assert.Contains("t.\"Kind\" = 'P'", sql);
+            Assert.DoesNotContain("@allEvents", sql);
+            Assert.DoesNotContain("@eventDistrict", sql);
+            Assert.DoesNotContain("'E'", sql);
+        }
+        foreach (var spec in new[] { FeedPageSpec.ByStart(null), FeedPageSpec.ByStart(null, OutingLimits.UpcomingDays), FeedPageSpec.Popular(null) })
+        {
+            var mine = OutingFeedReader.PersonalSql(spec);
+            Assert.Contains("t.\"Kind\" = 'P'", mine);
+            Assert.DoesNotContain("t.\"Kind\" = 'E'", mine);
+            Assert.DoesNotContain("@allEvents", mine);
+            Assert.DoesNotContain("@eventDistrict", mine);
+            // No public row of the viewer or of a friend is added back: the shared page already holds every public plan.
+            Assert.Equal(1, mine.Split("\"Friendships\" pf").Length - 1);
+            Assert.DoesNotContain("t.\"Visibility\" <> 'P' OR (", mine);
+        }
     }
 
     // A list of one city: public events inside the viewer's scope only, so a city outside his district carries none of them.
@@ -118,9 +147,9 @@ public class MixedFeedShapeTests
     }
 
     [Fact]
-    public void Every_new_statement_reads_live_public_rows_with_the_event_scope()
+    public void Every_city_statement_reads_live_public_rows_with_the_event_scope()
     {
-        foreach (var name in new[] { "AllByStartSql", "AllPopularSql", "AllCitySql", "AllCityDatesSql" })
+        foreach (var name in new[] { "AllCitySql", "AllCityDatesSql" })
         {
             var sql = Sql(name);
             Assert.Contains(OutingSql.LivePublic("t"), sql);
@@ -156,7 +185,7 @@ public class MixedFeedShapeTests
         Assert.Equal(2, after.Split("t.\"MemberCount\" > 0").Length - 1);
         Assert.Equal(2, after.Split("ORDER BY t.\"MemberCount\" DESC, t.\"FeedAt\", t.\"Id\" LIMIT @take").Length - 1);
         Assert.Equal(3, after.Split(OutingSql.LivePublic("t")).Length - 1);
-        Assert.Equal(3, after.Split("(t.\"Kind\" = 'P' OR @allEvents OR t.\"DistrictId\" = @eventDistrict)").Length - 1);
+        Assert.Equal(3, after.Split("t.\"Kind\" = 'P'").Length - 1);
         Assert.Equal(3, after.Split("(@who::text IS NULL OR t.\"JoinGender\" = @who)").Length - 1);
         Assert.DoesNotContain("OFFSET", after, StringComparison.OrdinalIgnoreCase);
         // Inside the new part the position is (created, id), newest first.
@@ -248,10 +277,10 @@ public class MixedFeedShapeTests
     }
 
     [Fact]
-    public void Warm_up_has_soonest_and_popular_for_all_events_and_plans_only()
+    public void Warm_up_has_the_plans_only_soonest_and_popular_pages_and_all_latest_events()
     {
         var keys = OutingFeedReader.WarmMixedSpecs.Select(s => s.Key(FeedKinds.WireAll, null, null, OutingLimits.PageDefault)).ToList();
-        Assert.Equal(new[] { "pf2:a:s:all:ea:x:0:d20", "pf2:a:s:all:e0:x:0:d20", "pf2:a:p:all:ea:x:0", "pf2:a:p:all:e0:x:0", "pf2:e:latest:ea:x:0" }, keys);
+        Assert.Equal(new[] { "pf2:a:s:all:p:x:0:d20", "pf2:a:p:all:p:x:0", "pf2:e:latest:ea:x:0" }, keys);
     }
 
     // "Upcoming": the soonest list cut at 00:00 IST of today + days, without open-date plans, under its own key.
@@ -266,7 +295,7 @@ public class MixedFeedShapeTests
         Assert.Contains("ORDER BY t.\"FeedAt\", t.\"Id\" LIMIT @take", sql);
         var home = FeedPageSpec.Mixed(All(sort: FeedSorts.Start) with { Days = 20 }, EventScope.None);
         Assert.Equal(20, home.Days);
-        Assert.Equal("pf2:a:s:all:e0:x:0:d20", home.Key(FeedKinds.WireAll, null, null, OutingLimits.PageDefault));
+        Assert.Equal("pf2:a:s:all:p:x:0:d20", home.Key(FeedKinds.WireAll, null, null, OutingLimits.PageDefault));
         Assert.Equal(20, OutingLimits.UpcomingDays);
     }
 

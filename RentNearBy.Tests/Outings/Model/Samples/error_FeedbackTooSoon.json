@@ -1,0 +1,8 @@
+{
+  "type": "FeedbackTooSoon",
+  "status": 429,
+  "data": {
+    "nextAllowedAt": "2026-12-09T06:15:00Z",
+    "retryAfterSeconds": 172800
+  }
+}

@@ -13,7 +13,7 @@ using RentNearBy.Infrastructure.Data;
 namespace RentNearBy.Infrastructure.Migrations
 {
     [DbContext(typeof(ApplicationDbContext))]
-    [Migration("20261206200758_InitialCreate")]
+    [Migration("20261207105002_InitialCreate")]
     partial class InitialCreate
     {
         /// <inheritdoc />
@@ -6298,7 +6298,7 @@ namespace RentNearBy.Infrastructure.Migrations
                         .HasFilter("\"State\" = 'D'");
 
                     b.HasIndex(new[] { "FeedAt", "Id" }, "ix_trips_feed_at")
-                        .HasFilter("\"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL");
+                        .HasFilter("\"Kind\" = 'P' AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL");
 
                     NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "FeedAt", "Id" }, "ix_trips_feed_at"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil", "DistrictId" });
 
@@ -6331,7 +6331,7 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     b.HasIndex(new[] { "CreatedAt", "Id" }, "ix_trips_feed_new")
                         .IsDescending()
-                        .HasFilter("\"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL AND \"MemberCount\" = 0");
+                        .HasFilter("\"Kind\" = 'P' AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL AND \"MemberCount\" = 0");
 
                     NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "CreatedAt", "Id" }, "ix_trips_feed_new"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil", "DistrictId" });
 
@@ -6349,7 +6349,7 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     b.HasIndex(new[] { "MemberCount", "FeedAt", "Id" }, "ix_trips_feed_popular")
                         .IsDescending(true, false, false)
-                        .HasFilter("\"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL AND \"MemberCount\" > 0");
+                        .HasFilter("\"Kind\" = 'P' AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL AND \"MemberCount\" > 0");
 
                     NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "MemberCount", "FeedAt", "Id" }, "ix_trips_feed_popular"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil", "DistrictId" });
 
@@ -7103,6 +7103,14 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     b.Property<bool>("IsPhoneVerified")
                         .HasColumnType("boolean");
+
+                    b.Property<bool>("IsProfileVerified")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
+                    b.Property<DateTime?>("LastFeedbackAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Name")
                         .HasColumnType("text");

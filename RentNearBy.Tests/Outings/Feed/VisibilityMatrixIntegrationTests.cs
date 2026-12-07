@@ -127,15 +127,14 @@ public class VisibilityMatrixIntegrationTests(TestDatabase db) : IntegrationTest
     // The global lists: other tests' rows are in them too, so only the rows of this test are looked at.
     private async Task<Dictionary<string, List<Guid>>> HomeListsAsync(Place at, Guid viewer, IReadOnlyCollection<Guid> mine)
     {
-        var scope = EventScope.InDistrict(at.District);
         var lists = new Dictionary<string, List<Guid>>
         {
             ["see all upcoming"] = await WalkAsync(at, viewer, FeedKit.All() with { Limit = OutingLimits.PageMax }),
             ["see all trending"] = await WalkAsync(at, viewer, FeedKit.All(sort: FeedSorts.Popular) with { Limit = OutingLimits.PopularPageMax }),
             ["join plans anywhere"] = await WalkAsync(at, viewer,
                 new FeedQuery(OutingKinds.Plan, null, null, false, null, null, OutingLimits.PageDefault)),
-            ["trending rail"] = await ShownAsync(at, viewer, r => r.RailIdsAsync(viewer, FeedSorts.Popular, scope, OutingLimits.RailMax)),
-            ["upcoming rail"] = await ShownAsync(at, viewer, r => r.RailIdsAsync(viewer, FeedSorts.Start, scope, OutingLimits.RailMax)),
+            ["trending rail"] = await ShownAsync(at, viewer, r => r.RailIdsAsync(viewer, FeedSorts.Popular, OutingLimits.RailMax)),
+            ["upcoming rail"] = await ShownAsync(at, viewer, r => r.RailIdsAsync(viewer, FeedSorts.Start, OutingLimits.RailMax)),
         };
         return lists.ToDictionary(l => l.Key, l => l.Value.Where(mine.Contains).ToList());
     }
@@ -202,14 +201,14 @@ public class VisibilityMatrixIntegrationTests(TestDatabase db) : IntegrationTest
             {
                 var kinds = list switch
                 {
-                    "join plans" or "join plans anywhere" => sees.Where(plans.Contains),
+                    "join plans" or "join plans anywhere" or "see all upcoming" or "see all trending" => sees.Where(plans.Contains),
                     "join events" or "happening" or "latest" => sees.Where(events.Contains),
                     _ => sees,
                 };
                 Assert.Equal(ids.Count, ids.Distinct().Count());
                 // A rail is one page of a shared list, and the most-members list is global: nothing forbidden is the claim there.
                 if (list is "trending rail" or "upcoming rail")
-                    Assert.True(ids.All(sees.Contains), $"{name} / {list} shows a forbidden row");
+                    Assert.True(ids.All(id => sees.Contains(id) && plans.Contains(id)), $"{name} / {list} shows a forbidden row or an event");
                 else
                     Assert.True(kinds.Order().SequenceEqual(ids.Order()), $"{name} / {list}: expected {kinds.Count()}, got {ids.Count}");
             }
@@ -435,14 +434,16 @@ public class VisibilityMatrixIntegrationTests(TestDatabase db) : IntegrationTest
         await using (var ctx = CreateContext()) await FriendSeed.FriendsAsync(ctx, owner, [viewer]);
         // Ids below every random one and the earliest possible sort keys: first on the rail whatever else the database holds.
         static Guid First() => new("00000000-0000-0000-0000-" + Random.Shared.NextInt64(1, 0xFFFFFFFFFFFF).ToString("x12"));
-        var popular = await EventAsync(owner, a, OutingVisibilities.Friends, t =>
+        var popular = await PlanAsync(owner, a, OutingVisibilities.Friends, t =>
         {
             t.Id = First();
-            t.EventAt = DateTime.UtcNow.AddDays(-30);
-            t.EndsAt = DateTime.UtcNow.AddDays(1);
+            t.StartDate = Today.AddDays(-30);
+            t.EndDate = Today;
+            t.EndsAt = OutingClock.EndsAtExact(Today);
             t.Seats = OutingLimits.SeatsMax;
             t.MemberCount = OutingLimits.SeatsMax;
         });
+        var friendsEvent = await EventAsync(owner, a, OutingVisibilities.Friends, t => t.EventAt = DateTime.UtcNow.AddDays(1));
         var soon = await PlanAsync(owner, a, OutingVisibilities.Friends, t =>
         {
             t.Id = First();
@@ -454,20 +455,23 @@ public class VisibilityMatrixIntegrationTests(TestDatabase db) : IntegrationTest
             t.EndDate = Today.AddDays(OutingLimits.UpcomingDays + 6);
             t.EndsAt = OutingClock.EndsAtExact(Today.AddDays(OutingLimits.UpcomingDays + 6));
         });
-        var scope = EventScope.InDistrict(b.District);
-
-        Assert.Contains(popular, await ShownAsync(b, viewer, r => r.RailIdsAsync(viewer, FeedSorts.Popular, scope, OutingLimits.RailMax)));
-        Assert.Contains(soon, await ShownAsync(b, viewer, r => r.RailIdsAsync(viewer, FeedSorts.Start, scope, OutingLimits.RailMax)));
+        var trendingRail = await ShownAsync(b, viewer, r => r.RailIdsAsync(viewer, FeedSorts.Popular, OutingLimits.RailMax));
+        var upcomingRail = await ShownAsync(b, viewer, r => r.RailIdsAsync(viewer, FeedSorts.Start, OutingLimits.RailMax));
+        Assert.Contains(popular, trendingRail);
+        Assert.Contains(soon, upcomingRail);
+        Assert.DoesNotContain(friendsEvent, trendingRail);
+        Assert.DoesNotContain(friendsEvent, upcomingRail);
         var within = FeedKit.All() with { Limit = OutingLimits.PageMax, Days = OutingLimits.UpcomingDays };
         var listed = await WalkAsync(b, viewer, within);
         Assert.Contains(soon, listed);
         Assert.DoesNotContain(later, listed);
+        Assert.DoesNotContain(friendsEvent, listed);
         Assert.Equal(listed.Count, listed.Distinct().Count());
 
         Guid[] every = [popular, soon, later];
         Assert.Empty((await WalkAsync(b, stranger, within)).Where(every.Contains));
         foreach (var sort in new[] { FeedSorts.Popular, FeedSorts.Start })
-            Assert.Empty((await ShownAsync(b, stranger, r => r.RailIdsAsync(stranger, sort, scope, OutingLimits.RailMax))).Where(every.Contains));
+            Assert.Empty((await ShownAsync(b, stranger, r => r.RailIdsAsync(stranger, sort, OutingLimits.RailMax))).Where(every.Contains));
     }
 
     // 15-h, 15-i: joining and asking agree with the lists.

@@ -31,6 +31,7 @@ public class NotificationDestinationTests
     [InlineData(AdminNotificationRoutes.StayJobs, "/admin/stay-jobs")]
     [InlineData(AdminNotificationRoutes.Taxis, "/admin/taxis")]
     [InlineData(AdminNotificationRoutes.Purchases, "/admin/purchases")]
+    [InlineData(AdminNotificationRoutes.Feedback, "/admin/feedback")]
     public void AdminRoutes_MatchAdminAppKeys(string route, string expected)
         => Assert.Equal(expected, route);
 }

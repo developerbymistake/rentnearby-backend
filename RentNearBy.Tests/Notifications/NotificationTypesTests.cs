@@ -20,6 +20,7 @@ public class NotificationTypesTests
     [InlineData(NotificationTypes.StayJobPosted, "stay_job_posted")]
     [InlineData(NotificationTypes.PlanPurchased, "plan_purchased")]
     [InlineData(NotificationTypes.PlanChargebackReview, "plan_chargeback_review")]
+    [InlineData(NotificationTypes.FeedbackReceived, "feedback_received")]
     [InlineData(NotificationTypes.TaxiDriverAccepted, "taxi_driver_accepted")]
     [InlineData(NotificationTypes.TaxiSelectionLapsed, "taxi_selection_lapsed")]
     [InlineData(NotificationTypes.TaxiBooked, "taxi_booked")]

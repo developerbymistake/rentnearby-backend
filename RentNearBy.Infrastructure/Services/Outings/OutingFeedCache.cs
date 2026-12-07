@@ -61,7 +61,8 @@ public sealed record DestinationMemo(string Counts, string CatalogVersion, long 
 
 // Key family pf2:{kind}:{scope}:{who}:{cursor} (kind p | e; scope all | c{cityKey} | n{cityKey}[:d{districtId}] | r{cityKey} |
 // d{districtId} | latest:{eventScope}; who x | A | M | F; cursor 0 for the first page, else the signed cursor). Bounded: a
-// cursor is signed and only depths 1..5 are stored. Mixed pages (plans and events): pf2:a:{sort}:{scope}:{eventScope}:{who}:{cursor}.
+// cursor is signed and only depths 1..5 are stored. Mixed pages: pf2:a:{sort}:{scope}:{eventScope}:{who}:{cursor}; with scope all
+// (Trending, Upcoming) the eventScope part is the constant p (plans only).
 // People pools pp:*, destination counts pd:top.
 public static class OutingFeedKeys
 {
@@ -88,7 +89,7 @@ public static class OutingFeedKeys
     // The cursor scope of the most-members list (KeysetCursor.SignList), the same for the parser and the page loader.
     public static string PopularList(string? who) => "popular:" + (string.IsNullOrEmpty(who) ? "x" : who);
 
-    // sort = FeedSorts.Start | Popular; scope = ScopeAll | CityScope; eventScope = EventScope.KeyPart (e0 | ed{district} | ea).
+    // sort = FeedSorts.Start | Popular; scope = ScopeAll (eventScope p, plans only) | CityScope (eventScope = EventScope.KeyPart e0 | ed{district} | ea).
     public static string Mixed(string sort, string scope, string eventScope, string? who, string? cursor, int limit)
     {
         var w = string.IsNullOrEmpty(who) ? "x" : who;

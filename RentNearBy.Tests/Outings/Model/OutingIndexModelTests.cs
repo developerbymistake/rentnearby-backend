@@ -136,12 +136,12 @@ public class OutingIndexModelTests
     }
 
     [Fact]
-    public void FeedAtIndex_IsSoonestFirst_IndexOnly()
+    public void FeedAtIndex_IsSoonestFirst_PlansOnly_IndexOnly()
     {
         var ix = Index<Trip>("ix_trips_feed_at");
         Assert.Equal(new[] { "FeedAt", "Id" }, Columns(ix));
         Assert.Equal(new[] { false, false }, Descending(ix));
-        Assert.Equal(Feed, ix.GetFilter());
+        Assert.Equal($"\"Kind\" = 'P' AND {Feed}", ix.GetFilter());
         Assert.Equal(MixedInclude, Include(ix));
     }
 
@@ -156,12 +156,22 @@ public class OutingIndexModelTests
     }
 
     [Fact]
-    public void FeedPopular_IsMostMembersFirst_OnlyOutingsWithAMember()
+    public void FeedPopular_IsMostMembersFirst_OnlyPlansWithAMember()
     {
         var ix = Index<Trip>("ix_trips_feed_popular");
         Assert.Equal(new[] { "MemberCount", "FeedAt", "Id" }, Columns(ix));
         Assert.Equal(new[] { true, false, false }, Descending(ix));
-        Assert.Equal($"{Feed} AND \"MemberCount\" > 0", ix.GetFilter());
+        Assert.Equal($"\"Kind\" = 'P' AND {Feed} AND \"MemberCount\" > 0", ix.GetFilter());
+        Assert.Equal(MixedInclude.Where(c => c != "MemberCount").ToArray(), Include(ix));
+    }
+
+    [Fact]
+    public void FeedNew_IsNewestFirst_OnlyPlansWithoutAMember()
+    {
+        var ix = Index<Trip>("ix_trips_feed_new");
+        Assert.Equal(new[] { "CreatedAt", "Id" }, Columns(ix));
+        Assert.Equal(new[] { true, true }, Descending(ix));
+        Assert.Equal($"\"Kind\" = 'P' AND {Feed} AND \"MemberCount\" = 0", ix.GetFilter());
         Assert.Equal(MixedInclude.Where(c => c != "MemberCount").ToArray(), Include(ix));
     }
 
