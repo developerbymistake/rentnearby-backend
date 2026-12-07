@@ -30,20 +30,31 @@ public sealed class ExploreReader(
 
         // Neither of these uses the request's DbContext, so both run beside the per-viewer statements below.
         var cities = destinations.TopAsync(ct);
-        feed.StartHomePages(scope, ct);
+        // Ride Squads: the viewer's OWN district only (Travel mode does not widen "near you"); no district = no statement.
+        var rideDistrict = mine.District?.Id;
+        feed.StartHomePages(scope, rideDistrict, ct);
 
         var trendingIds = await feed.RailIdsAsync(me, FeedSorts.Popular, OutingLimits.RailMax, ct);
         var upcomingIds = await feed.RailIdsAsync(me, FeedSorts.Start, OutingLimits.RailMax, ct);
         var latestIds = await feed.LatestEventIdsAsync(me, scope, ct);
+        IReadOnlyList<Guid> rideIds = rideDistrict is { } district ? await feed.RideSquadIdsAsync(me, district, ct) : [];
         var latestFirst = latestIds.Take(OutingLimits.LatestEventsFirstRead).ToList();
-        var cards = await feed.CardsAsync(me, trendingIds.Concat(upcomingIds).Concat(latestFirst).Distinct().ToList(), ct);
+        var ridesFirst = rideIds.Take(OutingLimits.RideSquadsFirstRead).ToList();
+        var cards = await feed.CardsAsync(me, trendingIds.Concat(upcomingIds).Concat(latestFirst).Concat(ridesFirst).Distinct().ToList(), ct);
         var byId = new Dictionary<Guid, OutingCardDto>(cards.Count);
         foreach (var card in cards) byId.TryAdd(card.TripId, card);
         var latest = InOrder(latestFirst, byId);
-        if (latest.Count < OutingLimits.LatestEventsMax && latestIds.Count > latestFirst.Count)
+        var rides = InOrder(ridesFirst, byId);
+        // One top-up overlay for both short rails at most (blocked ones left fewer than the rail shows).
+        var latestShort = latest.Count < OutingLimits.LatestEventsMax && latestIds.Count > latestFirst.Count;
+        var ridesShort = rides.Count < OutingLimits.RideSquadsMax && rideIds.Count > ridesFirst.Count;
+        if (latestShort || ridesShort)
         {
-            foreach (var card in await feed.CardsAsync(me, latestIds.Skip(latestFirst.Count).ToList(), ct)) byId.TryAdd(card.TripId, card);
-            latest = InOrder(latestIds, byId);
+            var rest = (latestShort ? latestIds.Skip(latestFirst.Count) : [])
+                .Concat(ridesShort ? rideIds.Skip(ridesFirst.Count) : []).Distinct().ToList();
+            foreach (var card in await feed.CardsAsync(me, rest, ct)) byId.TryAdd(card.TripId, card);
+            if (latestShort) latest = InOrder(latestIds, byId);
+            if (ridesShort) rides = InOrder(rideIds, byId);
         }
 
         var travellers = await people.RecommendedAsync(PeopleViewer.Of(head, limits), ct);
@@ -54,6 +65,7 @@ public sealed class ExploreReader(
             Travellers = travellers,
             Trending = InOrder(trendingIds, byId),
             LatestEvents = latest.Take(OutingLimits.LatestEventsMax).ToList(),
+            RideSquads = rides.Take(OutingLimits.RideSquadsMax).ToList(),
             Upcoming = InOrder(upcomingIds, byId),
             Destinations = top,
         });

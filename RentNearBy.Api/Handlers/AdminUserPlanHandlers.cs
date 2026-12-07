@@ -62,6 +62,8 @@ public static class AdminUserPlanHandlers
                 LockedPlans = outings.LockedPlans,
                 OpenEvents = outings.OpenEvents,
                 LockedEvents = outings.LockedEvents,
+                OpenRides = outings.OpenRides,
+                LockedRides = outings.LockedRides,
             },
             Current = current == null ? null : Map(current),
             History = history.Select(Map).ToList(),

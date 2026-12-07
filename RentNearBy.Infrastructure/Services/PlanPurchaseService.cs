@@ -64,14 +64,14 @@ public static class PlanNotifications
     // Every role reads its plan on the one Plans & Billing page.
     public static string RouteOf(string? featureKey) => UserNotificationRoutes.Plans;
 
-    // Bakhli Plus: the one end notice says how many plans and events are locked. Called after the expiry effects (the lock
+    // Bakhli Plus: the one end notice says how many plans, events and rides are locked. Called after the expiry effects (the lock
     // reconcile ran in this transaction), before the caller's SaveChanges; other features keep their words.
     public static async Task ForSeekerEndAsync(ApplicationDbContext db, NotificationEvent n, string featureKey, Guid userId)
     {
         if (featureKey != PlanFeatures.Seeker) return;
         var counts = await Outings.OutingLimitFacts.ReadCountsAsync(db, userId);
         n.Title = SeekerPlanCopy.EndedTitle;
-        n.Body = SeekerPlanCopy.Ended(counts.LockedPlans, counts.LockedEvents);
+        n.Body = SeekerPlanCopy.Ended(counts.LockedPlans, counts.LockedEvents, counts.LockedRides);
         n.ActionRoute = UserNotificationRoutes.Plans;
     }
 

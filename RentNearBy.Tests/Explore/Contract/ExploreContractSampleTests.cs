@@ -109,7 +109,7 @@ public class ExploreContractSampleTests
     [Fact]
     public void Members_AreCamelCase_WithTheContractNames()
     {
-        Assert.Equal(Sorted("travellers", "trending", "latestEvents", "upcoming", "destinations"), Keys(Sample("explore_home.json")));
+        Assert.Equal(Sorted("travellers", "trending", "latestEvents", "rideSquads", "upcoming", "destinations"), Keys(Sample("explore_home.json")));
         Assert.Equal(Sorted("cityKey", "name", "state", "imageUrl", "coverUrl", "activePlans"), Keys(Sample("destinations.json")["items"]![0]));
         Assert.Equal(Sorted("items", "lockedCount", "nextCursor"), Keys(Sample("people_going_free.json")));
         Assert.Equal(Sorted("district", "own", "people", "events"), Keys(Sample("happening_open.json")));
@@ -210,7 +210,7 @@ public class ExploreContractSampleTests
         Assert.Equal(Sorted("State", "Items", "LockedCount", "More"), Names(typeof(NearPeopleDto)));
         Assert.Equal(Sorted("Items", "LockedCount", "NextCursor"), Names(typeof(FriendExploreDto)));
         Assert.Equal(Sorted("District", "Own", "People", "Events"), Names(typeof(HappeningDto)));
-        Assert.Equal(Sorted("Travellers", "Trending", "LatestEvents", "Upcoming", "Destinations"), Names(typeof(ExploreHomeDto)));
+        Assert.Equal(Sorted("Travellers", "Trending", "LatestEvents", "RideSquads", "Upcoming", "Destinations"), Names(typeof(ExploreHomeDto)));
         Assert.Equal(Sorted("Items", "NextCursor"), Names(typeof(DestinationsDto)));
         Assert.Equal(Sorted("CityKey", "Name", "State", "ImageUrl", "CoverUrl", "ActivePlans", "Popular"), Names(typeof(DestinationDto)));
         Assert.Equal(Sorted("Id", "Name"), Names(typeof(DistrictRefDto)));
@@ -338,7 +338,7 @@ public class ExploreContractSampleTests
             var counts = items.Select(d => (int)d!["activePlans"]!).ToArray();
             Assert.Equal(counts.OrderByDescending(c => c).ToArray(), counts);
         }
-        Assert.Equal("{\"travellers\":[],\"trending\":[],\"latestEvents\":[],\"upcoming\":[],\"destinations\":[]}",
+        Assert.Equal("{\"travellers\":[],\"trending\":[],\"latestEvents\":[],\"rideSquads\":[],\"upcoming\":[],\"destinations\":[]}",
             JsonSerializer.Serialize(new ExploreHomeDto(), OutingModel.Wire));
         Assert.True(JsonNode.DeepEquals(Sample("explore_home_empty.json"), JsonNode.Parse(JsonSerializer.Serialize(new ExploreHomeDto(), OutingModel.Wire))));
     }

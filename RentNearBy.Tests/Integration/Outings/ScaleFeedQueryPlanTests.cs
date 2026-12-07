@@ -101,6 +101,10 @@ public class ScaleFeedQueryPlanTests(TestDatabase db, ITestOutputHelper output) 
             ("PlansCitySql", "ix_trips_feed_city_plans", First),
             ("EventsNewestDistrictSql", "ix_trips_feed_district_new_events",
                 new(First) { ["@district"] = "'5ca1e000-0000-4000-8000-00000000d157'::uuid" }),
+            ("AllNewestSql", "ix_trips_feed_new_outings",
+                new(First) { ["@eventDistrict"] = "'5ca1e000-0000-4000-8000-00000000d157'::uuid" }),
+            ("AllNewestSql", "ix_trips_feed_district_new_events",
+                new(First) { ["@eventDistrict"] = "'5ca1e000-0000-4000-8000-00000000d157'::uuid" }),
         };
         foreach (var (field, index, args) in cases)
         {

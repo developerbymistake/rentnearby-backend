@@ -138,7 +138,8 @@ public sealed class SeekerLimitsService(IOutingLimitFacts facts, SeekerPlanInput
             value(SeekerPlanKeys.GenderOnlyTrips) > 0, value(SeekerPlanKeys.NearMe) > 0, value(SeekerPlanKeys.TravelMode) > 0,
             value(SeekerPlanKeys.ProfileViews) > 0, value(SeekerPlanKeys.GroupChat) > 0, value(SeekerPlanKeys.PeopleSearch) > 0,
             state, isPlus ? e.EndsAt : null,
-            Free(SeekerPlanKeys.Plans), Paid(SeekerPlanKeys.Plans), Free(SeekerPlanKeys.Events), Paid(SeekerPlanKeys.Events));
+            Free(SeekerPlanKeys.Plans), Paid(SeekerPlanKeys.Plans), Free(SeekerPlanKeys.Events), Paid(SeekerPlanKeys.Events),
+            value(SeekerPlanKeys.Rides), Free(SeekerPlanKeys.Rides), Paid(SeekerPlanKeys.Rides));
     }
 
     private static int Value(CatalogPlan? plan, string key)

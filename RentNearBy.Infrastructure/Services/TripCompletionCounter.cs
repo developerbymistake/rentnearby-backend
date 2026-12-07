@@ -44,12 +44,17 @@ public static class TripCompletionCounter
         """;
 
     // Stay Owner counter, plus a driver's confirmed taxi lead (D-05): one statement for every host of the trip.
+    // A ride with a booked stay completes by the sweep only after its check-out day (OutingCompletionSweep.NotHeldSql), so
+    // the strict rule holds there too; the owner may complete it on the check-out day itself, after which no stay action
+    // or later pass exists, so a ride stay also counts on its check-out day (<=). Plan and event stays end on or before
+    // EndDate (<). Once per row (CompletionCountedAt), whichever completion comes first.
     internal const string HostsSql = """
         WITH c AS (
           UPDATE "TripEnquiries" e SET "CompletionCountedAt" = now()
           WHERE e."TripId" = @trip AND e."Status" = @confirmed AND e."CompletionCountedAt" IS NULL
-            AND e."CheckOut" IS NOT NULL AND e."CheckOut" < @today
-            AND EXISTS (SELECT 1 FROM "Trips" t WHERE t."Id" = e."TripId" AND t."State" = @completed)
+            AND e."CheckOut" IS NOT NULL
+            AND EXISTS (SELECT 1 FROM "Trips" t WHERE t."Id" = e."TripId" AND t."State" = @completed
+                        AND (e."CheckOut" < @today OR (t."Kind" = @ride AND e."CheckOut" <= @today)))
           RETURNING e."OwnerUserId"),
         g AS (SELECT "OwnerUserId", count(*)::int AS n FROM c WHERE "OwnerUserId" IS NOT NULL GROUP BY "OwnerUserId")
         UPDATE "Users" u SET "CompletedBookingsCount" = u."CompletedBookingsCount" + g.n
@@ -90,8 +95,9 @@ public static class TripCompletionCounter
         WITH c AS (
           UPDATE "TripEnquiries" e SET "CompletionCountedAt" = now()
           WHERE e."TripId" = ANY(@trips) AND e."Status" = @confirmed AND e."CompletionCountedAt" IS NULL
-            AND e."CheckOut" IS NOT NULL AND e."CheckOut" < @today
-            AND EXISTS (SELECT 1 FROM "Trips" t WHERE t."Id" = e."TripId" AND t."State" = @completed)
+            AND e."CheckOut" IS NOT NULL
+            AND EXISTS (SELECT 1 FROM "Trips" t WHERE t."Id" = e."TripId" AND t."State" = @completed
+                        AND (e."CheckOut" < @today OR (t."Kind" = @ride AND e."CheckOut" <= @today)))
           RETURNING e."OwnerUserId"),
         g AS (SELECT "OwnerUserId", count(*)::int AS n FROM c WHERE "OwnerUserId" IS NOT NULL GROUP BY "OwnerUserId")
         UPDATE "Users" u SET "CompletedBookingsCount" = u."CompletedBookingsCount" + g.n
@@ -115,7 +121,7 @@ public static class TripCompletionCounter
             [
                 new NpgsqlParameter("trips", NpgsqlDbType.Array | NpgsqlDbType.Uuid) { Value = tripIds.ToArray() },
                 Date("today", todayIst), Text("completed", RentNearBy.Core.Models.Outings.OutingStates.Completed),
-                Text("confirmed", TripEnquiryStatuses.ConfirmedByBoth),
+                Text("confirmed", TripEnquiryStatuses.ConfirmedByBoth), Text("ride", RentNearBy.Core.Models.Outings.OutingKinds.Ride),
             ], ct);
     }
 
@@ -164,7 +170,7 @@ public static class TripCompletionCounter
         => db.Database.ExecuteSqlRawAsync(HostsSql,
             [
                 Uuid("trip", tripId), Date("today", todayIst), Text("completed", RentNearBy.Core.Models.Outings.OutingStates.Completed),
-                Text("confirmed", TripEnquiryStatuses.ConfirmedByBoth),
+                Text("confirmed", TripEnquiryStatuses.ConfirmedByBoth), Text("ride", RentNearBy.Core.Models.Outings.OutingKinds.Ride),
             ], ct);
 
     public static Task<int> CountTaxiBookingInTxAsync(ApplicationDbContext db, Guid bookingId, CancellationToken ct = default)

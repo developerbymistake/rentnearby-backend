@@ -4,8 +4,15 @@ using RentNearBy.Core.Models.Social;
 namespace RentNearBy.Core.Models;
 
 // The plan facts a stay ask by dates is checked against (07 D2): Start = arrival day, End = leaving day (exact plan),
-// Kind = the stored outing code (P / E).
-public sealed record TripStayFacts(string Kind, string? DateMode, DateOnly? Start, DateOnly? End, int? WindowMonths);
+// Kind = the stored outing code (P / E / R).
+public sealed record TripStayFacts(string Kind, string? DateMode, DateOnly? Start, DateOnly? End, int? WindowMonths)
+{
+    // A ride has one date: it reads as an exact stay of RideStayNights from the ride day.
+    public static TripStayFacts Of(string kind, string? dateMode, DateOnly? start, DateOnly? end, int? windowMonths)
+        => kind == OutingKinds.Ride
+            ? new(kind, OutingDateModes.Exact, start, start?.AddDays(OutingLimits.RideStayNights), null)
+            : new(kind, dateMode, start, end, windowMonths);
+}
 
 // Error type + HTTP status of a refused stay date range (the data of TripDatesRequired is filled by the caller).
 public sealed record TripStayDateError(int Status, string Type);
@@ -19,6 +26,10 @@ public static class TripStayDates
     public const string StepKey = "stay";
 
     public static bool IsStepKey(string? key) => key == StepKey;
+
+    // The leaving day a stay may run to: the stored end, or for a ride the day after the ride.
+    public static DateOnly? StayEnd(string kind, DateOnly? start, DateOnly? end)
+        => kind == OutingKinds.Ride ? start?.AddDays(OutingLimits.RideStayNights) : end;
 
     public static TripStayDateError? Check(TripStayFacts f, DateOnly checkIn, DateOnly checkOut, DateOnly todayIst)
     {

@@ -21,7 +21,12 @@ public class TaxiRequestClosureWiringTests
     };
 
     // A cleared local day rate only touches legacy local sightseeing leads: it is not a taxi request eligibility rule.
-    private static readonly string[] NotTaxiRequestEvents = [nameof(ITripEnquiryClosure.OnTaxiRateClearedAsync), nameof(ITripEnquiryClosure.OnStayPausedAsync)];
+    // A ride day move touches stay asks only: a ride has no taxi request, and an active one would lock the edit (PlanLocked).
+    private static readonly string[] NotTaxiRequestEvents =
+    [
+        nameof(ITripEnquiryClosure.OnTaxiRateClearedAsync), nameof(ITripEnquiryClosure.OnStayPausedAsync),
+        nameof(ITripEnquiryClosure.OnTripDatesMovedAsync),
+    ];
 
     [Fact]
     public void Every_closure_entry_point_calls_the_taxi_closure()

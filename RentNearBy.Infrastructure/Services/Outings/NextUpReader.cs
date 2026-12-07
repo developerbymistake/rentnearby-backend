@@ -53,7 +53,8 @@ public sealed class NextUpReader(ApplicationDbContext db, ITripAccess access, IT
           FROM b
           WHERE b."State" = '{OutingStates.Active}' AND b."StartDate" <= @horizon
             AND ((b."Kind" = '{OutingKinds.Plan}' AND b."DateMode" = '{OutingDateModes.Exact}' AND b."EndDate" >= @today)
-              OR (b."Kind" = '{OutingKinds.Event}' AND b."StartDate" >= @today))
+              OR (b."Kind" = '{OutingKinds.Event}' AND b."StartDate" >= @today)
+              OR (b."Kind" = '{OutingKinds.Ride}' AND b."StartDate" >= @today))
           ORDER BY (b."StartDate" > @today), b."StartDate", b."EventAt", b."Id"
           LIMIT {NextUpRules.MaxItems}
         ), done AS (
@@ -61,7 +62,7 @@ public sealed class NextUpReader(ApplicationDbContext db, ITripAccess access, IT
           FROM b
           JOIN "TripExpenseState" st ON st."TripId" = b."Id" AND st."ExpenseCount" > 0
             AND (st."OpenPayments" > 0 OR st."SaidPaidCount" > 0)
-          WHERE b."Kind" = '{OutingKinds.Plan}' AND (b."State" = '{OutingStates.Completed}' OR b."EndDate" < @today)
+          WHERE b."Kind" <> '{OutingKinds.Event}' AND (b."State" = '{OutingStates.Completed}' OR b."EndDate" < @today)
             AND COALESCE(b."EndDate", (b."CompletedAt" AT TIME ZONE 'Asia/Kolkata')::date) >= @endedFrom
           ORDER BY COALESCE(b."EndDate", (b."CompletedAt" AT TIME ZONE 'Asia/Kolkata')::date) DESC, b."Id"
           LIMIT {NextUpRules.EndedCandidates}
@@ -107,9 +108,7 @@ public sealed class NextUpReader(ApplicationDbContext db, ITripAccess access, IT
                 var own = enquiries[r.TripId].ToList();
                 var request = taxis.GetValueOrDefault(r.TripId);
                 item.JoinRequests = r.JoinRequests ?? 0;
-                item.CanRequestTaxi = TripArrangeRules.CanRequestTaxi(item.GoingCount, request?.IsActive == true);
-                if (r.Kind == OutingKinds.Plan) item.Stay = NextUpRules.Part(TripArrangeRules.Stay(own));
-                item.Taxi = NextUpRules.Part(TripArrangeRules.Taxi(own, request));
+                Arrange(item, r.Kind, own, request);
             }
             items.Add(item);
         }
@@ -137,6 +136,15 @@ public sealed class NextUpReader(ApplicationDbContext db, ITripAccess access, IT
         return result;
     }
 
+    // Stay for a plan and a ride; taxi for a plan and an event; a ride never has a taxi part (no taxi on a bike ride).
+    internal static void Arrange(NextUpItemDto item, string kind, IReadOnlyList<TripEnquiry> own, TripTaxiRequestSummary? request)
+    {
+        var ride = kind == OutingKinds.Ride;
+        item.CanRequestTaxi = !ride && TripArrangeRules.CanRequestTaxi(item.GoingCount, request?.IsActive == true);
+        if (OutingKinds.HasDestination(kind)) item.Stay = NextUpRules.Part(TripArrangeRules.Stay(own));
+        item.Taxi = ride ? null : NextUpRules.Part(TripArrangeRules.Taxi(own, request));
+    }
+
     private static NextUpItemDto Item(Row r, DateOnly today)
     {
         var item = new NextUpItemDto
@@ -151,7 +159,7 @@ public sealed class NextUpReader(ApplicationDbContext db, ITripAccess access, IT
             Longitude = r.CityLongitude,
             StartDate = r.StartDate,
             EndDate = r.EndDate,
-            EventAt = r.Kind == OutingKinds.Event && r.EventAt is { } at ? DateTime.SpecifyKind(at, DateTimeKind.Utc) : null,
+            EventAt = OutingKinds.IsTimed(r.Kind) && r.EventAt is { } at ? DateTime.SpecifyKind(at, DateTimeKind.Utc) : null,
             GoingCount = OutingFields.GoingCount(r.MemberCount),
         };
         NextUpRules.Days(item, today);

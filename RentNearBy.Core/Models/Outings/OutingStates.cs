@@ -5,25 +5,39 @@ internal static class OutingSqlList
     public static string List(IEnumerable<string> values) => string.Join(", ", values.Select(v => $"'{v}'"));
 }
 
-// Trips.Kind. Wire: "plan" | "event".
+// Trips.Kind. Wire: "plan" | "event" | "ride".
 public static class OutingKinds
 {
     public const string Plan = "P";
     public const string Event = "E";
+    public const string Ride = "R";
     public const string WirePlan = "plan";
     public const string WireEvent = "event";
+    public const string WireRide = "ride";
 
-    public static readonly IReadOnlyList<string> All = [Plan, Event];
+    public static readonly IReadOnlyList<string> All = [Plan, Event, Ride];
     public static readonly string SqlList = OutingSqlList.List(All);
 
-    public static string ToWire(string code) => code == Event ? WireEvent : WirePlan;
+    public static string ToWire(string code) => code switch
+    {
+        Event => WireEvent,
+        Ride => WireRide,
+        _ => WirePlan,
+    };
 
     public static string? FromWire(string? wire) => wire switch
     {
         WirePlan => Plan,
         WireEvent => Event,
+        WireRide => Ride,
         _ => null,
     };
+
+    // Event or ride: one start instant (EventAt).
+    public static bool IsTimed(string kind) => kind is Event or Ride;
+
+    // Plan or ride: an Atlas destination city (+ spot), places, stay and expenses.
+    public static bool HasDestination(string kind) => kind is Plan or Ride;
 }
 
 // Trips.State. D is a tombstone and is never sent.
@@ -93,10 +107,12 @@ public static class OutingWireStatuses
     public const string Live = "live";
     public const string Completed = "completed";
 
-    // Live = an exact plan with StartDate <= todayIst <= EndDate.
+    // Live = an exact plan with StartDate <= todayIst <= EndDate, or a ride from its IST day until it completes (a ride with a
+    // booked stay stays active the day after).
     public static string Of(string state, string kind, string? dateMode, DateOnly? startDate, DateOnly? endDate, DateOnly todayIst)
     {
         if (state != OutingStates.Active) return Completed;
+        if (kind == OutingKinds.Ride) return startDate is { } day && day <= todayIst ? Live : Upcoming;
         return kind == OutingKinds.Plan && dateMode == OutingDateModes.Exact
                && startDate is { } s && endDate is { } e && s <= todayIst && todayIst <= e
             ? Live

@@ -4,7 +4,7 @@ namespace RentNearBy.Core.Models.Outings;
 public sealed record OutingLockRow(Guid Id, string Kind, DateTime CreatedAt, bool WomenOnly, bool Locked);
 
 // What the reconcile writes. Both lists hold only rows whose stored value differs from the target, so a second run is empty.
-public sealed record OutingLockTargets(IReadOnlyList<Guid> Lock, IReadOnlyList<Guid> Unlock, int LockedPlans, int LockedEvents)
+public sealed record OutingLockTargets(IReadOnlyList<Guid> Lock, IReadOnlyList<Guid> Unlock, int LockedPlans, int LockedEvents, int LockedRides = 0)
 {
     public static readonly OutingLockTargets None = new([], [], 0, 0);
 
@@ -19,13 +19,14 @@ public static class OutingLockChoice
 {
     public static OutingLockTargets Choose(
         IReadOnlyList<OutingLockRow> openRows, IReadOnlyList<OutingLockRow> lockedRows,
-        int planLimit, int eventLimit, bool genderOnlyAllowed, bool entitledNow)
+        int planLimit, int eventLimit, bool genderOnlyAllowed, bool entitledNow, int rideLimit = 0)
     {
         var toLock = new List<Guid>();
         var toUnlock = new List<Guid>();
         var lockedPlans = ForKind(OutingKinds.Plan, planLimit);
         var lockedEvents = ForKind(OutingKinds.Event, eventLimit);
-        return new OutingLockTargets(toLock, toUnlock, lockedPlans, lockedEvents);
+        var lockedRides = ForKind(OutingKinds.Ride, rideLimit);
+        return new OutingLockTargets(toLock, toUnlock, lockedPlans, lockedEvents, lockedRides);
 
         int ForKind(string kind, int limit)
         {

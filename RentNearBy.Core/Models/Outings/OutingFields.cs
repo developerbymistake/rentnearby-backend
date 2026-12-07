@@ -38,6 +38,8 @@ public static class OutingFields
     public const string FieldDay = "day";
     public const string FieldPlaces = "places";
     public const string FieldSpotId = "spotId";
+    public const string FieldMeet = "meet";
+    public const string FieldMeetLandmark = "meetLandmark";
     public const string SpotRefPrefix = "spot:";
     public const string FieldNote = "note";
     public const string FieldText = "text";
@@ -61,6 +63,40 @@ public static class OutingFields
         if (r.Text.Length > OutingLimits.AboutMax) return TooLong(FieldAbout, OutingLimits.AboutMax);
         return new OutingText(r.Text, null);
     }
+
+    // Ride meeting place name: 2..120 characters, the title's text rules.
+    public static OutingText MeetName(string? input)
+    {
+        var r = PlainText.CleanStrict(input);
+        if (!r.Ok) return Fail(SocialErrorTypes.TextNotAllowed, FieldMeet, r.Error);
+        if (r.Text.Length > OutingLimits.MeetNameMax) return TooLong(FieldMeet, OutingLimits.MeetNameMax);
+        if (r.Text.Length < OutingLimits.MeetNameMin) return Fail(SocialErrorTypes.InvalidPlan, FieldMeet);
+        return new OutingText(r.Text, null);
+    }
+
+    // Ride meeting landmark: 3..120 characters, contact data masked, only contact data refused.
+    public static OutingText MeetLandmark(string? input)
+    {
+        var r = PlainText.Clean(input);
+        if (!r.Ok) return Fail(SocialErrorTypes.TextNotAllowed, FieldMeetLandmark, r.Error);
+        if (r.Masked && ContactMask.IsOnlyMarks(r.Text)) return Fail(SocialErrorTypes.TextNotAllowed, FieldMeetLandmark, PlainText.ReasonContact);
+        if (r.Text.Length > OutingLimits.MeetLandmarkMax) return TooLong(FieldMeetLandmark, OutingLimits.MeetLandmarkMax);
+        if (r.Text.Length < OutingLimits.MeetLandmarkMin) return Fail(SocialErrorTypes.InvalidPlan, FieldMeetLandmark);
+        return new OutingText(r.Text, null);
+    }
+
+    // Optional second line of the meeting place; anything unusable is dropped, never refused.
+    public static string? MeetDetail(string? input)
+    {
+        var r = PlainText.CleanStrict(input);
+        return r.Ok && r.Text.Length is > 0 and <= OutingLimits.MeetDetailMax ? r.Text : null;
+    }
+
+    // The meeting point must be inside the India box.
+    public static bool IsValidMeetPoint(double? latitude, double? longitude)
+        => latitude is { } lat && longitude is { } lng && double.IsFinite(lat) && double.IsFinite(lng)
+           && lat is >= OutingLimits.IndiaLatMin and <= OutingLimits.IndiaLatMax
+           && lng is >= OutingLimits.IndiaLngMin and <= OutingLimits.IndiaLngMax;
 
     // Optional join note, 0..200 characters, masked.
     public static OutingText Note(string? input)

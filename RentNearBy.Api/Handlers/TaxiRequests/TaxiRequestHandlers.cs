@@ -27,6 +27,15 @@ public static class TaxiRequestHandlers
         return owners[0] == userId ? null : ErrorResponse(404, "Trip not found", SocialErrorTypes.TripNotFound);
     }
 
+    // The owner check of the taxi create (one statement), then the bike ride refusal: a ride never has a taxi.
+    public static async Task<IResult?> CheckTaxiTripAsync(ApplicationDbContext db, Guid tripId, Guid userId, CancellationToken ct)
+    {
+        var rows = await db.Trips.AsNoTracking().Where(t => t.Id == tripId && t.State != OutingStates.Deleted)
+            .Select(t => new { t.OwnerUserId, t.Kind }).Take(1).ToListAsync(ct);
+        if (rows.Count == 0 || rows[0].OwnerUserId != userId) return ErrorResponse(404, "Trip not found", SocialErrorTypes.TripNotFound);
+        return TaxiRequestCreateRules.RideRefusal(rows[0].Kind) is { } ride ? Refusal(ride) : null;
+    }
+
     private static IResult Refusal(TaxiRequestError e, TimeSpan? retryAfter = null, HttpContext? http = null)
     {
         if (retryAfter is { } wait && http is not null)
@@ -78,6 +87,7 @@ public static class TaxiRequestHandlers
         if (await CheckTripOwnerAsync(db, tripId, userId, ct) is { } denied) return denied;
 
         var trip = await db.Trips.AsNoTracking().FirstAsync(t => t.Id == tripId, ct);
+        if (TaxiRequestCreateRules.RideRefusal(trip.Kind) is { } ride) return Refusal(ride);
         var isEvent = trip.Kind == OutingKinds.Event;
         if (!isEvent && (trip.DateMode != OutingDateModes.Exact || trip.StartDate is null || trip.EndDate is null))
             return Refusal(TaxiRequestCreateRules.DatesRequired(trip.WindowMonths));
@@ -93,7 +103,7 @@ public static class TaxiRequestHandlers
         ApplicationDbContext db, TaxiRequestService service, TaxiRequestViews views, HttpContext http, CancellationToken ct)
     {
         if (!UsersHandlers.TryGetUserId(principal, out var userId)) return UnauthorizedResponse();
-        if (await CheckTripOwnerAsync(db, tripId, userId, ct) is { } denied) return denied;
+        if (await CheckTaxiTripAsync(db, tripId, userId, ct) is { } denied) return denied;
         if (await ValidateAsync(validator, body) is { } invalid) return invalid;
         return await RespondAsync(await service.CreateAsync(tripId, userId, body, ct), views, http, ct);
     }

@@ -20,6 +20,8 @@ public sealed class OutingLimitFacts(ApplicationDbContext db, SeekerPlanInputs i
         public int LockedPlans { get; set; }
         public int OpenEvents { get; set; }
         public int LockedEvents { get; set; }
+        public int OpenRides { get; set; }
+        public int LockedRides { get; set; }
         public bool HasOpenWomenOnly { get; set; }
         public int OpenJoinRequests { get; set; }
     }
@@ -29,6 +31,8 @@ public sealed class OutingLimitFacts(ApplicationDbContext db, SeekerPlanInputs i
                count(*) FILTER (WHERE t."Kind" = '{OutingKinds.Plan}' AND t."LockedAt" IS NOT NULL)::int AS "LockedPlans",
                count(*) FILTER (WHERE t."Kind" = '{OutingKinds.Event}' AND t."LockedAt" IS NULL)::int AS "OpenEvents",
                count(*) FILTER (WHERE t."Kind" = '{OutingKinds.Event}' AND t."LockedAt" IS NOT NULL)::int AS "LockedEvents",
+               count(*) FILTER (WHERE t."Kind" = '{OutingKinds.Ride}' AND t."LockedAt" IS NULL)::int AS "OpenRides",
+               count(*) FILTER (WHERE t."Kind" = '{OutingKinds.Ride}' AND t."LockedAt" IS NOT NULL)::int AS "LockedRides",
                COALESCE(bool_or(t."LockedAt" IS NULL AND t."JoinGender" = '{JoinGenders.Women}'), false) AS "HasOpenWomenOnly",
                (SELECT count(*) FROM "TripJoinRequests" r
                  WHERE r."RequesterId" = @me AND r."Status" = '{JoinRequestStatuses.Waiting}')::int AS "OpenJoinRequests"
@@ -114,6 +118,7 @@ public sealed class OutingLimitFacts(ApplicationDbContext db, SeekerPlanInputs i
         var row = (await db.Database.SqlQueryRaw<CountsRow>(CountsSql, Uuid("me", userId)).ToListAsync(ct)).FirstOrDefault();
         return row is null
             ? OwnerCounts.Zero
-            : new OwnerCounts(row.OpenPlans, row.LockedPlans, row.OpenEvents, row.LockedEvents, row.HasOpenWomenOnly, row.OpenJoinRequests);
+            : new OwnerCounts(row.OpenPlans, row.LockedPlans, row.OpenEvents, row.LockedEvents, row.HasOpenWomenOnly, row.OpenJoinRequests,
+                row.OpenRides, row.LockedRides);
     }
 }

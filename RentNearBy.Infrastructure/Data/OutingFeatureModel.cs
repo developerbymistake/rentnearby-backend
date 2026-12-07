@@ -6,12 +6,13 @@ using RentNearBy.Core.Models.Social;
 
 namespace RentNearBy.Infrastructure.Data;
 
-// Simple plans and events: Trips (Kind P / E), TripPlaces, AdminAuditLog, UserFeedback. Every CHECK interpolates from
+// Simple plans, events and bike rides: Trips (Kind P / E / R), TripPlaces, AdminAuditLog, UserFeedback. Every CHECK interpolates from
 // OutingLimits / OutingStates. Transitions are conditional updates; Trips carries no xmin (owner edits use EditVersion).
 public static class OutingFeatureModel
 {
     private const string P = OutingKinds.Plan;
     private const string E = OutingKinds.Event;
+    private const string Rd = OutingKinds.Ride;
     private const string X = OutingDateModes.Exact;
     private const string R = OutingDateModes.Rough;
     private const string A = OutingStates.Active;
@@ -53,10 +54,21 @@ public static class OutingFeatureModel
                 t.HasCheckConstraint("ck_trips_event",
                     $"\"Kind\" <> '{E}' OR (\"EventAt\" IS NOT NULL AND \"PlaceName\" IS NOT NULL AND \"PlaceLatitude\" IS NOT NULL AND \"PlaceLongitude\" IS NOT NULL"
                     + " AND \"DateMode\" IS NULL AND \"StartDate\" IS NOT NULL AND \"EndDate\" = \"StartDate\" AND \"WindowMonths\" IS NULL AND \"WindowUntil\" IS NULL)");
+                t.HasCheckConstraint("ck_trips_ride",
+                    $"\"Kind\" <> '{Rd}' OR (\"EventAt\" IS NOT NULL AND \"DateMode\" IS NULL AND \"StartDate\" IS NOT NULL AND \"EndDate\" = \"StartDate\""
+                    + " AND \"WindowMonths\" IS NULL AND \"WindowUntil\" IS NULL"
+                    + " AND \"MeetName\" IS NOT NULL AND \"MeetLandmark\" IS NOT NULL AND \"MeetLatitude\" IS NOT NULL AND \"MeetLongitude\" IS NOT NULL"
+                    + " AND ((\"PlaceName\" IS NULL AND \"PlaceLatitude\" IS NULL AND \"PlaceLongitude\" IS NULL)"
+                    + " OR (\"PlaceName\" IS NOT NULL AND \"PlaceLatitude\" IS NOT NULL AND \"PlaceLongitude\" IS NOT NULL"
+                    + $" AND \"PlaceRef\" IS NOT NULL AND starts_with(\"PlaceRef\", '{OutingFields.SpotRefPrefix}'))))");
+                t.HasCheckConstraint("ck_trips_meet",
+                    $"\"Kind\" = '{Rd}' OR (\"MeetName\" IS NULL AND \"MeetDetail\" IS NULL AND \"MeetLandmark\" IS NULL AND \"MeetLatitude\" IS NULL AND \"MeetLongitude\" IS NULL)");
                 t.HasCheckConstraint("ck_trips_coords",
                     "\"CityLatitude\" BETWEEN -90 AND 90 AND \"CityLongitude\" BETWEEN -180 AND 180"
                     + " AND (\"PlaceLatitude\" IS NULL OR \"PlaceLatitude\" BETWEEN -90 AND 90)"
-                    + " AND (\"PlaceLongitude\" IS NULL OR \"PlaceLongitude\" BETWEEN -180 AND 180)");
+                    + " AND (\"PlaceLongitude\" IS NULL OR \"PlaceLongitude\" BETWEEN -180 AND 180)"
+                    + " AND (\"MeetLatitude\" IS NULL OR \"MeetLatitude\" BETWEEN -90 AND 90)"
+                    + " AND (\"MeetLongitude\" IS NULL OR \"MeetLongitude\" BETWEEN -180 AND 180)");
                 t.HasCheckConstraint("ck_trips_state_times",
                     $"(\"State\" <> '{D}' OR \"DeletedAt\" IS NOT NULL) AND (\"State\" <> '{C}' OR \"CompletedAt\" IS NOT NULL)");
                 t.HasCheckConstraint("ck_trips_delete_alone", $"\"State\" <> '{D}' OR \"MemberCount\" = 0");
@@ -81,6 +93,9 @@ public static class OutingFeatureModel
             e.Property(t => t.PlaceName).HasMaxLength(OutingLimits.PlaceNameMax);
             e.Property(t => t.PlaceDetail).HasMaxLength(OutingLimits.PlaceDetailMax);
             e.Property(t => t.PlaceRef).HasMaxLength(OutingLimits.PlaceRefMax);
+            e.Property(t => t.MeetName).HasMaxLength(OutingLimits.MeetNameMax);
+            e.Property(t => t.MeetDetail).HasMaxLength(OutingLimits.MeetDetailMax);
+            e.Property(t => t.MeetLandmark).HasMaxLength(OutingLimits.MeetLandmarkMax);
             e.Property(t => t.Seats).HasColumnType("smallint");
             e.Property(t => t.MemberCount).HasColumnType("smallint").HasDefaultValue((short)0);
             e.Property(t => t.Adults).HasColumnType("smallint");
@@ -123,6 +138,11 @@ public static class OutingFeatureModel
              .IsDescending(true, true)
              .IncludeProperties(t => new { t.EndsAt, t.JoinGender, t.OwnerUserId, t.MemberCount, t.Seats })
              .HasFilter($"\"Kind\" = '{E}' AND {feed}");
+            // Join a Trip "All": plans and rides from anywhere, newest created first (events come from ix_trips_feed_district_new_events).
+            e.HasIndex(t => new { t.CreatedAt, t.Id }, "ix_trips_feed_new_outings")
+             .IsDescending(true, true)
+             .IncludeProperties(t => new { t.EndsAt, t.JoinGender, t.OwnerUserId, t.MemberCount, t.Seats })
+             .HasFilter($"\"Kind\" <> '{E}' AND {feed}");
             e.HasIndex(t => new { t.CityKey, t.EventAt, t.Id }, "ix_trips_feed_city_events")
              .IncludeProperties(t => new { t.EndsAt, t.JoinGender, t.OwnerUserId, t.MemberCount, t.Seats })
              .HasFilter($"\"Kind\" = '{E}' AND {feed}");
@@ -131,13 +151,13 @@ public static class OutingFeatureModel
              .IncludeProperties(t => new { t.EndsAt, t.JoinGender, t.OwnerUserId, t.MemberCount, t.Seats })
              .HasFilter($"\"Kind\" = '{P}' AND \"JoinGender\" = '{JoinGenders.Women}' AND {feed}");
 
-            // Trending and Upcoming without a city (plans only), the same index-only rule: a key column is never repeated in INCLUDE.
+            // Upcoming without a city (plans and rides), the same index-only rule: a key column is never repeated in INCLUDE.
             e.HasIndex(t => new { t.FeedAt, t.Id }, "ix_trips_feed_at")
              .IncludeProperties(t => new
              {
                  t.EndsAt, t.JoinGender, t.OwnerUserId, t.MemberCount, t.Seats, t.Kind, t.CityKey, t.DateMode, t.StartDate, t.EndDate, t.WindowUntil, t.DistrictId,
              })
-             .HasFilter($"\"Kind\" = '{P}' AND {feed}");
+             .HasFilter($"\"Kind\" <> '{E}' AND {feed}");
             // City lists (plans and events by FeedAt).
             e.HasIndex(t => new { t.CityKey, t.FeedAt, t.Id }, "ix_trips_feed_city_at")
              .IncludeProperties(t => new
@@ -163,6 +183,14 @@ public static class OutingFeatureModel
             e.HasIndex(t => new { t.DistrictId, t.EventAt, t.Id }, "ix_trips_feed_district_events")
              .IncludeProperties(t => new { t.EndsAt, t.JoinGender, t.OwnerUserId, t.MemberCount, t.Seats })
              .HasFilter($"\"Kind\" = '{E}' AND \"DistrictId\" IS NOT NULL AND {feed}");
+            // Bike rides from anywhere, soonest start first.
+            e.HasIndex(t => new { t.EventAt, t.Id }, "ix_trips_feed_rides")
+             .IncludeProperties(t => new { t.EndsAt, t.JoinGender, t.OwnerUserId, t.MemberCount, t.Seats })
+             .HasFilter($"\"Kind\" = '{Rd}' AND {feed}");
+            // Home "Ride Squads Near You": rides that meet in one district, soonest start first.
+            e.HasIndex(t => new { t.DistrictId, t.EventAt, t.Id }, "ix_trips_feed_district_rides")
+             .IncludeProperties(t => new { t.EndsAt, t.JoinGender, t.OwnerUserId, t.MemberCount, t.Seats })
+             .HasFilter($"\"Kind\" = '{Rd}' AND \"DistrictId\" IS NOT NULL AND {feed}");
             // Home "Latest Events" of one district, newest created first.
             e.HasIndex(t => new { t.DistrictId, t.CreatedAt, t.Id }, "ix_trips_feed_district_new_events")
              .IsDescending(false, true, true)

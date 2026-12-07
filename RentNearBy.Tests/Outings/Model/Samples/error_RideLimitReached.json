@@ -1,0 +1,14 @@
+{
+  "type": "RideLimitReached",
+  "status": 409,
+  "data": {
+    "kind": "ride",
+    "limit": 1,
+    "used": 1,
+    "locked": 0,
+    "freeLimit": 1,
+    "paidLimit": 6,
+    "canUpgrade": true,
+    "planState": "Free"
+  }
+}

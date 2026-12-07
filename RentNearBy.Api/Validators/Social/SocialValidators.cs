@@ -78,10 +78,10 @@ public class SocialReportRequestValidator : AbstractValidator<SocialReportReques
 {
     public SocialReportRequestValidator()
     {
-        RuleFor(x => x.Scope).Must(s => SocialReportTypes.All.Contains(s)).WithMessage("Scope must be Plan, Event or Message.");
+        RuleFor(x => x.Scope).Must(s => SocialReportTypes.All.Contains(s)).WithMessage("Scope must be Plan, Event, Ride or Message.");
         RuleFor(x => x.ReasonId).NotEqual(Guid.Empty).WithMessage("Pick a reason.");
         RuleFor(x => x.Note).MaximumLength(SocialLimits.ReportNoteMax).WithMessage("Keep the note under 300 characters.");
-        RuleFor(x => x.TripId).NotNull().When(x => x.Scope is SocialReportTypes.Plan or SocialReportTypes.Event).WithMessage("Plan is required.");
+        RuleFor(x => x.TripId).NotNull().When(x => SocialReportTypes.IsOuting(x.Scope)).WithMessage("Plan is required.");
         RuleFor(x => x.RoomId).NotNull().When(x => x.Scope == SocialReportTypes.Message).WithMessage("Chat is required.");
         RuleFor(x => x.Seq).NotNull().GreaterThan(0).When(x => x.Scope == SocialReportTypes.Message).WithMessage("Message is required.");
     }

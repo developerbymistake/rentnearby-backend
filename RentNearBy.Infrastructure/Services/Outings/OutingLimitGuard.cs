@@ -58,7 +58,7 @@ public sealed class OutingLimitGuard(ApplicationDbContext db, ISeekerLimits seek
         var used = counts.Open(kind);
         if (used < limit) return null;
         return new OutingLimitRefusal(
-            kind == OutingKinds.Event ? SocialErrorTypes.EventLimitReached : SocialErrorTypes.PlanLimitReached,
+            LimitType(kind),
             new LimitData
             {
                 Kind = OutingKinds.ToWire(kind),
@@ -72,4 +72,11 @@ public sealed class OutingLimitGuard(ApplicationDbContext db, ISeekerLimits seek
                 EndsAt = limits.EndsAt,
             });
     }
+
+    public static string LimitType(string kind) => kind switch
+    {
+        OutingKinds.Event => SocialErrorTypes.EventLimitReached,
+        OutingKinds.Ride => SocialErrorTypes.RideLimitReached,
+        _ => SocialErrorTypes.PlanLimitReached,
+    };
 }

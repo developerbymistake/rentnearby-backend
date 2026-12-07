@@ -54,7 +54,7 @@ public static class TripTravelRules
         var adults = (short)body.Adults;
         var children = (short)body.Children;
 
-        if (f.Kind == OutingKinds.Event)
+        if (OutingKinds.IsTimed(f.Kind))
         {
             if (body.When is not null) return Fail(SocialErrorTypes.InvalidPlan, new { field = "when" });
             return Ok(new TripTravelWrite(null, f.Start, f.End, null, null, f.EndsAt, adults, children));

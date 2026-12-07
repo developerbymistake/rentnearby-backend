@@ -46,6 +46,13 @@
       "freeLimit": 2,
       "paidLimit": 6
     },
+    "rides": {
+      "limit": 1,
+      "used": 0,
+      "locked": 0,
+      "freeLimit": 1,
+      "paidLimit": 6
+    },
     "joinRequests": {
       "limit": 3,
       "used": 1
@@ -73,7 +80,8 @@
     },
     "profileViews": 9,
     "joinedPlans": 2,
-    "joinedEvents": 1
+    "joinedEvents": 1,
+    "joinedRides": 0
   },
   "plus": {
     "isPlus": false,

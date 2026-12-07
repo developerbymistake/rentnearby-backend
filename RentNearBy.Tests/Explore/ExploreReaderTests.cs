@@ -286,17 +286,20 @@ public class ExploreReaderTests
     }
 
     [Fact]
+    // Three statements, plus the one Ride Squads read when the viewer has an own district.
     public async Task Explore_budget_is_three_statements_whatever_the_number_of_cards()
     {
-        foreach (var n in new[] { 1, OutingLimits.RailMax })
+        foreach (var (n, own) in new[] { (1, true), (OutingLimits.RailMax, true), (1, false), (OutingLimits.RailMax, false) })
         {
             var kit = Kit();
+            if (!own) kit.OwnDistrict = null;
             Rail(kit, FeedSorts.Popular, n);
             Rail(kit, FeedSorts.Start, n);
             kit.People.Recommended = Enumerable.Range(0, n < 4 ? 4 : n).Select(i => Person("P" + i)).ToList();
             kit.Counts.Top = Enumerable.Range(1, n).Select(i => City(210000000 + i, "C" + i, 3)).ToList();
             await kit.Reader().HomeAsync(kit.Me);
-            Assert.Equal(3, kit.Statements);
+            Assert.Equal(own ? 4 : 3, kit.Statements);
+            Assert.Equal(own ? 1 : 0, kit.Feed.RideCalls);
         }
     }
 

@@ -35,8 +35,8 @@ public static class SocialTestSeams
     public static ISeekerLimits Limits(int plans, bool plus = false, int? events = null) => new FixedSeekerLimits(SeekerLimitsOf(plans, plus, events));
 
     public static SeekerLimits SeekerLimitsOf(int plans, bool plus = false, int? events = null) => plus
-        ? new SeekerLimits(true, false, plans, events ?? 6, 10, 10, 10, true, true, true, true, true, true, OwnerPlanCardStates.Plus, Dates.Far, 4, 10, 2, 6)
-        : new SeekerLimits(false, true, plans, events ?? 2, 2, 3, 3, false, false, false, false, false, false, OwnerPlanCardStates.Free, null, 4, 10, 2, 6);
+        ? new SeekerLimits(true, false, plans, events ?? 6, 10, 10, 10, true, true, true, true, true, true, OwnerPlanCardStates.Plus, Dates.Far, 4, 10, 2, 6, Rides: 6, FreeRides: 1, PaidRides: 6)
+        : new SeekerLimits(false, true, plans, events ?? 2, 2, 3, 3, false, false, false, false, false, false, OwnerPlanCardStates.Free, null, 4, 10, 2, 6, Rides: 1, FreeRides: 1, PaidRides: 6);
 
     public static SocialAfterCommit AfterCommit(ApplicationDbContext ctx, RecordingSocialRealtime? realtime = null, RecordingLiveHints? hints = null)
         => new(ctx, realtime ?? new RecordingSocialRealtime(), hints ?? new RecordingLiveHints(), new NoticeWriter(ctx));

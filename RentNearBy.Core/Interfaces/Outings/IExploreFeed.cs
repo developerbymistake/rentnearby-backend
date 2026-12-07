@@ -43,17 +43,22 @@ public sealed record ExploreOutcome<T>(T? Value, string? ErrorType, object? Erro
 // feed (list rule re-checked; the viewer's own outing as an owner card; of the others, no block with the owner or a member).
 public interface IExploreFeed
 {
-    // Starts the shared public first pages of the two rails and of Latest Events together (none of them uses the request's
-    // DbContext). RailIdsAsync and LatestEventIdsAsync then take them; the per-viewer statements stay one after another.
-    void StartHomePages(EventScope scope, CancellationToken ct = default);
+    // Starts the shared public first pages of the two rails, of Latest Events and (rideDistrict set) of Ride Squads together
+    // (none of them uses the request's DbContext). The id reads then take them; the per-viewer statements stay one after another.
+    void StartHomePages(EventScope scope, Guid? rideDistrict = null, CancellationToken ct = default);
 
-    // First ids (at most take) of a plans-only rail: sort = FeedSorts.Popular (trending) or FeedSorts.Start (upcoming: only
-    // what starts within OutingLimits.UpcomingDays). Events are served by LatestEventIdsAsync only. One per-viewer statement.
+    // First ids (at most take) of a rail: sort = FeedSorts.Popular (trending, plans only) or FeedSorts.Start (upcoming, plans
+    // and rides: only what starts within OutingLimits.UpcomingDays, no open-date plan). Events are served by
+    // LatestEventIdsAsync only. One per-viewer statement.
     Task<IReadOnlyList<Guid>> RailIdsAsync(Guid me, string sort, int take, CancellationToken ct = default);
 
     // The newest created events: the shared public page of the scope plus the viewer's own, friends' and invited events from
     // anywhere. More ids than the rail shows, because the overlay still drops blocked ones. One per-viewer statement.
     Task<IReadOnlyList<Guid>> LatestEventIdsAsync(Guid me, EventScope scope, CancellationToken ct = default);
+
+    // "Ride Squads Near You": the public rides that meet in the district, soonest start first, plus the viewer's own, friends'
+    // and invited rides of that district. More ids than the rail shows (the overlay still drops blocked ones). One per-viewer statement.
+    Task<IReadOnlyList<Guid>> RideSquadIdsAsync(Guid me, Guid districtId, CancellationToken ct = default);
 
     // ONE overlay statement for all ids: the cards the viewer may see, in the order of ids. An id that fails the overlay is absent.
     Task<IReadOnlyList<OutingCardDto>> CardsAsync(Guid me, IReadOnlyList<Guid> ids, CancellationToken ct = default);

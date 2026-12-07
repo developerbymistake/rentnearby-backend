@@ -19,7 +19,7 @@ public static class TripEndpoints
         group.MapGet("/map-packs/{stateId:guid}/{version}", TripMapPackHandlers.GetMapPack).RequireAuthorization();
 
         // Plans and events.
-        group.MapGet("/places/index", TripPlaceIndexHandlers.Index).SeekerOnly();
+        group.MapGet("/places/index", TripPlaceIndexHandlers.Index).RequireAuthorization(); // owner onboarding searches places too
         group.MapGet("/mine", TripItemHandlers.Mine).SeekerOnly();
         group.MapGet("/locked", TripItemHandlers.Locked).SeekerOnly();
         group.MapPost("/", TripItemHandlers.Create).SeekerOnly();

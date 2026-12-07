@@ -34,13 +34,25 @@ public sealed record OwnerCounts(
     int OpenEvents,
     int LockedEvents,
     bool HasOpenWomenOnly,
-    int OpenJoinRequests)
+    int OpenJoinRequests,
+    int OpenRides = 0,
+    int LockedRides = 0)
 {
     public static readonly OwnerCounts Zero = new(0, 0, 0, 0, false, 0);
 
-    public int Open(string kind) => kind == RentNearBy.Core.Models.Outings.OutingKinds.Event ? OpenEvents : OpenPlans;
+    public int Open(string kind) => kind switch
+    {
+        RentNearBy.Core.Models.Outings.OutingKinds.Event => OpenEvents,
+        RentNearBy.Core.Models.Outings.OutingKinds.Ride => OpenRides,
+        _ => OpenPlans,
+    };
 
-    public int Locked(string kind) => kind == RentNearBy.Core.Models.Outings.OutingKinds.Event ? LockedEvents : LockedPlans;
+    public int Locked(string kind) => kind switch
+    {
+        RentNearBy.Core.Models.Outings.OutingKinds.Event => LockedEvents,
+        RentNearBy.Core.Models.Outings.OutingKinds.Ride => LockedRides,
+        _ => LockedPlans,
+    };
 }
 
 // The two cheap reads every limit, usage and lock decision is made from. No cache: an entitlement must be right the second

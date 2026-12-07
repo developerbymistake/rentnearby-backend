@@ -15,6 +15,7 @@ public static class OutingHealthHandler
         SELECT
           (SELECT count(*) FROM "Trips" t WHERE t."Kind" = '{OutingKinds.Plan}' AND {OutingSql.LivePublic("t")})::int AS "PublicPlans",
           (SELECT count(*) FROM "Trips" t WHERE t."Kind" = '{OutingKinds.Event}' AND {OutingSql.LivePublic("t")})::int AS "PublicEvents",
+          (SELECT count(*) FROM "Trips" t WHERE t."Kind" = '{OutingKinds.Ride}' AND {OutingSql.LivePublic("t")})::int AS "PublicRides",
           (SELECT count(*) FROM "Trips" t WHERE {OutingSql.Active("t")})::int AS "Active",
           (SELECT count(*) FROM "Trips" t WHERE t."LockedAt" IS NOT NULL AND t."State" = '{OutingStates.Active}')::int AS "Locked",
           (SELECT count(*) FROM "Trips" t WHERE t."HiddenByAdminAt" IS NOT NULL AND t."State" <> '{OutingStates.Deleted}')::int AS "Hidden",
@@ -29,6 +30,7 @@ public static class OutingHealthHandler
         {
             PublicPlans = counts.PublicPlans,
             PublicEvents = counts.PublicEvents,
+            PublicRides = counts.PublicRides,
             Active = counts.Active,
             Locked = counts.Locked,
             Hidden = counts.Hidden,
@@ -49,6 +51,7 @@ public static class OutingHealthHandler
     {
         public int PublicPlans { get; set; }
         public int PublicEvents { get; set; }
+        public int PublicRides { get; set; }
         public int Active { get; set; }
         public int Locked { get; set; }
         public int Hidden { get; set; }
@@ -68,6 +71,7 @@ public static class OutingHealthHandler
     {
         public int PublicPlans { get; set; }
         public int PublicEvents { get; set; }
+        public int PublicRides { get; set; }
         public int Active { get; set; }
         public int Locked { get; set; }
         public int Hidden { get; set; }

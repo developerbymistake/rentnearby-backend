@@ -39,19 +39,19 @@ public class SeekerLimitsTests
 
     private static void AssertFree(SeekerLimits l)
     {
-        Assert.Equal((4, 2, 2, 3, 3), (l.Plans, l.Events, l.FriendRequestsPerDay, l.OpenJoinRequests, l.NewChatsPerDay));
+        Assert.Equal((3, 3, 3, 2, 3, 3), (l.Plans, l.Events, l.Rides, l.FriendRequestsPerDay, l.OpenJoinRequests, l.NewChatsPerDay));
         Assert.Equal((false, false, false, false, false), (l.GenderOnlyTrips, l.NearMe, l.TravelMode, l.ProfileViews, l.GroupChat));
         Assert.False(l.IsPlus);
     }
 
     private static void AssertPaid(SeekerLimits l)
     {
-        Assert.Equal((10, 6, 10, 10, 10), (l.Plans, l.Events, l.FriendRequestsPerDay, l.OpenJoinRequests, l.NewChatsPerDay));
+        Assert.Equal((6, 6, 6, 10, 10, 10), (l.Plans, l.Events, l.Rides, l.FriendRequestsPerDay, l.OpenJoinRequests, l.NewChatsPerDay));
         Assert.Equal((true, true, true, true, true), (l.GenderOnlyTrips, l.NearMe, l.TravelMode, l.ProfileViews, l.GroupChat));
     }
 
     private static void AssertCatalogValues(SeekerLimits l)
-        => Assert.Equal((4, 10, 2, 6), (l.FreePlans, l.PaidPlans, l.FreeEvents, l.PaidEvents));
+        => Assert.Equal((3, 6, 3, 6, 3, 6), (l.FreePlans, l.PaidPlans, l.FreeEvents, l.PaidEvents, l.FreeRides, l.PaidRides));
 
     // State 1.
     [Fact]
@@ -167,10 +167,10 @@ public class SeekerLimitsTests
     {
         var partial = Plan(SeekerPlanSeed.PlusPlanId, false, SeekerPlanKeys.PlusDefault, keys: [SeekerPlanKeys.Plans]);
         var l = SeekerLimitsService.Compute([Free, partial], SeekerPlanSeed.PlusPlanId, paymentOn: true, held: false);
-        Assert.Equal(10, l.Plans);
+        Assert.Equal(6, l.Plans);
         Assert.Equal(SeekerPlanKeys.FreeDefault(SeekerPlanKeys.Events), l.Events);
         Assert.False(l.NearMe);
-        Assert.Equal((10, 2), (l.PaidPlans, l.PaidEvents));
+        Assert.Equal((6, 3), (l.PaidPlans, l.PaidEvents));
     }
 
     [Fact]
@@ -179,7 +179,7 @@ public class SeekerLimitsTests
         var l = SeekerLimitsService.Compute([], null, paymentOn: true, held: false);
         AssertFree(l);
         Assert.False(l.CanUpgrade);
-        Assert.Equal((4, 4, 2, 2), (l.FreePlans, l.PaidPlans, l.FreeEvents, l.PaidEvents));
+        Assert.Equal((3, 3, 3, 3), (l.FreePlans, l.PaidPlans, l.FreeEvents, l.PaidEvents));
     }
 
     [Fact]
@@ -212,8 +212,8 @@ public class SeekerLimitsTests
     [Fact]
     public void Seed_numbers_and_the_one_price()
     {
-        Assert.Equal((4, 10), (SeekerPlanKeys.FreeDefault(SeekerPlanKeys.Plans), SeekerPlanKeys.PlusDefault(SeekerPlanKeys.Plans)));
-        Assert.Equal((2, 6), (SeekerPlanKeys.FreeDefault(SeekerPlanKeys.Events), SeekerPlanKeys.PlusDefault(SeekerPlanKeys.Events)));
+        Assert.Equal((3, 6), (SeekerPlanKeys.FreeDefault(SeekerPlanKeys.Plans), SeekerPlanKeys.PlusDefault(SeekerPlanKeys.Plans)));
+        Assert.Equal((3, 6), (SeekerPlanKeys.FreeDefault(SeekerPlanKeys.Events), SeekerPlanKeys.PlusDefault(SeekerPlanKeys.Events)));
         Assert.Equal(200, SeekerPlanSeed.Price1m);
         Assert.Equal("cycle-1m", SeekerPlanSeed.PlayBasePlanId);
         Assert.Equal("seeker_plus", SeekerPlanSeed.PlayProductId);

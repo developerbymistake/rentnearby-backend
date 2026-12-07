@@ -74,18 +74,19 @@ public sealed class SeekerFeedReader(
         EndDate = trip.EndDate,
     };
 
-    // The owner's progress: a plan has two parts (stay, taxi), an event one (taxi). Done = booked by the owner's word or
-    // confirmed; the next step is the first part not done.
+    // The owner's progress: a plan has two parts (stay, taxi), an event one (taxi), a ride one (stay, never a taxi). Done =
+    // booked by the owner's word or confirmed; the next step is the first part not done.
     public static SeekerTripCardDto TripCard(Trip trip, IReadOnlyList<TripEnquiry> enquiries, TripTaxiRequestSummary? taxi, DateOnly today)
     {
-        var isPlan = trip.Kind == OutingKinds.Plan;
-        var stayDone = isPlan && TripViewerProjection.StayConfirmed(enquiries);
-        var taxiDone = TripViewerProjection.TaxiConfirmed(enquiries, taxi);
-        var total = isPlan ? 2 : 1;
+        var hasStay = OutingKinds.HasDestination(trip.Kind);
+        var hasTaxi = trip.Kind != OutingKinds.Ride;
+        var stayDone = hasStay && TripViewerProjection.StayConfirmed(enquiries);
+        var taxiDone = hasTaxi && TripViewerProjection.TaxiConfirmed(enquiries, taxi);
+        var total = (hasStay ? 1 : 0) + (hasTaxi ? 1 : 0);
         var done = (stayDone ? 1 : 0) + (taxiDone ? 1 : 0);
-        SeekerNextStepDto? next = isPlan && !stayDone
+        SeekerNextStepDto? next = hasStay && !stayDone
             ? new SeekerNextStepDto(TripStayDates.StepKey, SeekerNextStepKinds.Stay, trip.CityName)
-            : !taxiDone ? new SeekerNextStepDto(TripRowKinds.Taxi, SeekerNextStepKinds.Taxi, trip.CityName) : null;
+            : hasTaxi && !taxiDone ? new SeekerNextStepDto(TripRowKinds.Taxi, SeekerNextStepKinds.Taxi, trip.CityName) : null;
         return new SeekerTripCardDto
         {
             State = SeekerTripStates.Of(trip.StartDate, trip.EndDate, today),

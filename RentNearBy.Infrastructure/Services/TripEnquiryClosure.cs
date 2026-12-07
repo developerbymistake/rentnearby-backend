@@ -261,6 +261,31 @@ public class TripEnquiryClosure(
         return pushes;
     }
 
+    // Same rule as the plan date edit (TripTravelHandlers.CloseAsksOutsideAsync), for a ride whose day moved.
+    public async Task<IReadOnlyList<TripClosurePush>> OnTripDatesMovedAsync(Guid tripId, Guid actorUserId, DateOnly start, DateOnly end)
+    {
+        var open = await db.TripEnquiries
+            .Where(x => x.TripId == tripId && x.Kind == TripEnquiryKinds.Stay && TripEnquiryStatuses.Withdrawable.Contains(x.Status))
+            .ToListAsync();
+        var outside = open.Where(x => TripDateRules.OutsideWindow(start, end, x.CheckIn, x.CheckOut)).ToList();
+        if (outside.Count == 0) return [];
+
+        var now = DateTime.UtcNow;
+        var pushes = new List<TripClosurePush>();
+        foreach (var e in outside)
+        {
+            e.Status = TripEnquiryStatuses.Closed;
+            e.FailReason = TripCloseReasons.TripDatesChanged;
+            e.UpdatedAt = now;
+            await TripEnquiryOps.CloseOpenOfferAsync(db, chat, e, TripOfferStatuses.Superseded, TripCardStatuses.Superseded, _posts, now);
+            await TripEnquiryOps.PostSystemAsync(db, chat, e, actorUserId, TripSystemLines.TripDatesChanged, _posts);
+            if (e.OwnerUserId is { } ownerId)
+                pushes.Add(await BuildAsync(e, ownerId, TripNotifications.TripEnquiryClosedByDateChange, $"datesmoved:{e.Id}", e.TripId));
+        }
+        await db.SaveChangesAsync();
+        return pushes;
+    }
+
     // Local sightseeing leads only (trip row, no travel day): journey cars and trip-less journey leads ride a route, not the day rate.
     public async Task<IReadOnlyList<TripClosurePush>> OnTaxiRateClearedAsync(Guid taxiId)
     {

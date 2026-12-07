@@ -44,7 +44,7 @@ public static class OutingClock
     // Owner "complete": after the start day of an exact plan, after the event time; never for a rough plan.
     public static bool CanComplete(string kind, string? dateMode, DateOnly? startDate, DateTime? eventAtUtc, DateTime nowUtc)
     {
-        if (kind == OutingKinds.Event) return eventAtUtc is { } at && at.ToUniversalTime() <= nowUtc;
+        if (OutingKinds.IsTimed(kind)) return eventAtUtc is { } at && at.ToUniversalTime() <= nowUtc;
         return dateMode == OutingDateModes.Exact && startDate is { } s && s <= IstTime.TodayIst(nowUtc);
     }
 

@@ -28,7 +28,8 @@ public static class TripHeadsUpRunner
         SELECT t."Id" AS "Value" FROM "Trips" t
         JOIN "Users" o ON o."Id" = t."OwnerUserId" AND {SocialSql.ActiveSeeker("o")}
         WHERE t."State" = '{OutingStates.Active}' AND t."StartDate" IS NOT NULL AND t."StartDate" >= @from AND t."StartDate" <= @to
-          AND ((t."Kind" = '{OutingKinds.Plan}' AND t."DateMode" = '{OutingDateModes.Exact}') OR t."Kind" = '{OutingKinds.Event}')
+          AND ((t."Kind" = '{OutingKinds.Plan}' AND t."DateMode" = '{OutingDateModes.Exact}') OR t."Kind" = '{OutingKinds.Event}'
+               OR t."Kind" = '{OutingKinds.Ride}')
           AND t."LockedAt" IS NULL AND t."HiddenByAdminAt" IS NULL AND t."CreatedAt" < @createdBefore
           AND (@after::uuid IS NULL OR t."Id" > @after::uuid)
           AND ((t."MutedAt" IS NULL AND (
@@ -107,10 +108,11 @@ public static class TripHeadsUpRunner
             try
             {
                 var own = enquiries[trip.Id].Where(e => e.TravellerUserId == owner).ToList();
-                var stay = trip.Kind == OutingKinds.Event ? null : TripArrangeRules.Stay(own);
-                var taxi = TripArrangeRules.Taxi(own, taxis.GetValueOrDefault(trip.Id));
+                // An event has no stay part, a ride no taxi part.
+                var stay = OutingKinds.HasDestination(trip.Kind) ? TripArrangeRules.Stay(own) : null;
+                var taxi = trip.Kind == OutingKinds.Ride ? null : TripArrangeRules.Taxi(own, taxis.GetValueOrDefault(trip.Id));
                 done += await SendAsync(db, unitOfWork, notifier, signal, trip.Id, owner, start,
-                    trip.Kind == OutingKinds.Event, stay, taxi, today, nowUtc, ct);
+                    trip.Kind, stay, taxi, today, nowUtc, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -128,7 +130,7 @@ public static class TripHeadsUpRunner
     // load writes nothing. Mute silences the owner only (and leaves his keys open, so unmuting inside the window still tells him).
     private static async Task<int> SendAsync(
         ApplicationDbContext db, IUnitOfWork unitOfWork, ITripNotifier notifier, IOutboxSignal? signal, Guid tripId, Guid owner,
-        DateOnly start, bool eventKind, ArrangePart? stay, ArrangePart taxi, DateOnly today, DateTime nowUtc, CancellationToken ct)
+        DateOnly start, string kind, ArrangePart? stay, ArrangePart? taxi, DateOnly today, DateTime nowUtc, CancellationToken ct)
     {
         var rows = new List<NotificationEvent>();
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
@@ -171,7 +173,7 @@ public static class TripHeadsUpRunner
                 // Nothing missing: the claim stays and nothing is sent.
                 if (body is not null)
                     rows.Add(TripReminderNotifications.HeadsUp(owner, tripId, type,
-                        first ? TripReminderNotifications.FirstTitle(eventKind, daysLeft) : TripReminderNotifications.SecondTitle(daysLeft),
+                        first ? TripReminderNotifications.FirstTitle(kind, daysLeft) : TripReminderNotifications.SecondTitle(daysLeft),
                         body));
             }
 
@@ -185,7 +187,7 @@ public static class TripHeadsUpRunner
                 {
                     wrote = true;
                     rows.AddRange(members.Select(m => TripReminderNotifications.HeadsUp(m, tripId, NotificationTypes.TripStartsIn15Days,
-                        TripReminderNotifications.FirstTitle(eventKind, daysLeft), TripReminderNotifications.MemberFirstBody(eventKind))));
+                        TripReminderNotifications.FirstTitle(kind, daysLeft), TripReminderNotifications.MemberFirstBody(kind))));
                 }
             }
 

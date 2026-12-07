@@ -264,6 +264,7 @@
       "createdAt": "2026-12-02T18:45:00Z"
     }
   ],
+  "rideSquads": [],
   "upcoming": [
     {
       "tripId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
@@ -311,9 +312,9 @@
         "state": "Himachal Pradesh"
       },
       "when": {
-        "mode": "rough",
-        "months": 2,
-        "windowUntil": "2027-01-31"
+        "mode": "exact",
+        "startDate": "2026-12-24",
+        "endDate": "2026-12-27"
       },
       "placeName": null,
       "seats": 4,

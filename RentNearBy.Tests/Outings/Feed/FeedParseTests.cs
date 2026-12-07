@@ -71,13 +71,30 @@ public class FeedParseTests
     [InlineData("all", "start", City, true)]
     [InlineData("all", "popular", null, true)]
     [InlineData("all", "popular", City, false)]
-    [InlineData("all", "new", null, false)]
+    [InlineData("all", "new", null, true)]
+    [InlineData("all", "new", City, true)]
     [InlineData("all", "soonest", null, false)]
     public void Sort_rules(string kind, string sort, long? city, bool ok)
     {
         var parsed = P(kind, city, sort: sort);
         if (ok) Assert.Equal(sort, parsed.Query!.Sort);
         else Field("sort", parsed);
+    }
+
+    // Join a Trip "All": newest created first, cityKey = the event city; never around, from / to or days.
+    [Fact]
+    public void All_newest_takes_the_event_city_and_nothing_else()
+    {
+        var q = P("all", City, who: "F", sort: "new").Query!;
+        Assert.Equal(FeedKinds.WireAll, q.Kind);
+        Assert.Equal(FeedSorts.New, q.Sort);
+        Assert.Equal(City, q.CityKey);
+        Assert.Equal("F", q.Who);
+        Assert.False(q.Around);
+        Assert.Null(P("all", sort: "new").Query!.CityKey);
+        Field("around", P("all", City, sort: "new", around: true));
+        Field("from", P("all", City, sort: "new", from: "2026-12-10"));
+        Field("to", P("all", City, sort: "new", to: "2026-12-12"));
     }
 
     // A limit above 30 is still refused (the reader serves 20 at most); only the signed popular cursor opens a later page.

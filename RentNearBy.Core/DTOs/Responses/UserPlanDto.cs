@@ -30,7 +30,7 @@ public class AdminUserPlansDto
     public MyPlanLimitsDto? Limits { get; set; }
     public Owner.OwnerHiddenDto? Hidden { get; set; }
     public Owner.AdminPlanUsageDto? Usage { get; set; }
-    // A Seeker's plans and events by the subscription lock (open = counts toward the limit); null for an owner role.
+    // A Seeker's plans, events and rides by the subscription lock (open = counts toward the limit); null for an owner role.
     public AdminSeekerOutingsDto? Outings { get; set; }
 }
 
@@ -40,6 +40,8 @@ public class AdminSeekerOutingsDto
     public int LockedPlans { get; set; }
     public int OpenEvents { get; set; }
     public int LockedEvents { get; set; }
+    public int OpenRides { get; set; }
+    public int LockedRides { get; set; }
 }
 
 // AdminUserDto.Plan: the active non-default plan, projected in the user list (no N+1).

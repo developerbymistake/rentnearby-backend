@@ -3,9 +3,10 @@ namespace RentNearBy.Core.Models.Social;
 // PlanFeatures keys of the Seeker plans. Not part of PlanFeatureKeys / PlanKeyCatalog (listing keys).
 public static class SeekerPlanKeys
 {
-    // Owned OPEN plans / events at one time (active and not locked). Joined outings never count.
+    // Owned OPEN plans / events / bike rides at one time (active and not locked). Joined outings never count.
     public const string Plans = "SeekerPlans";
     public const string Events = "SeekerEvents";
+    public const string Rides = "SeekerRides";
     // Friend requests sent per rolling 24 h (counted in SQL from FriendRequests.CreatedAt).
     public const string FriendRequestsPerDay = "SeekerFriendRequestsPerDay";
     // Waiting join requests of the requester at one time.
@@ -24,13 +25,14 @@ public static class SeekerPlanKeys
     public const string PeopleSearch = "SeekerPeopleSearch";
 
     public static readonly IReadOnlyList<string> All =
-        [Plans, Events, FriendRequestsPerDay, OpenJoinRequests, NewChatsPerDay, GenderOnlyTrips, NearMe, TravelMode, ProfileViews, GroupChat,
+        [Plans, Events, Rides, FriendRequestsPerDay, OpenJoinRequests, NewChatsPerDay, GenderOnlyTrips, NearMe, TravelMode, ProfileViews, GroupChat,
          PeopleSearch];
 
     private static readonly Dictionary<string, (int Free, int Plus)> Seeds = new()
     {
-        [Plans] = (4, 10),
-        [Events] = (2, 6),
+        [Plans] = (3, 6),
+        [Events] = (3, 6),
+        [Rides] = (3, 6),
         [FriendRequestsPerDay] = (2, 10),
         [OpenJoinRequests] = (3, 10),
         [NewChatsPerDay] = (3, 10),

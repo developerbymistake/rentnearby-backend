@@ -9,8 +9,8 @@ namespace RentNearBy.Tests.Outings.Model;
 public class SeekerPlanKeysSeedTests
 {
     [Theory]
-    [InlineData("SeekerPlans", 4, 10)]
-    [InlineData("SeekerEvents", 2, 6)]
+    [InlineData("SeekerPlans", 3, 6)]
+    [InlineData("SeekerEvents", 3, 6)]
     [InlineData("SeekerGenderOnlyTrips", 0, 1)]
     [InlineData("SeekerFriendRequestsPerDay", 2, 10)]
     [InlineData("SeekerOpenJoinRequests", 3, 10)]
@@ -20,6 +20,7 @@ public class SeekerPlanKeysSeedTests
     [InlineData("SeekerProfileViews", 0, 1)]
     [InlineData("SeekerGroupChat", 0, 1)]
     [InlineData("SeekerPeopleSearch", 0, 1)]
+    [InlineData("SeekerRides", 3, 6)]
     public void Seeds_AreFreeAndPlus(string key, int free, int plus)
     {
         Assert.Contains(key, SeekerPlanKeys.All);
@@ -28,10 +29,11 @@ public class SeekerPlanKeysSeedTests
     }
 
     [Fact]
-    public void All_HoldsExactlyTheElevenKeys()
+    public void All_HoldsExactlyTheTwelveKeys()
     {
-        Assert.Equal(11, SeekerPlanKeys.All.Count);
-        Assert.Equal(11, SeekerPlanKeys.All.Distinct().Count());
+        Assert.Equal(12, SeekerPlanKeys.All.Count);
+        Assert.Equal(12, SeekerPlanKeys.All.Distinct().Count());
+        Assert.Equal("SeekerRides", SeekerPlanKeys.Rides);
         Assert.Equal("SeekerPeopleSearch", SeekerPlanKeys.PeopleSearch);
         Assert.Equal("SeekerPeopleSearch", SeekerPlanKeys.All[^1]);
         Assert.Equal("SeekerPlans", SeekerPlanKeys.Plans);

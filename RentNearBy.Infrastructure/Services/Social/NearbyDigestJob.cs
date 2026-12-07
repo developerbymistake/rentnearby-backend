@@ -63,7 +63,7 @@ public sealed class NearbyDigestJob(
     internal static readonly string ChunkSql = $"""
         WITH posts AS MATERIALIZED (
           SELECT t."Id", t."OwnerUserId", t."JoinGender", t."DistrictId", t."FriendsNotifiedAt",
-                 ST_SetSRID(ST_MakePoint(t."CityLongitude", t."CityLatitude"), 4326)::geography AS g
+                 ST_SetSRID(ST_MakePoint(COALESCE(t."MeetLongitude", t."CityLongitude"), COALESCE(t."MeetLatitude", t."CityLatitude")), 4326)::geography AS g
           FROM "Trips" t
           JOIN "Users" o ON o."Id" = t."OwnerUserId" AND {SeekerActive}
           JOIN "UserProfiles" op ON op."UserId" = t."OwnerUserId" AND NOT op."IsPrivate"

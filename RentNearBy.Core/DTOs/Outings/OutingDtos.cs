@@ -68,7 +68,17 @@ public class DevicePointRequest
     public double? Longitude { get; set; }
 }
 
-// POST /trips. Plan: cityKey + when (+ spotId of that city). Event: eventAt (ISO-8601 with offset) + cityKey (the venue is that city) + devicePoint
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public class MeetPointRequest
+{
+    public string? Name { get; set; }
+    public string? Detail { get; set; }
+    public string? Landmark { get; set; }
+    public double? Latitude { get; set; }
+    public double? Longitude { get; set; }
+}
+
+// POST /trips. Plan: cityKey + when (+ spotId of that city). Ride: cityKey (+ spotId) + eventAt + meet. Event: eventAt (ISO-8601 with offset) + cityKey (the venue is that city) + devicePoint
 // (used once for the district proof, never stored, never logged). No raw place name or pin.
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public class CreateTripRequest
@@ -85,6 +95,7 @@ public class CreateTripRequest
     public DateTimeOffset? EventAt { get; set; }
     public DevicePointRequest? DevicePoint { get; set; }
     public string? SpotId { get; set; }
+    public MeetPointRequest? Meet { get; set; }
 }
 
 // PUT /trips/{id}. Nothing else: plan dates are written only by PUT /trips/{id}/travel; kind, visibility, joinGender and
@@ -152,7 +163,7 @@ public class OutingWhenDto
     public DateTime? EventAt { get; set; }
 }
 
-// The spot a plan is made on (plans only).
+// The spot a plan or a ride is made on.
 public class OutingSpotDto
 {
     public string SpotId { get; set; } = string.Empty;
@@ -193,6 +204,20 @@ public class OutingCardDto
     // My Trips "mine" tab only.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? WaitingRequests { get; set; }
+    // Rides only: where the riders meet.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MeetName { get; set; }
+}
+
+// The meeting point of a ride.
+public class OutingMeetDto
+{
+    public string Name { get; set; } = string.Empty;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Detail { get; set; }
+    public string Landmark { get; set; } = string.Empty;
+    public double Latitude { get; set; }
+    public double Longitude { get; set; }
 }
 
 public class OutingPlaceLineDto
@@ -273,7 +298,7 @@ public class TripMoneyStateDto
     public bool CanAdd { get; set; }
 }
 
-// GET /trips/{id}. point = the city centre (plan) or the event venue. shareUrl: public and friends = /go/o/{tripId};
+// GET /trips/{id}. point = the city centre (plan), the event venue or the ride meeting point. shareUrl: public and friends = /go/o/{tripId};
 // private = absent.
 public class OutingPageDto : OutingCardDto
 {
@@ -288,6 +313,8 @@ public class OutingPageDto : OutingCardDto
     public int Version { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public OutingMemberBlockDto? Member { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OutingMeetDto? Meet { get; set; }
 }
 
 // ---------------------------------------------------------------------------------------------------------------- places
@@ -327,7 +354,7 @@ public class PutPlacesRequest
 
 // ------------------------------------------------------------------------------------------------------ limits and locks
 
-// data of PlanLimitReached / EventLimitReached. used = OPEN items; the refusal rule is used >= limit.
+// data of PlanLimitReached / EventLimitReached / RideLimitReached. used = OPEN items; the refusal rule is used >= limit.
 public class LimitData
 {
     public string Kind { get; set; } = string.Empty;
@@ -359,6 +386,7 @@ public class LockedItemsDto
     public IReadOnlyList<LockedItemDto> Items { get; set; } = [];
     public int FreePlans { get; set; }
     public int FreeEvents { get; set; }
+    public int FreeRides { get; set; }
 }
 
 // --------------------------------------------------------------------------------------------------------- join, members

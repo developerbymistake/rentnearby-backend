@@ -47,7 +47,7 @@ public sealed class GroupBRetentionRules : IRetentionRuleSource
             $"""
             t."State" = '{OutingStates.Deleted}' AND t."DeletedAt" < @cutoff
             AND NOT EXISTS (SELECT 1 FROM "ListingReports" p WHERE p."Status" = 'Pending'
-              AND p."ListingType" IN ('{SocialReportTypes.Plan}', '{SocialReportTypes.Event}') AND p."ListingId" = t."Id")
+              AND p."ListingType" IN ({SocialReportTypes.OutingSqlList}) AND p."ListingId" = t."Id")
             """,
             """t."DeletedAt" """, OutingLimits.DeletedKeepDays),
     ];

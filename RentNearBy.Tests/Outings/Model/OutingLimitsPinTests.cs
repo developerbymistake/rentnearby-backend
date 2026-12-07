@@ -267,13 +267,15 @@ public class OutingLimitsPinTests
             ["feedbackMin"] = OutingLimits.FeedbackMin, ["feedbackMax"] = OutingLimits.FeedbackMax,
             ["feedbackEveryDays"] = OutingLimits.FeedbackEveryDays, ["maxFriends"] = FriendLimits.MaxFriends,
             ["maxWaitingSent"] = FriendLimits.MaxWaitingSent, ["maxPendingReceived"] = FriendLimits.MaxPendingReceived,
+            ["meetNameMin"] = OutingLimits.MeetNameMin, ["meetNameMax"] = OutingLimits.MeetNameMax,
+            ["meetLandmarkMin"] = OutingLimits.MeetLandmarkMin, ["meetLandmarkMax"] = OutingLimits.MeetLandmarkMax,
         };
         foreach (var (key, value) in expected)
             Assert.Equal(value, (int)s[key]!);
         var numbers = s.AsObject().Where(p => p.Value is JsonValue).Select(p => p.Key).OrderBy(k => k, StringComparer.Ordinal);
         Assert.Equal(expected.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray(), numbers.ToArray());
 
-        Assert.Equal(new[] { OutingKinds.WirePlan, OutingKinds.WireEvent }, Strings(s["kinds"]));
+        Assert.Equal(new[] { OutingKinds.WirePlan, OutingKinds.WireEvent, OutingKinds.WireRide }, Strings(s["kinds"]));
         Assert.Equal(new[] { OutingVisibilities.WirePublic, OutingVisibilities.WireFriends, OutingVisibilities.WirePrivate }, Strings(s["visibilities"]));
         Assert.Equal(JoinGenders.All.ToArray(), Strings(s["joinGenders"]));
         Assert.Equal(new[] { OutingDateModes.WireExact, OutingDateModes.WireRough }, Strings(s["dateModes"]));

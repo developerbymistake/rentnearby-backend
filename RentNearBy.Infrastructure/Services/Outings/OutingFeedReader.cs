@@ -90,18 +90,61 @@ public sealed class OutingFeedReader(
         ORDER BY t."CreatedAt" DESC, t."Id" DESC LIMIT @take
         """;
 
-    // ---------------------------------------------------------------- mixed pages (plans and events by FeedAt)
+    // Bike rides from anywhere, soonest start first (ix_trips_feed_rides).
+    private static readonly string RidesAllSql = $"""
+        SELECT t."Id", t."EventAt" AS "SortAt" FROM "Trips" t
+        WHERE t."Kind" = '{OutingKinds.Ride}' AND {FeedRow}
+          AND (@who::text IS NULL OR t."JoinGender" = @who) AND (t."EventAt", t."Id") > (@at, @id)
+        ORDER BY t."EventAt", t."Id" LIMIT @take
+        """;
 
-    // Plans for everybody; public events of the viewer's event scope (none, one district, all).
-    private const string EventScopeSql = "(t.\"Kind\" = 'P' OR @allEvents OR t.\"DistrictId\" = @eventDistrict)";
+    // Bike rides to one destination city, soonest first (ix_trips_feed_city_at: FeedAt = EventAt of a ride).
+    private static readonly string RidesCitySql = $"""
+        SELECT t."Id", t."FeedAt" AS "SortAt" FROM "Trips" t
+        WHERE t."CityKey" = @city AND t."Kind" = '{OutingKinds.Ride}' AND {FeedRow}
+          AND (@who::text IS NULL OR t."JoinGender" = @who) AND (t."FeedAt", t."Id") > (@at, @id)
+        ORDER BY t."FeedAt", t."Id" LIMIT @take
+        """;
 
-    // The Trending and Upcoming rails and their see-all lists: plans only (events are served by Latest Events).
-    private static readonly string RailKind = $"t.\"Kind\" = '{OutingKinds.Plan}'";
+    // "Ride Squads Near You": rides that meet in one district, soonest first (ix_trips_feed_district_rides).
+    private static readonly string RidesDistrictSql = $"""
+        SELECT t."Id", t."EventAt" AS "SortAt" FROM "Trips" t
+        WHERE t."Kind" = '{OutingKinds.Ride}' AND t."DistrictId" = @district AND t."DistrictId" IS NOT NULL AND {FeedRow}
+          AND (@who::text IS NULL OR t."JoinGender" = @who) AND (t."EventAt", t."Id") > (@at, @id)
+        ORDER BY t."EventAt", t."Id" LIMIT @take
+        """;
+
+    // Join a Trip "All": plans and rides from anywhere and the public events of ONE district (@eventDistrict, null = none), newest
+    // created first. Two bounded index ranges (ix_trips_feed_new_outings, ix_trips_feed_district_new_events) merged on (CreatedAt, Id).
+    private static readonly string AllNewestSql = $"""
+        SELECT x."Id", x."SortAt" FROM (
+          (SELECT t."Id", t."CreatedAt" AS "SortAt" FROM "Trips" t
+            WHERE t."Kind" <> '{OutingKinds.Event}' AND {FeedRow}
+              AND (@who::text IS NULL OR t."JoinGender" = @who) AND (t."CreatedAt", t."Id") < (@at, @id)
+            ORDER BY t."CreatedAt" DESC, t."Id" DESC LIMIT @take)
+          UNION ALL
+          (SELECT t."Id", t."CreatedAt" AS "SortAt" FROM "Trips" t
+            WHERE t."Kind" = '{OutingKinds.Event}' AND t."DistrictId" = @eventDistrict AND {FeedRow}
+              AND (@who::text IS NULL OR t."JoinGender" = @who) AND (t."CreatedAt", t."Id") < (@at, @id)
+            ORDER BY t."CreatedAt" DESC, t."Id" DESC LIMIT @take)) x
+        ORDER BY x."SortAt" DESC, x."Id" DESC LIMIT @take
+        """;
+
+    // ---------------------------------------------------------------- mixed pages (plans, rides and events by FeedAt)
+
+    // Plans and rides for everybody; public events of the viewer's event scope (none, one district, all).
+    private const string EventScopeSql = "(t.\"Kind\" <> 'E' OR @allEvents OR t.\"DistrictId\" = @eventDistrict)";
+
+    // Trending and its see-all list: plans only (ix_trips_feed_popular, ix_trips_feed_new).
+    private static readonly string TrendingKind = $"t.\"Kind\" = '{OutingKinds.Plan}'";
+
+    // Upcoming and its see-all list: plans and rides (ix_trips_feed_at, the same literal as its filter). Events: Latest Events.
+    private static readonly string UpcomingKind = $"t.\"Kind\" <> '{OutingKinds.Event}'";
 
     // Soonest first from the start of the IST day (@at, @id = that instant and the empty id on the first page; ix_trips_feed_at).
     private static readonly string AllByStartSql = $"""
         SELECT t."Id", t."FeedAt" AS "SortAt" FROM "Trips" t
-        WHERE {FeedRow} AND {RailKind}
+        WHERE {FeedRow} AND {UpcomingKind}
           AND (@who::text IS NULL OR t."JoinGender" = @who) AND (t."FeedAt", t."Id") > (@at, @id)
         ORDER BY t."FeedAt", t."Id" LIMIT @take
         """;
@@ -109,7 +152,7 @@ public sealed class OutingFeedReader(
     // AllByStart cut at 00:00 IST of today + days; open-date (rough window) plans have no start day and are left out.
     private static readonly string AllByStartWithinSql = $"""
         SELECT t."Id", t."FeedAt" AS "SortAt" FROM "Trips" t
-        WHERE {FeedRow} AND {RailKind}
+        WHERE {FeedRow} AND {UpcomingKind}
           AND (@who::text IS NULL OR t."JoinGender" = @who) AND (t."FeedAt", t."Id") > (@at, @id)
           AND t."FeedAt" < @until AND t."DateMode" IS DISTINCT FROM '{OutingDateModes.Rough}'
         ORDER BY t."FeedAt", t."Id" LIMIT @take
@@ -120,14 +163,14 @@ public sealed class OutingFeedReader(
     // creation time, so a cursor with 0 members is a position in the second part.
     private static readonly string PopularJoinedBranch = $"""
         (SELECT t."Id", t."FeedAt" AS "SortAt", t."MemberCount" AS "Members" FROM "Trips" t
-          WHERE t."MemberCount" > 0 AND {FeedRow} AND {RailKind}
+          WHERE t."MemberCount" > 0 AND {FeedRow} AND {TrendingKind}
             AND (@who::text IS NULL OR t."JoinGender" = @who)
           ORDER BY t."MemberCount" DESC, t."FeedAt", t."Id" LIMIT @take)
         """;
 
     private static readonly string PopularNewBranch = $"""
         (SELECT t."Id", t."CreatedAt" AS "SortAt", 0::smallint AS "Members" FROM "Trips" t
-          WHERE t."MemberCount" = 0 AND {FeedRow} AND {RailKind}
+          WHERE t."MemberCount" = 0 AND {FeedRow} AND {TrendingKind}
             AND (@who::text IS NULL OR t."JoinGender" = @who)
           ORDER BY t."CreatedAt" DESC, t."Id" DESC LIMIT @take)
         """;
@@ -155,12 +198,12 @@ public sealed class OutingFeedReader(
         SELECT x."Id", x."SortAt", x."Members" FROM (
           (SELECT t."Id", t."FeedAt" AS "SortAt", t."MemberCount" AS "Members" FROM "Trips" t
            WHERE t."MemberCount" > 0 AND t."MemberCount" = @m AND (t."FeedAt", t."Id") > (@at, @id)
-             AND {FeedRow} AND {RailKind} AND (@who::text IS NULL OR t."JoinGender" = @who)
+             AND {FeedRow} AND {TrendingKind} AND (@who::text IS NULL OR t."JoinGender" = @who)
            ORDER BY t."MemberCount" DESC, t."FeedAt", t."Id" LIMIT @take)
           UNION ALL
           (SELECT t."Id", t."FeedAt" AS "SortAt", t."MemberCount" AS "Members" FROM "Trips" t
            WHERE t."MemberCount" > 0 AND t."MemberCount" < @m
-             AND {FeedRow} AND {RailKind} AND (@who::text IS NULL OR t."JoinGender" = @who)
+             AND {FeedRow} AND {TrendingKind} AND (@who::text IS NULL OR t."JoinGender" = @who)
            ORDER BY t."MemberCount" DESC, t."FeedAt", t."Id" LIMIT @take)
           UNION ALL
           {PopularNewBranch}) x
@@ -170,7 +213,7 @@ public sealed class OutingFeedReader(
     // The pages inside the new part (the cursor has 0 members).
     private static readonly string AllPopularNewSql = $"""
         SELECT t."Id", t."CreatedAt" AS "SortAt", 0::smallint AS "Members" FROM "Trips" t
-        WHERE t."MemberCount" = 0 AND {FeedRow} AND {RailKind}
+        WHERE t."MemberCount" = 0 AND {FeedRow} AND {TrendingKind}
           AND (@who::text IS NULL OR t."JoinGender" = @who) AND (t."CreatedAt", t."Id") < (@at, @id)
         ORDER BY t."CreatedAt" DESC, t."Id" DESC LIMIT @take
         """;
@@ -180,7 +223,7 @@ public sealed class OutingFeedReader(
         CROSS JOIN LATERAL (
           SELECT t."Id", t."FeedAt" AS "SortAt" FROM "Trips" t
           WHERE t."CityKey" = k.key AND {FeedRow}
-            AND (t."Kind" = '{OutingKinds.Plan}' OR (k.key = ANY(@eventKeys) AND (@allEvents OR t."DistrictId" = @eventDistrict)))
+            AND (t."Kind" <> '{OutingKinds.Event}' OR (k.key = ANY(@eventKeys) AND (@allEvents OR t."DistrictId" = @eventDistrict)))
             AND (@who::text IS NULL OR t."JoinGender" = @who) AND (t."FeedAt", t."Id") > (@at, @id)
           ORDER BY t."FeedAt", t."Id" LIMIT @take) x
         ORDER BY x."SortAt", x."Id" LIMIT @take
@@ -192,11 +235,12 @@ public sealed class OutingFeedReader(
         CROSS JOIN LATERAL (
           SELECT t."Id", t."FeedAt" AS "SortAt" FROM "Trips" t
           WHERE t."CityKey" = k.key AND {FeedRow}
-            AND (t."Kind" = '{OutingKinds.Plan}' OR (k.key = ANY(@eventKeys) AND (@allEvents OR t."DistrictId" = @eventDistrict)))
+            AND (t."Kind" <> '{OutingKinds.Event}' OR (k.key = ANY(@eventKeys) AND (@allEvents OR t."DistrictId" = @eventDistrict)))
             AND (@who::text IS NULL OR t."JoinGender" = @who) AND (t."FeedAt", t."Id") > (@at, @id)
             AND ((t."Kind" = '{OutingKinds.Plan}' AND t."DateMode" = '{OutingDateModes.Exact}' AND t."StartDate" <= @to AND t."EndDate" >= @from)
               OR (t."Kind" = '{OutingKinds.Plan}' AND t."DateMode" = '{OutingDateModes.Rough}' AND t."WindowUntil" >= @from)
-              OR (t."Kind" = '{OutingKinds.Event}' AND t."FeedAt" >= @fromAt AND t."FeedAt" < @toAt))
+              OR (t."Kind" = '{OutingKinds.Event}' AND t."FeedAt" >= @fromAt AND t."FeedAt" < @toAt)
+              OR (t."Kind" = '{OutingKinds.Ride}' AND t."FeedAt" >= @fromAt AND t."FeedAt" < @toAt))
           ORDER BY t."FeedAt", t."Id" LIMIT @take) x
         ORDER BY x."SortAt", x."Id" LIMIT @take
         """;
@@ -217,7 +261,8 @@ public sealed class OutingFeedReader(
           AND (@who::text IS NULL OR t."JoinGender" = @who) AND (t."FeedAt", t."Id") > (@at, @id)
           AND ((t."Kind" = '{OutingKinds.Plan}' AND t."DateMode" = '{OutingDateModes.Exact}' AND t."StartDate" <= @to AND t."EndDate" >= @from)
             OR (t."Kind" = '{OutingKinds.Plan}' AND t."DateMode" = '{OutingDateModes.Rough}' AND t."WindowUntil" >= @from)
-            OR (t."Kind" = '{OutingKinds.Event}' AND t."FeedAt" >= @fromAt AND t."FeedAt" < @toAt))
+            OR (t."Kind" = '{OutingKinds.Event}' AND t."FeedAt" >= @fromAt AND t."FeedAt" < @toAt)
+            OR (t."Kind" = '{OutingKinds.Ride}' AND t."FeedAt" >= @fromAt AND t."FeedAt" < @toAt))
         ORDER BY t."FeedAt", t."Id" LIMIT @take
         """;
 
@@ -242,6 +287,8 @@ public sealed class OutingFeedReader(
 
     private static readonly string IsPlan = $"t.\"Kind\" = '{OutingKinds.Plan}'";
     private static readonly string IsEvent = $"t.\"Kind\" = '{OutingKinds.Event}'";
+    private static readonly string IsRide = $"t.\"Kind\" = '{OutingKinds.Ride}'";
+    private static readonly string NotEvent = $"t.\"Kind\" <> '{OutingKinds.Event}'";
 
     // PUBLIC events that the public page of a scoped list leaves out (the complement of EventScopeSql). The viewer's own are
     // added to every scoped list; a friend's to Home and its see-all only.
@@ -251,10 +298,11 @@ public sealed class OutingFeedReader(
     private static readonly string DateRange = $"""
         ((t."Kind" = '{OutingKinds.Plan}' AND t."DateMode" = '{OutingDateModes.Exact}' AND t."StartDate" <= @to AND t."EndDate" >= @from)
           OR (t."Kind" = '{OutingKinds.Plan}' AND t."DateMode" = '{OutingDateModes.Rough}' AND t."WindowUntil" >= @from)
-          OR (t."Kind" = '{OutingKinds.Event}' AND t."FeedAt" >= @fromAt AND t."FeedAt" < @toAt))
+          OR (t."Kind" = '{OutingKinds.Event}' AND t."FeedAt" >= @fromAt AND t."FeedAt" < @toAt)
+          OR (t."Kind" = '{OutingKinds.Ride}' AND t."FeedAt" >= @fromAt AND t."FeedAt" < @toAt))
         """;
 
-    private static readonly string AroundArea = $"t.\"CityKey\" = ANY(@keys) AND ({IsPlan} OR t.\"CityKey\" = ANY(@eventKeys))";
+    private static readonly string AroundArea = $"t.\"CityKey\" = ANY(@keys) AND ({NotEvent} OR t.\"CityKey\" = ANY(@eventKeys))";
 
     // The candidates with the same owner and block rule as the overlay, so a row the overlay would drop never takes a slot.
     private static string MineFrom(string filter, string? ownPublic, string? friendPublic = null) => $"""
@@ -283,13 +331,18 @@ public sealed class OutingFeedReader(
         $"{IsEvent} AND t.\"CityKey\" = ANY(@keys) AND t.\"DistrictId\" = @district AND {Who}");
     private static readonly string MineEventsDistrict = MineSoonest($"{IsEvent} AND t.\"DistrictId\" = @district AND {Who}");
     private static readonly string MineEventsNewest = MineNewest(IsEvent, OwnOutsideScope, OwnOutsideScope);
-    private static readonly string MineByStart = MineSoonest($"{IsPlan} AND {Who}");
+    private static readonly string MineByStart = MineSoonest($"{NotEvent} AND {Who}");
     private static readonly string MineByStartWithin = MineSoonest(
-        $"{IsPlan} AND {Who} AND t.\"FeedAt\" < @until AND t.\"DateMode\" IS DISTINCT FROM '{OutingDateModes.Rough}'");
+        $"{NotEvent} AND {Who} AND t.\"FeedAt\" < @until AND t.\"DateMode\" IS DISTINCT FROM '{OutingDateModes.Rough}'");
     private static readonly string MineCity = MineSoonest($"t.\"CityKey\" = @city AND {Who}", OwnOutsideScope);
     private static readonly string MineCityDates = MineSoonest($"t.\"CityKey\" = @city AND {Who} AND {DateRange}", OwnOutsideScope);
     private static readonly string MineAround = MineSoonest($"{AroundArea} AND {Who}", OwnOutsideScope);
     private static readonly string MineAroundDates = MineSoonest($"{AroundArea} AND {Who} AND {DateRange}", OwnOutsideScope);
+    private static readonly string MineRidesAll = MineSoonest($"{IsRide} AND {Who}");
+    private static readonly string MineRidesCity = MineSoonest($"{IsRide} AND t.\"CityKey\" = @city AND {Who}");
+    private static readonly string MineRidesDistrict = MineSoonest($"{IsRide} AND t.\"DistrictId\" = @district AND {Who}");
+    // The union of the personal rows of the three single-kind lists of the screen (plans, rides, events of the district).
+    private static readonly string MineAllNewest = MineNewest($"({NotEvent} OR t.\"DistrictId\" = @eventDistrict) AND {Who}");
 
     // The same two parts and order as the public most-members list. @m null = the first page.
     private static readonly string MinePopular = $"""
@@ -315,6 +368,10 @@ public sealed class OutingFeedReader(
         FeedShape.AllPopular => MinePopular,
         FeedShape.AllCity => spec.HasDates ? MineCityDates : MineCity,
         FeedShape.AllAround => spec.HasDates ? MineAroundDates : MineAround,
+        FeedShape.RidesAll => MineRidesAll,
+        FeedShape.RidesCity => MineRidesCity,
+        FeedShape.RidesDistrict => MineRidesDistrict,
+        FeedShape.AllNewest => MineAllNewest,
         _ => throw new ArgumentOutOfRangeException(nameof(spec), spec.Shape, "No personal rows for this shape."),
     };
 
@@ -329,7 +386,7 @@ public sealed class OutingFeedReader(
         LEFT JOIN "UserProfiles" v ON v."UserId" = @me
         LEFT JOIN LATERAL (
           SELECT i.ord AS "Ord", t."Id" AS "TripId", t."Kind", t."Title", t."CityKey", t."CityName", t."StateName", t."DateMode",
-                 t."StartDate", t."EndDate", t."WindowMonths", t."WindowUntil", t."EventAt", t."PlaceName", t."Seats", t."MemberCount",
+                 t."StartDate", t."EndDate", t."WindowMonths", t."WindowUntil", t."EventAt", t."PlaceName", t."MeetName", t."Seats", t."MemberCount",
                  t."JoinGender", t."State", t."CreatedAt", t."Visibility",
                  (SELECT p."ImageUrl" FROM "TripPlaces" p WHERE p."TripId" = t."Id"
                      AND t."PlaceRef" = '{OutingFields.SpotRefPrefix}' || p."SpotId" LIMIT 1) AS "PlaceImage",
@@ -386,6 +443,10 @@ public sealed class OutingFeedReader(
             if (area is null) return FeedOutcome.Success(new PageDto<OutingCardDto>());
             spec = query.Near ? FeedPageSpec.EventsNear(query, nearKeys, area.Id) : FeedPageSpec.District(area.Id, query.Who);
         }
+        else if (query.Kind == OutingKinds.Ride)
+        {
+            spec = FeedPageSpec.Rides(query);
+        }
         else
         {
             spec = FeedPageSpec.Of(query, nearKeys);
@@ -434,9 +495,23 @@ public sealed class OutingFeedReader(
             if (planKeys.Count == 0) return FeedOutcome.Success(new PageDto<OutingCardDto>());
             spec = FeedPageSpec.Around(query, await ViewerEventsAsync(me, ct), planKeys, eventKeys);
         }
+        else if (query.Sort == FeedSorts.New)
+        {
+            // The events of the kind=event rule of cityKey (own district, or another with Travel mode); no city = no events.
+            DistrictRefDto? area = null;
+            if (query.CityKey is { } city)
+            {
+                var (refused, found) = await EventAreaAsync(me, city, ct);
+                // No stored event city yet: plans and rides still list, without events.
+                if (refused is not null && refused.ErrorType != SocialErrorTypes.LocationRequired) return refused;
+                area = found;
+            }
+            district = area;
+            spec = FeedPageSpec.Newest(query.Who, area is null ? EventScope.None : EventScope.InDistrict(area.Id));
+        }
         else
         {
-            // The rails' see-all lists (no city) are plans only: no event scope to read.
+            // The rails' see-all lists (no city) hold no events: no event scope to read.
             spec = FeedPageSpec.Mixed(query, query.CityKey is null ? EventScope.None : await ViewerEventsAsync(me, ct));
         }
         var (items, page) = await PageCardsAsync(me, spec, FeedKinds.WireAll, query.Who, query.Cursor, query.CursorText, query.Position,
@@ -472,10 +547,11 @@ public sealed class OutingFeedReader(
     // Shared first pages already being read for Home, by page key; MergedAsync takes each one once.
     private readonly Dictionary<string, Task<FeedIdPage>> _started = new(StringComparer.Ordinal);
 
-    public void StartHomePages(EventScope scope, CancellationToken ct = default)
+    public void StartHomePages(EventScope scope, Guid? rideDistrict = null, CancellationToken ct = default)
     {
-        FeedPageSpec[] specs = [RailSpec(FeedSorts.Popular), RailSpec(FeedSorts.Start), FeedPageSpec.LatestEvents(scope)];
-        foreach (var spec in specs) // batch-loop: the three Home lists, started together
+        List<FeedPageSpec> specs = [RailSpec(FeedSorts.Popular), RailSpec(FeedSorts.Start), FeedPageSpec.LatestEvents(scope)];
+        if (rideDistrict is { } district) specs.Add(FeedPageSpec.RidesDistrict(district));
+        foreach (var spec in specs) // batch-loop: the Home lists (three, four with a ride district), started together
             _started[spec.Key(FeedKinds.WireAll, null, null, OutingLimits.PageDefault)] =
                 SharedAsync(spec, FeedKinds.WireAll, null, null, null, OutingLimits.PageDefault, ct);
     }
@@ -497,6 +573,13 @@ public sealed class OutingFeedReader(
     public async Task<IReadOnlyList<Guid>> LatestEventIdsAsync(Guid me, EventScope scope, CancellationToken ct = default)
     {
         var page = await MergedAsync(me, FeedPageSpec.LatestEvents(scope), FeedKinds.WireAll, null, null, null, null, OutingLimits.PageDefault, ct);
+        return page.Ids;
+    }
+
+    public async Task<IReadOnlyList<Guid>> RideSquadIdsAsync(Guid me, Guid districtId, CancellationToken ct = default)
+    {
+        var page = await MergedAsync(me, FeedPageSpec.RidesDistrict(districtId), FeedKinds.WireAll, null, null, null, null,
+            OutingLimits.PageDefault, ct);
         return page.Ids;
     }
 
@@ -601,7 +684,8 @@ public sealed class OutingFeedReader(
 
     public static FeedOrder OrderOf(FeedShape shape) => shape switch
     {
-        FeedShape.PlansAll or FeedShape.PlansWomen or FeedShape.PlansCity or FeedShape.PlansNear or FeedShape.EventsNewest => FeedOrder.Newest,
+        FeedShape.PlansAll or FeedShape.PlansWomen or FeedShape.PlansCity or FeedShape.PlansNear or FeedShape.EventsNewest
+            or FeedShape.AllNewest => FeedOrder.Newest,
         FeedShape.AllPopular => FeedOrder.Popular,
         _ => FeedOrder.Soonest,
     };
@@ -684,9 +768,9 @@ public sealed class OutingFeedReader(
 
     public static string? Cover(string? image) => OwnPhoto(CloudinaryThumb.Apply(image, CloudinaryThumb.SpotCard));
 
-    // Only a plan made on a spot says so; PlaceName of a plan is that spot's name.
+    // Only a plan or a ride made on a spot says so; PlaceName of a plan or a ride is that spot's name.
     public static OutingSpotDto? SpotOf(string? kind, string? placeRef, string? placeName)
-        => kind == OutingKinds.Plan && placeRef is not null && placeName is not null
+        => kind is not null && OutingKinds.HasDestination(kind) && placeRef is not null && placeName is not null
            && placeRef.StartsWith(OutingFields.SpotRefPrefix, StringComparison.Ordinal)
             ? new OutingSpotDto { SpotId = placeRef[OutingFields.SpotRefPrefix.Length..], Name = placeName }
             : null;
@@ -747,6 +831,10 @@ public sealed class OutingFeedReader(
             FeedShape.AllCity => spec.HasDates ? AllCityDatesSql : AllCitySql,
             FeedShape.EventsDistrict => EventsDistrictSql,
             FeedShape.EventsNewest => spec.DistrictId is null ? EventsNewestSql : EventsNewestDistrictSql,
+            FeedShape.RidesAll => RidesAllSql,
+            FeedShape.RidesCity => RidesCitySql,
+            FeedShape.RidesDistrict => RidesDistrictSql,
+            FeedShape.AllNewest => AllNewestSql,
             _ => PlansAllSql,
         };
         // Shared by every waiting viewer: its own context, never cancelled by the request that happened to start it.
@@ -779,13 +867,15 @@ public sealed class OutingFeedReader(
     // Newest-first shapes start above every row; soonest-first shapes below every row, AllByStart at 00:00 IST today.
     public static DateTime FirstAt(FeedShape shape, DateTime nowUtc) => shape switch
     {
-        FeedShape.PlansAll or FeedShape.PlansWomen or FeedShape.PlansCity or FeedShape.PlansNear or FeedShape.EventsNewest => NewestAt,
+        FeedShape.PlansAll or FeedShape.PlansWomen or FeedShape.PlansCity or FeedShape.PlansNear or FeedShape.EventsNewest
+            or FeedShape.AllNewest => NewestAt,
         FeedShape.AllByStart => IstTime.IstMidnightUtc(IstTime.TodayIst(nowUtc)),
         _ => OldestAt,
     };
 
     public static Guid FirstId(FeedShape shape)
         => shape is FeedShape.PlansAll or FeedShape.PlansWomen or FeedShape.PlansCity or FeedShape.PlansNear or FeedShape.EventsNewest
+               or FeedShape.AllNewest
             ? NewestId
             : Guid.Empty;
 
@@ -844,6 +934,7 @@ public sealed class OutingFeedReader(
             City = new CityRefDto { Key = r.CityKey ?? 0, Name = r.CityName ?? string.Empty, State = r.StateName },
             When = When(r),
             PlaceName = r.Kind == OutingKinds.Event ? r.PlaceName : null,
+            MeetName = r.Kind == OutingKinds.Ride ? r.MeetName : null,
             Seats = seats,
             SeatsLeft = Math.Max(0, seats - members),
             GoingCount = members + 1,
@@ -861,7 +952,7 @@ public sealed class OutingFeedReader(
 
     public static OutingWhenDto When(OverlayRow r)
     {
-        if (r.Kind == OutingKinds.Event)
+        if (r.Kind is not null && OutingKinds.IsTimed(r.Kind))
             return new OutingWhenDto { Mode = OutingDateModes.WireAt, EventAt = r.EventAt is { } at ? DateTime.SpecifyKind(at, DateTimeKind.Utc) : null };
         if (r.DateMode == OutingDateModes.Rough)
             return new OutingWhenDto { Mode = OutingDateModes.WireRough, Months = r.WindowMonths, WindowUntil = r.WindowUntil };
@@ -942,6 +1033,7 @@ public sealed class OutingFeedReader(
         public DateOnly? WindowUntil { get; set; }
         public DateTime? EventAt { get; set; }
         public string? PlaceName { get; set; }
+        public string? MeetName { get; set; }
         public short? Seats { get; set; }
         public short? MemberCount { get; set; }
         public string? JoinGender { get; set; }
@@ -990,6 +1082,10 @@ public enum FeedShape
     EventsDistrict,
     AllAround,
     EventsNewest,
+    RidesAll,
+    RidesCity,
+    RidesDistrict,
+    AllNewest,
 }
 
 public sealed record FeedPageSpec(
@@ -999,7 +1095,7 @@ public sealed record FeedPageSpec(
 {
     public bool HasDates => From is not null && To is not null;
 
-    // The Upcoming and Trending lists: plans only, the same page for every viewer.
+    // The Upcoming (plans and rides) and Trending (plans only) lists, the same page for every viewer.
     public static FeedPageSpec ByStart(string? who, int? days = null)
         => new(FeedShape.AllByStart, OutingFeedKeys.ScopeAll, null, [], who, Days: days);
 
@@ -1029,13 +1125,21 @@ public sealed record FeedPageSpec(
         return q.Sort == FeedSorts.Popular ? Popular(q.Who) : ByStart(q.Who, q.Days);
     }
 
+    // Join a Trip "All": plans and rides of all India and the public events of one district (or none), newest created first.
+    public static FeedPageSpec Newest(string? who, EventScope events)
+        => events.AllEvents
+            ? throw new ArgumentException("The All list holds the events of one district at most.", nameof(events))
+            : new(FeedShape.AllNewest, OutingFeedKeys.ScopeAll, null, [], who, events);
+
     // The page key. A dated key only names the per-process single flight: such a page is never written to the store.
     public string Key(string kind, string? who, string? cursor, int limit) => Shape switch
     {
         FeedShape.AllByStart => OutingFeedKeys.Mixed(FeedSorts.Start, Scope, PlansOnlyKeyPart, who, cursor, limit) + DaysPart,
         FeedShape.AllPopular => OutingFeedKeys.Mixed(FeedSorts.Popular, Scope, PlansOnlyKeyPart, who, cursor, limit),
         FeedShape.AllCity or FeedShape.AllAround => OutingFeedKeys.Mixed(FeedSorts.Start, Scope, Events!.KeyPart, who, cursor, limit) + DatesPart,
+        FeedShape.AllNewest => OutingFeedKeys.Mixed(FeedSorts.New, Scope, Events!.KeyPart, who, cursor, limit),
         FeedShape.EventsDistrict or FeedShape.EventsNewest => OutingFeedKeys.Page(OutingKinds.Event, Scope, who, cursor, limit),
+        FeedShape.RidesAll or FeedShape.RidesCity or FeedShape.RidesDistrict => OutingFeedKeys.Page(OutingKinds.Ride, Scope, who, cursor, limit),
         _ => OutingFeedKeys.Page(kind, Scope, who, cursor, limit),
     };
 
@@ -1050,10 +1154,21 @@ public sealed record FeedPageSpec(
         => new(FeedShape.EventsNear, OutingFeedKeys.NearScope(q.CityKey!.Value) + ":" + OutingFeedKeys.DistrictScope(district), null,
             nearKeys, q.Who, null, district);
 
-    // The kind=plan shapes.
+    // kind=ride: all India, or one destination city; soonest start first. No district, near, around or dates.
+    public static FeedPageSpec Rides(FeedQuery q)
+        => q.CityKey is { } city
+            ? new FeedPageSpec(FeedShape.RidesCity, OutingFeedKeys.CityScope(city), city, [], q.Who)
+            : new FeedPageSpec(FeedShape.RidesAll, OutingFeedKeys.ScopeAll, null, [], q.Who);
+
+    // "Ride Squads Near You": the public rides that meet in one district, the same page for every viewer of that district.
+    public static FeedPageSpec RidesDistrict(Guid districtId)
+        => new(FeedShape.RidesDistrict, OutingFeedKeys.DistrictScope(districtId), null, [], null, null, districtId);
+
+    // The kind=plan shapes (a ride query is served by Rides).
     public static FeedPageSpec Of(FeedQuery q, IReadOnlyList<long> nearKeys)
     {
         if (q.Kind == OutingKinds.Event) throw new ArgumentException("Events are served by district.", nameof(q));
+        if (q.Kind == OutingKinds.Ride) return Rides(q);
         if (q.Near) return new FeedPageSpec(FeedShape.PlansNear, OutingFeedKeys.NearScope(q.CityKey!.Value), null, nearKeys, q.Who);
         if (q.CityKey is { } city) return new FeedPageSpec(FeedShape.PlansCity, OutingFeedKeys.CityScope(city), city, [], q.Who);
         return q.Who == JoinGenders.Women

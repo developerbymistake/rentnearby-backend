@@ -59,10 +59,10 @@ public sealed record FeedIdPage(IReadOnlyList<Guid> Ids, string? NextCursor)
 // version are the same and it is younger than its reader's age limit.
 public sealed record DestinationMemo(string Counts, string CatalogVersion, long BuiltAtMs, IReadOnlyList<DestinationDto> Items);
 
-// Key family pf2:{kind}:{scope}:{who}:{cursor} (kind p | e; scope all | c{cityKey} | n{cityKey}[:d{districtId}] | r{cityKey} |
+// Key family pf2:{kind}:{scope}:{who}:{cursor} (kind p | e | r; scope all | c{cityKey} | n{cityKey}[:d{districtId}] | r{cityKey} |
 // d{districtId} | latest:{eventScope}; who x | A | M | F; cursor 0 for the first page, else the signed cursor). Bounded: a
 // cursor is signed and only depths 1..5 are stored. Mixed pages: pf2:a:{sort}:{scope}:{eventScope}:{who}:{cursor}; with scope all
-// (Trending, Upcoming) the eventScope part is the constant p (plans only).
+// (Trending, Upcoming) the eventScope part is the constant p (no events: Trending plans only, Upcoming plans and rides).
 // People pools pp:*, destination counts pd:top.
 public static class OutingFeedKeys
 {
@@ -106,7 +106,7 @@ public static class OutingFeedKeys
 
     public static string Page(string kind, string scope, string? who, string? cursor, int limit)
     {
-        var k = kind == OutingKinds.Event ? "e" : "p";
+        var k = kind switch { OutingKinds.Event => "e", OutingKinds.Ride => "r", _ => "p" };
         var w = string.IsNullOrEmpty(who) ? "x" : who;
         var c = string.IsNullOrEmpty(cursor) ? "0" : cursor;
         var key = $"{Prefix}{k}:{scope}:{w}:{c}";

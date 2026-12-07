@@ -118,7 +118,8 @@ public static class TripMyEnquiryHandlers
         var todayIst = TripExecutionRules.TodayIst(now);
         if (trip.Kind == OutingKinds.Event)
             return TripEnquiryHandlers.StayDateRefusal(new TripStayDateError(409, SocialErrorTypes.StayNotForEvents), trip);
-        if (trip.DateMode != OutingDateModes.Exact || trip.StartDate is not { } planStart || trip.EndDate is not { } planEnd)
+        var facts = TripEnquiryHandlers.StayFacts(trip);
+        if (facts.DateMode != OutingDateModes.Exact || facts.Start is not { } planStart || facts.End is not { } planEnd)
             return TripEnquiryHandlers.StayDateRefusal(new TripStayDateError(409, SocialErrorTypes.TripDatesRequired), trip);
         var window = TripStayDates.Window(planStart, planEnd, todayIst);
         var from = checkIn ?? window?.CheckIn ?? planStart;

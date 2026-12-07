@@ -3,7 +3,7 @@ using RentNearBy.Core.Models.Buddy;
 
 namespace RentNearBy.Core.Models.Outings;
 
-// Owner order 2026-12-05: unlike other outing pushes this one names the place (plan) or the title (event); the recipient is a
+// Owner order 2026-12-05: unlike other outing pushes this one names the place (plan, ride destination) or the title (event); the recipient is a
 // friend who can open it. The creator is still named by first name only.
 public static class FriendPostPushCopy
 {
@@ -17,12 +17,18 @@ public static class FriendPostPushCopy
         var first = OutingPushCopy.First(creatorName);
         var isEvent = kind == OutingKinds.Event;
         var named = (isEvent ? title : place)?.Trim();
-        var body = string.IsNullOrEmpty(named)
-            ? isEvent ? $"{first} created a new event." : $"{first} is planning a new trip."
-            : isEvent ? $"{first} created an event: {named}." : $"{first} is planning a trip to {named}.";
+        var (heading, body) = kind switch
+        {
+            OutingKinds.Event => ($"New event from {first}",
+                string.IsNullOrEmpty(named) ? $"{first} created a new event." : $"{first} created an event: {named}."),
+            OutingKinds.Ride => ($"New ride from {first}",
+                string.IsNullOrEmpty(named) ? $"{first} is planning a new bike ride." : $"{first} is planning a bike ride to {named}."),
+            _ => ($"New trip from {first}",
+                string.IsNullOrEmpty(named) ? $"{first} is planning a new trip." : $"{first} is planning a trip to {named}."),
+        };
         return new(
             recipientId, NotificationTypes.FriendNewOuting, Key(creatorId, recipientId, dayIst),
-            isEvent ? $"New event from {first}" : $"New trip from {first}",
+            heading,
             body,
             OutingRoutes.Outing, JsonSerializer.Serialize(new Dictionary<string, string> { ["tripId"] = tripId.ToString() }),
             $"friendnew:{tripId:N}", Expires: Life);

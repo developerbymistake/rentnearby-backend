@@ -3,7 +3,7 @@ using RentNearBy.Core.Interfaces.Outings;
 namespace RentNearBy.Core.Interfaces.Social;
 
 // The seeker's plan numbers and switches (SeekerPlanKeys), with what the limit sheet needs beside them.
-// Plans / Events = OPEN owned outings allowed at one time; FreePlans .. PaidEvents = the two catalog values of each key;
+// Plans / Events / Rides = OPEN owned outings allowed at one time; FreePlans .. PaidRides = the two catalog values of each key;
 // PlanState = an OwnerPlanCardStates value; EndsAt = when the entitlement ends (null on Free).
 public sealed record SeekerLimits(
     bool IsPlus,
@@ -24,13 +24,31 @@ public sealed record SeekerLimits(
     int FreePlans,
     int PaidPlans,
     int FreeEvents,
-    int PaidEvents)
+    int PaidEvents,
+    int Rides = 0,
+    int FreeRides = 0,
+    int PaidRides = 0)
 {
-    public int Limit(string kind) => kind == RentNearBy.Core.Models.Outings.OutingKinds.Event ? Events : Plans;
+    public int Limit(string kind) => kind switch
+    {
+        RentNearBy.Core.Models.Outings.OutingKinds.Event => Events,
+        RentNearBy.Core.Models.Outings.OutingKinds.Ride => Rides,
+        _ => Plans,
+    };
 
-    public int FreeLimit(string kind) => kind == RentNearBy.Core.Models.Outings.OutingKinds.Event ? FreeEvents : FreePlans;
+    public int FreeLimit(string kind) => kind switch
+    {
+        RentNearBy.Core.Models.Outings.OutingKinds.Event => FreeEvents,
+        RentNearBy.Core.Models.Outings.OutingKinds.Ride => FreeRides,
+        _ => FreePlans,
+    };
 
-    public int PaidLimit(string kind) => kind == RentNearBy.Core.Models.Outings.OutingKinds.Event ? PaidEvents : PaidPlans;
+    public int PaidLimit(string kind) => kind switch
+    {
+        RentNearBy.Core.Models.Outings.OutingKinds.Event => PaidEvents,
+        RentNearBy.Core.Models.Outings.OutingKinds.Ride => PaidRides,
+        _ => PaidPlans,
+    };
 }
 
 // Scoped. ONE entitlement SQL per request: the first read is kept in a field of the scoped instance (a memo, not a cache),

@@ -28,8 +28,8 @@ public class OutingIndexModelTests
         [
             "ix_trips_active_ends", "ix_trips_compaction", "ix_trips_deleted", "ix_trips_feed_at", "ix_trips_feed_city_at",
             "ix_trips_feed_city_events", "ix_trips_feed_city_plans", "ix_trips_feed_district_events", "ix_trips_feed_district_new_events",
-            "ix_trips_feed_new", "ix_trips_feed_new_events", "ix_trips_feed_plans",
-            "ix_trips_feed_popular", "ix_trips_feed_women", "ix_trips_friend_notify_pending", "ix_trips_friends_open", "ix_trips_locked_owner", "ix_trips_nearby_pending", "ix_trips_owner_active",
+            "ix_trips_feed_district_rides", "ix_trips_feed_new", "ix_trips_feed_new_events", "ix_trips_feed_new_outings", "ix_trips_feed_plans",
+            "ix_trips_feed_popular", "ix_trips_feed_rides", "ix_trips_feed_women", "ix_trips_friend_notify_pending", "ix_trips_friends_open", "ix_trips_locked_owner", "ix_trips_nearby_pending", "ix_trips_owner_active",
             "ix_trips_owner_client", "ix_trips_owner_created", "ix_trips_owner_list", "ix_trips_owner_past", "ix_trips_startdate",
             "ux_trips_invite_code",
         ];
@@ -62,6 +62,17 @@ public class OutingIndexModelTests
         Assert.Equal(new[] { "CreatedAt", "Id" }, Columns(ix));
         Assert.Equal(new[] { true, true }, Descending(ix));
         Assert.Equal($"\"Kind\" = 'P' AND {Feed}", ix.GetFilter());
+        Assert.Equal(FeedInclude, Include(ix));
+    }
+
+    // Join a Trip "All": plans and rides newest created first, index only.
+    [Fact]
+    public void FeedNewOutings_IsNewestFirst_PlansAndRides_IndexOnly()
+    {
+        var ix = Index<Trip>("ix_trips_feed_new_outings");
+        Assert.Equal(new[] { "CreatedAt", "Id" }, Columns(ix));
+        Assert.Equal(new[] { true, true }, Descending(ix));
+        Assert.Equal($"\"Kind\" <> 'E' AND {Feed}", ix.GetFilter());
         Assert.Equal(FeedInclude, Include(ix));
     }
 
@@ -136,12 +147,12 @@ public class OutingIndexModelTests
     }
 
     [Fact]
-    public void FeedAtIndex_IsSoonestFirst_PlansOnly_IndexOnly()
+    public void FeedAtIndex_IsSoonestFirst_PlansAndRides_IndexOnly()
     {
         var ix = Index<Trip>("ix_trips_feed_at");
         Assert.Equal(new[] { "FeedAt", "Id" }, Columns(ix));
         Assert.Equal(new[] { false, false }, Descending(ix));
-        Assert.Equal($"\"Kind\" = 'P' AND {Feed}", ix.GetFilter());
+        Assert.Equal($"\"Kind\" <> 'E' AND {Feed}", ix.GetFilter());
         Assert.Equal(MixedInclude, Include(ix));
     }
 
@@ -186,6 +197,26 @@ public class OutingIndexModelTests
     }
 
     [Fact]
+    public void FeedRides_IsSoonestFirst_RidesOnly_IndexOnly()
+    {
+        var ix = Index<Trip>("ix_trips_feed_rides");
+        Assert.Equal(new[] { "EventAt", "Id" }, Columns(ix));
+        Assert.Equal(new[] { false, false }, Descending(ix));
+        Assert.Equal($"\"Kind\" = 'R' AND {Feed}", ix.GetFilter());
+        Assert.Equal(FeedInclude, Include(ix));
+    }
+
+    [Fact]
+    public void FeedDistrictRides_IsDistrictThenSoonest_RidesOnly()
+    {
+        var ix = Index<Trip>("ix_trips_feed_district_rides");
+        Assert.Equal(new[] { "DistrictId", "EventAt", "Id" }, Columns(ix));
+        Assert.Equal(new[] { false, false, false }, Descending(ix));
+        Assert.Equal($"\"Kind\" = 'R' AND \"DistrictId\" IS NOT NULL AND {Feed}", ix.GetFilter());
+        Assert.Equal(FeedInclude, Include(ix));
+    }
+
+    [Fact]
     public void NoFeedIndex_RepeatsAKeyColumnInItsInclude()
     {
         foreach (var ix in Entity<Trip>().GetIndexes().Where(i => i.GetDatabaseName()!.StartsWith("ix_trips_feed_", StringComparison.Ordinal)))
@@ -199,7 +230,7 @@ public class OutingIndexModelTests
                  {
                      "ix_trips_feed_city_plans", "ix_trips_feed_plans", "ix_trips_feed_city_events", "ix_trips_feed_women", "ix_trips_nearby_pending",
                      "ix_trips_feed_at", "ix_trips_feed_city_at", "ix_trips_feed_popular", "ix_trips_feed_district_events", "ix_trips_feed_new_events",
-                     "ix_trips_feed_new",
+                     "ix_trips_feed_new", "ix_trips_feed_rides", "ix_trips_feed_district_rides", "ix_trips_feed_new_outings",
                  })
         {
             var filter = Index<Trip>(name).GetFilter()!;
@@ -289,8 +320,8 @@ public class OutingIndexModelTests
         string[] expected =
         [
             "ck_trips_citykey_positive", "ck_trips_coords", "ck_trips_delete_alone", "ck_trips_event", "ck_trips_invite_uses",
-            "ck_trips_joingender", "ck_trips_kind", "ck_trips_members", "ck_trips_owner", "ck_trips_party", "ck_trips_plan_dates",
-            "ck_trips_seats", "ck_trips_state", "ck_trips_state_times", "ck_trips_title", "ck_trips_visibility",
+            "ck_trips_joingender", "ck_trips_kind", "ck_trips_meet", "ck_trips_members", "ck_trips_owner", "ck_trips_party", "ck_trips_plan_dates",
+            "ck_trips_ride", "ck_trips_seats", "ck_trips_state", "ck_trips_state_times", "ck_trips_title", "ck_trips_visibility",
         ];
         Assert.Equal(expected, CheckNames<Trip>());
     }
@@ -298,7 +329,7 @@ public class OutingIndexModelTests
     [Fact]
     public void Trips_CheckSql()
     {
-        Assert.Equal("\"Kind\" IN ('P', 'E')", Check<Trip>("ck_trips_kind"));
+        Assert.Equal("\"Kind\" IN ('P', 'E', 'R')", Check<Trip>("ck_trips_kind"));
         Assert.Equal("\"State\" IN ('A', 'C', 'D')", Check<Trip>("ck_trips_state"));
         Assert.Equal("\"Visibility\" IN ('P', 'F', 'I')", Check<Trip>("ck_trips_visibility"));
         Assert.Equal("\"JoinGender\" IN ('A', 'M', 'F')", Check<Trip>("ck_trips_joingender"));
@@ -324,6 +355,22 @@ public class OutingIndexModelTests
         Assert.StartsWith("\"Kind\" <> 'E' OR (", ev);
         Assert.Contains("\"EventAt\" IS NOT NULL AND \"PlaceName\" IS NOT NULL AND \"PlaceLatitude\" IS NOT NULL AND \"PlaceLongitude\" IS NOT NULL", ev);
         Assert.Contains("\"DateMode\" IS NULL AND \"StartDate\" IS NOT NULL AND \"EndDate\" = \"StartDate\"", ev);
+
+        var ride = Check<Trip>("ck_trips_ride");
+        Assert.Equal(
+            "\"Kind\" <> 'R' OR (\"EventAt\" IS NOT NULL AND \"DateMode\" IS NULL AND \"StartDate\" IS NOT NULL AND \"EndDate\" = \"StartDate\""
+            + " AND \"WindowMonths\" IS NULL AND \"WindowUntil\" IS NULL"
+            + " AND \"MeetName\" IS NOT NULL AND \"MeetLandmark\" IS NOT NULL AND \"MeetLatitude\" IS NOT NULL AND \"MeetLongitude\" IS NOT NULL"
+            + " AND ((\"PlaceName\" IS NULL AND \"PlaceLatitude\" IS NULL AND \"PlaceLongitude\" IS NULL)"
+            + " OR (\"PlaceName\" IS NOT NULL AND \"PlaceLatitude\" IS NOT NULL AND \"PlaceLongitude\" IS NOT NULL"
+            + " AND \"PlaceRef\" IS NOT NULL AND starts_with(\"PlaceRef\", 'spot:'))))",
+            ride);
+        Assert.Equal(
+            "\"Kind\" = 'R' OR (\"MeetName\" IS NULL AND \"MeetDetail\" IS NULL AND \"MeetLandmark\" IS NULL AND \"MeetLatitude\" IS NULL AND \"MeetLongitude\" IS NULL)",
+            Check<Trip>("ck_trips_meet"));
+        var coords = Check<Trip>("ck_trips_coords");
+        Assert.Contains("(\"MeetLatitude\" IS NULL OR \"MeetLatitude\" BETWEEN -90 AND 90)", coords);
+        Assert.Contains("(\"MeetLongitude\" IS NULL OR \"MeetLongitude\" BETWEEN -180 AND 180)", coords);
     }
 
     [Fact]
@@ -341,7 +388,8 @@ public class OutingIndexModelTests
         [
             "Id", "OwnerUserId", "Kind", "State", "Visibility", "JoinGender", "Title", "About", "CityKey", "CityName", "StateName",
             "CityLatitude", "CityLongitude", "DistrictId", "DateMode", "StartDate", "EndDate", "WindowMonths", "WindowUntil", "EventAt",
-            "PlaceName", "PlaceDetail", "PlaceRef", "PlaceLatitude", "PlaceLongitude", "EndsAt", "FeedAt", "Seats", "MemberCount", "Adults",
+            "PlaceName", "PlaceDetail", "PlaceRef", "PlaceLatitude", "PlaceLongitude",
+            "MeetName", "MeetDetail", "MeetLandmark", "MeetLatitude", "MeetLongitude", "EndsAt", "FeedAt", "Seats", "MemberCount", "Adults",
             "Children",
             "InviteCode", "InviteCodeExpiresAt", "InviteLinkUses", "ClientTripId", "EditVersion", "PlacesVersion", "LockedAt",
             "HiddenByAdminAt", "NearbyNotifiedAt", "FriendsNotifiedAt", "CompletedAt", "DeletedAt", "CompletionCountedAt", "MutedAt", "ArchivedAt", "SummaryJson",
@@ -366,6 +414,12 @@ public class OutingIndexModelTests
         Assert.Equal("smallint", e.FindProperty("InviteLinkUses")!.GetColumnType());
         Assert.Equal("date", e.FindProperty("StartDate")!.GetColumnType());
         Assert.Equal("date", e.FindProperty("WindowUntil")!.GetColumnType());
+        Assert.Equal(120, e.FindProperty("MeetName")!.GetMaxLength());
+        Assert.Equal(120, e.FindProperty("MeetDetail")!.GetMaxLength());
+        Assert.Equal(120, e.FindProperty("MeetLandmark")!.GetMaxLength());
+        Assert.True(e.FindProperty("MeetName")!.IsNullable);
+        Assert.True(e.FindProperty("MeetLatitude")!.IsNullable);
+        Assert.True(e.FindProperty("MeetLongitude")!.IsNullable);
         Assert.True(e.FindProperty("OwnerUserId")!.IsNullable);
         Assert.False(e.FindProperty("EndsAt")!.IsNullable);
         Assert.False(e.FindProperty("InviteCodeExpiresAt")!.IsNullable);

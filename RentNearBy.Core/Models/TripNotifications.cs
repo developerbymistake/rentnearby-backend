@@ -34,6 +34,15 @@ public static class TripNotifications
         Host(e, ctx, NotificationTypes.TripTravellerCancelled, "Booking cancelled",
             $"{Name(ctx.TravellerName, "A guest")} cancelled {Dates(e)}.", OwnerList(e, ctx));
 
+    // Same type and route; the trip dates moved (a plan date edit or a ride day edit) and this unconfirmed row fell outside them.
+    public static NotificationEvent TripEnquiryClosedByDateChange(TripEnquiry e, TripPushContext ctx)
+    {
+        var n = TripTravellerCancelled(e, ctx);
+        n.Title = (e.IsUrgent ? UrgentPrefix : string.Empty) + "Enquiry closed";
+        n.Body = $"{Name(ctx.TravellerName, "The guest")} changed the trip dates. {Dates(e)} is no longer needed.";
+        return n;
+    }
+
     // ── traveller side ───────────────────────────────────────────────────────
 
     public static NotificationEvent TripOfferReceived(TripEnquiry e, TripPushContext ctx) =>
@@ -468,15 +477,33 @@ public static class TripReminderNotifications
         _ => $"{City(city)} in {daysLeft} days",
     };
 
-    public const string TodayTitle = "Your trip starts today", EventTodayTitle = "Your event is today";
+    public const string TodayTitle = "Your trip starts today", EventTodayTitle = "Your event is today", RideTodayTitle = "Your ride is today";
+
+    public static string TodayTitleOf(string kind) => kind switch
+    {
+        Outings.OutingKinds.Event => EventTodayTitle,
+        Outings.OutingKinds.Ride => RideTodayTitle,
+        _ => TodayTitle,
+    };
 
     public static NotificationEvent StartsToday(Guid userId, Guid tripId, string body, string title = TodayTitle) =>
         Build(userId, NotificationTypes.TripStartsToday, title, body, tripId);
 
     // Joined members of a plan or event: same types and days as the owner, their own line (eventKind = the trip is an event).
-    public static string MemberStartsInBody(bool eventKind) => eventKind ? "An event you joined starts soon." : "A plan you joined starts soon.";
+    public static string MemberStartsInBody(bool eventKind) => MemberStartsInBody(eventKind ? Outings.OutingKinds.Event : Outings.OutingKinds.Plan);
 
-    public static string MemberTodayBody(bool eventKind) => eventKind ? "An event you joined starts today." : "A plan you joined starts today.";
+    public static string MemberTodayBody(bool eventKind) => MemberTodayBody(eventKind ? Outings.OutingKinds.Event : Outings.OutingKinds.Plan);
+
+    public static string MemberStartsInBody(string kind) => $"{Joined(kind)} starts soon.";
+
+    public static string MemberTodayBody(string kind) => $"{Joined(kind)} starts today.";
+
+    private static string Joined(string kind) => kind switch
+    {
+        Outings.OutingKinds.Event => "An event you joined",
+        Outings.OutingKinds.Ride => "A ride you joined",
+        _ => "A plan you joined",
+    };
 
     // The 15 and 7 day pushes and the owner's 3 day body (trip reminders contract 3.3). Like every date reminder they name no
     // title, city or date of the plan. stay is null for an event (events have no stay).
@@ -484,26 +511,41 @@ public static class TripReminderNotifications
         Build(userId, type, title, body, tripId);
 
     // daysLeft is always the real number of days, so a late run never says a stale "in 15 days".
-    public static string FirstTitle(bool eventKind, int daysLeft) => $"Your {(eventKind ? "event" : "trip")} is in {daysLeft} days";
+    public static string FirstTitle(bool eventKind, int daysLeft) => FirstTitle(eventKind ? Outings.OutingKinds.Event : Outings.OutingKinds.Plan, daysLeft);
+
+    public static string FirstTitle(string kind, int daysLeft) => kind switch
+    {
+        Outings.OutingKinds.Event => $"Your event is in {daysLeft} days",
+        Outings.OutingKinds.Ride => $"Your ride is in {daysLeft} days",
+        _ => $"Your trip is in {daysLeft} days",
+    };
 
     public static string SecondTitle(int daysLeft) => $"{daysLeft} days to go";
 
     // A member is told to find his own, whatever anyone else has done.
-    public static string MemberFirstBody(bool eventKind) => eventKind ? "Find your taxi." : "Find your stay and taxi.";
+    public static string MemberFirstBody(bool eventKind) => MemberFirstBody(eventKind ? Outings.OutingKinds.Event : Outings.OutingKinds.Plan);
 
-    // The owner's 15 day body; null when nothing is missing.
-    public static string? FirstOwnerBody(Outings.ArrangePart? stay, Outings.ArrangePart taxi) => Missing(stay, taxi, x => $"Find your {x}.");
+    // An event has no stay, a ride has no taxi.
+    public static string MemberFirstBody(string kind) => kind switch
+    {
+        Outings.OutingKinds.Event => "Find your taxi.",
+        Outings.OutingKinds.Ride => "Find your stay.",
+        _ => "Find your stay and taxi.",
+    };
+
+    // The owner's 15 day body; null when nothing is missing. stay null = an event, taxi null = a ride.
+    public static string? FirstOwnerBody(Outings.ArrangePart? stay, Outings.ArrangePart? taxi) => Missing(stay, taxi, x => $"Find your {x}.");
 
     // The owner's 7 and 3 day body; null when nothing is missing.
-    public static string? StillMissingBody(Outings.ArrangePart? stay, Outings.ArrangePart taxi)
+    public static string? StillMissingBody(Outings.ArrangePart? stay, Outings.ArrangePart? taxi)
         => Missing(stay, taxi, x => $"{char.ToUpperInvariant(x[0])}{x[1..]} not picked yet.");
 
-    private static string? Missing(Outings.ArrangePart? stay, Outings.ArrangePart taxi, Func<string, string> notPicked)
+    private static string? Missing(Outings.ArrangePart? stay, Outings.ArrangePart? taxi, Func<string, string> notPicked)
     {
         string? Words(Func<string, bool> state)
         {
             var hasStay = stay is not null && state(stay.State);
-            var hasTaxi = state(taxi.State);
+            var hasTaxi = taxi is not null && state(taxi.State);
             return hasStay && hasTaxi ? "stay and taxi" : hasStay ? "stay" : hasTaxi ? "taxi" : null;
         }
 

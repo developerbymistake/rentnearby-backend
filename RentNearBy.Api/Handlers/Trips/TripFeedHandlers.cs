@@ -12,11 +12,14 @@ using static RentNearBy.Api.Extensions.ApiResults;
 
 namespace RentNearBy.Api.Handlers.Trips;
 
-// GET /trips/feed?kind=plan|event|all&sort=new|start|popular&cityKey&districtId&from&to&who=A|M|F&near=true&around=true&days&cursor&limit. Seeker
+// GET /trips/feed?kind=plan|event|ride|all&sort=new|start|popular&cityKey&districtId&from&to&who=A|M|F&near=true&around=true&days&cursor&limit. Seeker
 // only. Events need cityKey (listed by that city's district; another district than the caller's own needs travel mode) or
 // districtId (same rule); near needs cityKey (the centre) and Plus near me; all = plans and the events the caller may see, never
-// refused. around = "Near <City>" (kind=all + cityKey): the other catalog cities around it, free for everyone.
+// refused. ride = bike rides of all India (or of one destination cityKey), soonest start first; sort start only, never
+// districtId, near, around, from / to or days. around = "Near <City>" (kind=all + cityKey): the other catalog cities around it, free for everyone.
 // days (kind=all, sort=start, no city) = only what starts before 00:00 IST of today + days, open-date plans left out.
+// kind=all&sort=new = the Join a Trip "All" list: plans and rides of all India and the public events of the kind=event area of cityKey
+// (no cityKey or no stored event city = none), newest created first; never near, around, from / to or days. It answers like kind=event.
 // sort=popular and around page 20 at a time (a larger limit is accepted and served as 20). No text search on the server. The first page carries a weak ETag (304 on If-None-Match). One fixed-window
 // read counter per user per minute (IReadLimiter: the per-instance bucket answers while Redis is down).
 public static class TripFeedHandlers
@@ -41,9 +44,11 @@ public static class TripFeedHandlers
         if (!outcome.Ok) return SocialHttp.Error(outcome.ErrorType!, outcome.ErrorData);
         var page = outcome.Page!;
         var firstPage = parsed.Query!.Cursor is null && parsed.Query.Position is null;
-        if (parsed.Query.Kind != OutingKinds.Event) return Answer(http, page, firstPage);
+        if (!CarriesDistrict(parsed.Query)) return Answer(http, page, firstPage);
         return Answer(http, new EventFeedPageDto { Items = page.Items, NextCursor = page.NextCursor, District = outcome.District }, firstPage);
     }
+
+    private static bool CarriesDistrict(FeedQuery q) => q.Kind == OutingKinds.Event || (q.Kind == FeedKinds.WireAll && q.Sort == FeedSorts.New);
 
     private static IResult Answer<T>(HttpContext http, T body, bool firstPage)
     {
@@ -80,14 +85,15 @@ public static class TripFeedHandlers
             var allowed = k switch
             {
                 OutingKinds.Plan => sort == FeedSorts.New,
-                OutingKinds.Event => sort == FeedSorts.Start,
-                _ => sort == FeedSorts.Start || (sort == FeedSorts.Popular && cityKey is null),
+                OutingKinds.Event or OutingKinds.Ride => sort == FeedSorts.Start,
+                _ => sort == FeedSorts.Start || sort == FeedSorts.New || (sort == FeedSorts.Popular && cityKey is null),
             };
             if (!allowed) return Invalid("sort");
             s = sort;
         }
         if (all) s ??= FeedSorts.Start;
         var popular = s == FeedSorts.Popular;
+        var newest = all && s == FeedSorts.New;
 
         if (cityKey is <= 0) return Invalid("cityKey");
         string? w = null;
@@ -97,7 +103,7 @@ public static class TripFeedHandlers
             w = who;
         }
         var n = near == true;
-        if (n && all) return Invalid("near");
+        if (n && (all || k == OutingKinds.Ride)) return Invalid("near");
 
         Guid? district = null;
         if (!string.IsNullOrEmpty(districtId))
@@ -111,12 +117,12 @@ public static class TripFeedHandlers
         if (k == OutingKinds.Event && cityKey is null && district is null) return Invalid("cityKey");
 
         var a = around == true;
-        if (a && (!all || cityKey is null || n || popular)) return Invalid("around");
+        if (a && (!all || cityKey is null || n || popular || newest)) return Invalid("around");
 
         DateOnly? f = null, t = null;
         if (!string.IsNullOrEmpty(from) || !string.IsNullOrEmpty(to))
         {
-            if (!all || cityKey is null) return Invalid(!string.IsNullOrEmpty(from) ? "from" : "to");
+            if (!all || cityKey is null || newest) return Invalid(!string.IsNullOrEmpty(from) ? "from" : "to");
             if (!TryDay(from, out var fd)) return Invalid("from");
             if (!TryDay(to, out var td)) return Invalid("to");
             var day = today ?? IstTime.TodayIst(DateTime.UtcNow);

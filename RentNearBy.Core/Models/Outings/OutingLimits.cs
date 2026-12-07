@@ -56,6 +56,19 @@ public static class OutingLimits
     public const int PlaceCategoryMax = 24;
     public const int PlaceImageUrlMax = 400;
 
+    // Bike ride meeting point (D4); the box is mainland India and its islands.
+    public const int MeetNameMin = 2;
+    public const int MeetNameMax = 120;
+    public const int MeetDetailMax = 120;
+    public const int MeetLandmarkMin = 3;
+    public const int MeetLandmarkMax = 120;
+    public const double IndiaLatMin = 6.0;
+    public const double IndiaLatMax = 37.6;
+    public const double IndiaLngMin = 68.0;
+    public const double IndiaLngMax = 97.5;
+    // A ride has one date: its stay ask is one night (check-in = ride day).
+    public const int RideStayNights = 1;
+
     public const int FeedbackMin = 10;
     public const int FeedbackMax = 2000;
     public const int FeedbackEveryDays = 7;
@@ -73,6 +86,9 @@ public static class OutingLimits
     public const int LatestEventsMax = 5;
     // Latest event ids that get a card at once; the rest of the page only when blocked ones leave fewer than LatestEventsMax.
     public const int LatestEventsFirstRead = 2 * LatestEventsMax;
+    // "Ride Squads Near You" of Explore home (own district, soonest start first).
+    public const int RideSquadsMax = LatestEventsMax;
+    public const int RideSquadsFirstRead = 2 * RideSquadsMax;
     public const int RecommendedMin = 1;
     public const int RecommendedHomeMax = 5;
     public const int RecommendedPoolMax = 200;

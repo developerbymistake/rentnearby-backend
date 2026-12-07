@@ -863,13 +863,7 @@ public static class TripEnquiryHandlers
 
     // Same type and route; the trip dates moved and this unconfirmed row fell outside them.
     internal static NotificationEvent EnquiryClosedByDateChange(TripEnquiry e, TripPushContext ctx)
-    {
-        var n = TripNotifications.TripTravellerCancelled(e, ctx);
-        var who = string.IsNullOrWhiteSpace(ctx.TravellerName) ? "The guest" : ctx.TravellerName.Trim();
-        n.Title = (e.IsUrgent ? "Urgent · " : string.Empty) + "Enquiry closed";
-        n.Body = $"{who} changed the trip dates. {TripNotifications.Dates(e)} is no longer needed.";
-        return n;
-    }
+        => TripNotifications.TripEnquiryClosedByDateChange(e, ctx);
 
     // Same type and route; the trip got fewer days and this unconfirmed row has a night past the new end.
     internal static NotificationEvent EnquiryClosedByDaysCut(TripEnquiry e, TripPushContext ctx)
@@ -1269,7 +1263,7 @@ public static class TripEnquiryHandlers
 
         var now = DateTime.UtcNow;
         var trip = await db.Trips.AsNoTracking().Where(t => t.Id == tripId)
-            .Select(t => new { t.StartDate, t.EndDate }).FirstOrDefaultAsync();
+            .Select(t => new { t.StartDate, EndDate = TripStayDates.StayEnd(t.Kind, t.StartDate, t.EndDate) }).FirstOrDefaultAsync();
         if (trip?.StartDate is not { } start || trip.EndDate is not { } end) return Closed("This enquiry is closed.");
         // A stay already running keeps its past check-in; only a moved check-in or a check-out in the past is refused.
         var todayIst = TripExecutionRules.TodayIst(now);
@@ -1409,7 +1403,7 @@ public static class TripEnquiryHandlers
     private static async Task<(DateOnly? Start, DateOnly? End)> TripDatesAsync(ApplicationDbContext db, Guid? tripId)
     {
         if (tripId is not { } id) return (null, null);
-        var row = await db.Trips.AsNoTracking().Where(t => t.Id == id).Select(t => new { t.StartDate, t.EndDate }).FirstOrDefaultAsync();
+        var row = await db.Trips.AsNoTracking().Where(t => t.Id == id).Select(t => new { t.StartDate, EndDate = TripStayDates.StayEnd(t.Kind, t.StartDate, t.EndDate) }).FirstOrDefaultAsync();
         return (row?.StartDate, row?.EndDate);
     }
 
@@ -1764,7 +1758,7 @@ public static class TripEnquiryHandlers
         => ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: OpenUniqueIndex };
 
     public static TripStayFacts StayFacts(Trip trip)
-        => new(trip.Kind, trip.DateMode, trip.StartDate, trip.EndDate, trip.WindowMonths);
+        => TripStayFacts.Of(trip.Kind, trip.DateMode, trip.StartDate, trip.EndDate, trip.WindowMonths);
 
     // 07 D14: rough dates = 409 TripDatesRequired {dateMode:"rough", windowMonths} (the app opens travel details once).
     public static IResult StayDateRefusal(TripStayDateError error, Trip trip)

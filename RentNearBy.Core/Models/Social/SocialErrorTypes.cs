@@ -45,6 +45,7 @@ public static class SocialErrorTypes
     // LimitData.
     public const string PlanLimitReached = "PlanLimitReached";
     public const string EventLimitReached = "EventLimitReached";
+    public const string RideLimitReached = "RideLimitReached";
     // OWNER only: {kind, canUpgrade, planState, lockReason}.
     public const string ItemLockedByPlan = "ItemLockedByPlan";
     // Every non-owner on a locked outing; the body has no billing word.
@@ -73,6 +74,7 @@ public static class SocialErrorTypes
     public const string TripDatesLocked = "TripDatesLocked";
     public const string EventTooSoon = "EventTooSoon";
     public const string StayNotForEvents = "StayNotForEvents";
+    public const string TaxiNotForRides = "TaxiNotForRides";
     public const string TripNotPostable = "TripNotPostable";
     public const string TripArchived = RentNearBy.Core.Models.TripErrorTypes.TripArchived;
     public const string CouldNotAdd = "CouldNotAdd";
@@ -149,6 +151,7 @@ public static class SocialErrorTypes
 
         [PlanLimitReached] = (409, "You have reached your plans limit."),
         [EventLimitReached] = (409, "You have reached your events limit."),
+        [RideLimitReached] = (409, "You have reached your rides limit."),
         [ItemLockedByPlan] = (409, "This is locked. Subscribe to unlock it, or delete it."),
         [OutingReadOnly] = (409, ReadOnlyMessage),
         [OutingHidden] = (409, "This is not available right now."),
@@ -172,6 +175,7 @@ public static class SocialErrorTypes
         [DayInPast] = (409, "This date has passed."),
         [EventTooSoon] = (409, "This event starts too soon for a taxi."),
         [StayNotForEvents] = (409, "Stays are for plans, not events."),
+        [TaxiNotForRides] = (409, "Taxi is not available for a bike ride."),
         [TripNotPostable] = (409, "This trip is complete."),
         [TripArchived] = (409, RentNearBy.Core.Models.TripArchive.ArchivedMessage),
         [CouldNotAdd] = (409, "This person cannot join right now."),
@@ -201,12 +205,12 @@ public static class SocialErrorTypes
         [SeekerOnly] = 403, [ProfileRequired] = 403, [GenderRuleRefused] = 403, [PlusRequired] = 403, [SocialOnHold] = 403,
         [FriendRequestsOnHold] = 403, [NotTripOwner] = 403, [IdentityLocked] = 403,
         [TripNotFound] = 404, [PersonNotFound] = 404,
-        [PlanLimitReached] = 409, [EventLimitReached] = 409, [ItemLockedByPlan] = 409, [OutingReadOnly] = 409, [OutingHidden] = 409,
+        [PlanLimitReached] = 409, [EventLimitReached] = 409, [RideLimitReached] = 409, [ItemLockedByPlan] = 409, [OutingReadOnly] = 409, [OutingHidden] = 409,
         [TripNotStarted] = 409, [TripCompleted] = 409, [LocationRequired] = 409, [TripVersionConflict] = 409,
         [SeatsBelowJoined] = 409, [RemoveMembersFirst] = 409, [UseJoinRequest] = 409, [TripFull] = 409, [TripRequestsFull] = 409,
         [AlreadyMember] = 409, [AlreadyRequested] = 409, [AskAgainLater] = 409, [CannotRejoin] = 409, [JoinClosed] = 409,
         [JoinRequestGone] = 409, [TripGenderMismatch] = 409, [TripDatesLocked] = 409, [PlanLocked] = 409,
-        [TripDatesRequired] = 409, [DayInPast] = 409, [EventTooSoon] = 409, [StayNotForEvents] = 409, [TripHasOpenBalances] = 409,
+        [TripDatesRequired] = 409, [DayInPast] = 409, [EventTooSoon] = 409, [StayNotForEvents] = 409, [TaxiNotForRides] = 409, [TripHasOpenBalances] = 409,
         [FriendErrorTypes.AlreadyFriends] = 409, [FriendErrorTypes.FriendWaitingLimit] = 409,
         [FriendErrorTypes.FriendResendCooldown] = 409, [FriendLimit] = 409, [FriendErrorTypes.CannotAddNow] = 409,
         [FriendErrorTypes.RequestEnded] = 409,
@@ -232,5 +236,5 @@ public static class SocialErrorTypes
 
     // A plan cap answered with the limit sheet (409 LimitData) or with a Plus prompt (429).
     public static bool IsCap(string type)
-        => type is PlanLimitReached or EventLimitReached or JoinRequestLimit or NewChatLimit or FriendErrorTypes.FriendDailyLimit;
+        => type is PlanLimitReached or EventLimitReached or RideLimitReached or JoinRequestLimit or NewChatLimit or FriendErrorTypes.FriendDailyLimit;
 }

@@ -32,9 +32,14 @@
   "maxFriends": 500,
   "maxWaitingSent": 20,
   "maxPendingReceived": 100,
+  "meetNameMin": 2,
+  "meetNameMax": 120,
+  "meetLandmarkMin": 3,
+  "meetLandmarkMax": 120,
   "kinds": [
     "plan",
-    "event"
+    "event",
+    "ride"
   ],
   "visibilities": [
     "public",
@@ -73,11 +78,15 @@
   ],
   "seekerKeys": {
     "SeekerPlans": {
-      "free": 4,
-      "plus": 10
+      "free": 3,
+      "plus": 6
     },
     "SeekerEvents": {
-      "free": 2,
+      "free": 3,
+      "plus": 6
+    },
+    "SeekerRides": {
+      "free": 3,
       "plus": 6
     },
     "SeekerFriendRequestsPerDay": {

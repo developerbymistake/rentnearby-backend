@@ -1,0 +1,19 @@
+{
+  "clientTripId": "8a0f2f1e-2b7c-4a55-9d33-0f3f1e2b7c4a",
+  "kind": "ride",
+  "title": "Sunrise ride to Mukteshwar",
+  "about": "Easy pace, tea stop on the way.",
+  "seats": 11,
+  "joinGender": "A",
+  "visibility": "public",
+  "cityKey": 210000123,
+  "eventAt": "2026-12-12T06:00:00+05:30",
+  "spotId": "s-123",
+  "meet": {
+    "name": "Tallital Boat Club, Nainital",
+    "detail": "Nainital district",
+    "landmark": "In front of the boat club gate",
+    "latitude": 29.38,
+    "longitude": 79.46
+  }
+}

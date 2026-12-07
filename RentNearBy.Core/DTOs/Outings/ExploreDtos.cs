@@ -40,6 +40,8 @@ public class ExploreHomeDto
     public IReadOnlyList<PersonCardDto> Travellers { get; set; } = [];
     public IReadOnlyList<OutingCardDto> Trending { get; set; } = [];
     public IReadOnlyList<OutingCardDto> LatestEvents { get; set; } = [];
+    // Public rides that meet in the viewer's own district, soonest start first (at most 5), plus his friends', invited and own ones there.
+    public IReadOnlyList<OutingCardDto> RideSquads { get; set; } = [];
     public IReadOnlyList<OutingCardDto> Upcoming { get; set; } = [];
     public IReadOnlyList<DestinationDto> Destinations { get; set; } = [];
 }

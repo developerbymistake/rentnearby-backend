@@ -45,6 +45,7 @@ public class SocialLimitsDto
 {
     public ItemLimitDto Plans { get; set; } = new();
     public ItemLimitDto Events { get; set; } = new();
+    public ItemLimitDto Rides { get; set; } = new();
     public LimitUseDto JoinRequests { get; set; } = new();
     public string PlanState { get; set; } = string.Empty;
     public bool GenderOnlyTrips { get; set; }
@@ -66,7 +67,7 @@ public class ChatUnreadDto
 }
 
 // /social/me.counts. friends = the stored FriendCount; friendRequests = received and pending; joinRequests = waiting on my
-// outings (capped at 100); invites = waiting for me; profileViews = views of the last 30 days; joinedPlans / joinedEvents =
+// outings (capped at 100); invites = waiting for me; profileViews = views of the last 30 days; joinedPlans / joinedEvents / joinedRides =
 // active outings of others where I am a joined member (the "Joined" tab of /trips/mine per kind, capped at 100 together).
 public class SocialMeCountsDto
 {
@@ -78,6 +79,7 @@ public class SocialMeCountsDto
     public int ProfileViews { get; set; }
     public int JoinedPlans { get; set; }
     public int JoinedEvents { get; set; }
+    public int JoinedRides { get; set; }
 }
 
 // /social/me.plus. showBadge = the user's own switch (PUT /social/me/plus-badge).

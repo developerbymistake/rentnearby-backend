@@ -195,8 +195,9 @@ public static class UserReportContexts
     public const string Event = "Event";
     public const string Chat = "Chat";
     public const string JoinReq = "JoinReq";
+    public const string Ride = "Ride";
 
-    public static readonly IReadOnlyList<string> All = [Request, Friend, Find, Trip, Profile, Plan, Event, Chat, JoinReq];
+    public static readonly IReadOnlyList<string> All = [Request, Friend, Find, Trip, Profile, Plan, Event, Chat, JoinReq, Ride];
 }
 
 public static class TripAccessStatuses

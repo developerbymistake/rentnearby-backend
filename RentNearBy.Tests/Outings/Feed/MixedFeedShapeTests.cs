@@ -42,10 +42,11 @@ public class MixedFeedShapeTests
         Assert.Equal("pf2:a:p:all:p:x:0:l30", FeedPageSpec.Popular(null).Key(FeedKinds.WireAll, null, null, 30));
     }
 
+    // Trending is plans only; Upcoming is plans and bike rides (never events), on the same literal as ix_trips_feed_at.
     [Fact]
-    public void Soonest_and_popular_statements_read_plans_only_public_and_personal()
+    public void Soonest_and_popular_statements_read_no_event_public_and_personal()
     {
-        foreach (var name in new[] { "AllByStartSql", "AllByStartWithinSql", "AllPopularSql", "AllPopularAfterSql", "AllPopularNewSql" })
+        foreach (var name in new[] { "AllPopularSql", "AllPopularAfterSql", "AllPopularNewSql" })
         {
             var sql = Sql(name);
             Assert.Contains("t.\"Kind\" = 'P'", sql);
@@ -53,10 +54,18 @@ public class MixedFeedShapeTests
             Assert.DoesNotContain("@eventDistrict", sql);
             Assert.DoesNotContain("'E'", sql);
         }
+        foreach (var name in new[] { "AllByStartSql", "AllByStartWithinSql" })
+        {
+            var sql = Sql(name);
+            Assert.Contains("t.\"Kind\" <> 'E'", sql);
+            Assert.DoesNotContain("t.\"Kind\" = 'P'", sql);
+            Assert.DoesNotContain("@allEvents", sql);
+            Assert.DoesNotContain("@eventDistrict", sql);
+        }
         foreach (var spec in new[] { FeedPageSpec.ByStart(null), FeedPageSpec.ByStart(null, OutingLimits.UpcomingDays), FeedPageSpec.Popular(null) })
         {
             var mine = OutingFeedReader.PersonalSql(spec);
-            Assert.Contains("t.\"Kind\" = 'P'", mine);
+            Assert.Contains(spec.Shape == FeedShape.AllPopular ? "t.\"Kind\" = 'P'" : "t.\"Kind\" <> 'E'", mine);
             Assert.DoesNotContain("t.\"Kind\" = 'E'", mine);
             Assert.DoesNotContain("@allEvents", mine);
             Assert.DoesNotContain("@eventDistrict", mine);
@@ -153,7 +162,7 @@ public class MixedFeedShapeTests
         {
             var sql = Sql(name);
             Assert.Contains(OutingSql.LivePublic("t"), sql);
-            Assert.Contains("(t.\"Kind\" = 'P' OR @allEvents OR t.\"DistrictId\" = @eventDistrict)", sql);
+            Assert.Contains("(t.\"Kind\" <> 'E' OR @allEvents OR t.\"DistrictId\" = @eventDistrict)", sql);
             Assert.DoesNotContain("OFFSET", sql, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("LIKE", sql, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("t.\"FeedAt\"", sql);
@@ -205,7 +214,7 @@ public class MixedFeedShapeTests
             Assert.Contains(OutingSql.LivePublic("t"), sql);
             Assert.Contains("unnest(@keys)", sql);
             Assert.Contains("t.\"CityKey\" = k.key", sql);
-            Assert.Contains("(t.\"Kind\" = 'P' OR (k.key = ANY(@eventKeys) AND (@allEvents OR t.\"DistrictId\" = @eventDistrict)))", sql);
+            Assert.Contains("(t.\"Kind\" <> 'E' OR (k.key = ANY(@eventKeys) AND (@allEvents OR t.\"DistrictId\" = @eventDistrict)))", sql);
             Assert.Contains("(t.\"FeedAt\", t.\"Id\") > (@at, @id)", sql);
             Assert.Contains("ORDER BY t.\"FeedAt\", t.\"Id\" LIMIT @take", sql);
             Assert.DoesNotContain("OFFSET", sql, StringComparison.OrdinalIgnoreCase);

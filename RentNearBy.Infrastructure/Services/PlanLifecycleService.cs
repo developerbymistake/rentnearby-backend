@@ -389,13 +389,14 @@ public class PlanLifecycleService(IServiceScopeFactory scopeFactory, ILogger<Pla
         return total;
     }
 
-    // Open plans and events above the Free limits: what the end of Plus would lock.
+    // Open plans, events and rides above the Free limits: what the end of Plus would lock.
     private static async Task<int> SeekerWillLockAsync(ApplicationDbContext db, PlanCatalogSnapshot snapshot, Guid userId, CancellationToken ct)
     {
         var counts = await OutingLimitFacts.ReadCountsAsync(db, userId, ct);
         var free = snapshot.DefaultPlan(PlanFeatures.Seeker)?.Features;
         int Free(string key) => free != null && free.TryGetValue(key, out var v) ? v : SeekerPlanKeys.FreeDefault(key);
-        return Math.Max(0, counts.OpenPlans - Free(SeekerPlanKeys.Plans)) + Math.Max(0, counts.OpenEvents - Free(SeekerPlanKeys.Events));
+        return Math.Max(0, counts.OpenPlans - Free(SeekerPlanKeys.Plans)) + Math.Max(0, counts.OpenEvents - Free(SeekerPlanKeys.Events))
+               + Math.Max(0, counts.OpenRides - Free(SeekerPlanKeys.Rides));
     }
 
     // ---------------------------------------------------------------- pass 4: outing locks

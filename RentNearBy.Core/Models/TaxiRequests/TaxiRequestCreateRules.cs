@@ -7,7 +7,7 @@ namespace RentNearBy.Core.Models.TaxiRequests;
 
 public sealed record TaxiRequestError(int Status, string Type, string Message, object? Data = null);
 
-// What the server knows when it checks a create (07 section 3.3). Kind = the stored outing code (P / E). Start / End =
+// What the server knows when it checks a create (07 section 3.3). Kind = the stored outing code (P / E / R). Start / End =
 // the exact plan dates (arrival and leaving day). Pickup and drop keys are the live T1 lists of the outing city;
 // CityDrivers counts the pool of drivers with a route into the city.
 public sealed record TaxiCreateFacts(
@@ -67,8 +67,13 @@ public static class TaxiRequestCreateRules
     // A ring (5 min) and a confirm (15 min) need time; a taxi asked for less than this before the event is refused.
     public const int EventMinLeadMinutes = 60;
 
+    // A bike ride never has a taxi (pickup places, create, service): one refusal, before anything else.
+    public static TaxiRequestError? RideRefusal(string kind)
+        => kind == OutingKinds.Ride ? Error(409, SocialErrorTypes.TaxiNotForRides) : null;
+
     public static TaxiCreateCheck Check(CreateTaxiRequestDto body, TaxiCreateFacts facts)
     {
+        if (RideRefusal(facts.Kind) is { } ride) return new TaxiCreateCheck(null, ride);
         var isEvent = facts.Kind == OutingKinds.Event;
         var pickupOn = body.Pickup?.On == true;
         var sightseeingOn = body.Sightseeing?.On == true;

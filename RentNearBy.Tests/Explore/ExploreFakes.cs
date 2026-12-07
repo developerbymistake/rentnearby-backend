@@ -29,7 +29,7 @@ public sealed class ExploreKit
 
     public ExploreKit() => Facts = new FakeFacts(this);
 
-    public int Statements => Facts.Calls + Feed.OverlayCalls + Feed.EventCalls + People.Statements;
+    public int Statements => Facts.Calls + Feed.OverlayCalls + Feed.EventCalls + Feed.RideCalls + People.Statements;
 
     public ExploreReader Reader() => new(Facts, new LimitsOf2(this), Feed, Counts, Districts, People);
 
@@ -90,10 +90,23 @@ public sealed class ExploreKit
         public List<EventScope> PagesStarted { get; } = [];
         public int RailsAskedAtStart { get; private set; } = -1;
 
-        public void StartHomePages(EventScope scope, CancellationToken ct = default)
+        public List<Guid> Rides { get; } = [];
+        public List<Guid?> RideDistrictsStarted { get; } = [];
+        public List<Guid> RideDistrictsRead { get; } = [];
+        public int RideCalls { get; private set; }
+
+        public void StartHomePages(EventScope scope, Guid? rideDistrict = null, CancellationToken ct = default)
         {
             PagesStarted.Add(scope);
+            RideDistrictsStarted.Add(rideDistrict);
             RailsAskedAtStart = RailsAsked.Count;
+        }
+
+        public Task<IReadOnlyList<Guid>> RideSquadIdsAsync(Guid me, Guid districtId, CancellationToken ct = default)
+        {
+            RideCalls++;
+            RideDistrictsRead.Add(districtId);
+            return Task.FromResult<IReadOnlyList<Guid>>(Rides.ToList());
         }
 
         public Task<IReadOnlyList<Guid>> RailIdsAsync(Guid me, string sort, int take, CancellationToken ct = default)

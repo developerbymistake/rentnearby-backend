@@ -16,6 +16,7 @@ public static class SeekerPlanValueRules
     {
         SeekerPlanKeys.Plans => "Active plans",
         SeekerPlanKeys.Events => "Active events",
+        SeekerPlanKeys.Rides => "Active rides",
         SeekerPlanKeys.FriendRequestsPerDay => "Friend requests a day",
         SeekerPlanKeys.OpenJoinRequests => "Open join requests",
         SeekerPlanKeys.NewChatsPerDay => "New people messaged a day",

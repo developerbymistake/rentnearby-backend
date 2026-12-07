@@ -116,9 +116,10 @@ public sealed class SocialProfileService(
                   WHERE mm."UserId" = @me AND cr."Kind" = '{ChatKinds.Trip}' AND mm."LeftAt" IS NULL), 0)::int AS "ChatTrips",
                COALESCE((SELECT sum(d."Count") FROM "ProfileViewDays" d
                   WHERE d."ViewedUserId" = @me AND d."Day" > @today - {OutingLimits.ProfileViewKeepDays}), 0)::int AS "ProfileViews",
-               jc."JoinedPlans", jc."JoinedEvents"
+               jc."JoinedPlans", jc."JoinedEvents", jc."JoinedRides"
         FROM (SELECT count(*) FILTER (WHERE x."Kind" = '{OutingKinds.Plan}')::int AS "JoinedPlans",
-                     count(*) FILTER (WHERE x."Kind" = '{OutingKinds.Event}')::int AS "JoinedEvents"
+                     count(*) FILTER (WHERE x."Kind" = '{OutingKinds.Event}')::int AS "JoinedEvents",
+                     count(*) FILTER (WHERE x."Kind" = '{OutingKinds.Ride}')::int AS "JoinedRides"
               FROM (SELECT t."Kind" FROM "TripMembers" m JOIN "Trips" t ON t."Id" = m."TripId"
                     WHERE m."UserId" = @me AND m."Status" = '{TripMemberStatuses.Joined}' AND t."State" = '{OutingStates.Active}'
                     LIMIT {MeCountCap}) x) jc
@@ -162,6 +163,7 @@ public sealed class SocialProfileService(
                     People = c.ChatPeople, Trips = c.ChatTrips, Requests = c.ChatRequests, Total = c.ChatPeople + c.ChatTrips + c.ChatRequests,
                 },
                 ProfileViews = c.ProfileViews, JoinedPlans = c.JoinedPlans, JoinedEvents = c.JoinedEvents,
+                JoinedRides = c.JoinedRides,
             },
             Plus = new PlusStateDto { IsPlus = limits.IsPlus, ShowBadge = profile?.ShowPlusBadge ?? true },
             ServerNow = serverNow,
@@ -186,6 +188,10 @@ public sealed class SocialProfileService(
         Events = new ItemLimitDto
         {
             Limit = limits.Events, Used = counts.OpenEvents, Locked = counts.LockedEvents, FreeLimit = limits.FreeEvents, PaidLimit = limits.PaidEvents,
+        },
+        Rides = new ItemLimitDto
+        {
+            Limit = limits.Rides, Used = counts.OpenRides, Locked = counts.LockedRides, FreeLimit = limits.FreeRides, PaidLimit = limits.PaidRides,
         },
         JoinRequests = new LimitUseDto { Limit = limits.OpenJoinRequests, Used = counts.OpenJoinRequests },
         PlanState = limits.PlanState,
@@ -599,6 +605,7 @@ public sealed class SocialProfileService(
         public int ProfileViews { get; set; }
         public int JoinedPlans { get; set; }
         public int JoinedEvents { get; set; }
+        public int JoinedRides { get; set; }
     }
 
     private sealed class UserRow

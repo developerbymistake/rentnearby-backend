@@ -15,7 +15,7 @@ public static class OutingRoutes
     public const string Notifications = UserNotificationRoutes.Notifications;
 }
 
-// Every push of plans and events. Lock-screen rule (ARCH 5.12): a push names at most the actor's FIRST name; never the
+// Every push of plans, events and rides. Lock-screen rule (ARCH 5.12): a push names at most the actor's FIRST name; never the
 // outing title, about, note, city, date or place, never a username. data = {type, route, args} with ids only.
 public static class OutingPushCopy
 {
@@ -26,7 +26,12 @@ public static class OutingPushCopy
 
     private static string Args(params (string Key, string Value)[] pairs) => JsonSerializer.Serialize(pairs.ToDictionary(p => p.Key, p => p.Value));
 
-    public static string KindWord(string kind) => kind == OutingKinds.Event ? "event" : "plan";
+    public static string KindWord(string kind) => kind switch
+    {
+        OutingKinds.Event => "event",
+        OutingKinds.Ride => "ride",
+        _ => "plan",
+    };
 
     // First name only; never the username or the full name.
     public static string First(string? name)

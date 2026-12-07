@@ -159,10 +159,20 @@ public static class SocialReportTypes
     public const string Plan = "Plan";
     public const string Event = "Event";
     public const string Message = "Message";
+    public const string Ride = "Ride";
 
-    public static readonly IReadOnlyList<string> All = [Plan, Event, Message];
+    public static readonly IReadOnlyList<string> All = [Plan, Event, Message, Ride];
+    public static readonly IReadOnlyList<string> Outings = [Plan, Event, Ride];
+    public static readonly string OutingSqlList = SocialSqlList.List(Outings);
 
-    public static string OfKind(string outingKind) => outingKind == RentNearBy.Core.Models.Outings.OutingKinds.Event ? Event : Plan;
+    public static string OfKind(string outingKind) => outingKind switch
+    {
+        RentNearBy.Core.Models.Outings.OutingKinds.Event => Event,
+        RentNearBy.Core.Models.Outings.OutingKinds.Ride => Ride,
+        _ => Plan,
+    };
+
+    public static bool IsOuting(string? type) => type is Plan or Event or Ride;
 }
 
 // Seeded ReportReasons rows the server acts on.

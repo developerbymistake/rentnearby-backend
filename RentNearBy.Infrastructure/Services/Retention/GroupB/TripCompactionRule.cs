@@ -154,7 +154,7 @@ public sealed class TripCompactionStore : ITripCompactionStore
         AND NOT EXISTS (SELECT 1 FROM "TaxiBookings" b WHERE b."TripId" = t."Id" AND b."Status" IN ({BookingStates.ActiveSqlList}))
         AND NOT EXISTS (SELECT 1 FROM "ChatRooms" g WHERE g."TripId" = t."Id" AND g."Kind" = '{ChatKinds.Trip}' AND g."LastMessageAt" >= @cutoff)
         AND NOT EXISTS (SELECT 1 FROM "ListingReports" p WHERE p."Status" = 'Pending' AND (
-            (p."ListingType" IN ('{SocialReportTypes.Plan}', '{SocialReportTypes.Event}') AND p."ListingId" = t."Id")
+            (p."ListingType" IN ({SocialReportTypes.OutingSqlList}) AND p."ListingId" = t."Id")
             OR (p."ListingType" = '{SocialReportTypes.Message}' AND p."ListingId" IN (SELECT c."Id" FROM "ChatRooms" c WHERE c."TripId" = t."Id"))))
         """;
 

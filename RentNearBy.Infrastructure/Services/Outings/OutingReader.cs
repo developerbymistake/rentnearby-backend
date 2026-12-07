@@ -52,6 +52,12 @@ public class OutingCardRow
     public string? PlaceDetail { get; set; }
     public double? PlaceLatitude { get; set; }
     public double? PlaceLongitude { get; set; }
+    // Rides only: the meeting point.
+    public string? MeetName { get; set; }
+    public string? MeetDetail { get; set; }
+    public string? MeetLandmark { get; set; }
+    public double? MeetLatitude { get; set; }
+    public double? MeetLongitude { get; set; }
     public short Seats { get; set; }
     public short MemberCount { get; set; }
     public short? Adults { get; set; }
@@ -133,7 +139,8 @@ public sealed class OutingReader(
         t."PlaceName", t."PlaceRef",
         (SELECT sp."ImageUrl" FROM "TripPlaces" sp WHERE sp."TripId" = t."Id" AND t."PlaceRef" = '{OutingFields.SpotRefPrefix}' || sp."SpotId"
            LIMIT 1) AS "SpotImage",
-        t."PlaceDetail", t."PlaceLatitude", t."PlaceLongitude", t."Seats", t."MemberCount", t."Adults", t."Children",
+        t."PlaceDetail", t."PlaceLatitude", t."PlaceLongitude",
+        t."MeetName", t."MeetDetail", t."MeetLandmark", t."MeetLatitude", t."MeetLongitude", t."Seats", t."MemberCount", t."Adults", t."Children",
         t."EditVersion", t."PlacesVersion", t."LockedAt", t."CompletedAt", t."CreatedAt",
         COALESCE(o."Name", '') AS "OwnerName", o."Username" AS "OwnerUsername", o."ProfilePhotoUrl" AS "OwnerPhoto",
         COALESCE(o."CompletedTripsCount", 0) AS "OwnerTrips", op."HomeCityName" AS "OwnerHomeCity",
@@ -319,7 +326,7 @@ public sealed class OutingReader(
     private async Task<TripMoneyStateDto?> MoneyAsync(Guid me, OutingPageRow row, bool owner, CancellationToken ct)
     {
         var today = IstTime.TodayIst(Now);
-        if (row.Kind != OutingKinds.Plan) return null;
+        if (!OutingKinds.HasDestination(row.Kind)) return null;
         if (row.State != OutingStates.Completed && !TripExpenseRules.TripEnded(row.EndDate, today)) return null;
         var frozen = TripExpenseRules.Frozen(row.EndDate, row.CompletedAt, today);
         var canAdd = owner && !frozen;
@@ -395,6 +402,7 @@ public sealed class OutingReader(
             }).ToList(),
             FreePlans = limits.FreePlans,
             FreeEvents = limits.FreeEvents,
+            FreeRides = limits.FreeRides,
         };
     }
 
@@ -422,7 +430,7 @@ public sealed class OutingReader(
 
     public static OutingWhenDto When(OutingCardRow r)
     {
-        if (r.Kind == OutingKinds.Event) return new OutingWhenDto { Mode = OutingDateModes.WireAt, EventAt = Utc(r.EventAt) };
+        if (OutingKinds.IsTimed(r.Kind)) return new OutingWhenDto { Mode = OutingDateModes.WireAt, EventAt = Utc(r.EventAt) };
         if (r.DateMode == OutingDateModes.Rough)
             return new OutingWhenDto { Mode = OutingDateModes.WireRough, Months = r.WindowMonths, WindowUntil = r.WindowUntil };
         return new OutingWhenDto { Mode = OutingDateModes.WireExact, StartDate = r.StartDate, EndDate = r.EndDate };
@@ -465,6 +473,7 @@ public sealed class OutingReader(
         card.City = new CityRefDto { Key = r.CityKey, Name = r.CityName, State = r.StateName };
         card.When = When(r);
         card.PlaceName = r.Kind == OutingKinds.Event ? r.PlaceName : null;
+        card.MeetName = r.Kind == OutingKinds.Ride ? r.MeetName : null;
         card.Spot = OutingFeedReader.SpotOf(r.Kind, r.PlaceRef, r.PlaceName);
         card.CoverUrl = card.Spot is null ? null : OutingFeedReader.Cover(r.SpotImage);
         card.WaitingRequests = (r as OutingMineRow)?.Waiting;
@@ -506,9 +515,12 @@ public sealed class OutingReader(
         var page = new OutingPageDto();
         Fill(page, r, myState, nowUtc, ownerLockReason);
         page.About = r.About;
-        page.Point = r.Kind == OutingKinds.Event && r.PlaceLatitude is { } plat && r.PlaceLongitude is { } plng
-            ? new GeoPointDto { Latitude = plat, Longitude = plng }
-            : new GeoPointDto { Latitude = r.CityLatitude, Longitude = r.CityLongitude };
+        page.Point = r.Kind == OutingKinds.Ride && r.MeetLatitude is { } mlat && r.MeetLongitude is { } mlng
+            ? new GeoPointDto { Latitude = mlat, Longitude = mlng }
+            : r.Kind == OutingKinds.Event && r.PlaceLatitude is { } plat && r.PlaceLongitude is { } plng
+                ? new GeoPointDto { Latitude = plat, Longitude = plng }
+                : new GeoPointDto { Latitude = r.CityLatitude, Longitude = r.CityLongitude };
+        page.Meet = Meet(r);
         page.Place = r.Kind == OutingKinds.Event && r.PlaceName is { } pname
             ? new OutingPlaceLineDto { Name = pname, Detail = r.PlaceDetail }
             : null;
@@ -534,12 +546,18 @@ public sealed class OutingReader(
         return page;
     }
 
-    // The stay and taxi card (TripArrangeRules). A member learns only whether to show it.
+    // The meeting point of a ride; null for a plan and an event.
+    public static OutingMeetDto? Meet(OutingCardRow r)
+        => r.Kind == OutingKinds.Ride && r.MeetName is { } name && r.MeetLatitude is { } lat && r.MeetLongitude is { } lng
+            ? new OutingMeetDto { Name = name, Detail = r.MeetDetail, Landmark = r.MeetLandmark ?? string.Empty, Latitude = lat, Longitude = lng }
+            : null;
+
+    // The stay and taxi card (TripArrangeRules). A member learns only whether to show it. A ride never has a taxi.
     private static OutingArrangeDto Arrange(OutingPageRow r, bool owner, DateTime nowUtc) => new()
     {
         Show = TripArrangeRules.Shown(r.Kind, r.DateMode, r.StartDate, r.EndDate, r.State == OutingStates.Completed,
             IstTime.TodayIst(nowUtc), owner, r.OwnerHasAny, r.WindowUntil),
-        CanRequestTaxi = owner ? TripArrangeRules.CanRequestTaxi(OutingFields.GoingCount(r.MemberCount), r.TaxiRequestActive) : null,
+        CanRequestTaxi = !owner ? null : r.Kind == OutingKinds.Ride ? false : TripArrangeRules.CanRequestTaxi(OutingFields.GoingCount(r.MemberCount), r.TaxiRequestActive),
     };
 
     public static string ShareUrl(string baseUrl, Guid tripId) => $"{baseUrl.Trim().TrimEnd('/')}/go/o/{tripId}";
@@ -615,7 +633,7 @@ public sealed class OutingReader(
     // The row does not carry EndsAt; an active row past its end is closed by the sweeper within 10 minutes.
     private static DateTime ActiveEnd(OutingPageRow r)
     {
-        if (r.Kind == OutingKinds.Event && r.EventAt is { } at) return OutingClock.EndsAtEvent(Utc(at));
+        if (OutingKinds.IsTimed(r.Kind) && r.EventAt is { } at) return OutingClock.EndsAtEvent(Utc(at));
         if (r.DateMode == OutingDateModes.Rough && r.WindowUntil is { } until) return OutingClock.EndsAtRough(until);
         if (r.EndDate is { } end) return OutingClock.EndsAtExact(end);
         return DateTime.MaxValue;

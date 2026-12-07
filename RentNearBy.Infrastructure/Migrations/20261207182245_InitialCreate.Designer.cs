@@ -13,7 +13,7 @@ using RentNearBy.Infrastructure.Data;
 namespace RentNearBy.Infrastructure.Migrations
 {
     [DbContext(typeof(ApplicationDbContext))]
-    [Migration("20261207105002_InitialCreate")]
+    [Migration("20261207182245_InitialCreate")]
     partial class InitialCreate
     {
         /// <inheritdoc />
@@ -6208,6 +6208,24 @@ namespace RentNearBy.Infrastructure.Migrations
                     b.Property<DateTime?>("LockedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("MeetDetail")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<string>("MeetLandmark")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<double?>("MeetLatitude")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("MeetLongitude")
+                        .HasColumnType("double precision");
+
+                    b.Property<string>("MeetName")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
                     b.Property<short>("MemberCount")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("smallint")
@@ -6298,7 +6316,7 @@ namespace RentNearBy.Infrastructure.Migrations
                         .HasFilter("\"State\" = 'D'");
 
                     b.HasIndex(new[] { "FeedAt", "Id" }, "ix_trips_feed_at")
-                        .HasFilter("\"Kind\" = 'P' AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL");
+                        .HasFilter("\"Kind\" <> 'E' AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL");
 
                     NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "FeedAt", "Id" }, "ix_trips_feed_at"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil", "DistrictId" });
 
@@ -6329,6 +6347,11 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "DistrictId", "CreatedAt", "Id" }, "ix_trips_feed_district_new_events"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats" });
 
+                    b.HasIndex(new[] { "DistrictId", "EventAt", "Id" }, "ix_trips_feed_district_rides")
+                        .HasFilter("\"Kind\" = 'R' AND \"DistrictId\" IS NOT NULL AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "DistrictId", "EventAt", "Id" }, "ix_trips_feed_district_rides"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats" });
+
                     b.HasIndex(new[] { "CreatedAt", "Id" }, "ix_trips_feed_new")
                         .IsDescending()
                         .HasFilter("\"Kind\" = 'P' AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL AND \"MemberCount\" = 0");
@@ -6341,6 +6364,12 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "CreatedAt", "Id" }, "ix_trips_feed_new_events"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats" });
 
+                    b.HasIndex(new[] { "CreatedAt", "Id" }, "ix_trips_feed_new_outings")
+                        .IsDescending()
+                        .HasFilter("\"Kind\" <> 'E' AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "CreatedAt", "Id" }, "ix_trips_feed_new_outings"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats" });
+
                     b.HasIndex(new[] { "CreatedAt", "Id" }, "ix_trips_feed_plans")
                         .IsDescending()
                         .HasFilter("\"Kind\" = 'P' AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL");
@@ -6352,6 +6381,11 @@ namespace RentNearBy.Infrastructure.Migrations
                         .HasFilter("\"Kind\" = 'P' AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL AND \"MemberCount\" > 0");
 
                     NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "MemberCount", "FeedAt", "Id" }, "ix_trips_feed_popular"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "Seats", "Kind", "CityKey", "DateMode", "StartDate", "EndDate", "WindowUntil", "DistrictId" });
+
+                    b.HasIndex(new[] { "EventAt", "Id" }, "ix_trips_feed_rides")
+                        .HasFilter("\"Kind\" = 'R' AND \"Visibility\" = 'P' AND \"State\" = 'A' AND \"LockedAt\" IS NULL AND \"HiddenByAdminAt\" IS NULL");
+
+                    NpgsqlIndexBuilderExtensions.IncludeProperties(b.HasIndex(new[] { "EventAt", "Id" }, "ix_trips_feed_rides"), new[] { "EndsAt", "JoinGender", "OwnerUserId", "MemberCount", "Seats" });
 
                     b.HasIndex(new[] { "CreatedAt", "Id" }, "ix_trips_feed_women")
                         .IsDescending()
@@ -6403,7 +6437,7 @@ namespace RentNearBy.Infrastructure.Migrations
                         {
                             t.HasCheckConstraint("ck_trips_citykey_positive", "\"CityKey\" > 0");
 
-                            t.HasCheckConstraint("ck_trips_coords", "\"CityLatitude\" BETWEEN -90 AND 90 AND \"CityLongitude\" BETWEEN -180 AND 180 AND (\"PlaceLatitude\" IS NULL OR \"PlaceLatitude\" BETWEEN -90 AND 90) AND (\"PlaceLongitude\" IS NULL OR \"PlaceLongitude\" BETWEEN -180 AND 180)");
+                            t.HasCheckConstraint("ck_trips_coords", "\"CityLatitude\" BETWEEN -90 AND 90 AND \"CityLongitude\" BETWEEN -180 AND 180 AND (\"PlaceLatitude\" IS NULL OR \"PlaceLatitude\" BETWEEN -90 AND 90) AND (\"PlaceLongitude\" IS NULL OR \"PlaceLongitude\" BETWEEN -180 AND 180) AND (\"MeetLatitude\" IS NULL OR \"MeetLatitude\" BETWEEN -90 AND 90) AND (\"MeetLongitude\" IS NULL OR \"MeetLongitude\" BETWEEN -180 AND 180)");
 
                             t.HasCheckConstraint("ck_trips_delete_alone", "\"State\" <> 'D' OR \"MemberCount\" = 0");
 
@@ -6413,7 +6447,9 @@ namespace RentNearBy.Infrastructure.Migrations
 
                             t.HasCheckConstraint("ck_trips_joingender", "\"JoinGender\" IN ('A', 'M', 'F')");
 
-                            t.HasCheckConstraint("ck_trips_kind", "\"Kind\" IN ('P', 'E')");
+                            t.HasCheckConstraint("ck_trips_kind", "\"Kind\" IN ('P', 'E', 'R')");
+
+                            t.HasCheckConstraint("ck_trips_meet", "\"Kind\" = 'R' OR (\"MeetName\" IS NULL AND \"MeetDetail\" IS NULL AND \"MeetLandmark\" IS NULL AND \"MeetLatitude\" IS NULL AND \"MeetLongitude\" IS NULL)");
 
                             t.HasCheckConstraint("ck_trips_members", "\"MemberCount\" >= 0 AND \"MemberCount\" <= \"Seats\"");
 
@@ -6422,6 +6458,8 @@ namespace RentNearBy.Infrastructure.Migrations
                             t.HasCheckConstraint("ck_trips_party", "(\"Adults\" IS NULL AND \"Children\" IS NULL) OR (\"Adults\" >= 1 AND \"Children\" BETWEEN 0 AND 11 AND \"Adults\" + \"Children\" <= 12)");
 
                             t.HasCheckConstraint("ck_trips_plan_dates", "\"Kind\" <> 'P' OR (\"EventAt\" IS NULL AND ((\"PlaceName\" IS NULL AND \"PlaceLatitude\" IS NULL AND \"PlaceLongitude\" IS NULL) OR (\"PlaceName\" IS NOT NULL AND \"PlaceLatitude\" IS NOT NULL AND \"PlaceLongitude\" IS NOT NULL AND \"PlaceRef\" IS NOT NULL AND starts_with(\"PlaceRef\", 'spot:'))) AND ((\"DateMode\" = 'X' AND \"StartDate\" IS NOT NULL AND \"EndDate\" IS NOT NULL AND \"EndDate\" - \"StartDate\" BETWEEN 0 AND 5 AND \"WindowMonths\" IS NULL AND \"WindowUntil\" IS NULL) OR (\"DateMode\" = 'R' AND \"StartDate\" IS NULL AND \"EndDate\" IS NULL AND \"WindowMonths\" BETWEEN 1 AND 6 AND \"WindowUntil\" IS NOT NULL)))");
+
+                            t.HasCheckConstraint("ck_trips_ride", "\"Kind\" <> 'R' OR (\"EventAt\" IS NOT NULL AND \"DateMode\" IS NULL AND \"StartDate\" IS NOT NULL AND \"EndDate\" = \"StartDate\" AND \"WindowMonths\" IS NULL AND \"WindowUntil\" IS NULL AND \"MeetName\" IS NOT NULL AND \"MeetLandmark\" IS NOT NULL AND \"MeetLatitude\" IS NOT NULL AND \"MeetLongitude\" IS NOT NULL AND ((\"PlaceName\" IS NULL AND \"PlaceLatitude\" IS NULL AND \"PlaceLongitude\" IS NULL) OR (\"PlaceName\" IS NOT NULL AND \"PlaceLatitude\" IS NOT NULL AND \"PlaceLongitude\" IS NOT NULL AND \"PlaceRef\" IS NOT NULL AND starts_with(\"PlaceRef\", 'spot:'))))");
 
                             t.HasCheckConstraint("ck_trips_seats", "\"Seats\" BETWEEN 1 AND 11");
 

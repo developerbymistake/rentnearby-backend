@@ -25,13 +25,14 @@ public class OutingDtoPrivacyGuardTests
     public void Card_AllowedProperties()
         => Assert.Equal(
             Sorted("TripId", "Kind", "Title", "City", "When", "PlaceName", "Seats", "SeatsLeft", "GoingCount", "JoinGender", "Visibility", "Owner",
-                "MyState", "Status", "Locked", "LockReason", "ReadOnly", "CreatedAt", "CoverUrl", "Spot", "WaitingRequests"),
+                "MyState", "Status", "Locked", "LockReason", "ReadOnly", "CreatedAt", "CoverUrl", "Spot", "WaitingRequests", "MeetName"),
             Names(typeof(OutingCardDto)));
 
     [Fact]
     public void Page_AllowedProperties()
     {
-        Assert.Equal(Sorted("About", "Point", "Place", "Viewer", "GoingPreview", "ShareUrl", "Version", "Member"), Names(typeof(OutingPageDto)));
+        Assert.Equal(Sorted("About", "Point", "Place", "Viewer", "GoingPreview", "ShareUrl", "Version", "Member", "Meet"), Names(typeof(OutingPageDto)));
+        Assert.Equal(Sorted("Name", "Detail", "Landmark", "Latitude", "Longitude"), Names(typeof(OutingMeetDto)));
         Assert.Equal(typeof(OutingCardDto), typeof(OutingPageDto).BaseType);
         Assert.Equal(Sorted("Role", "CanRequest", "CanJoin", "CanCancelRequest", "NotOpenReason", "AvailableAt", "RequestId", "InviteMemberId"),
             Names(typeof(OutingViewerDto)));
@@ -69,7 +70,7 @@ public class OutingDtoPrivacyGuardTests
     public void LimitsAndLocks_AllowedProperties()
     {
         Assert.Equal(Sorted("Kind", "Limit", "Used", "Locked", "FreeLimit", "PaidLimit", "CanUpgrade", "PlanState", "EndsAt"), Names(typeof(LimitData)));
-        Assert.Equal(Sorted("Items", "FreePlans", "FreeEvents"), Names(typeof(LockedItemsDto)));
+        Assert.Equal(Sorted("Items", "FreePlans", "FreeEvents", "FreeRides"), Names(typeof(LockedItemsDto)));
         Assert.Equal(Sorted("TripId", "Kind", "Title", "When", "GoingCount", "LockedAt", "LockReason"), Names(typeof(LockedItemDto)));
     }
 
@@ -98,11 +99,11 @@ public class OutingDtoPrivacyGuardTests
     public void SocialMe_AllowedProperties()
     {
         Assert.Equal(Sorted("GuidelinesAccepted", "Profile", "Limits", "Counts", "Plus", "EventCity", "EventDistrict", "ServerNow"), Names(typeof(SocialMeDto)));
-        Assert.Equal(Sorted("Plans", "Events", "JoinRequests", "PlanState", "GenderOnlyTrips", "WomenOnlyOpen", "NearMe", "TravelMode", "ProfileViews", "GroupChat",
+        Assert.Equal(Sorted("Plans", "Events", "Rides", "JoinRequests", "PlanState", "GenderOnlyTrips", "WomenOnlyOpen", "NearMe", "TravelMode", "ProfileViews", "GroupChat",
             "PeopleSearch", "CanUpgrade"),
             Names(typeof(SocialLimitsDto)));
         Assert.Equal(Sorted("Limit", "Used", "Locked", "FreeLimit", "PaidLimit"), Names(typeof(ItemLimitDto)));
-        Assert.Equal(Sorted("Friends", "FriendRequests", "JoinRequests", "Invites", "ChatUnread", "ProfileViews", "JoinedPlans", "JoinedEvents"), Names(typeof(SocialMeCountsDto)));
+        Assert.Equal(Sorted("Friends", "FriendRequests", "JoinRequests", "Invites", "ChatUnread", "ProfileViews", "JoinedPlans", "JoinedEvents", "JoinedRides"), Names(typeof(SocialMeCountsDto)));
         Assert.Equal(Sorted("IsPlus", "ShowBadge"), Names(typeof(PlusStateDto)));
         var profile = Names(typeof(MyProfileDto));
         foreach (var gone in new[] { "NotifyFollows", "NotifyFollowedTrips", "Counters", "PublicTrips" })
@@ -141,8 +142,9 @@ public class OutingDtoPrivacyGuardTests
     public void CreateAndEventCity_AllowedProperties()
     {
         Assert.Equal(
-            Sorted("ClientTripId", "Kind", "Title", "About", "Seats", "JoinGender", "Visibility", "CityKey", "When", "EventAt", "DevicePoint", "SpotId"),
+            Sorted("ClientTripId", "Kind", "Title", "About", "Seats", "JoinGender", "Visibility", "CityKey", "When", "EventAt", "DevicePoint", "SpotId", "Meet"),
             Names(typeof(CreateTripRequest)));
+        Assert.Equal(Sorted("Name", "Detail", "Landmark", "Latitude", "Longitude"), Names(typeof(MeetPointRequest)));
         Assert.Equal(Sorted("District", "Items"), Names(typeof(DistrictCitiesDto)));
         Assert.Equal(Sorted("When", "Adults", "Children", "Version"), Names(typeof(TravelRequest)));
         Assert.Equal(Sorted("Available", "WithinGuard", "City"), Names(typeof(NearestCityDto)));

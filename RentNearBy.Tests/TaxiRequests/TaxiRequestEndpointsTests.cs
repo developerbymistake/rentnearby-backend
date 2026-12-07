@@ -141,7 +141,7 @@ public class TaxiRequestEndpointsTests
     private static readonly (string Handler, string OwnerCheck)[] OwnerChecks =
     [
         (nameof(TaxiRequestHandlers.PickupPlaces), "await CheckTripOwnerAsync(db, tripId, userId, ct) is { } denied"),
-        (nameof(TaxiRequestHandlers.Create), "await CheckTripOwnerAsync(db, tripId, userId, ct) is { } denied"),
+        (nameof(TaxiRequestHandlers.Create), "await CheckTaxiTripAsync(db, tripId, userId, ct) is { } denied"),
         (nameof(TaxiRequestHandlers.GetForTrip), "await CheckTripOwnerAsync(db, tripId, userId, ct) is { } denied"),
         (nameof(TaxiRequestHandlers.Get), "return await RespondAsync(await service.OwnedAsync(requestId, userId, ct), views, http, ct);"),
         (nameof(TaxiRequestHandlers.Cancel), "await service.OwnedAsync(requestId, userId, ct) is { IsOk: false } denied"),

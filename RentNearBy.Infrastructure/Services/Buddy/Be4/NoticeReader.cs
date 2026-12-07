@@ -233,7 +233,8 @@ public sealed class NoticeReader(ApplicationDbContext db, IPaymentFeatureReader?
                t."Title" AS "TripTitle",
                CASE WHEN n."Kind" = '{NoticeKinds.FriendPosted}' THEN {PlaceOf("t")} END AS "PlaceName",
                CASE WHEN n."Kind" = '{NoticeKinds.PlanLimitsChanged}' THEN
-                      (SELECT CASE WHEN bool_and(l."Kind" = '{OutingKinds.Event}') THEN '{OutingKinds.Event}' ELSE '{OutingKinds.Plan}' END
+                      (SELECT CASE WHEN bool_and(l."Kind" = '{OutingKinds.Event}') THEN '{OutingKinds.Event}'
+                                 WHEN bool_and(l."Kind" = '{OutingKinds.Ride}') THEN '{OutingKinds.Ride}' ELSE '{OutingKinds.Plan}' END
                        FROM "Trips" l WHERE l."OwnerUserId" = @user AND l."LockedAt" IS NOT NULL AND l."State" <> '{OutingStates.Deleted}')
                     ELSE k."Kind" END AS "TripKind",
                (n."ActorUserId" IS NOT NULL AND a."Id" IS NOT NULL AND NOT EXISTS (

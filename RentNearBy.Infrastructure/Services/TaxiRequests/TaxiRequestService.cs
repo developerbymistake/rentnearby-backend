@@ -61,6 +61,7 @@ public sealed class TaxiRequestService(
         var trip = await db.Trips.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tripId, ct);
         if (trip is null || trip.State == OutingStates.Deleted) return TaxiRequestResult.Fail(404, SocialErrorTypes.TripNotFound, message: "Trip not found");
         if (trip.OwnerUserId != userId) return TaxiRequestResult.Fail(404, SocialErrorTypes.TripNotFound, message: "Trip not found");
+        if (TaxiRequestCreateRules.RideRefusal(trip.Kind) is { } ride) return TaxiRequestResult.Fail(ride);
 
         if (body.ClientRequestId is { } clientId && await FindByClientIdAsync(userId, clientId, ct) is { } replay)
             return ReplayOrConflict(replay, tripId);

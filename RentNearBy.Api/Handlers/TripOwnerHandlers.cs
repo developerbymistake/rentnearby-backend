@@ -122,7 +122,7 @@ public static class TripOwnerHandlers
         if (await TripGuards.TripNotCompletedAsync(db, tripId) is { } completed) return completed;
         if (await TripGuards.ListingApprovedAsync(db, e.Kind, e.ListingId) is { } gone) return gone;
         var trip = await db.Trips.AsNoTracking().Where(t => t.Id == tripId)
-            .Select(t => new { t.StartDate, t.EndDate }).FirstOrDefaultAsync();
+            .Select(t => new { t.StartDate, EndDate = TripStayDates.StayEnd(t.Kind, t.StartDate, t.EndDate) }).FirstOrDefaultAsync();
         if (trip?.StartDate is not { } start || trip.EndDate is not { } end) return Closed();
 
         if (!TripDateRules.InsideTrip(start, end, request.CheckIn, request.CheckOut))
@@ -422,7 +422,7 @@ public static class TripOwnerHandlers
         if (await TripGuards.TripNotCompletedAsync(db, tripId) is { } completed) return completed;
         if (await TripGuards.ListingApprovedAsync(db, e.Kind, e.ListingId) is { } gone) return gone;
         var trip = await db.Trips.AsNoTracking().Where(t => t.Id == tripId)
-            .Select(t => new { t.StartDate, t.EndDate }).FirstOrDefaultAsync();
+            .Select(t => new { t.StartDate, EndDate = TripStayDates.StayEnd(t.Kind, t.StartDate, t.EndDate) }).FirstOrDefaultAsync();
         if (trip?.StartDate is not { } start || trip.EndDate is not { } end) return RevisedNotAllowed();
         if (!TripDateRules.InsideTrip(start, end, request.CheckIn, request.CheckOut))
             return ErrorResponse(422, TripDateRules.OutsideTripMessage, TripEnquiryErrorTypes.OfferOutsideTrip);
@@ -577,7 +577,7 @@ public static class TripOwnerHandlers
         if (await TripGuards.TripNotCompletedAsync(db, tripId) is { } completed) return completed;
         if (await TripGuards.ListingApprovedAsync(db, e.Kind, e.ListingId) is { } gone) return gone;
         var trip = await db.Trips.AsNoTracking().Where(t => t.Id == tripId)
-            .Select(t => new { t.StartDate, t.EndDate }).FirstOrDefaultAsync();
+            .Select(t => new { t.StartDate, EndDate = TripStayDates.StayEnd(t.Kind, t.StartDate, t.EndDate) }).FirstOrDefaultAsync();
         if (trip?.StartDate is not { } start || trip.EndDate is not { } end || !TripDateRules.InsideTrip(start, end, checkIn, checkOut))
             return ErrorResponse(422, TripDateRules.OutsideTripMessage, TripEnquiryErrorTypes.OfferOutsideTrip);
         var todayIst = TripExecutionRules.TodayIst(now);

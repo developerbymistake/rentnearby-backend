@@ -120,7 +120,7 @@ public sealed class SocialReportService(ApplicationDbContext db, IOutingAccess a
         Guid him, listing;
         string type;
         long? seq = null;
-        if (r.Scope is SocialReportTypes.Plan or SocialReportTypes.Event)
+        if (SocialReportTypes.IsOuting(r.Scope))
         {
             if (r.TripId is not { } tripId) return BuddyResult<SocialReportedDto>.Fail(SocialErrorTypes.TripNotFound);
             var role = await access.RoleAsync(me, tripId, ct);
@@ -245,7 +245,7 @@ public sealed class SocialReportService(ApplicationDbContext db, IOutingAccess a
             .Where(s => s.ReportId != null && ids.Contains(s.ReportId.Value)).Select(s => s.ReportId!.Value).ToListAsync(ct)).ToHashSet();
         var tripIds = rows.Where(r => IsOuting(r.Report.ListingType)).Select(r => r.Report.ListingId).Distinct().ToList();
         var outings = await db.Trips.AsNoTracking().Where(t => tripIds.Contains(t.Id))
-            .Select(t => new { t.Id, t.Title, t.CityName, t.About, t.Visibility }).ToDictionaryAsync(t => t.Id, ct);
+            .Select(t => new { t.Id, t.Title, t.CityName, t.About, t.Visibility, t.Kind, t.MeetName, t.MeetDetail, t.MeetLandmark }).ToDictionaryAsync(t => t.Id, ct);
         foreach (var (report, dto) in rows)
         {
             dto.MessageSeq = report.MessageSeq;
@@ -255,11 +255,14 @@ public sealed class SocialReportService(ApplicationDbContext db, IOutingAccess a
                 {
                     TripId = o.Id, Title = o.Title, CityNames = [o.CityName], Text = o.About,
                     Visibility = OutingVisibilities.ToWire(o.Visibility),
+                    MeetName = o.Kind == OutingKinds.Ride ? o.MeetName : null,
+                    MeetDetail = o.Kind == OutingKinds.Ride ? o.MeetDetail : null,
+                    MeetLandmark = o.Kind == OutingKinds.Ride ? o.MeetLandmark : null,
                 };
         }
     }
 
-    public static bool IsOuting(string listingType) => listingType is SocialReportTypes.Plan or SocialReportTypes.Event;
+    public static bool IsOuting(string listingType) => SocialReportTypes.IsOuting(listingType);
 
     private static NpgsqlParameter Uuid(string name, Guid value) => new(name, NpgsqlDbType.Uuid) { Value = value };
 

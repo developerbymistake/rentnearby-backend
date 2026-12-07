@@ -105,7 +105,7 @@ public sealed class OutingLockReconcile(
         if (db.Database.CurrentTransaction is null) throw new InvalidOperationException("The outing lock reconcile needs an open transaction.");
         await OutingOwnerLock.TakeAsync(db, userId, ct);
         var (targets, stale) = await ChooseAsync(userId, fresh: true, ct);
-        var result = new OutingLockResult(targets.Lock.Count, targets.Unlock.Count, targets.LockedPlans, targets.LockedEvents);
+        var result = new OutingLockResult(targets.Lock.Count, targets.Unlock.Count, targets.LockedPlans, targets.LockedEvents, targets.LockedRides);
         if (!targets.Changed && stale.Count == 0) return result;
 
         var toLock = targets.Lock.OrderBy(id => id).ToList();
@@ -117,7 +117,7 @@ public sealed class OutingLockReconcile(
             foreach (var r in requesters) _requesters.Add(r);
         }
 
-        var locked = targets.LockedPlans + targets.LockedEvents;
+        var locked = targets.LockedPlans + targets.LockedEvents + targets.LockedRides;
         if (locked > 0)
             await notices.UpsertAsync([new NoticeUpsert(userId, NoticeKinds.PlanLimitsChanged, NoticeKinds.NoTrip, null, null, locked)], ct);
         else
@@ -126,8 +126,8 @@ public sealed class OutingLockReconcile(
         _owners.Add(userId);
         foreach (var id in toLock) { _trips.Add(id); _lockedTrips.Add(id); _unlockedTrips.Remove(id); }
         foreach (var id in targets.Unlock) { _trips.Add(id); _unlockedTrips.Add(id); _lockedTrips.Remove(id); }
-        logger.LogInformation("outing.lock.reconciled {UserId} locked {Locked} unlocked {Unlocked} left {LockedPlans}/{LockedEvents}",
-            userId, targets.Lock.Count, targets.Unlock.Count, targets.LockedPlans, targets.LockedEvents);
+        logger.LogInformation("outing.lock.reconciled {UserId} locked {Locked} unlocked {Unlocked} left {LockedPlans}/{LockedEvents}/{LockedRides}",
+            userId, targets.Lock.Count, targets.Unlock.Count, targets.LockedPlans, targets.LockedEvents, targets.LockedRides);
         return result;
     }
 
@@ -234,7 +234,7 @@ public sealed class OutingLockReconcile(
             .Select(r => new OutingLockRow(r.Id, r.Kind, r.CreatedAt, r.WomenOnly, r.Locked)).ToList();
         var targets = OutingLockChoice.Choose(
             active.Where(r => !r.Locked).ToList(), active.Where(r => r.Locked).ToList(),
-            limits.Plans, limits.Events, limits.GenderOnlyTrips, OutingLockRules.Entitled(limits.PlanState));
+            limits.Plans, limits.Events, limits.GenderOnlyTrips, OutingLockRules.Entitled(limits.PlanState), limits.Rides);
         return (targets, rows.Where(r => !r.Active && r.Locked).Select(r => r.Id).ToList());
     }
 

@@ -28,6 +28,7 @@ public class TripRepository(ApplicationDbContext context) : Repository<Trip>(con
         var exact = OutingDateModes.Exact;
         var plan = OutingKinds.Plan;
         var eventKind = OutingKinds.Event;
+        var ride = OutingKinds.Ride;
         // Mute is the owner's setting only (TripTimerService): the members of a muted plan are still reminded. A plan is picked
         // while somebody is left to tell: the unmuted owner (d3/d0 key) or its Joined members (d3m/d0m key). A muted plan
         // without members is never picked.
@@ -35,7 +36,7 @@ public class TripRepository(ApplicationDbContext context) : Repository<Trip>(con
         var ids = await _context.Database
             .SqlQuery<Guid>($"""
                 SELECT t."Id" AS "Value" FROM "Trips" t
-                WHERE t."State" = {active} AND ((t."Kind" = {plan} AND t."DateMode" = {exact}) OR t."Kind" = {eventKind})
+                WHERE t."State" = {active} AND ((t."Kind" = {plan} AND t."DateMode" = {exact}) OR t."Kind" = {eventKind} OR t."Kind" = {ride})
                   AND t."LockedAt" IS NULL AND t."HiddenByAdminAt" IS NULL
                   AND ({after}::uuid IS NULL OR t."Id" > {after}::uuid)
                   AND ((t."StartDate" = ANY({startsIn}) AND (

@@ -1240,7 +1240,7 @@ public static class AdminHandlers
             ListingKinds.Stay => await AdminStayHandlers.RejectReportedStayAsync(report, request.Reason, adminId, unitOfWork, db, sp, hubContext),
             ListingKinds.Taxi => await AdminTaxiHandlers.RejectReportedTaxiAsync(report, request.Reason, adminId, unitOfWork, db, sp, hubContext),
             ListingReportTypes.TripEnquiry => BadRequestResponse("A traveller report has no listing to take down"),
-            ReportScopes.User or RentNearBy.Core.Models.Social.SocialReportTypes.Plan or RentNearBy.Core.Models.Social.SocialReportTypes.Event or RentNearBy.Core.Models.Social.SocialReportTypes.Message
+            ReportScopes.User or RentNearBy.Core.Models.Social.SocialReportTypes.Plan or RentNearBy.Core.Models.Social.SocialReportTypes.Event or RentNearBy.Core.Models.Social.SocialReportTypes.Ride or RentNearBy.Core.Models.Social.SocialReportTypes.Message
                 => await RejectSocialReportAsync(report.Id, adminId, unitOfWork),
             _ => BadRequestResponse($"Unknown listing type '{report.ListingType}' on this report"),
         };

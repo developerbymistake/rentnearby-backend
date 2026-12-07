@@ -1,6 +1,6 @@
 namespace RentNearBy.Core.Interfaces.Outings;
 
-public sealed record OutingLockResult(int Locked, int Unlocked, int LockedPlans, int LockedEvents)
+public sealed record OutingLockResult(int Locked, int Unlocked, int LockedPlans, int LockedEvents, int LockedRides = 0)
 {
     public static readonly OutingLockResult None = new(0, 0, 0, 0);
 

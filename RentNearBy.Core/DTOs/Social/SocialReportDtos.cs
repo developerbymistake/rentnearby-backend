@@ -47,4 +47,8 @@ public class ReportTripPostDto
     public string Text { get; set; } = string.Empty;
     // OutingVisibilities wire value: public | friends | private.
     public string Visibility { get; set; } = OutingVisibilities.WirePrivate;
+    // Rides only (null otherwise): the meeting point text, so the admin reads every user text of the ride.
+    public string? MeetName { get; set; }
+    public string? MeetDetail { get; set; }
+    public string? MeetLandmark { get; set; }
 }

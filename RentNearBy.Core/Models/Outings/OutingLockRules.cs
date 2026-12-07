@@ -64,7 +64,7 @@ public static class OutingLockRules
         lockReason = ReasonOf(limits.PlanState),
     };
 
-    public static LockedItemsFacts Facts(SeekerLimits limits) => new(limits.FreePlans, limits.FreeEvents, ReasonOf(limits.PlanState));
+    public static LockedItemsFacts Facts(SeekerLimits limits) => new(limits.FreePlans, limits.FreeEvents, ReasonOf(limits.PlanState), limits.FreeRides);
 
     // The pre-filter of GET /social/me (no SQL): true = call IOutingLockReconcile.EnsureAsync, which decides exactly.
     public static bool Drifted(OwnerCounts counts, SeekerLimits limits)
@@ -82,4 +82,4 @@ public static class OutingLockRules
     }
 }
 
-public sealed record LockedItemsFacts(int FreePlans, int FreeEvents, string LockReason);
+public sealed record LockedItemsFacts(int FreePlans, int FreeEvents, string LockReason, int FreeRides = 0);

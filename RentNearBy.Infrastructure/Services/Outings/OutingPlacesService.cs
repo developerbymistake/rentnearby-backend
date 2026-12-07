@@ -78,7 +78,7 @@ public sealed class OutingPlacesService(
             if (row is null || row.State == OutingStates.Deleted) return OutingResult<OutingPlacesDto>.Fail(SocialErrorTypes.TripNotFound);
             if (OutingWriteGate.Refusal(row.State, row.LockedAt, row.HiddenByAdminAt, isOwner: true) is { } gate)
                 return OutingResult<OutingPlacesDto>.Fail(gate, await GateDataAsync(me, gate, row.Kind, ct));
-            if (row.Kind != OutingKinds.Plan) return Invalid(OutingFields.FieldPlaces);
+            if (!OutingKinds.HasDestination(row.Kind)) return Invalid(OutingFields.FieldPlaces);
             if (row.PlacesVersion != r.Version)
                 return OutingResult<OutingPlacesDto>.Fail(SocialErrorTypes.TripVersionConflict, new { version = row.PlacesVersion });
 
