@@ -1,6 +1,14 @@
+# Face check settings shared by both services. Every number is a placeholder to measure (see SCALE_RUNBOOK.md, Face B0).
+x-face-env: &face-env
+  Face__Enabled: ${FACE_ENABLED:-false}
+  CLOUDINARY_FACE_CLOUD_NAME: ${CLOUDINARY_FACE_CLOUD_NAME:-}
+  CLOUDINARY_FACE_API_KEY: ${CLOUDINARY_FACE_API_KEY:-}
+  CLOUDINARY_FACE_API_SECRET: ${CLOUDINARY_FACE_API_SECRET:-}
+
 services:
   api:
     build: .
+    image: rentnearby_api:latest
     container_name: rentnearby_api
     restart: unless-stopped
     environment:
@@ -28,6 +36,9 @@ services:
       Proxy__TrustedNetworks: ${PROXY_TRUSTED_NETWORKS}
       # Two listen ports = two Traefik server URLs (one socket per user, 20,000 sockets).
       Edge__Ports: "5000,5001"
+      <<: *face-env
+      # The API never loads a model and never runs a check: the face-worker service does.
+      Face__Role: api
     # No host port is published: only the proxy reaches the container, on the Docker network.
     expose:
       - "5000"
@@ -36,3 +47,30 @@ services:
       nofile:
         soft: 200000
         hard: 200000
+
+  # Same image, role worker: no HTTP port, no routes; claims FaceChecks rows (FOR UPDATE SKIP LOCKED), runs the models, sweeps stale Running rows.
+  # cpus keeps it off the cores the API needs; memory limit and counts are placeholders until the B0 benchmark.
+  face-worker:
+    build: .
+    image: rentnearby_api:latest
+    container_name: rentnearby_face_worker
+    restart: unless-stopped
+    environment:
+      ConnectionStrings__DefaultConnection: ${DB_CONNECTION_STRING}
+      REDIS_URL: ${REDIS_URL}
+      <<: *face-env
+      Face__Role: worker
+      Face__WorkerCount: ${FACE_WORKER_COUNT:-2}
+      Face__OnnxThreads: ${FACE_ONNX_THREADS:-1}
+      Face__Worker__Runner: ${FACE_WORKER_RUNNER:-real}
+      # The worker is the only process that verifies Play Integrity tokens (PlayIntegrityOptions.From reads these keys from configuration).
+      PlayIntegrity__PackageName: com.rentnearby.rentnearby
+      PlayIntegrity__ServiceAccountJson: ${PLAY_SERVICE_ACCOUNT_JSON}
+      PlayIntegrity__CertDigests__0: ${APP_LINKS_SHA256_FINGERPRINT}
+      FACE_MODEL_DIR: /models
+    volumes:
+      - ${FACE_MODEL_HOST_DIR:-./face_models}:/models:ro
+    cpus: ${FACE_WORKER_CPUS:-2}
+    mem_limit: ${FACE_WORKER_MEMORY:-1g}
+    # Longer than Face:Worker:ShutdownGraceSeconds, so a stop hands running checks back to the queue instead of killing them.
+    stop_grace_period: 30s

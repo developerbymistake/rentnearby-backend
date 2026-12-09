@@ -61,6 +61,7 @@ public class SeekerPolicyTests
     [Fact] public Task Person_safety_and_report_reasons_are_gated() => AssertGatedAsync(PersonSafety);
     [Fact] public Task Ways_ask_is_gated() => AssertGatedAsync(SeekerRouteTable.Journeys);
     [Fact] public Task Seeker_feed_is_gated() => AssertGatedAsync(SeekerFeed);
+    [Fact] public Task Traveller_photos_are_gated() => AssertGatedAsync(TravellerPhotos);
 
     [Fact]
     public void The_groups_cover_the_whole_gate()

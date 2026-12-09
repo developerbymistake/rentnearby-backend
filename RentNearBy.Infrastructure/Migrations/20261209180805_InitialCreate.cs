@@ -39,6 +39,28 @@ namespace RentNearBy.Infrastructure.Migrations
                 });
 
             migrationBuilder.CreateTable(
+                name: "CloudinaryDeletions",
+                columns: table => new
+                {
+                    Id = table.Column<long>(type: "bigint", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityAlwaysColumn),
+                    Path = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: false),
+                    DeliveryType = table.Column<string>(type: "character varying(14)", maxLength: 14, nullable: false, defaultValue: "upload"),
+                    Account = table.Column<string>(type: "character varying(8)", maxLength: 8, nullable: false, defaultValue: "main"),
+                    Attempts = table.Column<int>(type: "integer", nullable: false, defaultValue: 0),
+                    NextAttemptAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false, defaultValueSql: "now()"),
+                    CreatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false, defaultValueSql: "now()"),
+                    DoneAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    LastError = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: true)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_CloudinaryDeletions", x => x.Id);
+                    table.CheckConstraint("ck_cloudinarydeletions_account", "\"Account\" IN ('main', 'face')");
+                    table.CheckConstraint("ck_cloudinarydeletions_delivery", "\"DeliveryType\" IN ('upload', 'authenticated')");
+                });
+
+            migrationBuilder.CreateTable(
                 name: "Conversations",
                 columns: table => new
                 {
@@ -706,6 +728,36 @@ namespace RentNearBy.Infrastructure.Migrations
                 });
 
             migrationBuilder.CreateTable(
+                name: "OfficialChatMessages",
+                columns: table => new
+                {
+                    Id = table.Column<Guid>(type: "uuid", nullable: false, defaultValueSql: "gen_random_uuid()"),
+                    Seq = table.Column<long>(type: "bigint", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityAlwaysColumn),
+                    Body = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: false),
+                    LinkUrl = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: true),
+                    CreatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false, defaultValueSql: "now()"),
+                    CreatedByAdminId = table.Column<Guid>(type: "uuid", nullable: true),
+                    IsWelcome = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
+                    AudienceFrom = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    SupersededAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    PushSent = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
+                    RecipientsAtSend = table.Column<int>(type: "integer", nullable: false, defaultValue: 0),
+                    DeletedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_OfficialChatMessages", x => x.Id);
+                    table.CheckConstraint("ck_officialchatmessages_body", "char_length(btrim(\"Body\")) BETWEEN 1 AND 500");
+                    table.ForeignKey(
+                        name: "FK_OfficialChatMessages_Admins_CreatedByAdminId",
+                        column: x => x.CreatedByAdminId,
+                        principalTable: "Admins",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.SetNull);
+                });
+
+            migrationBuilder.CreateTable(
                 name: "Messages",
                 columns: table => new
                 {
@@ -865,7 +917,6 @@ namespace RentNearBy.Infrastructure.Migrations
                     Username = table.Column<string>(type: "character varying(24)", maxLength: 24, nullable: true),
                     IsActive = table.Column<bool>(type: "boolean", nullable: false),
                     IsPhoneVerified = table.Column<bool>(type: "boolean", nullable: false),
-                    IsProfileVerified = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
                     LastFeedbackAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
                     HasUsedPhoneChange = table.Column<bool>(type: "boolean", nullable: false),
                     RoleCorrectionUsed = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
@@ -877,6 +928,8 @@ namespace RentNearBy.Infrastructure.Migrations
                     ProfilePhotoUrl = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
                     ProfilePhotoPath = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: true),
                     ProfilePhotoUpdatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    FaceStatus = table.Column<string>(type: "character varying(10)", maxLength: 10, nullable: false, defaultValue: "None"),
+                    FaceVerifiedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
                     CompletedTripsCount = table.Column<int>(type: "integer", nullable: false, defaultValue: 0),
                     CompletedBookingsCount = table.Column<int>(type: "integer", nullable: false, defaultValue: 0),
                     CreatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false, defaultValueSql: "now()"),
@@ -888,6 +941,7 @@ namespace RentNearBy.Infrastructure.Migrations
                     table.PrimaryKey("PK_Users", x => x.Id);
                     table.CheckConstraint("ck_users_completedbookings_nonneg", "\"CompletedBookingsCount\" >= 0");
                     table.CheckConstraint("ck_users_completedtrips_nonneg", "\"CompletedTripsCount\" >= 0");
+                    table.CheckConstraint("ck_users_facestatus", "\"FaceStatus\" IN ('None', 'Checking', 'Review', 'Verified', 'Rejected')");
                     table.CheckConstraint("ck_users_profilephoto_pair", "(\"ProfilePhotoUrl\" IS NULL) = (\"ProfilePhotoPath\" IS NULL)");
                     table.ForeignKey(
                         name: "FK_Users_Roles_RoleId",
@@ -1095,6 +1149,104 @@ namespace RentNearBy.Infrastructure.Migrations
                 });
 
             migrationBuilder.CreateTable(
+                name: "FaceChecks",
+                columns: table => new
+                {
+                    Id = table.Column<Guid>(type: "uuid", nullable: false, defaultValueSql: "gen_random_uuid()"),
+                    UserId = table.Column<Guid>(type: "uuid", nullable: false),
+                    CreatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false, defaultValueSql: "now()"),
+                    State = table.Column<string>(type: "character varying(14)", maxLength: 14, nullable: false, defaultValue: "Queued"),
+                    ReasonCode = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: true),
+                    IdempotencyKey = table.Column<string>(type: "character varying(80)", maxLength: 80, nullable: false),
+                    Challenge = table.Column<string>(type: "character varying(40)", maxLength: 40, nullable: false),
+                    ModelVersion = table.Column<string>(type: "character varying(96)", maxLength: 96, nullable: false),
+                    PhotoCount = table.Column<short>(type: "smallint", nullable: false),
+                    FrameCount = table.Column<short>(type: "smallint", nullable: false),
+                    Attempt = table.Column<short>(type: "smallint", nullable: false, defaultValue: (short)0),
+                    StartedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    NotBefore = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    FinishedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    MatchScore = table.Column<float>(type: "real", nullable: true),
+                    SpoofScore = table.Column<float>(type: "real", nullable: true),
+                    ChallengePassed = table.Column<bool>(type: "boolean", nullable: true),
+                    IntegritySummary = table.Column<string>(type: "character varying(80)", maxLength: 80, nullable: true),
+                    DuplicateFlag = table.Column<bool>(type: "boolean", nullable: false),
+                    DuplicateOfUserId = table.Column<Guid>(type: "uuid", nullable: true),
+                    DeviceHash = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: true),
+                    Latitude = table.Column<float>(type: "real", nullable: true),
+                    Longitude = table.Column<float>(type: "real", nullable: true),
+                    AccuracyM = table.Column<short>(type: "smallint", nullable: true),
+                    MockLocation = table.Column<bool>(type: "boolean", nullable: true),
+                    IpCity = table.Column<string>(type: "character varying(80)", maxLength: 80, nullable: true),
+                    Embedding = table.Column<byte[]>(type: "bytea", nullable: true),
+                    FramePaths = table.Column<string[]>(type: "text[]", nullable: false),
+                    FramesExpireAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    DecidedByAdminId = table.Column<Guid>(type: "uuid", nullable: true),
+                    DecidedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
+                    Decision = table.Column<string>(type: "character varying(10)", maxLength: 10, nullable: true),
+                    DecisionReason = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: true)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_FaceChecks", x => x.Id);
+                    table.CheckConstraint("ck_facechecks_decision", "\"Decision\" IS NULL OR \"Decision\" IN ('Approved','Rejected','Retake')");
+                    table.CheckConstraint("ck_facechecks_rejected_clean", "\"State\" <> 'AutoRejected' OR (cardinality(\"FramePaths\") = 0 AND \"Latitude\" IS NULL AND \"Longitude\" IS NULL AND \"Embedding\" IS NULL AND \"MatchScore\" IS NULL AND \"SpoofScore\" IS NULL)");
+                    table.CheckConstraint("ck_facechecks_state", "\"State\" IN ('Queued', 'Running', 'AutoRejected', 'AwaitingAdmin', 'Approved', 'AdminRejected', 'Retake', 'Error')");
+                    table.ForeignKey(
+                        name: "FK_FaceChecks_Admins_DecidedByAdminId",
+                        column: x => x.DecidedByAdminId,
+                        principalTable: "Admins",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.SetNull);
+                    table.ForeignKey(
+                        name: "FK_FaceChecks_Users_UserId",
+                        column: x => x.UserId,
+                        principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "FaceVerifications",
+                columns: table => new
+                {
+                    UserId = table.Column<Guid>(type: "uuid", nullable: false),
+                    CheckId = table.Column<Guid>(type: "uuid", nullable: false),
+                    VerifiedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false, defaultValueSql: "now()"),
+                    ApprovedByAdminId = table.Column<Guid>(type: "uuid", nullable: true),
+                    MatchScore = table.Column<float>(type: "real", nullable: false),
+                    SpoofScore = table.Column<float>(type: "real", nullable: false),
+                    ChallengeResult = table.Column<string>(type: "character varying(40)", maxLength: 40, nullable: false),
+                    IntegritySummary = table.Column<string>(type: "character varying(80)", maxLength: 80, nullable: false),
+                    DeviceHash = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
+                    Latitude = table.Column<float>(type: "real", nullable: false),
+                    Longitude = table.Column<float>(type: "real", nullable: false),
+                    AccuracyM = table.Column<short>(type: "smallint", nullable: false),
+                    MockLocation = table.Column<bool>(type: "boolean", nullable: false),
+                    IpCity = table.Column<string>(type: "character varying(80)", maxLength: 80, nullable: true),
+                    Embedding = table.Column<byte[]>(type: "bytea", nullable: false),
+                    EmbeddingModel = table.Column<string>(type: "character varying(96)", maxLength: 96, nullable: false),
+                    SelfiePath = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: true),
+                    SelfieModelVersion = table.Column<string>(type: "character varying(96)", maxLength: 96, nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_FaceVerifications", x => x.UserId);
+                    table.ForeignKey(
+                        name: "FK_FaceVerifications_Admins_ApprovedByAdminId",
+                        column: x => x.ApprovedByAdminId,
+                        principalTable: "Admins",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.SetNull);
+                    table.ForeignKey(
+                        name: "FK_FaceVerifications_Users_UserId",
+                        column: x => x.UserId,
+                        principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
                 name: "FestivalReminderSent",
                 columns: table => new
                 {
@@ -1254,6 +1406,26 @@ namespace RentNearBy.Infrastructure.Migrations
                     table.PrimaryKey("PK_NotificationLogs", x => x.Id);
                     table.ForeignKey(
                         name: "FK_NotificationLogs_Users_UserId",
+                        column: x => x.UserId,
+                        principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "OfficialChatReads",
+                columns: table => new
+                {
+                    UserId = table.Column<Guid>(type: "uuid", nullable: false),
+                    LastReadSeq = table.Column<long>(type: "bigint", nullable: false, defaultValue: 0L),
+                    Muted = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_OfficialChatReads", x => x.UserId);
+                    table.CheckConstraint("ck_officialchatreads_seq", "\"LastReadSeq\" >= 0");
+                    table.ForeignKey(
+                        name: "FK_OfficialChatReads_Users_UserId",
                         column: x => x.UserId,
                         principalTable: "Users",
                         principalColumn: "Id",
@@ -1944,6 +2116,29 @@ namespace RentNearBy.Infrastructure.Migrations
                 .Annotation("Npgsql:StorageParameter:autovacuum_vacuum_scale_factor", 0.02);
 
             migrationBuilder.CreateTable(
+                name: "UserPhotos",
+                columns: table => new
+                {
+                    Id = table.Column<Guid>(type: "uuid", nullable: false, defaultValueSql: "gen_random_uuid()"),
+                    UserId = table.Column<Guid>(type: "uuid", nullable: false),
+                    Position = table.Column<short>(type: "smallint", nullable: false),
+                    PhotoUrl = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: false),
+                    FilePath = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: false),
+                    CreatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false, defaultValueSql: "now()")
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_UserPhotos", x => x.Id);
+                    table.CheckConstraint("ck_userphotos_position", "\"Position\" BETWEEN 1 AND 3");
+                    table.ForeignKey(
+                        name: "FK_UserPhotos_Users_UserId",
+                        column: x => x.UserId,
+                        principalTable: "Users",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
                 name: "UserProfiles",
                 columns: table => new
                 {
@@ -1954,6 +2149,7 @@ namespace RentNearBy.Infrastructure.Migrations
                     About = table.Column<string>(type: "character varying(150)", maxLength: 150, nullable: false),
                     Interests = table.Column<string[]>(type: "text[]", nullable: false),
                     Skills = table.Column<string[]>(type: "text[]", nullable: false),
+                    Languages = table.Column<string[]>(type: "text[]", nullable: false),
                     HomeCityName = table.Column<string>(type: "character varying(80)", maxLength: 80, nullable: true),
                     HomeStateName = table.Column<string>(type: "character varying(60)", maxLength: 60, nullable: true),
                     IsPrivate = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
@@ -3497,6 +3693,18 @@ namespace RentNearBy.Infrastructure.Migrations
                 filter: "\"CityKey\" IS NULL");
 
             migrationBuilder.CreateIndex(
+                name: "ix_cloudinarydeletions_done",
+                table: "CloudinaryDeletions",
+                column: "DoneAt",
+                filter: "\"DoneAt\" IS NOT NULL");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_cloudinarydeletions_due",
+                table: "CloudinaryDeletions",
+                column: "NextAttemptAt",
+                filter: "\"DoneAt\" IS NULL");
+
+            migrationBuilder.CreateIndex(
                 name: "ix_conversations_last_message",
                 table: "Conversations",
                 column: "LastMessageAt");
@@ -3644,6 +3852,52 @@ namespace RentNearBy.Infrastructure.Migrations
                 table: "DueActions",
                 columns: new[] { "SubjectId", "Kind", "RoundNo" },
                 unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_FaceChecks_DecidedByAdminId",
+                table: "FaceChecks",
+                column: "DecidedByAdminId");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_facechecks_frames_expiry",
+                table: "FaceChecks",
+                column: "FramesExpireAt",
+                filter: "\"FramesExpireAt\" IS NOT NULL");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_facechecks_queue",
+                table: "FaceChecks",
+                columns: new[] { "CreatedAt", "Id" },
+                filter: "\"State\" = 'Queued'");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_facechecks_review",
+                table: "FaceChecks",
+                columns: new[] { "CreatedAt", "Id" },
+                filter: "\"State\" = 'AwaitingAdmin'");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_facechecks_running",
+                table: "FaceChecks",
+                column: "StartedAt",
+                filter: "\"State\" = 'Running'");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_facechecks_user_created",
+                table: "FaceChecks",
+                columns: new[] { "UserId", "CreatedAt" },
+                descending: new[] { false, true });
+
+            migrationBuilder.CreateIndex(
+                name: "ux_facechecks_user_key",
+                table: "FaceChecks",
+                columns: new[] { "UserId", "IdempotencyKey" },
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_FaceVerifications_ApprovedByAdminId",
+                table: "FaceVerifications",
+                column: "ApprovedByAdminId");
 
             migrationBuilder.CreateIndex(
                 name: "ix_festivalremindersent_dateto",
@@ -3873,6 +4127,42 @@ namespace RentNearBy.Infrastructure.Migrations
                 name: "IX_NotificationReads_NotificationId",
                 table: "NotificationReads",
                 column: "NotificationId");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_officialchatmessages_created",
+                table: "OfficialChatMessages",
+                column: "CreatedAt",
+                filter: "NOT \"IsWelcome\" AND \"DeletedAt\" IS NULL");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_OfficialChatMessages_CreatedByAdminId",
+                table: "OfficialChatMessages",
+                column: "CreatedByAdminId");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_officialchatmessages_live",
+                table: "OfficialChatMessages",
+                column: "Seq",
+                filter: "\"DeletedAt\" IS NULL");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_officialchatmessages_welcomes",
+                table: "OfficialChatMessages",
+                column: "Seq",
+                filter: "\"IsWelcome\"");
+
+            migrationBuilder.CreateIndex(
+                name: "ux_officialchatmessages_seq",
+                table: "OfficialChatMessages",
+                column: "Seq",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "ux_officialchatmessages_welcome",
+                table: "OfficialChatMessages",
+                column: "IsWelcome",
+                unique: true,
+                filter: "\"IsWelcome\" AND \"SupersededAt\" IS NULL");
 
             migrationBuilder.CreateIndex(
                 name: "ix_outbox_due",
@@ -5381,6 +5671,12 @@ namespace RentNearBy.Infrastructure.Migrations
                 unique: true);
 
             migrationBuilder.CreateIndex(
+                name: "ux_userphotos_user_position",
+                table: "UserPhotos",
+                columns: new[] { "UserId", "Position" },
+                unique: true);
+
+            migrationBuilder.CreateIndex(
                 name: "ix_userplans_active_per_feature",
                 table: "UserPlans",
                 columns: new[] { "UserId", "FeatureKey" },
@@ -5569,6 +5865,9 @@ namespace RentNearBy.Infrastructure.Migrations
                 name: "ChatRoomMembers");
 
             migrationBuilder.DropTable(
+                name: "CloudinaryDeletions");
+
+            migrationBuilder.DropTable(
                 name: "CouponRedemptions");
 
             migrationBuilder.DropTable(
@@ -5582,6 +5881,12 @@ namespace RentNearBy.Infrastructure.Migrations
 
             migrationBuilder.DropTable(
                 name: "DueActions");
+
+            migrationBuilder.DropTable(
+                name: "FaceChecks");
+
+            migrationBuilder.DropTable(
+                name: "FaceVerifications");
 
             migrationBuilder.DropTable(
                 name: "FestivalReminderSent");
@@ -5606,6 +5911,12 @@ namespace RentNearBy.Infrastructure.Migrations
 
             migrationBuilder.DropTable(
                 name: "NotificationReads");
+
+            migrationBuilder.DropTable(
+                name: "OfficialChatMessages");
+
+            migrationBuilder.DropTable(
+                name: "OfficialChatReads");
 
             migrationBuilder.DropTable(
                 name: "OutboxMessages");
@@ -5732,6 +6043,9 @@ namespace RentNearBy.Infrastructure.Migrations
 
             migrationBuilder.DropTable(
                 name: "UserNotices");
+
+            migrationBuilder.DropTable(
+                name: "UserPhotos");
 
             migrationBuilder.DropTable(
                 name: "UserProfiles");

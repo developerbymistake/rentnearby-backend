@@ -2,6 +2,7 @@
   "people": 1,
   "trips": 2,
   "requests": 0,
+  "official": 0,
   "total": 3,
   "roomId": "11111111-1111-1111-1111-111111111111",
   "lastSeq": 9

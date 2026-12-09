@@ -3,6 +3,7 @@ using Npgsql;
 using NpgsqlTypes;
 using RentNearBy.Core.Entities;
 using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Data;
 
 namespace RentNearBy.Infrastructure.Services;
@@ -25,6 +26,13 @@ public static class PushFanOut
         SELECT DISTINCT d."UserId" AS id FROM "DeviceTokens" d
           JOIN "Users" u ON u."Id" = d."UserId"
           WHERE d."IsValid" AND u."RoleId" = @role AND u."IsActive"
+        """;
+
+    private const string OfficialChatAudience = """
+        SELECT DISTINCT d."UserId" AS id FROM "DeviceTokens" d
+          JOIN "Users" u ON u."Id" = d."UserId"
+          LEFT JOIN "OfficialChatReads" oc ON oc."UserId" = u."Id"
+          WHERE d."IsValid" AND u."RoleId" = @role AND u."IsActive" AND COALESCE(oc."Muted", false) = false
         """;
 
     // userId is the empty id and notificationId is absent: UserIds names the recipients and kind names the type.
@@ -57,6 +65,10 @@ public static class PushFanOut
     // Not measured on a real database (DEPLOY_ONLY_TASKS.md).
     public const int BroadcastTimeoutSeconds = 60;
 
+    internal const string OfficialChatSql = "WITH r AS (" + OfficialChatAudience + ")\n" + InsertPages;
+
+    public static string OfficialChatKeyPrefix(Guid messageId) => $"oc:{messageId:N}:";
+
     public static string NewJobKeyPrefix(Guid jobId) => $"job:{jobId:N}:";
 
     // Returns the number of page rows written (a repeat of the same job writes none).
@@ -66,6 +78,23 @@ public static class PushFanOut
         var parameters = Parameters(NewJobKeyPrefix(jobId), $"job:{jobId:N}", NotificationTypes.StayJobPosted, title, body, route, argsJson);
         parameters.Add(new NpgsqlParameter("role", NpgsqlDbType.Uuid) { Value = UserRoles.SeekerId });
         return db.Database.ExecuteSqlRawAsync(NewJobSql, parameters, ct);
+    }
+
+    public static async Task<int> StageOfficialChatAsync(ApplicationDbContext db, Guid messageId, string title, string body, CancellationToken ct = default)
+    {
+        var parameters = Parameters(OfficialChatKeyPrefix(messageId), $"oc:{messageId:N}", NotificationTypes.Broadcast, title, body, OfficialChatRules.PushRoute, null);
+        parameters.Add(new NpgsqlParameter("role", NpgsqlDbType.Uuid) { Value = UserRoles.SeekerId });
+        // The same wide audience statement as the broadcast: its timeout, and the pooled context gets its own back.
+        var previous = db.Database.GetCommandTimeout();
+        db.Database.SetCommandTimeout(BroadcastTimeoutSeconds);
+        try
+        {
+            return await db.Database.ExecuteSqlRawAsync(OfficialChatSql, parameters, ct);
+        }
+        finally
+        {
+            db.Database.SetCommandTimeout(previous);
+        }
     }
 
     public static async Task<FanOutCount> StageBroadcastAsync(

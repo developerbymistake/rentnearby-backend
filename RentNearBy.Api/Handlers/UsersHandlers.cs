@@ -5,6 +5,7 @@ using Microsoft.Extensions.Caching.Memory;
 using RentNearBy.Api.Handlers.Paged;
 using RentNearBy.Core.DTOs.Requests;
 using RentNearBy.Core.DTOs.Responses;
+using RentNearBy.Core.DTOs.Social;
 using RentNearBy.Core.Entities;
 using RentNearBy.Core.Interfaces;
 using RentNearBy.Core.Interfaces.Social;
@@ -117,6 +118,9 @@ public static class UsersHandlers
         var dto = user.Adapt<UserDto>();
         dto.Gender = await unitOfWork.Users.GetSocialGenderAsync(user.Id);
         dto.ProfileCompleted = dto.Gender != null;
+        // Owners have no profile photos; one indexed read (at most 3 rows) for a traveller.
+        if (user.RoleId == UserRoles.SeekerId)
+            dto.Photos = (await unitOfWork.Users.GetPhotoUrlsAsync(user.Id)).Select((url, i) => new ProfilePhotoDto { Position = i + 1, Url = url }).ToList();
         dto.RoleTabActive = TabState.IsActive(await ConfigHandlers.GetAppTabsCachedAsync(unitOfWork, cache), UserRoles.TabKeyOf(user.RoleId));
         var latest = await unitOfWork.RoleChangeRequests.GetLatestForUserAsync(user.Id);
         dto.RoleRequestStatus = latest?.Status;

@@ -12,6 +12,12 @@ public static class SocialLimits
     public const int InterestsMax = 3;
     public const int SkillsMin = 2;
     public const int SkillsMax = 3;
+    // Owner 2026-12-09: a traveller picks 1..5 of the 13 catalog languages and keeps 2..3 profile photos.
+    public const int LanguagesMin = 1;
+    public const int LanguagesMax = 5;
+    public const int PhotosMin = 2;
+    public const int PhotosMax = 3;
+    public const int OfficialChatLinkMax = 300;
     public const int HomeCityMax = 80;
     public const int HomeStateMax = 60;
     public const int AdultMonths = 216;

@@ -66,6 +66,8 @@ public sealed class OutingLimitFacts(ApplicationDbContext db, SeekerPlanInputs i
                 u.CreatedAt,
                 u.CompletedTripsCount,
                 u.FriendRequestsHeldUntil,
+                u.FaceStatus,
+                PhotoCount = db.UserPhotos.Count(ph => ph.UserId == u.Id),
                 Plan = entitled.Where(p => p.UserId == u.Id).OrderByDescending(p => p.EndsAt)
                     .Select(p => new
                     {
@@ -107,7 +109,9 @@ public sealed class OutingLimitFacts(ApplicationDbContext db, SeekerPlanInputs i
             row.EndedRecently,
             held ? row.Play!.PlanId : null,
             row.Profile,
-            DateTime.SpecifyKind(row.Now, DateTimeKind.Utc));
+            DateTime.SpecifyKind(row.Now, DateTimeKind.Utc),
+            row.FaceStatus,
+            row.PhotoCount);
     }
 
     public Task<OwnerCounts> CountsAsync(Guid userId, CancellationToken ct = default) => ReadCountsAsync(db, userId, ct);

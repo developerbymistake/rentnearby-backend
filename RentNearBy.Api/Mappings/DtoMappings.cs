@@ -25,6 +25,8 @@ public static class DtoMappings
             .Map(dest => dest.RoleConfirmed, src => src.RoleConfirmedAt != null)
             .Map(dest => dest.ProfilePhotoUrl, src => src.ProfilePhotoUrl)
             .Map(dest => dest.ProfilePhotoRemoved, src => src.ProfilePhotoUrl == null && src.ProfilePhotoUpdatedAt != null)
+            .Map(dest => dest.FaceStatus, src => src.FaceStatus)
+            .Ignore(dest => dest.Photos)
             .Ignore(dest => dest.ProfileCompleted)
             .Ignore(dest => dest.Gender);
 

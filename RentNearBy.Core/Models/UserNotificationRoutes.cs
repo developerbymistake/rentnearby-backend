@@ -59,6 +59,8 @@ public static class UserNotificationRoutes
     public const string SeekerPlus = "/seeker-plus";
     // Travel levels page (the level-up congratulation, spec C). No arguments.
     public const string TravelLevels = "/travel-levels";
+    // Photo check screen (the result notices of the face verification). No arguments.
+    public const string FaceVerify = "/face-verify";
 
     // My enquiries { enquiryId, bucket }, the reports of one listing { listingId, listingType, title }, the outing feed (no arguments).
     public const string MyEnquiries = "/my-enquiries";

@@ -46,6 +46,7 @@ public static class TravellerOnly
         global::RentNearBy.Core.Models.NotificationTypes.TripHostShared,
         global::RentNearBy.Core.Models.NotificationTypes.TravellerBookingTomorrow,
         global::RentNearBy.Core.Models.NotificationTypes.TripShortlistReminder,
+        .. global::RentNearBy.Core.Models.NotificationTypes.FaceNoticeKinds,
     ];
 
     // Push action routes that open a traveller page (trips, trip taxi, buddies, sharing, money, journeys).
@@ -59,7 +60,7 @@ public static class TravellerOnly
         JourneyNotifications.Route,
         UserNotificationRoutes.People, UserNotificationRoutes.Traveller, UserNotificationRoutes.JoinRequests,
         UserNotificationRoutes.TripPost, UserNotificationRoutes.TravelBuddies, UserNotificationRoutes.DmRoom,
-        UserNotificationRoutes.SeekerPlus, UserNotificationRoutes.TravelLevels,
+        UserNotificationRoutes.SeekerPlus, UserNotificationRoutes.TravelLevels, UserNotificationRoutes.FaceVerify,
         Outings.OutingRoutes.Outing, Outings.OutingRoutes.FriendRequests, Outings.OutingRoutes.Friends,
     };
 

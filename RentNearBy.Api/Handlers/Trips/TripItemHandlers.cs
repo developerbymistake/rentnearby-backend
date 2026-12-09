@@ -5,6 +5,7 @@ using RentNearBy.Api.Handlers.Buddy;
 using RentNearBy.Api.Handlers.Social;
 using RentNearBy.Core.DTOs.Outings;
 using RentNearBy.Core.Interfaces;
+using RentNearBy.Core.Interfaces.Face;
 using RentNearBy.Core.Models.Buddy;
 using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.Social;
@@ -41,7 +42,7 @@ public static class TripItemHandlers
 
     public static async Task<IResult> Create(
         CreateTripRequest request, IValidator<CreateTripRequest> validator, ClaimsPrincipal principal, HttpContext http,
-        IRateLimitService limiter, OutingService outings, CancellationToken ct)
+        IRateLimitService limiter, OutingService outings, IFaceFlags faceFlags, CancellationToken ct)
     {
         if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
         var validation = await validator.ValidateAsync(request, ct);
@@ -51,6 +52,9 @@ public static class TripItemHandlers
 
         var head = await outings.HeadAsync(me, ct);
         if (head is null) return UnauthorizedResponse();
+        // The photo check gate (FACE_GATE, default off), before the create quota: a 403 never gives a permit back, a refused tap must not spend one.
+        if (head.HasProfile && await faceFlags.GateEnabledAsync() && await outings.FaceRefusalAsync(me, head, ct) is { } face)
+            return SocialHttp.Error(face.Type, face.Data);
         return await SocialHttp.WriteWithIpAsync(limiter, http, me, head.AccountCreatedAt, OutingRateLimits.Create(me), OutingRateLimits.CreateIp,
             async () =>
             {

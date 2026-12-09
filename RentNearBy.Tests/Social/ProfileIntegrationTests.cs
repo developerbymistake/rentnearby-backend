@@ -32,13 +32,27 @@ public class ProfileIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
     private static SocialOnboardingRequest Onboarding(int birthYear = 1995) => new()
     {
         Gender = SocialGenders.Female, BirthMonth = 5, BirthYear = birthYear, Interests = ["Mountains", "Treks", "Food"],
-        Skills = ["Photographer", "Driver"], About = "Hills over beaches. Chai at every stop.",
+        Skills = ["Photographer", "Driver"], Languages = ["Hindi", "English"], About = "Hills over beaches. Chai at every stop.",
     };
+
+    // Onboarding needs 2 stored profile photos for a traveller (PhotosRequired).
+    internal static async Task AddPhotosAsync(ApplicationDbContext ctx, Guid user, short count = 2)
+    {
+        for (short i = 1; i <= count; i++)
+            ctx.UserPhotos.Add(new RentNearBy.Core.Entities.UserPhoto
+            {
+                Id = Guid.NewGuid(), UserId = user, Position = i, PhotoUrl = $"https://res.cloudinary.com/x/image/upload/p{i}.jpg",
+                FilePath = $"bakhli/user_{user}/profile/{i}", CreatedAt = DateTime.UtcNow,
+            });
+        await ctx.SaveChangesAsync();
+    }
 
     private async Task<Guid> AccountAsync()
     {
         await using var ctx = CreateContext();
-        return (await BuddySeed.UsersAsync(ctx, 1))[0];
+        var me = (await BuddySeed.UsersAsync(ctx, 1))[0];
+        await AddPhotosAsync(ctx, me);
+        return me;
     }
 
     [IntegrationFact]
@@ -56,6 +70,54 @@ public class ProfileIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
         await using var check = CreateContext();
         var row = await check.Set<UserProfile>().AsNoTracking().SingleAsync(p => p.UserId == me);
         Assert.Equal((SocialGenders.Female, (short)5, (short)1995), (row.Gender, row.BirthMonth, row.BirthYear));
+    }
+
+    [IntegrationFact]
+    public async Task A_traveller_with_fewer_than_two_photos_is_refused_PhotosRequired_and_stores_nothing()
+    {
+        Guid me;
+        await using (var ctx = CreateContext())
+        {
+            me = (await BuddySeed.UsersAsync(ctx, 1))[0];
+            await AddPhotosAsync(ctx, me, 1);
+            Assert.Equal(SocialErrorTypes.PhotosRequired, (await Profiles(ctx).OnboardAsync(me, Onboarding())).ErrorType);
+        }
+        await using var check = CreateContext();
+        Assert.False(await check.Set<UserProfile>().AnyAsync(p => p.UserId == me));
+    }
+
+    [IntegrationFact]
+    public async Task A_traveller_without_a_language_is_refused_LanguagesRequired_and_an_owner_needs_neither_languages_nor_photos()
+    {
+        var traveller = await AccountAsync();
+        var owner = await AccountAsync();
+        await using (var ctx = CreateContext())
+        {
+            await ctx.Database.ExecuteSqlRawAsync("""DELETE FROM "UserPhotos" WHERE "UserId" = {0}""", owner);
+            await ctx.Database.ExecuteSqlRawAsync("""UPDATE "Users" SET "RoleId" = {1} WHERE "Id" = {0}""", owner, RentNearBy.Core.Models.UserRoles.StayOwnerId);
+            var noLanguage = Onboarding();
+            noLanguage.Languages = null;
+            Assert.Equal(SocialErrorTypes.LanguagesRequired, (await Profiles(ctx).OnboardAsync(traveller, noLanguage)).ErrorType);
+            var done = await Profiles(ctx).OnboardAsync(owner, noLanguage);
+            Assert.True(done.Ok, done.ErrorType);
+            Assert.Empty(done.Value!.Languages);
+        }
+        await using var check = CreateContext();
+        Assert.False(await check.Set<UserProfile>().AnyAsync(p => p.UserId == traveller));
+    }
+
+    [IntegrationFact]
+    public async Task Profile_edit_keeps_languages_when_left_out_and_never_lets_them_end_empty()
+    {
+        var me = await AccountAsync();
+        await using var ctx = CreateContext();
+        Assert.Equal(["Hindi", "English"], (await Profiles(ctx).OnboardAsync(me, Onboarding())).Value!.Languages);
+        var kept = await Profiles(ctx).UpdateProfileAsync(me, new UpdateSocialProfileRequest { About = "Hills over beaches. Chai at every stop!" });
+        Assert.Equal(["Hindi", "English"], kept.Value!.Languages);
+        Assert.Equal(SocialErrorTypes.LanguagesRequired, (await Profiles(ctx).UpdateProfileAsync(me, new UpdateSocialProfileRequest { Languages = [] })).ErrorType);
+        Assert.Equal(SocialErrorTypes.LanguagesRequired, (await Profiles(ctx).UpdateProfileAsync(me, new UpdateSocialProfileRequest { Languages = ["Klingon"] })).ErrorType);
+        var changed = await Profiles(ctx).UpdateProfileAsync(me, new UpdateSocialProfileRequest { Languages = ["Tamil"] });
+        Assert.Equal(["Tamil"], changed.Value!.Languages);
     }
 
     [IntegrationFact]

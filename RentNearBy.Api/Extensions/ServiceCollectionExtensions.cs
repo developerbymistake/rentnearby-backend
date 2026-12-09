@@ -1,3 +1,4 @@
+using RentNearBy.Api.Endpoints;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using RentNearBy.Api.Services;
@@ -6,8 +7,10 @@ using RentNearBy.Core.Models;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Repositories;
 using RentNearBy.Infrastructure.Services;
+using RentNearBy.Infrastructure.Services.FaceWorker;
 using RentNearBy.Infrastructure.Services.Owner;
 using RentNearBy.Infrastructure.Services.Paging;
+using RentNearBy.Infrastructure.Services.Photos;
 using RentNearBy.Infrastructure.Services.Retention;
 using StackExchange.Redis;
 
@@ -46,6 +49,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IJwtService, JwtService>();
         services.AddScoped<IUsernameService, UsernameService>();
         services.AddScoped<IPhotoService, PhotoService>();
+        services.AddScoped<CloudinaryDeletionQueue>();
+        services.AddScoped<UserPhotosService>();
         services.AddScoped<IListingPurgeService, ListingPurgeService>();
         services.AddScoped<IRoleChangeGuardService, RoleChangeGuardService>();
         services.AddScoped<IAccountDeletionService, AccountDeletionService>();
@@ -129,6 +134,8 @@ public static class ServiceCollectionExtensions
 
         // Purges DeletedAccountRecords past their 180-day retention window (runs at 5:00 AM IST daily)
         services.AddHostedService<DeletedAccountRecordPurgeService>();
+        // Every minute: retries the Cloudinary deletions that did not go through inline (CloudinaryDeletions).
+        services.AddHostedService<CloudinaryDeletionSweeperService>();
 
         // Nightly retention (01:00-04:30 IST, one rule at a time); rules are found by assembly scan.
         services.Configure<RetentionOptions>(configuration.GetSection(RetentionOptions.Section));
@@ -161,27 +168,7 @@ public static class ServiceCollectionExtensions
         var redisUrl = configuration["REDIS_URL"];
         if (!string.IsNullOrWhiteSpace(redisUrl))
         {
-            services.AddSingleton<IConnectionMultiplexer>(_ =>
-            {
-                var uri = new Uri(redisUrl);
-                var options = new ConfigurationOptions
-                {
-                    AbortOnConnectFail = false,
-                    ConnectTimeout = 3000,
-                    AsyncTimeout = 1000
-                };
-                options.EndPoints.Add(uri.Host, uri.Port);
-                if (!string.IsNullOrEmpty(uri.UserInfo))
-                {
-                    var parts = uri.UserInfo.Split(':', 2);
-                    if (parts.Length == 2)
-                    {
-                        options.User = Uri.UnescapeDataString(parts[0]);
-                        options.Password = Uri.UnescapeDataString(parts[1]);
-                    }
-                }
-                return ConnectionMultiplexer.Connect(options);
-            });
+            services.AddSingleton<IConnectionMultiplexer>(_ => ConnectRedis(redisUrl));
             services.AddSingleton<IRateLimitService, RedisRateLimitService>();
             services.AddSingleton<IReadLimiter>(sp => (IReadLimiter)sp.GetRequiredService<IRateLimitService>());
             services.AddSingleton<IOtpStore, RedisOtpStore>();
@@ -243,9 +230,37 @@ public static class ServiceCollectionExtensions
 
         services.AddBuddyFeature(configuration);
         services.AddSocialFeature(configuration);
+        services.AddFaceStore();
+        services.AddFaceFeature(configuration);
+        services.AddFaceWorker(configuration);
+        services.AddStageServices(configuration);
+        services.AddFaceAdmin(configuration);
         services.AddOwnerFeature(configuration);
         services.AddEdge(configuration);
         return services;
+    }
+
+    // Shared with the face worker host (one place for the connection options).
+    public static IConnectionMultiplexer ConnectRedis(string redisUrl)
+    {
+        var uri = new Uri(redisUrl);
+        var options = new ConfigurationOptions
+        {
+            AbortOnConnectFail = false,
+            ConnectTimeout = 3000,
+            AsyncTimeout = 1000
+        };
+        options.EndPoints.Add(uri.Host, uri.Port);
+        if (!string.IsNullOrEmpty(uri.UserInfo))
+        {
+            var parts = uri.UserInfo.Split(':', 2);
+            if (parts.Length == 2)
+            {
+                options.User = Uri.UnescapeDataString(parts[0]);
+                options.Password = Uri.UnescapeDataString(parts[1]);
+            }
+        }
+        return ConnectionMultiplexer.Connect(options);
     }
 
     private static void ConfigureDb(IServiceProvider sp, DbContextOptionsBuilder options, string connectionString)

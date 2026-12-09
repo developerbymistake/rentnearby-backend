@@ -26,7 +26,7 @@ public class CreateAttemptOrderTests
             TimeProvider.System, NullLogger<OutingService>.Instance, null!);
 
         var result = await TripItemHandlers.Create(new CreateTripRequest(), new InlineValidator<CreateTripRequest>(), user, http, limiter,
-            outings, CancellationToken.None);
+            outings, new RentNearBy.Tests.FaceWorker.FakeFlags(), CancellationToken.None);
 
         Assert.Equal(429, EdgeHttp.Status(result));
         Assert.Empty(limiter.Taken);

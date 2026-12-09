@@ -7,5 +7,6 @@
     "state": "none"
   },
   "age": null,
-  "homeCity": null
+  "homeCity": null,
+  "verified": false
 }

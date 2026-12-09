@@ -1,4 +1,5 @@
 using RentNearBy.Core.Entities.Social;
+using RentNearBy.Core.Models;
 
 namespace RentNearBy.Core.Interfaces.Outings;
 
@@ -21,7 +22,9 @@ public sealed record MeHead(
     bool EndedRecently,
     Guid? HeldPlanId,
     UserProfile? Profile,
-    DateTime ServerNow)
+    DateTime ServerNow,
+    string FaceStatus = FaceStatuses.None,
+    int PhotoCount = 0)
 {
     public bool OnHold => FriendRequestsHeldUntil is { } until && until > ServerNow;
 }

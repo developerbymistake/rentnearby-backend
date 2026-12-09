@@ -40,7 +40,13 @@ public static class DataSeeder
         await SeedAppTabsAsync(db);
         await SeedAppVersionConfigsAsync(db, androidMinBuild);
         await SeedAdminsAsync(db);
+        await SeedOfficialChatWelcomeAsync(db);
     }
+
+    // The official chat starts with its one welcome message (the admin edits the text later); inserted only while none exists.
+    internal static Task SeedOfficialChatWelcomeAsync(ApplicationDbContext db)
+        => db.Database.ExecuteSqlRawAsync(RentNearBy.Infrastructure.Services.Social.OfficialChatService.EnsureWelcomeSql,
+            new Npgsql.NpgsqlParameter("body", NpgsqlTypes.NpgsqlDbType.Text) { Value = OfficialChatRules.DefaultWelcome });
 
     // Feature switches, inserted only when the key is missing (stored values are never overwritten).
     // Owner decision 2026-11-24: Paid Plans Enforced (PAYMENT_ENABLED), Trip bookings (TRIP_EXECUTION_ENABLED)
@@ -77,6 +83,17 @@ public static class DataSeeder
                 IsEnabled = true,
                 UpdatedAt = DateTime.UtcNow,
             });
+
+        // The photo check kill switches start OFF until the face check ships.
+        foreach (var key in new[] { AppFeatureKeys.FaceVerifyEnabled, AppFeatureKeys.FaceGate })
+            if (!keys.Contains(key))
+                db.AppFeatureFlags.Add(new AppFeatureFlag
+                {
+                    Id = Guid.NewGuid(),
+                    FeatureKey = key,
+                    IsEnabled = false,
+                    UpdatedAt = DateTime.UtcNow,
+                });
 
         if (db.ChangeTracker.HasChanges()) await db.SaveChangesAsync();
     }

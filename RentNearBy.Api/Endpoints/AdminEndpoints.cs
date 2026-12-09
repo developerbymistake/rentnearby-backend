@@ -62,6 +62,10 @@ public static class AdminEndpoints
         group.MapPut("/trip-execution", AdminHandlers.UpdateTripExecution).RequireAuthorization("AdminOnly");
         group.MapGet("/map-discovery", AdminMapDiscoveryHandlers.Get).RequireAuthorization("AdminOnly");
         group.MapPut("/map-discovery", AdminMapDiscoveryHandlers.Update).RequireAuthorization("AdminOnly");
+        group.MapGet("/face-verify", AdminFaceHandlers.GetVerify).RequireAuthorization("AdminOnly");
+        group.MapPut("/face-verify", AdminFaceHandlers.UpdateVerify).RequireAuthorization("AdminOnly");
+        group.MapGet("/face-gate", AdminFaceHandlers.GetGate).RequireAuthorization("AdminOnly");
+        group.MapPut("/face-gate", AdminFaceHandlers.UpdateGate).RequireAuthorization("AdminOnly");
 
         group.MapGet("/app-tabs", AdminHandlers.GetAppTabs).RequireAuthorization("AdminOnly");
         group.MapPut("/app-tabs/{tabKey}", AdminHandlers.UpdateAppTab).RequireAuthorization("AdminOnly");
@@ -87,6 +91,8 @@ public static class AdminEndpoints
         group.MapPut("/reports/{id:guid}/reject", AdminHandlers.RejectReport).RequireAuthorization("AdminOnly");
 
         group.MapPost("/broadcast-notification", BroadcastHandlers.SendBroadcast).RequireAuthorization("AdminOnly");
+
+        group.MapAdminFaceReviewEndpoints();
 
         return group;
     }

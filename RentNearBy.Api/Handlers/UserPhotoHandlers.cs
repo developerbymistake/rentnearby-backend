@@ -1,12 +1,17 @@
 using System.Security.Claims;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Npgsql;
 using NpgsqlTypes;
+using RentNearBy.Api.Extensions;
 using RentNearBy.Api.Handlers.Photos;
+using RentNearBy.Api.Handlers.Social;
 using RentNearBy.Core.Interfaces;
+using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Services;
+using RentNearBy.Infrastructure.Services.Photos;
 using static RentNearBy.Api.Extensions.ApiResults;
 
 namespace RentNearBy.Api.Handlers;
@@ -35,9 +40,28 @@ public static class UserPhotoHandlers
         public string? OldPath { get; set; }
     }
 
+    private static async Task<(List<ProfilePhotoSwapRow> Rows, bool Blocked, IReadOnlyList<DeletionRow> Cleared)> RunLockedAsync(
+        ApplicationDbContext db, UserPhotosService photos, Guid userId, bool seeker, string sql, params NpgsqlParameter[] args)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync();
+        var user = new NpgsqlParameter("user", NpgsqlDbType.Uuid) { Value = userId };
+        if ((await db.Database.SqlQueryRaw<string>(UserPhotosService.LockUserSql, user).ToListAsync()).Count == 0) return ([], false, []);
+        var count = (await db.Database.SqlQueryRaw<int>(UserPhotosService.CountSql,
+            new NpgsqlParameter("user", NpgsqlDbType.Uuid) { Value = userId }).ToListAsync()).FirstOrDefault();
+        if (seeker && (count > 0 || (await db.Database.SqlQueryRaw<bool>(UserPhotosService.ProfileExistsSql,
+                new NpgsqlParameter("user", NpgsqlDbType.Uuid) { Value = userId }).ToListAsync()).FirstOrDefault()))
+            return ([], true, []);
+        var rows = await db.Database.SqlQueryRaw<ProfilePhotoSwapRow>(sql,
+            [new NpgsqlParameter("user", NpgsqlDbType.Uuid) { Value = userId }, .. args]).ToListAsync();
+        IReadOnlyList<DeletionRow> cleared = count > 0 ? await photos.ClearRowsAsync(userId, rows.FirstOrDefault()?.OldPath) : [];
+        await tx.CommitAsync();
+        return (rows, false, cleared);
+    }
+
     public static async Task<IResult> UploadPhoto(
         IFormFile? photo, ClaimsPrincipal principal, ApplicationDbContext db, IUnitOfWork unitOfWork,
-        IPhotoService photoService, IMemoryCache cache, IUsernameService usernames, IServiceProvider sp)
+        IPhotoService photoService, IMemoryCache cache, IUsernameService usernames, IServiceProvider sp,
+        UserPhotosService photos, CloudinaryDeletionQueue deletions)
     {
         if (!UsersHandlers.TryGetUserId(principal, out var userId))
             return UnauthorizedResponse();
@@ -50,13 +74,13 @@ public static class UserPhotoHandlers
             (url, filePath) = await photoService.SaveProfilePhotoAsync(stream, photo.FileName, userId);
 
         List<ProfilePhotoSwapRow> rows;
+        bool blocked;
+        IReadOnlyList<DeletionRow> cleared;
         try
         {
-            rows = await db.Database.SqlQueryRaw<ProfilePhotoSwapRow>(SetProfilePhotoSql,
-                    new NpgsqlParameter("user", NpgsqlDbType.Uuid) { Value = userId },
-                    new NpgsqlParameter("url", NpgsqlDbType.Varchar) { Value = url },
-                    new NpgsqlParameter("path", NpgsqlDbType.Varchar) { Value = filePath })
-                .ToListAsync();
+            (rows, blocked, cleared) = await RunLockedAsync(db, photos, userId, SeekerGate.IsSeeker(principal), SetProfilePhotoSql,
+                new NpgsqlParameter("url", NpgsqlDbType.Varchar) { Value = url },
+                new NpgsqlParameter("path", NpgsqlDbType.Varchar) { Value = filePath });
         }
         catch
         {
@@ -66,9 +90,10 @@ public static class UserPhotoHandlers
         if (rows.Count == 0)
         {
             await PhotoCleanup.TryDeleteAsync(photoService, filePath, logger);
-            return NotFoundResponse("User not found");
+            return blocked ? SocialHttp.Error(SocialErrorTypes.UseBatchPhotos) : NotFoundResponse("User not found");
         }
 
+        await deletions.RunNowAsync(cleared);
         var oldPath = rows[0].OldPath;
         if (oldPath != filePath) await PhotoCleanup.TryDeleteAsync(photoService, oldPath, logger);
 
@@ -80,16 +105,69 @@ public static class UserPhotoHandlers
     // DELETE /users/me/photo: idempotent, answers the UserDto like the PUT (no notice, no hub event).
     public static async Task<IResult> RemovePhoto(
         ClaimsPrincipal principal, ApplicationDbContext db, IUnitOfWork unitOfWork,
-        IPhotoService photoService, IMemoryCache cache, IUsernameService usernames, IServiceProvider sp)
+        IPhotoService photoService, IMemoryCache cache, IUsernameService usernames, IServiceProvider sp,
+        UserPhotosService photos, CloudinaryDeletionQueue deletions)
     {
         if (!UsersHandlers.TryGetUserId(principal, out var userId))
             return UnauthorizedResponse();
 
-        var rows = await db.Database.SqlQueryRaw<ProfilePhotoSwapRow>(RemoveOwnPhotoSql,
-                new NpgsqlParameter("user", NpgsqlDbType.Uuid) { Value = userId })
-            .ToListAsync();
+        var (rows, blocked, cleared) = await RunLockedAsync(db, photos, userId, SeekerGate.IsSeeker(principal), RemoveOwnPhotoSql);
+        if (blocked) return SocialHttp.Error(SocialErrorTypes.PhotosMinimum);
+        await deletions.RunNowAsync(cleared);
         if (rows.Count > 0) await PhotoCleanup.TryDeleteAsync(photoService, rows[0].OldPath, PhotoCleanup.Logger(sp));
 
+        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId);
+        if (user == null) return NotFoundResponse("User not found");
+        return OkResponse(await UsersHandlers.BuildUserDtoAsync(user, unitOfWork, cache, usernames));
+    }
+
+    public static Task<IResult> GetMyPhotos(ClaimsPrincipal principal, IRateLimitService limiter, HttpContext http, UserPhotosService photos)
+        => SocialHttp.ReadAsync(principal, limiter, http, async me => OkResponse(await photos.ListAsync(me)));
+
+    public static async Task<IResult> PutMyPhotos(
+        IFormFile? new1, IFormFile? new2, IFormFile? new3, [FromForm] string? plan, ClaimsPrincipal principal, IUnitOfWork unitOfWork, IPhotoService photoService,
+        UserPhotosService photos, CloudinaryDeletionQueue deletions, ApplicationDbContext db, IMemoryCache cache, IUsernameService usernames)
+    {
+        if (!UsersHandlers.TryGetUserId(principal, out var userId))
+            return UnauthorizedResponse();
+
+        var byName = new Dictionary<string, IFormFile>(StringComparer.Ordinal);
+        if (new1 != null) byName["new1"] = new1;
+        if (new2 != null) byName["new2"] = new2;
+        if (new3 != null) byName["new3"] = new3;
+        var parsed = UserPhotoPlan.Parse(plan, byName.Keys);
+        if (parsed.ErrorType is { } planError) return SocialHttp.Error(planError);
+        var items = parsed.Items!;
+        foreach (var item in items.Where(i => i.NewKey != null))
+            if (PhotoUpload.Check(byName[item.NewKey!]) is { } bad) return bad;
+        var existing = items.Where(i => i.ExistingId != null).Select(i => i.ExistingId!.Value).ToList();
+        if (!await photos.OwnsAllAsync(userId, existing)) return SocialHttp.Error(SocialErrorTypes.PhotoPlanInvalid);
+
+        var uploaded = new Dictionary<string, NewPhoto>(StringComparer.Ordinal);
+        UserPhotosApply applied;
+        try
+        {
+            foreach (var key in items.Where(i => i.NewKey != null).Select(i => i.NewKey!))
+            {
+                var file = byName[key];
+                using var stream = file.OpenReadStream();
+                var (url, path) = await photoService.SaveProfilePhotoAsync(stream, file.FileName, userId);
+                uploaded[key] = new NewPhoto(url, path);
+            }
+            applied = await photos.ApplyBatchAsync(userId, items, uploaded);
+        }
+        catch
+        {
+            await deletions.DiscardAsync(uploaded.Values.Select(p => p.FilePath).ToList());
+            throw;
+        }
+        if (applied.ErrorType is { } refused)
+        {
+            await deletions.DiscardAsync(uploaded.Values.Select(p => p.FilePath).ToList());
+            return SocialHttp.Error(refused);
+        }
+
+        await deletions.RunNowAsync(applied.Deletions);
         var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId);
         if (user == null) return NotFoundResponse("User not found");
         return OkResponse(await UsersHandlers.BuildUserDtoAsync(user, unitOfWork, cache, usernames));

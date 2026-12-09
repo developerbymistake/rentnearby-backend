@@ -69,10 +69,11 @@ public static class SocialSql
     public static async Task<bool> GuidelinesAcceptedAsync(ApplicationDbContext db, Guid me, CancellationToken ct = default)
         => (await db.Database.SqlQueryRaw<bool>(GuidelinesSql, Uuid("me", me)).ToListAsync(ct)).FirstOrDefault();
 
-    // Write guard of every social write (403 ProfileRequired / SocialOnHold).
+    // Write guard of every social write (403 ProfileRequired / FaceVerifyRequired / SocialOnHold).
     private const string GuardSql = """
         SELECT EXISTS (SELECT 1 FROM "UserProfiles" p WHERE p."UserId" = @me) AS "HasProfile",
                (SELECT u."FriendRequestsHeldUntil" FROM "Users" u WHERE u."Id" = @me) AS "HeldUntil",
+               (SELECT u."FaceStatus" FROM "Users" u WHERE u."Id" = @me) AS "FaceStatus",
                now() AS "Now"
         """;
 
@@ -80,10 +81,12 @@ public static class SocialSql
 
     // touchesOther = new outbound contact only (join send, new chat, public outing, link redeem): the hold, the provisional
     // auto-hold and the 48 h returning-account brake all ride FriendRequestsHeldUntil and stop exactly these.
-    public static async Task<GuardFail?> GuardAsync(ApplicationDbContext db, Guid me, bool touchesOther, CancellationToken ct)
+    // requireFace = the photo check gate (join send, link redeem; the caller passes the FACE_GATE switch): not Verified = 403 FaceVerifyRequired.
+    public static async Task<GuardFail?> GuardAsync(ApplicationDbContext db, Guid me, bool touchesOther, CancellationToken ct, bool requireFace = false)
     {
         var g = (await db.Database.SqlQueryRaw<GuardRow>(GuardSql, Uuid("me", me)).ToListAsync(ct))[0];
         if (!g.HasProfile) return new GuardFail(SocialErrorTypes.ProfileRequired, null);
+        if (requireFace && await FaceGate.RefusalAsync(db, me, g.FaceStatus, ct) is { } face) return face;
         if (touchesOther && g.HeldUntil is { } until && until > g.Now)
             return new GuardFail(SocialErrorTypes.SocialOnHold,
                 new { until = DateTime.SpecifyKind(until, DateTimeKind.Utc), retryAfterSeconds = RateLimitRetry.Seconds(until, g.Now) });
@@ -94,6 +97,7 @@ public static class SocialSql
     {
         public bool HasProfile { get; set; }
         public DateTime? HeldUntil { get; set; }
+        public string? FaceStatus { get; set; }
         public DateTime Now { get; set; }
     }
 

@@ -143,6 +143,16 @@ public static class NotificationTypes
     // Their wire values "report" and "broadcast" are what the app reads.
     public const string ListingReported = "ListingReported";
     public const string Broadcast = "Broadcast";
+    // Photo check (face verification). Inbox row + push to the traveller; the text is the same generic one for every reject (N-52).
+    public const string FaceNotPassed = "FaceNotPassed";
+    public const string FaceUnderReview = "FaceUnderReview";
+    public const string FaceVerified = "FaceVerified";
+    public const string FaceRejected = "FaceRejected";
+    public const string FaceRetake = "FaceRetake";
+    // Push-only admin push (throttled, carries the waiting count), no NotificationEvent row.
+    public const string FaceReviewWaiting = "FaceReviewWaiting";
+
+    public static readonly IReadOnlyList<string> FaceNoticeKinds = [FaceNotPassed, FaceUnderReview, FaceVerified, FaceRejected, FaceRetake];
 
     public static readonly IReadOnlyList<string> OwnerPushKinds =
     [
@@ -281,6 +291,12 @@ public static class NotificationTypes
         [TaxiSelectionMissed] = "taxi_selection_missed",
         [ListingReported] = "report",
         [Broadcast] = "broadcast",
+        [FaceNotPassed] = "face_not_passed",
+        [FaceUnderReview] = "face_under_review",
+        [FaceVerified] = "face_verified",
+        [FaceRejected] = "face_rejected",
+        [FaceRetake] = "face_retake",
+        [FaceReviewWaiting] = "face_review_waiting",
     };
 
     public static string ToWireValue(string type) => WireValues.TryGetValue(type, out var wire) ? wire : type;

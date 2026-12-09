@@ -10,6 +10,8 @@ using RentNearBy.Core.DTOs.Requests;
 using RentNearBy.Core.DTOs.Responses;
 using RentNearBy.Core.Entities;
 using RentNearBy.Core.Interfaces;
+using RentNearBy.Core.Interfaces.Face;
+using RentNearBy.Core.Models.Face;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Buddy;
 using RentNearBy.Core.Models.Owner;
@@ -610,47 +612,16 @@ public static class AdminHandlers
 
     // ── Trip bookings master switch (AppFeatureKeys.TripExecutionEnabled row, default off) ───────────────
 
-    public static async Task<IResult> GetTripExecution(IUnitOfWork unitOfWork)
-    {
-        var flag = await unitOfWork.AppFeatureFlags.GetByKeyAsync(AppFeatureKeys.TripExecutionEnabled);
-        if (flag == null) return NotFoundResponse("Trip execution setting not found");
+    public static Task<IResult> GetTripExecution(IUnitOfWork unitOfWork)
+        => AdminFeatureSwitch.GetAsync(unitOfWork, AppFeatureKeys.TripExecutionEnabled, TripExecutionNotFound);
 
-        return OkResponse(ToTripExecutionDto(flag));
-    }
+    private const string TripExecutionNotFound = "Trip execution setting not found";
 
-    private static object ToTripExecutionDto(AppFeatureFlag flag) => new
-    {
-        isEnabled = flag.IsEnabled,
-        updatedByAdminId = flag.UpdatedByAdminId,
-        updatedAt = flag.UpdatedAt,
-        reason = flag.Reason,
-    };
-
-    public static async Task<IResult> UpdateTripExecution(
+    public static Task<IResult> UpdateTripExecution(
         UpdateTripExecutionRequest request, IValidator<UpdateTripExecutionRequest> validator,
         ClaimsPrincipal principal, IUnitOfWork unitOfWork, ITripExecutionFeatureReader reader, ILoggerFactory loggerFactory)
-    {
-        var validation = await validator.ValidateAsync(request);
-        if (!validation.IsValid) return BadRequestResponse(validation.Errors[0].ErrorMessage);
-
-        var flag = await unitOfWork.AppFeatureFlags.GetByKeyAsync(AppFeatureKeys.TripExecutionEnabled);
-        if (flag == null) return NotFoundResponse("Trip execution setting not found");
-
-        flag.IsEnabled = request.IsEnabled!.Value;
-        flag.Reason = request.Reason;
-        var adminIdClaim = principal.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-        flag.UpdatedByAdminId = Guid.TryParse(adminIdClaim, out var adminId) ? adminId : null;
-        flag.UpdatedAt = DateTime.UtcNow;
-
-        await unitOfWork.AppFeatureFlags.UpdateAsync(flag);
-        await unitOfWork.SaveChangesAsync();
-
-        reader.Invalidate();
-        loggerFactory.CreateLogger("TripExecutionSwitch")
-            .LogInformation("Trip execution switched to {Enabled} by admin {AdminId}", flag.IsEnabled, flag.UpdatedByAdminId);
-
-        return OkResponse(ToTripExecutionDto(flag));
-    }
+        => AdminFeatureSwitch.UpdateAsync(request, validator, principal, unitOfWork, loggerFactory,
+            AppFeatureKeys.TripExecutionEnabled, TripExecutionNotFound, "TripExecutionSwitch", reader.Invalidate);
 
     // ── App Tabs (master table for the consumer app's bottom-nav) ───────────────
     // Seeded rows (RentNearBy.Core.Models.AppTabKeys) — renaming applies to any row; deactivating applies to the
@@ -945,6 +916,14 @@ public static class AdminHandlers
         // The Users row is already loaded: no extra statement.
         dto.SetCompletedCounters(u.Role.Key, u.CompletedTripsCount, u.CompletedBookingsCount);
 
+        dto.FaceStatus = u.FaceStatus;
+        dto.Photos = await db.UserPhotos.AsNoTracking()
+            .Where(p => p.UserId == id)
+            .OrderBy(p => p.Position)
+            .Select(p => new AdminUserPhotoDto { Id = p.Id, Position = p.Position, PhotoUrl = p.PhotoUrl })
+            .ToListAsync();
+        dto.PhotoCount = dto.Photos.Count;
+
         return OkResponse(dto);
     }
 
@@ -1200,7 +1179,7 @@ public static class AdminHandlers
 
     public static async Task<IResult> ResolveReport(
         Guid id, ResolveReportRequest request, IValidator<ResolveReportRequest> validator,
-        ClaimsPrincipal principal, IUnitOfWork unitOfWork)
+        ClaimsPrincipal principal, IUnitOfWork unitOfWork, IFaceReverify faceReverify, HttpContext http)
     {
         var validation = await validator.ValidateAsync(request);
         if (!validation.IsValid) return BadRequestResponse(validation.Errors[0].ErrorMessage);
@@ -1213,8 +1192,23 @@ public static class AdminHandlers
         Guid? adminId = Guid.TryParse(adminIdClaim, out var parsedAdminId) ? parsedAdminId : null;
 
         await unitOfWork.ListingReports.ResolveAsync(id, adminId, request.ResolutionAction);
+        await ReverifyOnUpheldPersonReportAsync(report, faceReverify, http);
 
         return OkResponse(new { success = true });
+    }
+
+    // An upheld person report sends a verified reported user back to the photo check (BE-43). Best effort: the report is already resolved.
+    private static async Task ReverifyOnUpheldPersonReportAsync(ListingReport report, IFaceReverify faceReverify, HttpContext http)
+    {
+        if (!FaceAdminRules.ReportUpholds(report.ListingType)) return;
+        try
+        {
+            await faceReverify.OnReportUpheldAsync(report.ReportedUserId, http.RequestAborted);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("FaceReverify").LogWarning("face.reverify.failed {Error}", ex.GetType().Name);
+        }
     }
 
     // ── Report-driven takedown ("Reject") ──────────────────────────────────────

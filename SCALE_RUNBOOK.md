@@ -236,3 +236,56 @@ A miss on S1, S3 or S8 opens work order S-OUT (multi-instance); a miss on S2 ope
 | Date | Machine and data size | Scenario | Target | Measured | Pass |
 |---|---|---|---|---|---|
 | none | none | none | none | none | none |
+
+
+## Face verification: load test and failure injection (written 2026-12-10, NOTHING MEASURED)
+
+Plan: `F:/Dhasu/Buddy_resume/face_verify/EXECUTION_PLAN.md` section 4 (architecture) and section 5 (F1..F9). Scripts, seed, injection and the full operator notes: `loadtest/face/` (README there). Staging only, never production, never run by an agent; DB tests on local stay forbidden. Every pass bar is a PROPOSAL in `loadtest/face/config/pass_bars.json` ("to-measure"); they become real only after the B0 benchmark (per-stage latency and RSS on the real CPU, worker count, `OnnxThreads`, `QueueMax`, timeouts, Cloudinary rate limit, duplicate scan at 10k/100k/1M).
+
+### Architecture facts the tests lean on (from the code, not measured)
+API never runs a model (`Face:Role=api`); `POST /face/sessions/{id}/frames` answers 202 at once and inserts a `FaceChecks` row `Queued` (the table is the durable queue, claimed with FOR UPDATE SKIP LOCKED by the `face-worker` service); idempotency by `Idempotency-Key` (unique index `ux_facechecks_user_key`); `503 FaceBusy` before the camera when the queue is above `Face:QueueMax` or Redis is down (face routes fail closed); kill switches `FACE_VERIFY_ENABLED` (DB flag + `Face:Enabled`) and `FACE_GATE`; stale `Running` rows are re-queued once by the sweeper then become `Error`.
+
+### Fake worker stub (pure-architecture runs) and the real-model run
+Stub: `FACE_WORKER_RUNNER=fake`, `Face__Worker__FakeLatencyMilliseconds`, `FakeFailureRate`, `FakeRejectRate` (files `loadtest/face/config/fake_worker.env` and `docker-compose.face-load.override.yml`; staging also needs `Face__LoadTestBypassIntegrity=true`, refused in Production). Drain rate with the stub = `FACE_WORKER_COUNT / (FACE_FAKE_LATENCY_MS / 1000)` per second; it measures the loop, never model CPU. Capacity (T and W/T of EXECUTION_PLAN 4.7) comes only from the real-model run with consenting staff pairs.
+
+### Capacity formula (fill from B0; values here are NOT measurements)
+Throughput = W / T checks per second (W = cores for the worker, T = CPU-seconds of one check). Drain needs W/T >= N/D (20,000 users in 600 s = 33.3 per second as the number to compare). Below it the queue grows to `QueueMax` and `FaceBusy` engages: that is the design and F2 proves it.
+
+### Load test plan (k6; run only when the owner asks, never by an agent)
+Staging as in the Simple Plans section above, plus a face worker container (`cpus`, `mem_limit` as in docker-compose.yml, placeholders until B0), face Cloudinary account (or its fake: confirm), Redis 2 GB `noeviction`. Traefik: `Buddy_resume/face_verify/traefik_face_limits.yml` (raise or bypass per-address numbers for the load generators, otherwise the edge is what gets measured). Seed at least 3x the largest stage.
+
+| ID | Scenario | Script / inject | Pass (proposal, config file) |
+|---|---|---|---|
+| F1 | 1k, 5k, 20k users over a 10 min window | `f1_window.js` (STAGE) | feed p95 < 60 / p99 < 150 ms, submit p95 < 500 ms, only `FaceBusy` non-2xx, zero lost checks, queue drains, zero frames 15 min after, ttr p95/p99 reported |
+| F2 | rate x3 for 5 min; spike 5x for 60 s | `f2_over_capacity.js` | `FaceBusy` before the camera, queue <= `QueueMax`, API p95 unchanged, no try consumed, no duplicate idempotency row |
+| F3 | kill one worker, then the container | `f3_worker_kill.js` + `inject/f3_kill_worker.sh` | stale Running re-queued once, no double decision, no orphan frame, queue resumes |
+| F4 | Cloudinary slow, then down | `f4_cloudinary.js` + `inject/f4_cloudinary.sh` | clean 503 FaceBusy, generic app screen, `CloudinaryDeletions` drains |
+| F5 | Redis down 2 min | `f5_redis_down.js` + `inject/f5_redis_down.sh` | face fails closed, rest of API unaffected, recovers alone |
+| F5b | Postgres slow on the claim query, pool squeeze | `f5b_postgres.js` + `inject/f5b_postgres.sh` | non-face routes responsive, claim loop backs off, no lost row |
+| F6 | admin list, 10,000 AwaitingAdmin, keyset | `f6_admin_list.js`, `seed/explain_f6.sql` | list p95 < 200 ms, detail p95 < 400 ms, `ix_facechecks_review`, no full scan |
+| F7 | duplicate scan 100k and 1M vectors | `f7_duplicate_scan.js`, `seed/seed_vectors.sql` | one query within the B0 budget, memory within the worker limit |
+| F8 | abuse: device, IP, replay, oversized, repeated key | `f8_abuse.js` | refused before any model, one `checkId` per key, no 5xx |
+| F9 | crash loop and poison frame | `f9_poison.js` + `inject/f9_crash_loop.sh` | Error after one retry, queue never blocked, frames deleted |
+| soak | steady arrival, long run | `soak.js` | no memory growth, no leftover frames, `CloudinaryDeletions` drains |
+
+### Exact run commands (staging host; full list and operator steps in `loadtest/face/README.md`)
+```
+docker compose -f docker-compose.yml -f loadtest/face/config/docker-compose.face-load.override.yml --env-file loadtest/face/config/fake_worker.env up -d --build
+psql "$STAGING_DB" -v users=60000 -v verified=2000 -f loadtest/face/seed/seed.sql
+export LOADTEST_JWT_KEY=<staging Jwt:Key>
+dotnet run --project loadtest/face/tools/MintTokens -- --users 60000 --out loadtest/face/tokens.json
+dotnet run --project loadtest/face/tools/MintTokens -- --admin --out loadtest/face/admin_token.json
+powershell -NoProfile -File loadtest/face/tools/make_assets.ps1
+cd loadtest/face && k6 run -e BASE_URL=https://staging... -e CITY_KEYS=... -e STAGE=1k f1_window.js
+psql "$STAGING_DB" -v since="'<UTC start>'" -f seed/verify.sql
+```
+Clean up: `psql "$STAGING_DB" -v cleanup=1 -f seed/seed.sql` (and the same flag in `seed_review_rows.sql`, `seed_vectors.sql`); delete `tokens.json` and `admin_token.json`.
+
+### Not covered by these scripts (said plainly)
+Real Play Integrity verdicts (bypass on in staging), real model accuracy, the Cloudinary account rate limit unless staging uses the real face account, and any phone behaviour. Per-run Redis counters (tries, device, IP, bad requests) persist up to 24 h: re-seed or flush between runs.
+
+### Results (empty: nothing has been measured)
+
+| Date | Machine and data size | Scenario | Target | Measured | Pass |
+|---|---|---|---|---|---|
+| none | none | none | none | none | none |

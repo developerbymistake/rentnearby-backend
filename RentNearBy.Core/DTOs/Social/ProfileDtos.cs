@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using RentNearBy.Core.DTOs.Friends;
 using RentNearBy.Core.DTOs.Outings;
+using RentNearBy.Core.Models;
 
 namespace RentNearBy.Core.DTOs.Social;
 
@@ -63,6 +64,7 @@ public class ChatUnreadDto
     public int People { get; set; }
     public int Trips { get; set; }
     public int Requests { get; set; }
+    public int Official { get; set; }
     public int Total { get; set; }
 }
 
@@ -89,6 +91,19 @@ public class PlusStateDto
     public bool ShowBadge { get; set; }
 }
 
+public class ProfilePhotoDto
+{
+    public int Position { get; set; }
+    public string Url { get; set; } = string.Empty;
+}
+
+public sealed class UserPhotoItem
+{
+    public Guid Id { get; set; }
+    public short Position { get; set; }
+    public string Url { get; set; } = string.Empty;
+}
+
 // Own profile only: the one DTO that carries birth month and year (never shown to others).
 public class MyProfileDto
 {
@@ -107,6 +122,7 @@ public class MyProfileDto
     public string About { get; set; } = string.Empty;
     public List<string> Interests { get; set; } = [];
     public List<string> Skills { get; set; } = [];
+    public List<string> Languages { get; set; } = [];
     public bool IsPrivate { get; set; }
     public string MessagePolicy { get; set; } = string.Empty;
     public bool NotifyMessages { get; set; }
@@ -125,6 +141,8 @@ public class SocialMeDto
 {
     // True only when the current version of the community guidelines was accepted.
     public bool GuidelinesAccepted { get; set; }
+    public string FaceStatus { get; set; } = FaceStatuses.None;
+    public int PhotoCount { get; set; }
     public MyProfileDto? Profile { get; set; }
     public SocialLimitsDto Limits { get; set; } = new();
     public SocialMeCountsDto Counts { get; set; } = new();
@@ -137,7 +155,6 @@ public class SocialMeDto
     public DateTime ServerNow { get; set; }
 }
 
-// GET /social/travellers/{userId}: another person. Photo, name, age, home city, About, Interests, Skills, the friend state and
 // the Plus badge. No counts, no level, no mutuals, no plans. A "Friends only" profile seen by a non-friend: photo, name and age
 // only, privateProfile true, and homeCity / about / interests / skills absent.
 public class TravellerProfileDto
@@ -150,6 +167,8 @@ public class TravellerProfileDto
     public bool Plus { get; set; }
     public FriendStateDto Friend { get; set; } = new();
     public bool PrivateProfile { get; set; }
+    public bool Verified { get; set; }
+    public List<ProfilePhotoDto> Photos { get; set; } = [];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Username { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -160,6 +179,8 @@ public class TravellerProfileDto
     public List<string>? Interests { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? Skills { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? Languages { get; set; }
 }
 
 public class SocialOnboardingRequest
@@ -169,6 +190,7 @@ public class SocialOnboardingRequest
     public int? BirthYear { get; set; }
     public List<string>? Interests { get; set; }
     public List<string>? Skills { get; set; }
+    public List<string>? Languages { get; set; }
     public string? About { get; set; }
     public string? HomeCityName { get; set; }
     public string? HomeStateName { get; set; }
@@ -181,6 +203,7 @@ public class UpdateSocialProfileRequest
     public string? About { get; set; }
     public List<string>? Interests { get; set; }
     public List<string>? Skills { get; set; }
+    public List<string>? Languages { get; set; }
     public string? HomeCityName { get; set; }
     public string? HomeStateName { get; set; }
     public string? Gender { get; set; }

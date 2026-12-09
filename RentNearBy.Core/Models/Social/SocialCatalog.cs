@@ -9,6 +9,11 @@ public static class SocialCatalog
     public static readonly IReadOnlyList<string> Skills =
         ["Photographer", "Driver", "Cook", "Tour guide", "Content creator", "First aid"];
 
+    public static readonly IReadOnlyList<string> Languages =
+    [
+        "Hindi", "English", "Punjabi", "Gujarati", "Marathi", "Bengali", "Tamil", "Telugu", "Kannada", "Malayalam", "Odia", "Assamese", "Nepali",
+    ];
+
     public static readonly IReadOnlyList<string> AboutExamples =
     [
         "Hills over beaches. Chai at every stop.",

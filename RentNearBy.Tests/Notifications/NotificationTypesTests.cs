@@ -49,6 +49,12 @@ public class NotificationTypesTests
     [InlineData(NotificationTypes.TaxiSelectionMissed, "taxi_selection_missed")]
     [InlineData(NotificationTypes.ListingReported, "report")]
     [InlineData(NotificationTypes.Broadcast, "broadcast")]
+    [InlineData(NotificationTypes.FaceNotPassed, "face_not_passed")]
+    [InlineData(NotificationTypes.FaceUnderReview, "face_under_review")]
+    [InlineData(NotificationTypes.FaceVerified, "face_verified")]
+    [InlineData(NotificationTypes.FaceRejected, "face_rejected")]
+    [InlineData(NotificationTypes.FaceRetake, "face_retake")]
+    [InlineData(NotificationTypes.FaceReviewWaiting, "face_review_waiting")]
     public void ToWireValue_KnownType_SnakeValue(string type, string expected)
         => Assert.Equal(expected, NotificationTypes.ToWireValue(type));
 

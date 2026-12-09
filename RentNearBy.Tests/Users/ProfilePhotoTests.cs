@@ -27,7 +27,7 @@ public class ProfilePhotoTests
     private static ClaimsPrincipal Caller(Guid id) => new(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, id.ToString())], "test"));
 
     private static Task<IResult> Upload(IFormFile? file, ClaimsPrincipal principal, RecordingPhotoService photos)
-        => UserPhotoHandlers.UploadPhoto(file, principal, null!, null!, photos, null!, null!, null!);
+        => UserPhotoHandlers.UploadPhoto(file, principal, null!, null!, photos, null!, null!, null!, null!, null!);
 
     [Fact]
     public async Task No_user_in_the_token_is_401_and_nothing_is_saved()
@@ -74,7 +74,7 @@ public class ProfilePhotoTests
         var http = new DefaultHttpContext { Response = { Body = new MemoryStream() } };
         var middleware = new RentNearBy.Api.Middleware.ErrorHandlingMiddleware(async ctx =>
         {
-            var result = await UserPhotoHandlers.UploadPhoto(Form(bytes), Caller(Guid.NewGuid()), null!, null!, photos, null!, null!, null!);
+            var result = await UserPhotoHandlers.UploadPhoto(Form(bytes), Caller(Guid.NewGuid()), null!, null!, photos, null!, null!, null!, null!, null!);
             await result.ExecuteAsync(ctx);
         }, Microsoft.Extensions.Logging.Abstractions.NullLogger<RentNearBy.Api.Middleware.ErrorHandlingMiddleware>.Instance);
 
@@ -138,7 +138,7 @@ public class ProfilePhotoTests
         Assert.Contains(".PhotoBodyLimited();", line);
         Assert.DoesNotContain("OwnerPhotoLimited", line);
         var remove = src.Split('\n').Single(l => l.Contains("UserPhotoHandlers.RemovePhoto"));
-        Assert.Contains("group.MapDelete(\"/me/photo\", UserPhotoHandlers.RemovePhoto).RequireAuthorization().UserPhotoLimited();", remove);
+        Assert.Contains("group.MapDelete(\"/me/photo\", UserPhotoHandlers.RemovePhoto).RequireAuthorization().LegacyPhotoGuarded(SocialErrorTypes.PhotosMinimum).UserPhotoLimited();", remove);
         Assert.DoesNotContain("/me/photo\", ", src.Replace(line, string.Empty).Replace(remove, string.Empty));
         Assert.Single(src.Split('\n'), l => l.Contains("MapDelete"));
         // Own removal clears UpdatedAt (an admin removal sets it and asks for a new photo) and never touches a user with no photo.

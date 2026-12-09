@@ -39,6 +39,23 @@ public class ProfilePhotoGuardTests
     }
 
     [Fact]
+    public void Legacy_put_and_delete_recheck_the_photos_under_the_users_row_lock()
+    {
+        var src = Src("RentNearBy.Api", "Handlers", "UserPhotoHandlers.cs");
+        var helper = Method(src, "private static async Task<(List<ProfilePhotoSwapRow> Rows, bool Blocked, IReadOnlyList<DeletionRow> Cleared)> RunLockedAsync(");
+        int At(string s) => helper.IndexOf(s, StringComparison.Ordinal);
+        Assert.True(At("BeginTransactionAsync") < At("LockUserSql"));
+        Assert.True(At("LockUserSql") < At("CountSql"));
+        Assert.True(At("CountSql") < At("SqlQueryRaw<ProfilePhotoSwapRow>"));
+        Assert.True(At("SqlQueryRaw<ProfilePhotoSwapRow>") < At("ClearRowsAsync"));
+        Assert.True(At("ClearRowsAsync") < At("CommitAsync"));
+        Assert.Contains("RunLockedAsync(db, photos, userId, SeekerGate.IsSeeker(principal), SetProfilePhotoSql", src);
+        Assert.Contains("RunLockedAsync(db, photos, userId, SeekerGate.IsSeeker(principal), RemoveOwnPhotoSql)", src);
+        Assert.Contains("SocialErrorTypes.UseBatchPhotos", src);
+        Assert.Contains("SocialErrorTypes.PhotosMinimum", src);
+    }
+
+    [Fact]
     public void Photo_statements_lock_the_row_and_stamp_the_change()
     {
         foreach (var sql in new[] { UserPhotoHandlers.SetProfilePhotoSql, AdminUserPhotoHandlers.ClearProfilePhotoSql })
@@ -105,6 +122,8 @@ public class ProfilePhotoGuardTests
         "RentNearBy.Infrastructure/Services/Social/SocialChatService.cs",
         "RentNearBy.Infrastructure/Services/Social/SocialChatService.Messages.cs",
         "RentNearBy.Infrastructure/Services/Social/SocialProfileService.cs",
+        // The photo list rewrite: Main is mirrored to Users.ProfilePhoto* in the same transaction.
+        "RentNearBy.Infrastructure/Services/Photos/UserPhotosService.cs",
         // Recommended Travellers order only: has a picture or not (IS NULL); the url itself is never selected here.
         "RentNearBy.Infrastructure/Services/People/PeopleSql.cs",
     ];
@@ -155,7 +174,8 @@ public class ProfilePhotoGuardTests
         Assert.True(At("InboxPush.Stage(db, notification") < At("CommitTransactionAsync"));
         Assert.True(At("CommitTransactionAsync") < At("TryDeleteAsync(photoService, cleared.OldPath"));
         Assert.True(At("TryDeleteAsync(photoService, cleared.OldPath") < At("SendGoLiveNotificationAsync"));
-        Assert.Contains("NotFoundResponse(\"No profile photo\")", body);
+        Assert.Contains("var notFound = \"No profile photo\"", body);
+        Assert.Contains("NotFoundResponse(notFound)", body);
         Assert.Contains("AdminActionLog.Write(http, \"user.profile_photo.remove\", id)", body);
         Assert.Contains("group.MapDelete(\"/users/{id:guid}/profile-photo\", AdminUserPhotoHandlers.RemoveProfilePhoto).RequireAuthorization(\"AdminOnly\");",
             Src("RentNearBy.Api", "Endpoints", "AdminEndpoints.cs"));

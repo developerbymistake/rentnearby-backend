@@ -108,7 +108,7 @@ public class HubMergeParityTests
         await HubKit.Hub(new HubCaller("s", HubKit.Seeker(seeker)), groups).OnConnectedAsync();
         await HubKit.Hub(new HubCaller("o", HubKit.Caller(owner, UserRoles.StayOwner)), groups).OnConnectedAsync();
 
-        Assert.Equal([$"user_{seeker}", SocialHubEventNames.Group(seeker)], groups.Of("s"));
+        Assert.Equal([$"user_{seeker}", SocialHubEventNames.Group(seeker), OfficialChatRules.HubGroup], groups.Of("s"));
         Assert.Equal([$"user_{owner}"], groups.Of("o"));
     }
 

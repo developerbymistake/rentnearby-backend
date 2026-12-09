@@ -1,0 +1,18 @@
+# STAGING ONLY. Adds the load-test switches the base docker-compose.yml does not pass through.
+# Face:LoadTestBypassIntegrity and Face:Worker:Runner=fake are refused by startup when the environment is Production
+# (FaceOptionsRules, FaceWorkerOptionsRules), so a mistake here stops the process instead of weakening production.
+# NOT RUN yet. Service names are the ones of docker-compose.yml (check the API service name there).
+services:
+  api:
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Staging}
+      Face__LoadTestBypassIntegrity: ${FACE_LOADTEST_BYPASS_INTEGRITY:-true}
+      Face__QueueMax: ${FACE_QUEUE_MAX:-2000}
+  face-worker:
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Staging}
+      Face__LoadTestBypassIntegrity: ${FACE_LOADTEST_BYPASS_INTEGRITY:-true}
+      Face__QueueMax: ${FACE_QUEUE_MAX:-2000}
+      Face__Worker__FakeLatencyMilliseconds: ${FACE_FAKE_LATENCY_MS:-2000}
+      Face__Worker__FakeFailureRate: ${FACE_FAKE_FAILURE_RATE:-0}
+      Face__Worker__FakeRejectRate: ${FACE_FAKE_REJECT_RATE:-0.1}

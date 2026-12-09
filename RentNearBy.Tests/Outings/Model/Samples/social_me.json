@@ -1,5 +1,7 @@
 {
   "guidelinesAccepted": true,
+  "faceStatus": "None",
+  "photoCount": 2,
   "profile": {
     "userId": "22222222-2222-4222-8222-222222222222",
     "name": "Neha Bisht",
@@ -20,6 +22,10 @@
     "skills": [
       "Driver",
       "Cook"
+    ],
+    "languages": [
+      "Hindi",
+      "English"
     ],
     "isPrivate": false,
     "messagePolicy": "Everyone",
@@ -76,6 +82,7 @@
       "people": 1,
       "trips": 3,
       "requests": 0,
+      "official": 0,
       "total": 4
     },
     "profileViews": 9,

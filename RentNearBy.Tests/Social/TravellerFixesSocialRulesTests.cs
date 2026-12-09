@@ -41,8 +41,7 @@ public class TravellerFixesSocialRulesTests
     public void Onboarding_without_interests_and_skills_builds_a_profile()
     {
         var r = new SocialOnboardingRequest { Gender = "Male", BirthMonth = 1, BirthYear = 1995, About = "Love the hills and long walks" };
-        Assert.True(SocialProfileService.HasOnboarding(r));
-        var built = SocialProfileService.Build(Guid.NewGuid(), r, Today);
+        var built = SocialProfileService.Build(Guid.NewGuid(), r, Today, traveller: false);
         Assert.NotNull(built.Profile);
         Assert.Empty(built.Profile!.Interests);
         Assert.Empty(built.Profile.Skills);
@@ -52,7 +51,6 @@ public class TravellerFixesSocialRulesTests
     public void Onboarding_with_one_interest_is_still_refused()
     {
         var r = new SocialOnboardingRequest { Gender = "Male", BirthMonth = 1, BirthYear = 1995, About = "Hi, I love the quiet hills", Interests = ["Treks"] };
-        Assert.Null(SocialProfileService.Build(Guid.NewGuid(), r, Today).Profile);
+        Assert.Null(SocialProfileService.Build(Guid.NewGuid(), r, Today, traveller: false).Profile);
     }
-
 }

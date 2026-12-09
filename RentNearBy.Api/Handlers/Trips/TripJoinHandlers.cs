@@ -5,6 +5,7 @@ using RentNearBy.Api.Handlers.Social;
 using RentNearBy.Core.DTOs.Outings;
 using RentNearBy.Core.DTOs.Responses;
 using RentNearBy.Core.Interfaces;
+using RentNearBy.Core.Interfaces.Face;
 using RentNearBy.Core.Models.Buddy;
 using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.Social;
@@ -21,12 +22,12 @@ public static class TripJoinHandlers
 {
     public static async Task<IResult> Send(
         Guid id, JoinRequestBody body, ClaimsPrincipal principal, OutingJoinService joins, ApplicationDbContext db,
-        IRateLimitService limiter, HttpContext http, CancellationToken ct)
+        IRateLimitService limiter, IFaceFlags faceFlags, HttpContext http, CancellationToken ct)
     {
         if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
         // The non-refundable attempt permit first: a caller over outing:try costs no guard or account read.
         if (await SocialHttp.AttemptAsync(limiter, http, me) is { } tooMany) return tooMany;
-        if (await SocialSql.GuardAsync(db, me, touchesOther: true, ct) is { } fail) return SocialHttp.Error(fail.Type, fail.Data);
+        if (await SocialSql.GuardAsync(db, me, touchesOther: true, ct, requireFace: await faceFlags.GateEnabledAsync()) is { } fail) return SocialHttp.Error(fail.Type, fail.Data);
         var createdAt = await AccountCreatedAtAsync(db, me, ct);
         return await SocialHttp.WriteWithIpAsync(limiter, http, me, createdAt, OutingRateLimits.JoinSend(me), OutingRateLimits.JoinSendIp,
             async () => Join(http, await joins.SendAsync(me, id, body, ct)), attemptTaken: true);

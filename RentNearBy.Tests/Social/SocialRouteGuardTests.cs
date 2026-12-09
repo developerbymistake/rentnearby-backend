@@ -26,7 +26,7 @@ public class SocialRouteGuardTests
     public void Social_routes_are_seeker_only_except_onboarding()
     {
         var social = Routes.Where(r => IsSocial(r.Key)).ToList();
-        Assert.Equal(25, social.Count);
+        Assert.Equal(28, social.Count);
         foreach (var (key, route) in social.Where(r => r.Key != Onboarding))
             Assert.True(route.Policies.SequenceEqual([AuthPolicies.SeekerOnly]), key);
         var onboarding = Route(Onboarding);
@@ -49,12 +49,12 @@ public class SocialRouteGuardTests
     ];
 
     [Fact]
-    public void Seeker_lists_hold_24_social_routes_and_the_gate_total_is_127()
+    public void Seeker_lists_hold_27_social_routes_and_the_gate_total_is_136()
     {
-        Assert.Equal(19, SeekerOnly.SeekerRouteTable.Social.Length);
-        Assert.Equal(24, Seeker.Count(IsSocial));
-        // GET /trips/next-up (the Home card, trip reminders 2026-12-04) is the 126th; the chat sync and telemetry routes (2026-12-06) make 127.
-        Assert.Equal(127, Seeker.Length);
+        Assert.Equal(22, SeekerOnly.SeekerRouteTable.Social.Length);
+        Assert.Equal(27, Seeker.Count(IsSocial));
+        // GET /trips/next-up (the Home card, trip reminders 2026-12-04) is the 126th; the chat sync and telemetry routes (2026-12-06) make 127; the traveller photos list and batch (2026-12-09) make 129; the official chat (2026-12-09) adds read, mute and the page: 132; the photo check adds status, sessions, frames and checks (2026-12-09): 136.
+        Assert.Equal(136, Seeker.Length);
         foreach (var key in ExploreRoutes)
         {
             Assert.Contains(key, Seeker);

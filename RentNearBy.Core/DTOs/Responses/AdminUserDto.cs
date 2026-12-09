@@ -34,9 +34,24 @@ public class AdminUserDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? CompletedBookings { get; set; }
 
+    // Photo check and pictures, admin user detail only (BE-45); absent in the users list. The approved selfie is never here.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FaceStatus { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? PhotoCount { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<AdminUserPhotoDto>? Photos { get; set; }
+
     public void SetCompletedCounters(string roleKey, int completedTrips, int completedBookings)
     {
         CompletedTrips = roleKey == UserRoles.Seeker ? completedTrips : null;
         CompletedBookings = roleKey is UserRoles.StayOwner or UserRoles.TaxiDriver ? completedBookings : null;
     }
+}
+
+public class AdminUserPhotoDto
+{
+    public Guid Id { get; set; }
+    public short Position { get; set; }
+    public string PhotoUrl { get; set; } = string.Empty;
 }

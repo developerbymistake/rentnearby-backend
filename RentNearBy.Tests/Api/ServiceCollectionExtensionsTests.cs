@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using RentNearBy.Api.Extensions;
 using RentNearBy.Infrastructure.Services;
+using RentNearBy.Infrastructure.Services.Photos;
 using RentNearBy.Infrastructure.Services.Retention;
 using AppServiceRegistration = RentNearBy.Api.Extensions.ServiceCollectionExtensions;
 
@@ -28,6 +29,7 @@ public class ServiceCollectionExtensionsTests
     [Theory]
     [InlineData(typeof(RetentionRunner))]
     [InlineData(typeof(DeletedAccountRecordPurgeService))]
+    [InlineData(typeof(CloudinaryDeletionSweeperService))]
     [InlineData(typeof(TripTimerService))]
     [InlineData(typeof(PlanLifecycleService))]
     [InlineData(typeof(OutboxRelayService))]

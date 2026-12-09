@@ -1,3 +1,4 @@
+using RentNearBy.Api.Handlers;
 using RentNearBy.Api.Handlers.Social;
 using RentNearBy.Api.Handlers.Trips;
 
@@ -16,6 +17,11 @@ public static class SocialAdminEndpoints
         group.MapGet("/feedback", SocialAdminHandlers.Feedback).RequireAuthorization("AdminOnly");
         group.MapDelete("/feedback", SocialAdminHandlers.ClearFeedback).RequireAuthorization("AdminOnly");
         group.MapPut("/users/{id:guid}/identity", SocialAdminHandlers.SetIdentity).RequireAuthorization("AdminOnly");
+        group.MapPost("/official-chat/messages", OfficialChatAdminHandlers.Send).RequireAuthorization("AdminOnly");
+        group.MapDelete("/official-chat/messages/{id:guid}", OfficialChatAdminHandlers.Delete).RequireAuthorization("AdminOnly");
+        group.MapGet("/official-chat/messages", OfficialChatAdminHandlers.History).RequireAuthorization("AdminOnly");
+        group.MapGet("/official-chat/welcome", OfficialChatAdminHandlers.Welcome).RequireAuthorization("AdminOnly");
+        group.MapPut("/official-chat/welcome", OfficialChatAdminHandlers.EditWelcome).RequireAuthorization("AdminOnly");
         return group;
     }
 }

@@ -30,6 +30,10 @@ public static class SocialEndpoints
         group.MapPut("/chat/rooms/{roomId:guid}/send-mode", SocialChatHandlers.SendMode).SeekerOnly();
         group.MapDelete("/chat/rooms/{roomId:guid}", SocialChatHandlers.Delete).SeekerOnly();
 
+        group.MapGet("/official-chat/messages", OfficialChatHandlers.Messages).SeekerOnly();
+        group.MapPut("/official-chat/read", OfficialChatHandlers.Read).SeekerOnly();
+        group.MapPut("/official-chat/mute", OfficialChatHandlers.Mute).SeekerOnly();
+
         group.MapPost("/reports", SocialReportHandlers.Report).SeekerOnly();
         return group;
     }

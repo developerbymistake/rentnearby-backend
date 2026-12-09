@@ -108,6 +108,7 @@ public static class ApiRouteMap
         app.MapTaxiRequests();
         app.MapBuddyFeature();
         app.MapSocialFeature();
+        app.MapFaceFeature();
         app.MapOwnerFeature();
 
         app.MapHub<ChatHub>("/hubs/chat", EdgeExtensions.ConfigureHubEndpoint);

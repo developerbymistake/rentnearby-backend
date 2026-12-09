@@ -9,6 +9,17 @@
     "state": "none"
   },
   "privateProfile": false,
+  "verified": true,
+  "photos": [
+    {
+      "position": 1,
+      "url": "https://res.cloudinary.com/demo/image/upload/u/aman1.jpg"
+    },
+    {
+      "position": 2,
+      "url": "https://res.cloudinary.com/demo/image/upload/u/aman2.jpg"
+    }
+  ],
   "homeCity": "Dehradun",
   "about": "Slow traveller, fast walker.",
   "interests": [
@@ -18,5 +29,9 @@
   "skills": [
     "Driver",
     "Photographer"
+  ],
+  "languages": [
+    "Hindi",
+    "English"
   ]
 }

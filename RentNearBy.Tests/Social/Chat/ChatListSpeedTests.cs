@@ -114,6 +114,48 @@ public class ChatListSpeedTests
         Assert.Equal(1, (await ChatUnreadCache.GetAsync(me, Load)).Trips);
     }
 
+    [Fact]
+    public async Task InvalidateAll_drops_every_entry_and_a_load_that_began_before_it_and_is_announced_as_Guid_Empty()
+    {
+        ChatUnreadCache.Reset();
+        var a = Guid.NewGuid();
+        var b = Guid.NewGuid();
+        var value = 1;
+        Task<ChatUnreadDto> Load(CancellationToken _) => Task.FromResult(new ChatUnreadDto { Trips = value });
+        var signal = new FakeSignal();
+        ChatUnreadCache.Signal = signal;
+        try
+        {
+            await ChatUnreadCache.GetAsync(a, Load);
+            await ChatUnreadCache.GetAsync(b, Load);
+            value = 2;
+            Assert.Equal(1, (await ChatUnreadCache.GetAsync(a, Load)).Trips);
+            ChatUnreadCache.InvalidateAll();
+            Assert.Equal([Guid.Empty], signal.Sent);
+            Assert.Equal(2, (await ChatUnreadCache.GetAsync(a, Load)).Trips);
+            Assert.Equal(2, (await ChatUnreadCache.GetAsync(b, Load)).Trips);
+
+            var gate = new TaskCompletionSource();
+            async Task<ChatUnreadDto> Slow(CancellationToken _)
+            {
+                await gate.Task;
+                return new ChatUnreadDto { Trips = 9 };
+            }
+            ChatUnreadCache.Invalidate(a);
+            var pending = ChatUnreadCache.GetAsync(a, Slow);
+            ChatUnreadCache.InvalidateLocal([Guid.Empty]);
+            gate.SetResult();
+            await pending;
+            value = 3;
+            Assert.Equal(3, (await ChatUnreadCache.GetAsync(a, Load)).Trips);
+        }
+        finally
+        {
+            ChatUnreadCache.Signal = null;
+            ChatUnreadCache.Reset();
+        }
+    }
+
     private sealed class FakeSignal : IUnreadInvalidationSignal
     {
         private readonly List<Guid> _sent = [];

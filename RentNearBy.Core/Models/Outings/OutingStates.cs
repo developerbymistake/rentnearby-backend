@@ -349,6 +349,18 @@ public static class AdminAuditActions
     public const string PasswordResetFailed = "PasswordResetFailed";
     public const string PasswordReset = "PasswordReset";
     public const string FeedbackClear = "FeedbackClear";
+    public const string OfficialChatSend = "OfficialChatSend";
+    public const string OfficialChatDelete = "OfficialChatDelete";
+    public const string OfficialChatWelcomeEdit = "OfficialChatWelcomeEdit";
+    public const string FaceApprove = "FaceApprove";
+    public const string FaceReject = "FaceReject";
+    public const string FaceRetake = "FaceRetake";
+    public const string FaceSelfieView = "FaceSelfieView";
+    public const string FaceCheckView = "FaceCheckView";
+    public const string FaceDuplicateDismiss = "FaceDuplicateDismiss";
+    public const string FaceReset = "FaceReset";
+    public const string FaceReverify = "FaceReverify";
+    public const string FaceSwitch = "FaceSwitch";
 
     public const int ActionMax = 40;
     public const int TargetTypeMax = 20;
@@ -360,6 +372,9 @@ public static class AdminAuditActions
     public const string TargetReport = "Report";
     public const string TargetAdmin = "Admin";
     public const string TargetFeedback = "Feedback";
+    public const string TargetOfficialChat = "OfficialChat";
+    public const string TargetFaceCheck = "FaceCheck";
+    public const string TargetFeatureFlag = "FeatureFlag";
 
     // A reason of at least ReasonMin characters is a DB rule for these.
     public static readonly IReadOnlyList<string> ReasonRequired = [OutingHide, SocialHold];

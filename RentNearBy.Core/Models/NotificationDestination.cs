@@ -20,4 +20,5 @@ public static class AdminNotificationRoutes
     public const string Taxis = "/admin/taxis";
     public const string Purchases = "/admin/purchases";
     public const string Feedback = "/admin/feedback";
+    public const string FaceReviews = "/admin/face-reviews";
 }

@@ -17,6 +17,7 @@ using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Services.Friends;
 using RentNearBy.Infrastructure.Services.Outings.Join;
+using RentNearBy.Infrastructure.Services.Photos;
 using RentNearBy.Infrastructure.Services.TaxiRequests;
 using static RentNearBy.Infrastructure.Services.Social.SocialSql;
 
@@ -34,7 +35,7 @@ public sealed class SocialProfileService(
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
 
     // The onboarding body as a UserProfile row (new and existing accounts share it). Under 18 = Under18, nothing stored.
-    public static ProfileBuild Build(Guid userId, SocialOnboardingRequest r, DateOnly todayIst)
+    public static ProfileBuild Build(Guid userId, SocialOnboardingRequest r, DateOnly todayIst, bool traveller)
     {
         if (r.Gender is null || !SocialGenders.All.Contains(r.Gender)) return Invalid("gender");
         if (r.BirthMonth is not { } month || r.BirthYear is not { } year || !SocialRules.IsValidBirth(year, month)) return Invalid("birth");
@@ -43,6 +44,8 @@ public sealed class SocialProfileService(
         if (interests is null) return Invalid("interests");
         var skills = SocialRules.CatalogList(r.Skills ?? [], SocialCatalog.Skills, SocialLimits.SkillsMin, SocialLimits.SkillsMax);
         if (skills is null) return Invalid("skills");
+        var languages = traveller ? SocialRules.LanguageList(r.Languages) : [];
+        if (languages is null) return new ProfileBuild(null, SocialErrorTypes.LanguagesRequired, new { field = "languages" });
         var about = CleanAbout(r.About);
         if (about.Error is { } aboutError) return aboutError;
         var city = CleanHome(r.HomeCityName, SocialLimits.HomeCityMax);
@@ -54,15 +57,11 @@ public sealed class SocialProfileService(
         return new ProfileBuild(new UserProfile
         {
             UserId = userId, Gender = r.Gender, BirthMonth = (short)month, BirthYear = (short)year, About = about.Text!,
-            Interests = interests, Skills = skills, HomeCityName = city.Value, HomeStateName = state.Value,
+            Interests = interests, Skills = skills, Languages = languages, HomeCityName = city.Value, HomeStateName = state.Value,
             IsPrivate = false, MessagePolicy = MessagePolicies.Everyone, NotifyMessages = true, NotifyFriends = true, NotifyPlanUpdates = true,
             NotifyProfileViews = true, ShowPlusBadge = true,
         }, null, null);
     }
-
-    // The four required onboarding fields present (interests and skills are optional now).
-    public static bool HasOnboarding(SocialOnboardingRequest r)
-        => r.Gender != null && r.BirthMonth != null && r.BirthYear != null && r.About != null;
 
     private static ProfileBuild Invalid(string field) => new(null, SocialErrorTypes.InvalidProfile, new { field });
 
@@ -114,6 +113,7 @@ public sealed class SocialProfileService(
                COALESCE((SELECT sum(GREATEST(cr."LastSeq" - GREATEST(mm."LastReadSeq", cr."FirstLiveSeq" - 1), 0))
                   FROM "ChatRoomMembers" mm JOIN "ChatRooms" cr ON cr."Id" = mm."RoomId"
                   WHERE mm."UserId" = @me AND cr."Kind" = '{ChatKinds.Trip}' AND mm."LeftAt" IS NULL), 0)::int AS "ChatTrips",
+               {OfficialChatService.UnreadOf("@me")} AS "ChatOfficial",
                COALESCE((SELECT sum(d."Count") FROM "ProfileViewDays" d
                   WHERE d."ViewedUserId" = @me AND d."Day" > @today - {OutingLimits.ProfileViewKeepDays}), 0)::int AS "ProfileViews",
                jc."JoinedPlans", jc."JoinedEvents", jc."JoinedRides"
@@ -154,13 +154,15 @@ public sealed class SocialProfileService(
         var dto = new SocialMeDto
         {
             GuidelinesAccepted = profile is not null && SocialRules.GuidelinesAccepted(profile.GuidelinesAcceptedAt, profile.GuidelinesVersion),
+            FaceStatus = head.FaceStatus, PhotoCount = head.PhotoCount,
             Limits = LimitsOf(limits, counts),
             Counts = new SocialMeCountsDto
             {
                 Friends = profile?.FriendCount ?? 0, FriendRequests = c.FriendRequests, JoinRequests = c.JoinRequests, Invites = c.Invites,
                 ChatUnread = new ChatUnreadDto
                 {
-                    People = c.ChatPeople, Trips = c.ChatTrips, Requests = c.ChatRequests, Total = c.ChatPeople + c.ChatTrips + c.ChatRequests,
+                    People = c.ChatPeople, Trips = c.ChatTrips, Requests = c.ChatRequests, Official = c.ChatOfficial,
+                    Total = c.ChatPeople + c.ChatTrips + c.ChatRequests + c.ChatOfficial,
                 },
                 ProfileViews = c.ProfileViews, JoinedPlans = c.JoinedPlans, JoinedEvents = c.JoinedEvents,
                 JoinedRides = c.JoinedRides,
@@ -211,7 +213,7 @@ public sealed class SocialProfileService(
         NameChangeAllowedAt = SocialRules.NameChangeAllowedAt(p.NameChangedAt, nowUtc),
         Gender = p.Gender, BirthMonth = p.BirthMonth, BirthYear = p.BirthYear,
         HomeCity = p.HomeCityName, HomeState = p.HomeStateName, About = p.About,
-        Interests = p.Interests.ToList(), Skills = p.Skills.ToList(),
+        Interests = p.Interests.ToList(), Skills = p.Skills.ToList(), Languages = p.Languages.ToList(),
         IsPrivate = p.IsPrivate, MessagePolicy = p.MessagePolicy,
         NotifyMessages = p.NotifyMessages, NotifyFriends = p.NotifyFriends, NotifyPlanUpdates = p.NotifyPlanUpdates,
         NotifyNearbyTrips = p.NotifyNearbyTrips, NotifyProfileViews = p.NotifyProfileViews,
@@ -236,29 +238,45 @@ public sealed class SocialProfileService(
     // PUT /social/me/onboarding (existing accounts, any role). Insert once; a second call is IdentityLocked. A phone that deleted
     // its account comes back with the same identity, its hold, its blockers and its bans (IReturningAccount), in one transaction.
     internal const string OnboardSql = """
-        INSERT INTO "UserProfiles" ("UserId", "Gender", "BirthMonth", "BirthYear", "About", "Interests", "Skills",
+        INSERT INTO "UserProfiles" ("UserId", "Gender", "BirthMonth", "BirthYear", "About", "Interests", "Skills", "Languages",
                                     "HomeCityName", "HomeStateName", "IsPrivate", "MessagePolicy", "NotifyMessages", "CompletedAt", "UpdatedAt")
-        SELECT @me, @gender, @bm, @by, @about, @interests, @skills, @city, @state, FALSE, 'Everyone', TRUE, now(), now()
+        SELECT @me, @gender, @bm, @by, @about, @interests, @skills, @languages, @city, @state, FALSE, 'Everyone', TRUE, now(), now()
         WHERE EXISTS (SELECT 1 FROM "Users" u WHERE u."Id" = @me)
         ON CONFLICT ("UserId") DO NOTHING
+        """;
+
+    internal static readonly string OnboardFactsSql = $"""
+        SELECT (u."RoleId" = '{UserRoles.SeekerId}'::uuid) AS "IsSeeker",
+               (SELECT count(*)::int FROM "UserPhotos" ph WHERE ph."UserId" = u."Id") AS "Photos"
+        FROM "Users" u WHERE u."Id" = @me
         """;
 
     private const string PhoneSql = """SELECT u."PhoneNumber" AS "Value" FROM "Users" u WHERE u."Id" = @me""";
 
     public async Task<BuddyResult<MyProfileDto>> OnboardAsync(Guid me, SocialOnboardingRequest request, CancellationToken ct = default)
     {
-        var built = Build(me, request, IstTime.TodayIst(Now));
+        var facts = (await db.Database.SqlQueryRaw<OnboardFactsRow>(OnboardFactsSql, Uuid("me", me)).ToListAsync(ct)).FirstOrDefault();
+        var traveller = facts?.IsSeeker ?? false;
+        var built = Build(me, request, IstTime.TodayIst(Now), traveller);
         if (built.Profile is null) return BuddyResult<MyProfileDto>.Fail(built.ErrorType!, built.ErrorData);
+        if (traveller && facts!.Photos < SocialLimits.PhotosMin) return BuddyResult<MyProfileDto>.Fail(SocialErrorTypes.PhotosRequired);
         var p = built.Profile;
         var outcome = await LockTimeout.RunAsync(() => PgRetry.OnceAsync(db, async c =>
         {
             await using var tx = await db.Database.BeginTransactionAsync(c);
             await LockTimeout.SetAsync(db, c);
+            if (traveller)
+            {
+                // The Users row lock is the one every photo change takes: the count below cannot change before the commit.
+                await db.Database.SqlQueryRaw<string>(UserPhotosService.LockUserSql, Uuid("me", me)).ToListAsync(c);
+                var photos = (await db.Database.SqlQueryRaw<int>(UserPhotosService.CountSql, Uuid("user", me)).ToListAsync(c)).FirstOrDefault();
+                if (photos < SocialLimits.PhotosMin) return SocialErrorTypes.PhotosRequired;
+            }
             var inserted = await db.Database.ExecuteSqlRawAsync(OnboardSql,
             [
                 Uuid("me", me), Text("gender", p.Gender), new NpgsqlParameter("bm", NpgsqlTypes.NpgsqlDbType.Smallint) { Value = p.BirthMonth },
                 new NpgsqlParameter("by", NpgsqlTypes.NpgsqlDbType.Smallint) { Value = p.BirthYear }, Text("about", p.About),
-                Texts("interests", p.Interests), Texts("skills", p.Skills),
+                Texts("interests", p.Interests), Texts("skills", p.Skills), Texts("languages", p.Languages),
                 NullText("city", p.HomeCityName), NullText("state", p.HomeStateName),
             ], c);
             if (inserted == 0) return SocialErrorTypes.IdentityLocked;
@@ -306,6 +324,13 @@ public sealed class SocialProfileService(
             var v = SocialRules.CatalogList(r.Skills, SocialCatalog.Skills, SocialLimits.SkillsMin, SocialLimits.SkillsMax);
             if (v is null) return Fail("skills");
             profile.Skills = v;
+        }
+        var seeker = await db.Users.AsNoTracking().AnyAsync(u => u.Id == me && u.RoleId == UserRoles.SeekerId, ct);
+        if (seeker && r.Languages != null)
+        {
+            var v = SocialRules.LanguageList(r.Languages);
+            if (v is null) return BuddyResult<MyProfileDto>.Fail(SocialErrorTypes.LanguagesRequired, new { field = "languages" });
+            profile.Languages = v;
         }
         if (r.HomeCityName != null)
         {
@@ -506,14 +531,19 @@ public sealed class SocialProfileService(
 
     // ------------------------------------------------------------------ other person
 
-    // Photo, name, age, home city, About, Interests, Skills, friend state, Plus badge. No counts, level, mutuals, plans or similar people.
     internal static readonly string TravellerSql = $"""
         SELECT u."Id" AS "UserId", COALESCE(u."Name", '') AS "Name", u."Username", u."ProfilePhotoUrl" AS "PhotoUrl",
-               p."BirthYear", p."BirthMonth", p."HomeCityName" AS "HomeCity", p."About", p."Interests", p."Skills", p."IsPrivate",
+               p."BirthYear", p."BirthMonth", p."HomeCityName" AS "HomeCity", p."About", p."Interests", p."Skills", p."Languages", p."IsPrivate",
+               (u."FaceStatus" = '{FaceStatuses.Verified}') AS "Verified",
+               ARRAY(SELECT ph."PhotoUrl" FROM "UserPhotos" ph WHERE ph."UserId" = u."Id" ORDER BY ph."Position") AS "Photos",
                {FriendDb.PlusSql("u", "p")} AS "Plus"
         FROM "Users" u JOIN "UserProfiles" p ON p."UserId" = u."Id"
         WHERE u."Id" = @him AND {ActiveSeeker("u")} AND NOT {BlockedEitherWay("@me", "@him")}
         """;
+
+    // Photos 2 and 3 are visible to everyone who opens the profile (spec 2.0 Who sees photos); only the text fields are locked.
+    internal static List<ProfilePhotoDto> VisiblePhotos(IReadOnlyList<string> urls)
+        => urls.Select((u, i) => new ProfilePhotoDto { Position = i + 1, Url = u }).ToList();
 
     // null = 404 PersonNotFound (unknown, not a seeker, paused, no profile, blocked either way). A view is recorded (Redis only)
     // for anyone but the caller himself; the block check above already ran.
@@ -533,12 +563,14 @@ public sealed class SocialProfileService(
         {
             UserId = r.UserId, Name = r.Name, PhotoUrl = Face(r.PhotoUrl), Initial = SocialRules.Initial(r.Name),
             Age = OutingClock.Age(r.BirthYear, r.BirthMonth, IstTime.TodayIst(Now)),
-            Plus = r.Plus, Friend = friend, PrivateProfile = locked,
+            Plus = r.Plus, Friend = friend, PrivateProfile = locked, Verified = r.Verified,
+            Photos = VisiblePhotos(r.Photos),
             Username = areFriends || self ? r.Username : null,
             HomeCity = locked ? null : r.HomeCity,
             About = locked ? null : r.About,
             Interests = locked ? null : r.Interests.ToList(),
             Skills = locked ? null : r.Skills.ToList(),
+            Languages = locked ? null : r.Languages.ToList(),
         };
     }
 
@@ -602,6 +634,7 @@ public sealed class SocialProfileService(
         public int ChatPeople { get; set; }
         public int ChatRequests { get; set; }
         public int ChatTrips { get; set; }
+        public int ChatOfficial { get; set; }
         public int ProfileViews { get; set; }
         public int JoinedPlans { get; set; }
         public int JoinedEvents { get; set; }
@@ -642,7 +675,16 @@ public sealed class SocialProfileService(
         public string About { get; set; } = string.Empty;
         public string[] Interests { get; set; } = [];
         public string[] Skills { get; set; } = [];
+        public string[] Languages { get; set; } = [];
         public bool IsPrivate { get; set; }
+        public bool Verified { get; set; }
+        public string[] Photos { get; set; } = [];
         public bool Plus { get; set; }
+    }
+
+    private sealed class OnboardFactsRow
+    {
+        public bool IsSeeker { get; set; }
+        public int Photos { get; set; }
     }
 }

@@ -25,6 +25,7 @@ public class PhotoUploadGuardTests
         ["TaxiHandlers.UploadPhoto"] = "TaxiEndpoints.cs",
         ["BannerHandlers.AdminCreateBanner"] = "BannerEndpoints.cs",
         ["UserPhotoHandlers.UploadPhoto"] = "UsersEndpoints.cs",
+        ["UserPhotoHandlers.PutMyPhotos"] = "UsersEndpoints.cs",
         ["StayQuotationHandlers.PutLogo"] = "Owner/StayQuotationEndpoints.cs",
         ["StayQuotationHandlers.PutSignature"] = "Owner/StayQuotationEndpoints.cs",
     };
@@ -95,7 +96,7 @@ public class PhotoUploadGuardTests
         {
             var line = Src("RentNearBy.Api", "Endpoints", file).Split('\n').Single(l => l.Contains(handler + ")"));
             Assert.Contains(".DisableAntiforgery()", line);
-            Assert.Contains(".PhotoBodyLimited();", line);
+            Assert.True(line.Contains(".PhotoBodyLimited();") || line.Contains(".PhotosBatchBodyLimited();"), handler);
         }
     }
 
@@ -108,8 +109,9 @@ public class PhotoUploadGuardTests
                         && !f.Contains("RentNearBy.Tests"))
             .Where(f => File.ReadAllText(f).Contains("_cloudinary.UploadAsync", StringComparison.Ordinal))
             .Select(Path.GetFileName)
+            .Order()
             .ToList();
-        Assert.Equal(["PhotoService.cs"], files);
+        Assert.Equal(["FacePhotoStore.cs", "PhotoService.cs"], files);
 
         var src = Src("RentNearBy.Infrastructure", "Services", "PhotoService.cs");
         var uploads = Regex.Matches(src, @"_cloudinary\.UploadAsync").Select(m => m.Index).ToList();
@@ -188,6 +190,9 @@ public class PhotoUploadGuardTests
     public void No_handler_reads_form_files_by_hand()
     {
         var offenders = SourceFiles(Path.Combine(Root, "RentNearBy.Api"))
+            // The photo-check frames route (FaceHandlers) reads its 3-5 frames by hand on purpose: JPEG only, header size check, 1 MB cap,
+            // the store's own gate. FaceFramesRouteGuardTests pins its cap and its checks.
+            .Where(f => Path.GetFileName(f) != "FaceHandlers.cs")
             .Where(f => Regex.IsMatch(File.ReadAllText(f), @"\.Form\.Files|ReadFormAsync\(|IFormFileCollection|IFormCollection"))
             .Select(Path.GetFileName)
             .ToList();
@@ -201,8 +206,9 @@ public class PhotoUploadGuardTests
             .Where(f => !f.Contains("RentNearBy.Tests", StringComparison.Ordinal))
             .Where(f => Regex.IsMatch(File.ReadAllText(f), @"new Cloudinary\(|_cloudinary\.Upload(Large)?Async\("))
             .Select(Path.GetFileName)
+            .Order()
             .ToList();
-        Assert.Equal(["PhotoService.cs"], files);
+        Assert.Equal(["FacePhotoStore.cs", "PhotoService.cs"], files);
     }
 
     [Fact]

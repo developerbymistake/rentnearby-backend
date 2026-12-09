@@ -23,6 +23,7 @@ public class PhotoPathGuardTests
             {
                 "StayPhoto.FilePath", "TaxiPhoto.FilePath", "TaxiListing.PlatePhotoPath", "TaxiListing.DisplayPhotoPath", "DistrictBanner.ImageFilePath",
                 "User.ProfilePhotoPath", "StayQuoteProfile.LogoPath", "StayQuoteProfile.SignaturePath",
+                "UserPhoto.FilePath", "CloudinaryDeletion.Path", "FaceVerification.SelfiePath",
             },
             found);
     }

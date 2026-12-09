@@ -15,7 +15,17 @@ namespace RentNearBy.Tests.Friends;
 public class OtherProfileShapeTests
 {
     private static readonly string[] Allowed =
-        ["UserId", "Name", "PhotoUrl", "Initial", "Age", "Plus", "Friend", "PrivateProfile", "Username", "About", "Interests", "Skills", "HomeCity"];
+        ["UserId", "Name", "PhotoUrl", "Initial", "Age", "Plus", "Friend", "PrivateProfile", "Verified", "Photos", "Username", "About", "Interests", "Skills", "Languages", "HomeCity"];
+
+    [Fact]
+    public void Photos_are_visible_to_everyone_even_on_a_private_profile()
+    {
+        string[] urls = ["https://x/a.jpg", "https://x/b.jpg", "https://x/c.jpg"];
+        var photos = RentNearBy.Infrastructure.Services.Social.SocialProfileService.VisiblePhotos(urls);
+        Assert.Equal(3, photos.Count);
+        Assert.Equal([1, 2, 3], photos.Select(x => x.Position));
+        Assert.Empty(RentNearBy.Infrastructure.Services.Social.SocialProfileService.VisiblePhotos([]));
+    }
 
     [Fact]
     public void Only_the_allowed_members_exist()

@@ -12,6 +12,9 @@ public class UserRepository(ApplicationDbContext context) : Repository<User>(con
         => await context.Set<RentNearBy.Core.Entities.Social.UserProfile>().AsNoTracking()
             .Where(p => p.UserId == userId).Select(p => p.Gender).FirstOrDefaultAsync();
 
+    public async Task<List<string>> GetPhotoUrlsAsync(Guid userId)
+        => await context.UserPhotos.AsNoTracking().Where(p => p.UserId == userId).OrderBy(p => p.Position).Select(p => p.PhotoUrl).ToListAsync();
+
     public async Task<User?> GetByVerifiedPhoneAsync(string phoneNumber)
         => await _dbSet.AsNoTracking()
             .FirstOrDefaultAsync(u => u.PhoneNumber == phoneNumber && u.IsPhoneVerified);

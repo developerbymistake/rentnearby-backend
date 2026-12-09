@@ -1,3 +1,6 @@
+using RentNearBy.Core.DTOs.Social;
+using RentNearBy.Core.Models;
+
 namespace RentNearBy.Core.DTOs.Responses;
 
 public class UserDto
@@ -24,6 +27,10 @@ public class UserDto
     public bool ListingDeleted { get; set; }   // R-11: Stay Owner / Taxi Driver with no live listing and a deleted one
     public string? ProfilePhotoUrl { get; set; }   // stored 640 square; key always present (app gate)
     public bool ProfilePhotoRemoved { get; set; }   // removed by the admin, the user must add a new one
+    // Traveller profile photos (0..3, Position 1 = Main = the ProfilePhotoUrl mirror); empty for an owner account.
+    public List<ProfilePhotoDto> Photos { get; set; } = [];
+    // Users.FaceStatus (FaceStatuses); the tick is shown only for Verified.
+    public string FaceStatus { get; set; } = FaceStatuses.None;
     public DateTime CreatedAt { get; set; }
     // Bakhli social: the UserProfiles row exists (onboarding done) and its gender (own account only).
     public bool ProfileCompleted { get; set; }

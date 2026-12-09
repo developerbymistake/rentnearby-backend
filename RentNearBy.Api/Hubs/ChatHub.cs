@@ -44,7 +44,11 @@ public class ChatHub(HubConnectionRegistry registry, EdgeMetrics? metrics = null
                 oldest.Abort();
             }
             if (SeekerGate.IsSeeker(Context.User!))
+            {
                 await Groups.AddToGroupAsync(Context.ConnectionId, SocialHubEventNames.Group(userId));
+                // One shared group: an official chat message is ONE group send, never a loop over users (SignalR drops it on disconnect).
+                await Groups.AddToGroupAsync(Context.ConnectionId, OfficialChatRules.HubGroup);
+            }
         }
 
         await base.OnConnectedAsync();

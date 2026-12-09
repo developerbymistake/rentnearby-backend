@@ -59,6 +59,12 @@ public class ProfilePhotoJourneyIntegrationTests(TestDatabase db) : IntegrationT
         return new FormFile(new MemoryStream(bytes), 0, bytes.Length, "photo", "me.jpg");
     }
 
+    private static RentNearBy.Infrastructure.Services.Photos.CloudinaryDeletionQueue Queue(RentNearBy.Infrastructure.Data.ApplicationDbContext c, IPhotoService p)
+        => new(c, p, NullLogger<RentNearBy.Infrastructure.Services.Photos.CloudinaryDeletionQueue>.Instance);
+
+    private static RentNearBy.Infrastructure.Services.Photos.UserPhotosService Photos(RentNearBy.Infrastructure.Data.ApplicationDbContext c, IPhotoService p)
+        => new(c, Queue(c, p), NullLogger<RentNearBy.Infrastructure.Services.Photos.UserPhotosService>.Instance);
+
     private static IServiceProvider Services()
         => new ServiceCollection().AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance).BuildServiceProvider();
 
@@ -67,7 +73,7 @@ public class ProfilePhotoJourneyIntegrationTests(TestDatabase db) : IntegrationT
         MappingsOnce.Ensure();
         await using var c = CreateContext();
         var result = await UserPhotoHandlers.UploadPhoto(Jpeg(), Principal(userId), c, new UnitOfWork(c), photos, h.Cache,
-            new UsernameService(new UnitOfWork(c), new FakePendingStore()), Services());
+            new UsernameService(new UnitOfWork(c), new FakePendingStore()), Services(), Photos(c, photos), Queue(c, photos));
         Assert.Equal(200, StatusOf(result));
         return DataOf<UserDto>(result);
     }
@@ -82,8 +88,8 @@ public class ProfilePhotoJourneyIntegrationTests(TestDatabase db) : IntegrationT
     private async Task<int> RemoveAsync(Guid userId, IPhotoService photos)
     {
         await using var c = CreateContext();
-        var result = await AdminUserPhotoHandlers.RemoveProfilePhoto(userId, new DefaultHttpContext { RequestServices = Services() },
-            new UnitOfWork(c), c, photos, Services(), new NoClientsHub());
+        var result = await AdminUserPhotoHandlers.RemoveProfilePhoto(userId, null, new DefaultHttpContext { RequestServices = Services() },
+            new UnitOfWork(c), c, photos, Services(), new NoClientsHub(), PhotoSupport.Service(c, photos), PhotoSupport.Queue(c, photos));
         return StatusOf(result);
     }
 
@@ -169,7 +175,7 @@ public class ProfilePhotoJourneyIntegrationTests(TestDatabase db) : IntegrationT
             MappingsOnce.Ensure();
             await using var c = CreateContext();
             var result = await UserPhotoHandlers.RemovePhoto(Principal(userId), c, new UnitOfWork(c), photos, h.Cache,
-                new UsernameService(new UnitOfWork(c), new FakePendingStore()), Services());
+                new UsernameService(new UnitOfWork(c), new FakePendingStore()), Services(), Photos(c, photos), Queue(c, photos));
             Assert.Equal(200, StatusOf(result));
             return DataOf<UserDto>(result);
         }

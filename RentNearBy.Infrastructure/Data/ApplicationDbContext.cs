@@ -1,6 +1,7 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using RentNearBy.Core.Entities;
+using RentNearBy.Core.Entities.Social;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Buddy;
 using RentNearBy.Core.Models.Outings;
@@ -71,6 +72,12 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<OutboxMessage> OutboxMessages { get; set; }
     public DbSet<TripReminderRun> TripReminderRuns { get; set; }
     public DbSet<FriendPostSend> FriendPostSends { get; set; }
+    public DbSet<UserPhoto> UserPhotos { get; set; }
+    public DbSet<FaceCheck> FaceChecks { get; set; }
+    public DbSet<FaceVerification> FaceVerifications { get; set; }
+    public DbSet<CloudinaryDeletion> CloudinaryDeletions { get; set; }
+    public DbSet<OfficialChatMessage> OfficialChatMessages { get; set; }
+    public DbSet<OfficialChatRead> OfficialChatReads { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -113,7 +120,6 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
             e.HasIndex(u => u.CreatedAt);
             e.Property(u => u.RoleId).HasDefaultValue(UserRoles.SeekerId);
             e.Property(u => u.RoleCorrectionUsed).HasDefaultValue(false);
-            e.Property(u => u.IsProfileVerified).HasDefaultValue(false);
             // A tracked update of a user read before the send must not write the old time back.
             e.Property(u => u.LastFeedbackAt).Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
             e.HasIndex(u => u.RoleId);
@@ -144,11 +150,17 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
              .Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
             e.Property(u => u.ProfilePhotoUpdatedAt)
              .Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
+            // Photo check: only the face SQL and the photo-change reset write these.
+            e.Property(u => u.FaceStatus).HasMaxLength(10).HasDefaultValue(FaceStatuses.None).IsRequired()
+             .Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
+            e.Property(u => u.FaceVerifiedAt)
+             .Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
             e.ToTable(t =>
             {
                 t.HasCheckConstraint("ck_users_completedtrips_nonneg", "\"CompletedTripsCount\" >= 0");
                 t.HasCheckConstraint("ck_users_completedbookings_nonneg", "\"CompletedBookingsCount\" >= 0");
                 t.HasCheckConstraint("ck_users_profilephoto_pair", "(\"ProfilePhotoUrl\" IS NULL) = (\"ProfilePhotoPath\" IS NULL)");
+                t.HasCheckConstraint("ck_users_facestatus", $"\"FaceStatus\" IN ({FaceStatuses.SqlList})");
             });
         });
 
@@ -1643,6 +1655,7 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
         FriendFeatureModel.Configure(modelBuilder);
         BuddyFeatureModel.Configure(modelBuilder);
         SocialFeatureModel.Configure(modelBuilder);
+        FaceFeatureModel.Configure(modelBuilder);
         modelBuilder.Entity<PopularRoute>(e =>
         {
             e.ToTable("PopularRoutes", t => t.HasCheckConstraint("ck_popularroutes_pair", "\"FromCityKey\" <> \"ToCityKey\""));

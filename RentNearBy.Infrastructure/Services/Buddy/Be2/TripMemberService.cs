@@ -38,7 +38,8 @@ public sealed class TripMemberService(
 
     private static readonly string OwnerRowSql = $"""
         SELECT t."CreatedAt" AS "JoinedAt", '{OwnerVia}' AS "JoinedVia", NULL::uuid AS "MemberId",
-               {BlockedEitherWay("@me", "t.\"OwnerUserId\"")} AS "Blocked", {OutingPeople.Columns("u", "p")}
+               {BlockedEitherWay("@me", "t.\"OwnerUserId\"")} AS "Blocked", {OutingPeople.Columns("u", "p")},
+               (u."FaceStatus" = '{FaceStatuses.Verified}') AS "Verified"
         FROM "Trips" t JOIN "Users" u ON u."Id" = t."OwnerUserId" LEFT JOIN "UserProfiles" p ON p."UserId" = u."Id"
         WHERE t."Id" = @trip
         """;
@@ -46,7 +47,7 @@ public sealed class TripMemberService(
     // Keyset 30 over (JoinedAt, Id); a co-member in a block with the caller stays in the list as "Traveller".
     private static readonly string MembersSql = $"""
         SELECT m."JoinedAt", m."JoinedVia", m."Id" AS "MemberId", {BlockedEitherWay("@me", "m.\"UserId\"")} AS "Blocked",
-               {OutingPeople.Columns("u", "p")}
+               {OutingPeople.Columns("u", "p")}, (u."FaceStatus" = '{FaceStatuses.Verified}') AS "Verified"
         FROM "TripMembers" m
         JOIN "Users" u ON u."Id" = m."UserId"
         LEFT JOIN "UserProfiles" p ON p."UserId" = u."Id"
@@ -102,6 +103,7 @@ public sealed class TripMemberService(
             Friend = r.PUserId == me ? new FriendStateDto { State = FriendStates.Self } : states.GetValueOrDefault(r.PUserId) ?? new FriendStateDto { State = FriendStates.None },
             Age = person.Age,
             HomeCity = person.HomeCity,
+            Verified = r.Verified,
         };
     }
 
@@ -281,6 +283,7 @@ public sealed class TripMemberService(
         public string JoinedVia { get; set; } = string.Empty;
         public Guid? MemberId { get; set; }
         public bool Blocked { get; set; }
+        public bool Verified { get; set; }
     }
 
     private sealed class BannedRow : OutingPersonCols

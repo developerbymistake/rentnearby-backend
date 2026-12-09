@@ -1,0 +1,95 @@
+{
+  "_note": "EVERY value is a PROPOSAL marked to-measure (EXECUTION_PLAN section 5 and 4.7). None is a measurement. Confirm or change after the B0 benchmark, then edit ONLY this file; the scripts read it. Times in ms unless the key says seconds.",
+  "status": "to-measure",
+  "api": {
+    "feed_p95_ms": 60,
+    "feed_p99_ms": 150,
+    "submit_p95_ms": 500,
+    "session_p95_ms": 300,
+    "poll_p95_ms": 100,
+    "non_face_error_rate": 0.001
+  },
+  "result": {
+    "poll_ceiling_seconds": 120,
+    "final_deadline_seconds": 1800,
+    "ttr_p95_seconds": null,
+    "ttr_p99_seconds": null,
+    "ttr_note": "Reported, not gated, until B0 gives a budget. Set a number here to make it a threshold.",
+    "poll_start_seconds": 2,
+    "poll_max_seconds": 8,
+    "poll_note": "Poll gap grows from start to max (the app polls with back-off; Traefik file allows about 30 per minute per person). Values are proposals."
+  },
+  "stages": {
+    "1k": {
+      "users": 1000,
+      "window_seconds": 600,
+      "max_vus": 1500
+    },
+    "5k": {
+      "users": 5000,
+      "window_seconds": 600,
+      "max_vus": 6000
+    },
+    "20k": {
+      "users": 20000,
+      "window_seconds": 600,
+      "max_vus": 22000
+    }
+  },
+  "overload": {
+    "rate_multiplier": 3,
+    "duration_seconds": 300,
+    "spike_multiplier": 5,
+    "spike_seconds": 60
+  },
+  "soak": {
+    "users_per_hour": 3000,
+    "duration": "4h",
+    "duration_note": "length to decide with the owner"
+  },
+  "background_browse": {
+    "vus": 500,
+    "pause_seconds": 20
+  },
+  "admin_list": {
+    "rows": 10000,
+    "page_size": 50,
+    "list_p95_ms": 200,
+    "detail_p95_ms": 400
+  },
+  "duplicate_scan": {
+    "vectors": [
+      100000,
+      1000000
+    ],
+    "budget_ms": null,
+    "budget_note": "from B0; also read the worker log line",
+    "submits": 200
+  },
+  "abuse": {
+    "device_accounts": 50,
+    "ip_flood_requests": 200,
+    "repeat_key_requests": 30,
+    "oversized_bytes": 1400000
+  },
+  "fault": {
+    "redis_down_from_seconds": 120,
+    "redis_down_to_seconds": 240,
+    "worker_kill_at_seconds": 180,
+    "worker_container_kill_at_seconds": 360,
+    "other_route_errors_allowed": 0
+  },
+  "limits_under_test": {
+    "tries_per_day": 3,
+    "device_per_24h": 6,
+    "ip_per_hour": 30,
+    "bad_requests_per_hour": 10,
+    "queue_max": 2000,
+    "_note": "Must equal Face:* of the staging API (FaceOptions defaults today). If staging changes them, change them here, otherwise F8 and F2 judge the wrong number."
+  },
+  "users": {
+    "verified_reserved": 2000,
+    "background_reserved": 1000,
+    "_note": "Seed users: the top verified_reserved are Verified (seed -v verified=2000), the block below them is the background browse block, flows start at 0."
+  }
+}

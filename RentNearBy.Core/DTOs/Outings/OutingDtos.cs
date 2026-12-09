@@ -433,6 +433,8 @@ public class MemberRowDto
     public FriendStateDto Friend { get; set; } = new();
     public int? Age { get; set; }
     public string? HomeCity { get; set; }
+    // The blue tick beside the name (Users.FaceStatus = Verified); false for a blocked "Traveller" row.
+    public bool Verified { get; set; }
 }
 
 public class BannedMemberDto

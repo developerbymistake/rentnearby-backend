@@ -28,7 +28,7 @@ public class SocialLockTimeoutTests(TestDatabase db) : IntegrationTestBase(db)
     private static SocialOnboardingRequest Onboarding() => new()
     {
         Gender = SocialGenders.Female, BirthMonth = 5, BirthYear = 1995, Interests = ["Mountains", "Treks", "Food"],
-        Skills = ["Photographer", "Driver"], About = "Hills over beaches. Chai at every stop.",
+        Skills = ["Photographer", "Driver"], Languages = ["Hindi", "English"], About = "Hills over beaches. Chai at every stop.",
     };
 
     // The lock the plan pipeline holds on the account row (PlanSlotService.LockOwnerAsync).
@@ -42,6 +42,7 @@ public class SocialLockTimeoutTests(TestDatabase db) : IntegrationTestBase(db)
         await using (var seed = CreateContext())
         {
             me = (await BuddySeed.UsersAsync(seed, 1))[0];
+            await ProfileIntegrationTests.AddPhotosAsync(seed, me);
             var phone = await seed.Users.Where(u => u.Id == me).Select(u => u.PhoneNumber).SingleAsync();
             seed.DeletedAccountRecords.Add(new DeletedAccountRecord
             {

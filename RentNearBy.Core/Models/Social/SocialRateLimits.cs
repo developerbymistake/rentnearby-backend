@@ -20,6 +20,9 @@ public static class SocialRateLimits
     public static BuddyRateLimit ChatNew(Guid userId) => new($"social:chatnew:{userId}", NewChatsFrontDoorPerDay, Day);
     // PUT /social/chat/rooms/{id}/mute.
     public static BuddyRateLimit ChatMute(Guid userId) => new($"social:chatmute:{userId}", 30, Minute);
+    // PUT /social/official-chat/read and /mute.
+    public static BuddyRateLimit OfficialChatRead(Guid userId) => new($"social:ocread:{userId}", 60, Minute);
+    public static BuddyRateLimit OfficialChatMute(Guid userId) => new($"social:ocmute:{userId}", 30, Minute);
     public static BuddyRateLimit ChatSend(Guid userId) => new($"social:chatsend:{userId}", 30, Minute);
     // PUT /social/me/area: app start / resume / district change; the write itself is skipped while nothing changed (6 h).
     public static BuddyRateLimit Area(Guid userId) => new($"social:area:{userId}", 30, Day);

@@ -6,6 +6,8 @@ public interface IUserRepository : IRepository<User>
 {
     // Bakhli social: the user's profile gender, null = no UserProfiles row (onboarding not done).
     Task<string?> GetSocialGenderAsync(Guid userId);
+    // The stored profile photos of a traveller in Position order (at most 3).
+    Task<List<string>> GetPhotoUrlsAsync(Guid userId);
     Task<User?> GetByVerifiedPhoneAsync(string phoneNumber);
     Task<bool> IsPhoneUsedByOtherUserAsync(string phoneNumber, Guid currentUserId);
     Task<bool> IsPhoneVerifiedByAnyUserAsync(string phoneNumber);

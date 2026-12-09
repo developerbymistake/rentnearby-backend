@@ -141,6 +141,7 @@ public class SeekerInviteRulesTests
         NotificationTypes.TravelLevelUp,
         NotificationTypes.TripMemberLeft, NotificationTypes.PlanHiddenOwner, NotificationTypes.TripHostShared,
         NotificationTypes.TravellerBookingTomorrow, NotificationTypes.TripShortlistReminder,
+        NotificationTypes.FaceNotPassed, NotificationTypes.FaceUnderReview, NotificationTypes.FaceVerified, NotificationTypes.FaceRejected, NotificationTypes.FaceRetake,
     ];
 
     // Sent to hosts, drivers, admins or any role (TripReminder and TaxiTripEnded reach both sides).
@@ -152,7 +153,7 @@ public class SeekerInviteRulesTests
         NotificationTypes.PlanExpiring, NotificationTypes.PlanExpired, NotificationTypes.PlanRenewed,
         NotificationTypes.PlanPaymentIssue, NotificationTypes.PlanOnHold, NotificationTypes.PlanPaused,
         NotificationTypes.PlanCarryOverActivated, NotificationTypes.StayJobPosted, NotificationTypes.PlanPurchased,
-        NotificationTypes.FeedbackReceived,
+        NotificationTypes.FeedbackReceived, NotificationTypes.FaceReviewWaiting,
         NotificationTypes.PlanChargebackReview, NotificationTypes.TripEnquiryReceived, NotificationTypes.TripOfferAccepted,
         NotificationTypes.TripOfferDeclined, NotificationTypes.TripTravellerLeft, NotificationTypes.TripTravellerCancelled,
         NotificationTypes.TripLeadReceived, NotificationTypes.TripTaxiBookedByTraveller, NotificationTypes.TripBookingChanged,

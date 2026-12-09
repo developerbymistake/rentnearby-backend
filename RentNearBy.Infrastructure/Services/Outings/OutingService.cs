@@ -39,6 +39,7 @@ public sealed class OutingCreatorHead
     public bool HasProfile { get; set; }
     public string? Gender { get; set; }
     public bool UnderReview { get; set; }
+    public string FaceStatus { get; set; } = FaceStatuses.None;
     public bool Returning { get; set; }
     public int PublicPlans { get; set; }
     public int PublicEvents { get; set; }
@@ -82,6 +83,7 @@ public sealed class OutingService(
     internal static readonly string HeadSql = $"""
         SELECT u."CreatedAt" AS "AccountCreatedAt", u."FriendRequestsHeldUntil" AS "HeldUntil",
                (p."UserId" IS NOT NULL) AS "HasProfile", p."Gender", (p."GenderReviewAt" IS NOT NULL) AS "UnderReview",
+               u."FaceStatus",
                EXISTS (SELECT 1 FROM "DeletedAccountRecords" d WHERE d."PhoneNumber" = u."PhoneNumber") AS "Returning",
                {PublicCreatedCount("u.\"Id\"", $"'{OutingKinds.Plan}'")} AS "PublicPlans",
                {PublicCreatedCount("u.\"Id\"", $"'{OutingKinds.Event}'")} AS "PublicEvents",
@@ -156,6 +158,10 @@ public sealed class OutingService(
         => (await db.Database.SqlQueryRaw<OutingCreatorHead>(HeadSql, Uuid("me", me)).ToListAsync(ct)).FirstOrDefault();
 
     // ---------------------------------------------------------------------------------------------------------- create
+
+    // The photo check gate of a create (the caller asks only while FACE_GATE is on): null = open, else 403 FaceVerifyRequired {state}.
+    public Task<SocialSql.GuardFail?> FaceRefusalAsync(Guid me, OutingCreatorHead head, CancellationToken ct = default)
+        => FaceGate.RefusalAsync(db, me, head.FaceStatus, ct);
 
     // Order (ARCHITECTURE J1): replay -> fields -> text -> profile and gender -> city -> brakes -> ONE transaction (lock timeout,
     // limit guard with its advisory lock, durable create cap, insert, chat room) -> commit -> hint.

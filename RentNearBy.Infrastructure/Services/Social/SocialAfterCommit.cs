@@ -124,7 +124,7 @@ public sealed class SocialAfterCommit(
             var room = rooms.LastOrDefault(r => r.Users.Contains(u));
             return new SocialHubEvent(u, SocialHubEventNames.DmUnread, room.Users is null
                 ? c
-                : new { people = c.People, trips = c.Trips, requests = c.Requests, total = c.Total, roomId = room.RoomId, lastSeq = room.LastSeq });
+                : new { people = c.People, trips = c.Trips, requests = c.Requests, official = c.Official, total = c.Total, roomId = room.RoomId, lastSeq = room.LastSeq });
         }).ToList();
 
     private async Task<bool> Stage(string name, Func<Task> work)

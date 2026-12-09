@@ -237,6 +237,25 @@ public class PhotoService : IPhotoService, IQuoteImageStore
     {
         if (!await Decode.WaitAsync(DecodeWait)) throw new PhotoBusyException();
         using var gate = new DecodeRelease();
+        return await EncodeAsync(input, options);
+    }
+
+    // Face frames: the same pipeline behind their OWN gate, so face load never waits on or starves the profile photo uploads.
+    internal static async Task<MemoryStream> ProcessImageOwnGateAsync(Stream input, ImageProcessOptions options, SemaphoreSlim ownGate, TimeSpan wait, CancellationToken ct = default)
+    {
+        if (!await ownGate.WaitAsync(wait, ct)) throw new PhotoBusyException();
+        try
+        {
+            return await EncodeAsync(input, options);
+        }
+        finally
+        {
+            ownGate.Release();
+        }
+    }
+
+    private static async Task<MemoryStream> EncodeAsync(Stream input, ImageProcessOptions options)
+    {
         var maxDimension = Math.Max(options.BoxWidth, options.BoxHeight);
         var square = options.Square;
         var start = input.CanSeek ? input.Position : 0;

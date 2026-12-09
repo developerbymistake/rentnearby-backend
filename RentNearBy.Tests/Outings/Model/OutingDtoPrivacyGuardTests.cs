@@ -52,7 +52,7 @@ public class OutingDtoPrivacyGuardTests
     public void JoinAndMemberRows_AllowedProperties()
     {
         Assert.Equal(Sorted("RequestId", "Person", "IsFriend", "ViaLink", "Note", "CreatedAt"), Names(typeof(JoinRequestRowDto)));
-        Assert.Equal(Sorted("UserId", "Name", "PhotoUrl", "Initial", "Role", "JoinedVia", "Friend", "Age", "HomeCity"), Names(typeof(MemberRowDto)));
+        Assert.Equal(Sorted("UserId", "Name", "PhotoUrl", "Initial", "Role", "JoinedVia", "Friend", "Age", "HomeCity", "Verified"), Names(typeof(MemberRowDto)));
         Assert.Equal(Sorted("Person", "RemovedAt"), Names(typeof(BannedMemberDto)));
         Assert.Equal(Sorted("State", "RequestId", "TripId"), Names(typeof(JoinResultDto)));
     }
@@ -98,7 +98,7 @@ public class OutingDtoPrivacyGuardTests
     [Fact]
     public void SocialMe_AllowedProperties()
     {
-        Assert.Equal(Sorted("GuidelinesAccepted", "Profile", "Limits", "Counts", "Plus", "EventCity", "EventDistrict", "ServerNow"), Names(typeof(SocialMeDto)));
+        Assert.Equal(Sorted("GuidelinesAccepted", "FaceStatus", "PhotoCount", "Profile", "Limits", "Counts", "Plus", "EventCity", "EventDistrict", "ServerNow"), Names(typeof(SocialMeDto)));
         Assert.Equal(Sorted("Plans", "Events", "Rides", "JoinRequests", "PlanState", "GenderOnlyTrips", "WomenOnlyOpen", "NearMe", "TravelMode", "ProfileViews", "GroupChat",
             "PeopleSearch", "CanUpgrade"),
             Names(typeof(SocialLimitsDto)));
@@ -116,8 +116,8 @@ public class OutingDtoPrivacyGuardTests
     [Fact]
     public void OtherProfile_AllowedProperties()
         => Assert.Equal(
-            Sorted("UserId", "Name", "PhotoUrl", "Initial", "Age", "Plus", "Friend", "PrivateProfile", "Username", "HomeCity", "About", "Interests",
-                "Skills"),
+            Sorted("UserId", "Name", "PhotoUrl", "Initial", "Age", "Plus", "Friend", "PrivateProfile", "Verified", "Photos", "Username", "HomeCity", "About", "Interests",
+                "Skills", "Languages"),
             Names(typeof(TravellerProfileDto)));
 
     [Fact]
@@ -174,7 +174,7 @@ public class OutingDtoPrivacyGuardTests
             .Where(t => t.Namespace != null && t.Namespace.StartsWith("RentNearBy.Core.DTOs", StringComparison.Ordinal))
             .Where(t => t.GetProperty("BirthYear") != null)
             .Select(t => t.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
-        Assert.Equal(Sorted("MyProfileDto", "SocialOnboardingRequest", "UpdateSocialProfileRequest", "AdminIdentityRequest", "AdminIdentityDto", "PhoneOnboardingRequest"), holders);
+        Assert.Equal(Sorted("MyProfileDto", "SocialOnboardingRequest", "UpdateSocialProfileRequest", "AdminIdentityRequest", "AdminIdentityDto"), holders);
     }
 
     // Request bodies refuse unknown members: an immutable field in a body is a 400, never an ignored field.

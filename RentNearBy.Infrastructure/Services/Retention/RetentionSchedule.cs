@@ -25,7 +25,7 @@ public static class RetentionSchedule
     {
         "NotificationEvents", "UserNotices", "NotificationLogs", "TripPushLogs",
         "OutboxMessages", "TripReminderRuns", "FriendPostSends", "TripShortlistItems",
-        FriendSql.FriendRequestsTable, "TripMemberInvites", "TripPaymentsEnded", "ProfileViews", "ProfileViewDays", "UserFeedback",
+        FriendSql.FriendRequestsTable, "TripMemberInvites", "TripPaymentsEnded", "ProfileViews", "ProfileViewDays", "UserFeedback", "CloudinaryDeletionsDone",
         // Trip compaction (UPDATE of old finished trips) runs after the quick housekeeping deletes above.
         "TripCompaction",
         "Sessions", "AdminSessions", "StayJobs", "BannerDismissals",

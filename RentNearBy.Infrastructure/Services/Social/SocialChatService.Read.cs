@@ -47,10 +47,19 @@ public sealed partial class SocialChatService
     {
         if (users.Count == 0) return [];
         var rows = await db.Database.SqlQueryRaw<UnreadRow>(UnreadSql, Uuids("users", users.Distinct().ToArray())).ToListAsync(ct);
-        return rows.ToDictionary(r => r.UserId, r => new ChatUnreadDto
+        var result = rows.ToDictionary(r => r.UserId, r => new ChatUnreadDto
         {
             People = r.People, Trips = r.Trips, Requests = r.Requests, Total = r.People + r.Trips + r.Requests,
         });
+        // The official chat unread of the same users in one more statement; a user with only that gets his own entry.
+        foreach (var (user, official) in await OfficialChatService.UnreadManyAsync(db, users, ct))
+        {
+            if (official == 0) continue;
+            if (!result.TryGetValue(user, out var dto)) result[user] = dto = new ChatUnreadDto();
+            dto.Official = official;
+            dto.Total += official;
+        }
+        return result;
     }
 
     public static async Task<ChatUnreadDto> UnreadAsync(ApplicationDbContext db, Guid me, CancellationToken ct = default)

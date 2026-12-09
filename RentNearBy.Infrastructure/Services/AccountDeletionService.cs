@@ -209,6 +209,8 @@ public class AccountDeletionService(
         foreach (var participant in participants)
             await participant.OnDeletingAsync(userId);
 
+        var photoDeletions = await Photos.CloudinaryDeletionQueue.EnqueueUserAssetsAsync(context, userId);
+
         await context.Users
             .Where(u => u.Id == userId)
             .ExecuteDeleteAsync();
@@ -221,7 +223,8 @@ public class AccountDeletionService(
 
         await BustListingCachesAsync(stayDistricts, taxiDistricts);
         await tripClosure.AfterCommitAsync(tripPushes);
-        // Never inline (NFR 4.2): photo files go after the commit, best effort; a failure only orphans files.
+        // Never inline (NFR 4.2): photo files go after the commit; the queued rows are retried by the sweeper, the prefix pass is a second sweep.
+        if (services.GetService<Photos.CloudinaryDeletionQueue>() is { } queue) await queue.RunNowAsync(photoDeletions);
         await listingPurgeService.DeleteAllUserPhotosBestEffortAsync(userId);
         return AccountDeletionResult.Done;
     }

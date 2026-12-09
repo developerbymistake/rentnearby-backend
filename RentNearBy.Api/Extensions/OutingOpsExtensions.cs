@@ -33,6 +33,7 @@ public static class OutingOpsExtensions
         services.AddScoped<NextUpReader>();
         services.AddScoped<OutingHideService>();
         services.AddScoped<SocialReportService>();
+        services.AddScoped<OfficialChatService>();
         services.AddHostedService<OutingFeedWarmup>();
         services.AddHostedService<OutingStatsLogService>();
         services.AddHostedService<OutingSeatAuditJob>();

@@ -10,6 +10,7 @@ using RentNearBy.Infrastructure.Services;
 using RentNearBy.Tests.Data;
 using RentNearBy.Tests.Integration;
 using RentNearBy.Tests.Integration.Journeys;
+using RentNearBy.Tests.Support;
 using RentNearBy.Tests.Support.Owner;
 
 namespace RentNearBy.Tests.Users;
@@ -35,7 +36,9 @@ public class ProfilePhotoIntegrationTests(TestDatabase db) : IntegrationTestBase
         await using var c = CreateContext();
         var uow = new UnitOfWork(c);
         return await UserPhotoHandlers.UploadPhoto(Jpeg(), JourneyHarness.Principal(userId), c, uow, photos, Cache(),
-            new UsernameService(uow, new MemoryPendingUsernameStore(new MemoryCache(new MemoryCacheOptions()))), new ServiceCollection().BuildServiceProvider());
+            new UsernameService(uow, new MemoryPendingUsernameStore(new MemoryCache(new MemoryCacheOptions()))), new ServiceCollection().BuildServiceProvider(),
+            new RentNearBy.Infrastructure.Services.Photos.UserPhotosService(c, new RentNearBy.Infrastructure.Services.Photos.CloudinaryDeletionQueue(c, photos, Microsoft.Extensions.Logging.Abstractions.NullLogger<RentNearBy.Infrastructure.Services.Photos.CloudinaryDeletionQueue>.Instance), Microsoft.Extensions.Logging.Abstractions.NullLogger<RentNearBy.Infrastructure.Services.Photos.UserPhotosService>.Instance),
+            new RentNearBy.Infrastructure.Services.Photos.CloudinaryDeletionQueue(c, photos, Microsoft.Extensions.Logging.Abstractions.NullLogger<RentNearBy.Infrastructure.Services.Photos.CloudinaryDeletionQueue>.Instance));
     }
 
     private async Task<User> ReadAsync(Guid userId)
@@ -143,8 +146,8 @@ public class ProfilePhotoIntegrationTests(TestDatabase db) : IntegrationTestBase
         var http = new DefaultHttpContext { RequestServices = new ServiceCollection().BuildServiceProvider() };
 
         await using (var a = CreateContext())
-            Assert.Equal(204, Status(await AdminUserPhotoHandlers.RemoveProfilePhoto(userId, http, new UnitOfWork(a), a, photos,
-                new ServiceCollection().BuildServiceProvider(), new NullHubContext())));
+            Assert.Equal(204, Status(await AdminUserPhotoHandlers.RemoveProfilePhoto(userId, null, http, new UnitOfWork(a), a, photos,
+                new ServiceCollection().BuildServiceProvider(), new NullHubContext(), PhotoSupport.Service(a, photos), PhotoSupport.Queue(a, photos))));
 
         var row = await ReadAsync(userId);
         Assert.Null(row.ProfilePhotoUrl);
@@ -156,8 +159,8 @@ public class ProfilePhotoIntegrationTests(TestDatabase db) : IntegrationTestBase
                 && n.ActionRoute == UserNotificationRoutes.ProfilePhoto));
 
         await using var b = CreateContext();
-        Assert.Equal(404, Status(await AdminUserPhotoHandlers.RemoveProfilePhoto(userId, http, new UnitOfWork(b), b, photos,
-            new ServiceCollection().BuildServiceProvider(), new NullHubContext())));
+        Assert.Equal(404, Status(await AdminUserPhotoHandlers.RemoveProfilePhoto(userId, null, http, new UnitOfWork(b), b, photos,
+            new ServiceCollection().BuildServiceProvider(), new NullHubContext(), PhotoSupport.Service(b, photos), PhotoSupport.Queue(b, photos))));
     }
 
     [IntegrationFact]

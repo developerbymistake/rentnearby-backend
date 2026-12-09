@@ -18,6 +18,8 @@ public static class ChatUnreadCache
     private sealed class Entry
     {
         public long Gen;
+        public long Epoch;
+        public long PendingEpoch;
         public ChatUnreadDto? Value;
         public long ExpiresAt;
         public Task<ChatUnreadDto>? Pending;
@@ -25,6 +27,8 @@ public static class ChatUnreadCache
     }
 
     private static readonly ConcurrentDictionary<Guid, Entry> Entries = new();
+    // Bumped by InvalidateAll (an official message sent or deleted changes every traveller's total): any entry or pending load of an older epoch is stale.
+    private static long _epoch;
     private static int _count;
     private static long _lastSweep;
 
@@ -55,16 +59,18 @@ public static class ChatUnreadCache
             lock (e)
             {
                 if (e.Dead) continue;
-                if (e.Value is { } v && Environment.TickCount64 < e.ExpiresAt) return v;
-                if (e.Pending is { IsCompleted: false } p)
+                var epoch = Volatile.Read(ref _epoch);
+                if (e.Value is { } v && e.Epoch == epoch && Environment.TickCount64 < e.ExpiresAt) return v;
+                if (e.Pending is { IsCompleted: false } p && e.PendingEpoch == epoch)
                 {
                     task = p;
                     owner = false;
                 }
                 else
                 {
-                    task = Run(e, e.Gen, load, ct);
+                    task = Run(e, e.Gen, epoch, load, ct);
                     e.Pending = task;
+                    e.PendingEpoch = epoch;
                     owner = true;
                 }
             }
@@ -82,14 +88,15 @@ public static class ChatUnreadCache
         }
     }
 
-    private static async Task<ChatUnreadDto> Run(Entry e, long gen, Func<CancellationToken, Task<ChatUnreadDto>> load, CancellationToken ct)
+    private static async Task<ChatUnreadDto> Run(Entry e, long gen, long epoch, Func<CancellationToken, Task<ChatUnreadDto>> load, CancellationToken ct)
     {
         var value = await load(ct);
         lock (e)
         {
-            if (e.Gen == gen)
+            if (e.Gen == gen && epoch == Volatile.Read(ref _epoch))
             {
                 e.Value = value;
+                e.Epoch = epoch;
                 e.ExpiresAt = Environment.TickCount64 + TtlMilliseconds;
             }
         }
@@ -98,6 +105,13 @@ public static class ChatUnreadCache
 
     // Set only when the Redis backplane is configured: every invalidation is also announced to the other instances.
     public static volatile IUnreadInvalidationSignal? Signal;
+
+    // Every user's entry on this instance and, through the signal (Guid.Empty = all), on the other instances.
+    public static void InvalidateAll()
+    {
+        Interlocked.Increment(ref _epoch);
+        Signal?.Publish([Guid.Empty]);
+    }
 
     public static void Invalidate(Guid user)
     {
@@ -117,7 +131,9 @@ public static class ChatUnreadCache
     // An invalidation that came from another instance: drop locally, never re-announce.
     public static void InvalidateLocal(IEnumerable<Guid> users)
     {
-        foreach (var u in users) InvalidateOne(u);
+        foreach (var u in users)
+            if (u == Guid.Empty) Interlocked.Increment(ref _epoch);
+            else InvalidateOne(u);
     }
 
     private static void InvalidateOne(Guid user)
@@ -153,7 +169,7 @@ public static class ChatUnreadCache
             bool dead;
             lock (e)
             {
-                dead = e.Pending is not { IsCompleted: false } && (e.Value is null || now >= e.ExpiresAt);
+                dead = e.Pending is not { IsCompleted: false } && (e.Value is null || now >= e.ExpiresAt || e.Epoch != Volatile.Read(ref _epoch));
                 if (dead) e.Dead = true;
             }
             if (dead && Entries.TryRemove(id, out _)) Interlocked.Decrement(ref _count);

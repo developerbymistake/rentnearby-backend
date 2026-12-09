@@ -131,21 +131,6 @@ public static class AuthHandlers
         if (!validation.IsValid)
             return BadRequestResponse(validation.Errors[0].ErrorMessage);
 
-        // Bakhli social (contract 2.2): the optional profile block is checked before anything is stored; under 18 = no account.
-        var social = new RentNearBy.Core.DTOs.Social.SocialOnboardingRequest
-        {
-            Gender = request.Gender, BirthMonth = request.BirthMonth, BirthYear = request.BirthYear, Interests = request.Interests,
-            Skills = request.Skills, About = request.About,
-            HomeCityName = request.HomeCityName, HomeStateName = request.HomeStateName,
-        };
-        RentNearBy.Core.Entities.Social.UserProfile? profile = null;
-        if (SocialProfileService.HasOnboarding(social))
-        {
-            var built = SocialProfileService.Build(Guid.Empty, social, IstTime.TodayIst(DateTime.UtcNow));
-            if (built.Profile is null) return RentNearBy.Api.Handlers.Social.SocialHttp.Error(built.ErrorType!, built.ErrorData);
-            profile = built.Profile;
-        }
-
         // Proof before the registered check, so the route cannot probe which numbers exist.
         var proof = await usernames.ClassifySignupAsync(request.PhoneNumber, request.Username);
 
@@ -181,15 +166,6 @@ public static class AuthHandlers
             CreatedAt = DateTime.UtcNow,
             UpdatedAt = DateTime.UtcNow
         };
-        if (profile is not null)
-        {
-            if (db is null) throw new InvalidOperationException("The database context is required to store the social profile.");
-            // Saved with the user by the same SaveChanges (one transaction, retried with it on a username clash).
-            profile.UserId = newUser.Id;
-            profile.CompletedAt = newUser.CreatedAt;
-            profile.UpdatedAt = newUser.CreatedAt;
-            db.Set<RentNearBy.Core.Entities.Social.UserProfile>().Add(profile);
-        }
         // A phone that deleted its account comes back with its identity, hold, blockers and bans, in the insert's transaction.
         await using var tx = db is not null && returning is not null
             ? await db.Database.BeginTransactionAsync()

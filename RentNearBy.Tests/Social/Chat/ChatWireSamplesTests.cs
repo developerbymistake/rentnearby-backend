@@ -90,7 +90,7 @@ public class ChatWireSamplesTests
         Assert.Equal(SocialHubEventNames.DmUnread, withRoom.Event);
         Matches("DmUnread.json", withRoom.Payload);
         var plain = SocialAfterCommit.UnreadEvents([Receiver], [], counts).Single();
-        Assert.Equal(new HashSet<string> { "people", "trips", "requests", "total" }, Keys(plain.Payload));
+        Assert.Equal(new HashSet<string> { "people", "trips", "requests", "official", "total" }, Keys(plain.Payload));
     }
 
     [Fact]

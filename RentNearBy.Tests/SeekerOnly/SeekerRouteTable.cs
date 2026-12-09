@@ -211,7 +211,6 @@ public static class SeekerRouteTable
         "POST /api/v1/taxis/ways/ask",
     ];
 
-    // 17 routes: Bakhli social (CONTRACT_SOCIAL section 2, Discover 3), every one SeekerOnly
     public static readonly string[] Social =
     [
         "GET /api/v1/social/me",
@@ -232,7 +231,25 @@ public static class SeekerRouteTable
         "POST /api/v1/social/chat/rooms/{roomId:guid}/read",
         "PUT /api/v1/social/chat/rooms/{roomId:guid}/send-mode",
         "DELETE /api/v1/social/chat/rooms/{roomId:guid}",
+        "GET /api/v1/social/official-chat/messages",
+        "PUT /api/v1/social/official-chat/read",
+        "PUT /api/v1/social/official-chat/mute",
         "POST /api/v1/social/reports",
+    ];
+
+    public static readonly string[] TravellerPhotos =
+    [
+        "GET /api/v1/users/me/photos",
+        "PUT /api/v1/users/me/photos",
+    ];
+
+    // The photo check (/face), mapped only in an api or both process.
+    public static readonly string[] FaceCheck =
+    [
+        "GET /api/v1/face/status",
+        "POST /api/v1/face/sessions",
+        "POST /api/v1/face/sessions/{sessionId:guid}/frames",
+        "GET /api/v1/face/checks/{checkId:guid}",
     ];
 
     // 1 routes
@@ -426,7 +443,6 @@ public static class SeekerRouteTable
         "PUT /api/v1/taxis/me/plan-visible",
     ];
 
-    // 131 routes
     public static readonly string[] Admin =
     [
         "GET /api/v1/admin/feedback",
@@ -481,6 +497,19 @@ public static class SeekerRouteTable
         "PUT /api/v1/admin/trip-execution",
         "GET /api/v1/admin/map-discovery",
         "PUT /api/v1/admin/map-discovery",
+        "GET /api/v1/admin/face-verify",
+        "PUT /api/v1/admin/face-verify",
+        "GET /api/v1/admin/face-gate",
+        "PUT /api/v1/admin/face-gate",
+        "GET /api/v1/admin/face-checks",
+        "GET /api/v1/admin/face-checks/{id:guid}",
+        "PUT /api/v1/admin/face-checks/{id:guid}/approve",
+        "PUT /api/v1/admin/face-checks/{id:guid}/reject",
+        "PUT /api/v1/admin/face-checks/{id:guid}/retake",
+        "PUT /api/v1/admin/face-checks/{id:guid}/duplicate-dismiss",
+        "GET /api/v1/admin/users/{id:guid}/face",
+        "GET /api/v1/admin/users/{id:guid}/face/selfie",
+        "PUT /api/v1/admin/users/{id:guid}/face/reset",
         "GET /api/v1/admin/app-tabs",
         "PUT /api/v1/admin/app-tabs/{tabKey}",
         "GET /api/v1/admin/app-version",
@@ -558,6 +587,11 @@ public static class SeekerRouteTable
         "POST /api/v1/admin/stays/{id:guid}/pending-edit/reject",
         "GET /api/v1/admin/reports/{id:guid}/snapshot",
         "PUT /api/v1/admin/users/{id:guid}/identity",
+        "POST /api/v1/admin/official-chat/messages",
+        "DELETE /api/v1/admin/official-chat/messages/{id:guid}",
+        "GET /api/v1/admin/official-chat/messages",
+        "GET /api/v1/admin/official-chat/welcome",
+        "PUT /api/v1/admin/official-chat/welcome",
     ];
 
     // 45 routes
@@ -658,6 +692,6 @@ public static class SeekerRouteTable
     public static readonly string[] Seeker =
     [
         .. TripsCore, .. PlannerReads, .. ExecutionTravellerSide, .. Shortlist, .. Lifecycle, .. Sharing, .. Expenses, .. Payments,
-        .. TaxiRequestOnTrip, .. TaxiRequest, .. PersonSafety, .. Journeys, .. SeekerFeed, .. Social, .. Outings,
+        .. TaxiRequestOnTrip, .. TaxiRequest, .. PersonSafety, .. Journeys, .. SeekerFeed, .. TravellerPhotos, .. FaceCheck, .. Social, .. Outings,
     ];
 }

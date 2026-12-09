@@ -13,7 +13,7 @@ using RentNearBy.Infrastructure.Data;
 namespace RentNearBy.Infrastructure.Migrations
 {
     [DbContext(typeof(ApplicationDbContext))]
-    [Migration("20261207182245_InitialCreate")]
+    [Migration("20261209180805_InitialCreate")]
     partial class InitialCreate
     {
         /// <inheritdoc />
@@ -941,6 +941,71 @@ namespace RentNearBy.Infrastructure.Migrations
                     b.ToTable("Cities");
                 });
 
+            modelBuilder.Entity("RentNearBy.Core.Entities.CloudinaryDeletion", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Account")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)")
+                        .HasDefaultValue("main");
+
+                    b.Property<int>("Attempts")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<string>("DeliveryType")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(14)
+                        .HasColumnType("character varying(14)")
+                        .HasDefaultValue("upload");
+
+                    b.Property<DateTime?>("DoneAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<DateTime>("NextAttemptAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<string>("Path")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex(new[] { "DoneAt" }, "ix_cloudinarydeletions_done")
+                        .HasFilter("\"DoneAt\" IS NOT NULL");
+
+                    b.HasIndex(new[] { "NextAttemptAt" }, "ix_cloudinarydeletions_due")
+                        .HasFilter("\"DoneAt\" IS NULL");
+
+                    b.ToTable("CloudinaryDeletions", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_cloudinarydeletions_account", "\"Account\" IN ('main', 'face')");
+
+                            t.HasCheckConstraint("ck_cloudinarydeletions_delivery", "\"DeliveryType\" IN ('upload', 'authenticated')");
+                        });
+                });
+
             modelBuilder.Entity("RentNearBy.Core.Entities.Conversation", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1385,6 +1450,240 @@ namespace RentNearBy.Infrastructure.Migrations
                         .IsUnique();
 
                     b.ToTable("DistrictBanners");
+                });
+
+            modelBuilder.Entity("RentNearBy.Core.Entities.FaceCheck", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<short?>("AccuracyM")
+                        .HasColumnType("smallint");
+
+                    b.Property<short>("Attempt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("smallint")
+                        .HasDefaultValue((short)0);
+
+                    b.Property<string>("Challenge")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<bool?>("ChallengePassed")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<DateTime?>("DecidedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("DecidedByAdminId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Decision")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<string>("DecisionReason")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<string>("DeviceHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<bool>("DuplicateFlag")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("DuplicateOfUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("Embedding")
+                        .HasColumnType("bytea");
+
+                    b.Property<DateTime?>("FinishedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<short>("FrameCount")
+                        .HasColumnType("smallint");
+
+                    b.PrimitiveCollection<string[]>("FramePaths")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
+                    b.Property<DateTime?>("FramesExpireAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<string>("IntegritySummary")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<string>("IpCity")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<float?>("Latitude")
+                        .HasColumnType("real");
+
+                    b.Property<float?>("Longitude")
+                        .HasColumnType("real");
+
+                    b.Property<float?>("MatchScore")
+                        .HasColumnType("real");
+
+                    b.Property<bool?>("MockLocation")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("ModelVersion")
+                        .IsRequired()
+                        .HasMaxLength(96)
+                        .HasColumnType("character varying(96)");
+
+                    b.Property<DateTime?>("NotBefore")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<short>("PhotoCount")
+                        .HasColumnType("smallint");
+
+                    b.Property<string>("ReasonCode")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<float?>("SpoofScore")
+                        .HasColumnType("real");
+
+                    b.Property<DateTime?>("StartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(14)
+                        .HasColumnType("character varying(14)")
+                        .HasDefaultValue("Queued");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DecidedByAdminId");
+
+                    b.HasIndex(new[] { "FramesExpireAt" }, "ix_facechecks_frames_expiry")
+                        .HasFilter("\"FramesExpireAt\" IS NOT NULL");
+
+                    b.HasIndex(new[] { "CreatedAt", "Id" }, "ix_facechecks_queue")
+                        .HasFilter("\"State\" = 'Queued'");
+
+                    b.HasIndex(new[] { "CreatedAt", "Id" }, "ix_facechecks_review")
+                        .HasFilter("\"State\" = 'AwaitingAdmin'");
+
+                    b.HasIndex(new[] { "StartedAt" }, "ix_facechecks_running")
+                        .HasFilter("\"State\" = 'Running'");
+
+                    b.HasIndex(new[] { "UserId", "CreatedAt" }, "ix_facechecks_user_created")
+                        .IsDescending(false, true);
+
+                    b.HasIndex(new[] { "UserId", "IdempotencyKey" }, "ux_facechecks_user_key")
+                        .IsUnique();
+
+                    b.ToTable("FaceChecks", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_facechecks_decision", "\"Decision\" IS NULL OR \"Decision\" IN ('Approved','Rejected','Retake')");
+
+                            t.HasCheckConstraint("ck_facechecks_rejected_clean", "\"State\" <> 'AutoRejected' OR (cardinality(\"FramePaths\") = 0 AND \"Latitude\" IS NULL AND \"Longitude\" IS NULL AND \"Embedding\" IS NULL AND \"MatchScore\" IS NULL AND \"SpoofScore\" IS NULL)");
+
+                            t.HasCheckConstraint("ck_facechecks_state", "\"State\" IN ('Queued', 'Running', 'AutoRejected', 'AwaitingAdmin', 'Approved', 'AdminRejected', 'Retake', 'Error')");
+                        });
+                });
+
+            modelBuilder.Entity("RentNearBy.Core.Entities.FaceVerification", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<short>("AccuracyM")
+                        .HasColumnType("smallint");
+
+                    b.Property<Guid?>("ApprovedByAdminId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ChallengeResult")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid>("CheckId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("DeviceHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<byte[]>("Embedding")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("EmbeddingModel")
+                        .IsRequired()
+                        .HasMaxLength(96)
+                        .HasColumnType("character varying(96)");
+
+                    b.Property<string>("IntegritySummary")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<string>("IpCity")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)");
+
+                    b.Property<float>("Latitude")
+                        .HasColumnType("real");
+
+                    b.Property<float>("Longitude")
+                        .HasColumnType("real");
+
+                    b.Property<float>("MatchScore")
+                        .HasColumnType("real");
+
+                    b.Property<bool>("MockLocation")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("SelfieModelVersion")
+                        .IsRequired()
+                        .HasMaxLength(96)
+                        .HasColumnType("character varying(96)");
+
+                    b.Property<string>("SelfiePath")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<float>("SpoofScore")
+                        .HasColumnType("real");
+
+                    b.Property<DateTime>("VerifiedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("now()");
+
+                    b.HasKey("UserId");
+
+                    b.HasIndex("ApprovedByAdminId");
+
+                    b.ToTable("FaceVerifications", (string)null);
                 });
 
             modelBuilder.Entity("RentNearBy.Core.Entities.FriendPostSend", b =>
@@ -3917,6 +4216,109 @@ namespace RentNearBy.Infrastructure.Migrations
                     b.ToTable("MessageSnapshots", (string)null);
                 });
 
+            modelBuilder.Entity("RentNearBy.Core.Entities.Social.OfficialChatMessage", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<DateTime?>("AudienceFrom")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid?>("CreatedByAdminId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsWelcome")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
+                    b.Property<string>("LinkUrl")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<bool>("PushSent")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
+                    b.Property<int>("RecipientsAtSend")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
+                    b.Property<long>("Seq")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("Seq"));
+
+                    b.Property<DateTime?>("SupersededAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedByAdminId");
+
+                    b.HasIndex(new[] { "CreatedAt" }, "ix_officialchatmessages_created")
+                        .HasFilter("NOT \"IsWelcome\" AND \"DeletedAt\" IS NULL");
+
+                    b.HasIndex(new[] { "Seq" }, "ix_officialchatmessages_live")
+                        .HasFilter("\"DeletedAt\" IS NULL");
+
+                    b.HasIndex(new[] { "Seq" }, "ix_officialchatmessages_welcomes")
+                        .HasFilter("\"IsWelcome\"");
+
+                    b.HasIndex(new[] { "Seq" }, "ux_officialchatmessages_seq")
+                        .IsUnique();
+
+                    b.HasIndex(new[] { "IsWelcome" }, "ux_officialchatmessages_welcome")
+                        .IsUnique()
+                        .HasFilter("\"IsWelcome\" AND \"SupersededAt\" IS NULL");
+
+                    b.ToTable("OfficialChatMessages", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_officialchatmessages_body", "char_length(btrim(\"Body\")) BETWEEN 1 AND 500");
+                        });
+                });
+
+            modelBuilder.Entity("RentNearBy.Core.Entities.Social.OfficialChatRead", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("LastReadSeq")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L);
+
+                    b.Property<bool>("Muted")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("OfficialChatReads", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_officialchatreads_seq", "\"LastReadSeq\" >= 0");
+                        });
+                });
+
             modelBuilder.Entity("RentNearBy.Core.Entities.Social.ProfileIdentityAudit", b =>
                 {
                     b.Property<long>("Id")
@@ -4183,6 +4585,10 @@ namespace RentNearBy.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
                         .HasDefaultValue(false);
+
+                    b.PrimitiveCollection<string[]>("Languages")
+                        .IsRequired()
+                        .HasColumnType("text[]");
 
                     b.Property<DateOnly?>("LastActiveDate")
                         .HasColumnType("date");
@@ -7127,6 +7533,16 @@ namespace RentNearBy.Infrastructure.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasDefaultValueSql("now()");
 
+                    b.Property<string>("FaceStatus")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasDefaultValue("None");
+
+                    b.Property<DateTime?>("FaceVerifiedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime?>("FriendRequestsHeldUntil")
                         .HasColumnType("timestamp with time zone");
 
@@ -7141,11 +7557,6 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     b.Property<bool>("IsPhoneVerified")
                         .HasColumnType("boolean");
-
-                    b.Property<bool>("IsProfileVerified")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("boolean")
-                        .HasDefaultValue(false);
 
                     b.Property<DateTime?>("LastFeedbackAt")
                         .HasColumnType("timestamp with time zone");
@@ -7220,6 +7631,8 @@ namespace RentNearBy.Infrastructure.Migrations
 
                             t.HasCheckConstraint("ck_users_completedtrips_nonneg", "\"CompletedTripsCount\" >= 0");
 
+                            t.HasCheckConstraint("ck_users_facestatus", "\"FaceStatus\" IN ('None', 'Checking', 'Review', 'Verified', 'Rejected')");
+
                             t.HasCheckConstraint("ck_users_profilephoto_pair", "(\"ProfilePhotoUrl\" IS NULL) = (\"ProfilePhotoPath\" IS NULL)");
                         });
                 });
@@ -7292,6 +7705,45 @@ namespace RentNearBy.Infrastructure.Migrations
                     b.ToTable("UserFeedback", null, t =>
                         {
                             t.HasCheckConstraint("ck_userfeedback_text", "char_length(\"Text\") >= 10");
+                        });
+                });
+
+            modelBuilder.Entity("RentNearBy.Core.Entities.UserPhoto", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasDefaultValueSql("gen_random_uuid()");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<string>("FilePath")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<string>("PhotoUrl")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<short>("Position")
+                        .HasColumnType("smallint");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex(new[] { "UserId", "Position" }, "ux_userphotos_user_position")
+                        .IsUnique();
+
+                    b.ToTable("UserPhotos", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_userphotos_position", "\"Position\" BETWEEN 1 AND 3");
                         });
                 });
 
@@ -7637,6 +8089,34 @@ namespace RentNearBy.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("District");
+                });
+
+            modelBuilder.Entity("RentNearBy.Core.Entities.FaceCheck", b =>
+                {
+                    b.HasOne("RentNearBy.Core.Entities.Admin", null)
+                        .WithMany()
+                        .HasForeignKey("DecidedByAdminId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("RentNearBy.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("RentNearBy.Core.Entities.FaceVerification", b =>
+                {
+                    b.HasOne("RentNearBy.Core.Entities.Admin", null)
+                        .WithMany()
+                        .HasForeignKey("ApprovedByAdminId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("RentNearBy.Core.Entities.User", null)
+                        .WithOne()
+                        .HasForeignKey("RentNearBy.Core.Entities.FaceVerification", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("RentNearBy.Core.Entities.FriendPostSend", b =>
@@ -8022,6 +8502,23 @@ namespace RentNearBy.Infrastructure.Migrations
                         .WithMany()
                         .HasForeignKey("ReportId")
                         .OnDelete(DeleteBehavior.SetNull);
+                });
+
+            modelBuilder.Entity("RentNearBy.Core.Entities.Social.OfficialChatMessage", b =>
+                {
+                    b.HasOne("RentNearBy.Core.Entities.Admin", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedByAdminId")
+                        .OnDelete(DeleteBehavior.SetNull);
+                });
+
+            modelBuilder.Entity("RentNearBy.Core.Entities.Social.OfficialChatRead", b =>
+                {
+                    b.HasOne("RentNearBy.Core.Entities.User", null)
+                        .WithOne()
+                        .HasForeignKey("RentNearBy.Core.Entities.Social.OfficialChatRead", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("RentNearBy.Core.Entities.Social.ProfileIdentityAudit", b =>
@@ -8417,6 +8914,15 @@ namespace RentNearBy.Infrastructure.Migrations
                 });
 
             modelBuilder.Entity("RentNearBy.Core.Entities.UserFeedback", b =>
+                {
+                    b.HasOne("RentNearBy.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("RentNearBy.Core.Entities.UserPhoto", b =>
                 {
                     b.HasOne("RentNearBy.Core.Entities.User", null)
                         .WithMany()

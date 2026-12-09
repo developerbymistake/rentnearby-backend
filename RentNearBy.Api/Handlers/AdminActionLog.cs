@@ -44,7 +44,9 @@ public static class AdminActionLog
     public static string CleanReason(string? reason)
     {
         var t = (reason ?? string.Empty).Trim();
-        return t.Length <= AdminAuditActions.ReasonMax ? t : t[..AdminAuditActions.ReasonMax];
+        if (t.Length <= AdminAuditActions.ReasonMax) return t;
+        var cut = char.IsHighSurrogate(t[AdminAuditActions.ReasonMax - 1]) ? AdminAuditActions.ReasonMax - 1 : AdminAuditActions.ReasonMax;
+        return t[..cut];
     }
 
     private static async Task InsertAsync(

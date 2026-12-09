@@ -9,5 +9,6 @@
     "state": "friends"
   },
   "age": 25,
-  "homeCity": "Haldwani"
+  "homeCity": "Haldwani",
+  "verified": true
 }

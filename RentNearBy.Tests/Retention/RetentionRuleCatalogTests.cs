@@ -16,7 +16,7 @@ public class RetentionRuleCatalogTests
         "FriendRequests", "UserNotices", "TripPaymentsEnded", "TripMemberInvites",
         "OwnerCalendarEntries", "StayBlockedRanges", "StaySpecialPrices", "FestivalReminderSent", "OwnerReminderRuns", "OwnerWeeklyStats", "TaxiDayOffs",
         "TripJoinRequests", "MessageSnapshots", "DirectChatRooms",
-        "ProfileViews", "ProfileViewDays", "UserFeedback",
+        "ProfileViews", "ProfileViewDays", "UserFeedback", "CloudinaryDeletionsDone",
         // Tombstones of deleted plans and events, hard deleted after 30 days.
         "DeletedPlans",
         // Trip compaction (an UPDATE of old finished trips, not a delete; dry run by default).
@@ -101,7 +101,7 @@ public class RetentionRuleCatalogTests
 
     [Fact]
     public void Exempt_rules_are_exactly_the_rolling_ones()
-        => Assert.Equal(new[] { "DueActions", "FriendPostSends", "OutboxMessages", "TaxiDayOffs", "TripReminderRuns", "TripShortlistItems", "UserNotices" },
+        => Assert.Equal(new[] { "CloudinaryDeletionsDone", "DueActions", "FriendPostSends", "OutboxMessages", "TaxiDayOffs", "TripReminderRuns", "TripShortlistItems", "UserNotices" },
             Rules().Where(r => r.GuardExempt).Select(r => r.Name).OrderBy(x => x));
 
     [Fact]

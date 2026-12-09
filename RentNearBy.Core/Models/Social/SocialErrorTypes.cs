@@ -24,6 +24,15 @@ public static class SocialErrorTypes
     public const string InvalidPost = "InvalidPost";
     public const string InvalidCities = "InvalidCities";
     public const string InvalidArea = "InvalidArea";
+    public const string PhotosMinimum = "PhotosMinimum";
+    public const string PhotosMax = "PhotosMax";
+    public const string PhotoPlanInvalid = "PhotoPlanInvalid";
+    public const string UseBatchPhotos = "UseBatchPhotos";
+    public const string PhotosRequired = "PhotosRequired";
+    public const string LanguagesRequired = "LanguagesRequired";
+    // Photo check (/face): protocol errors that create no check. The user text never says which part was wrong.
+    public const string FaceFramesInvalid = "FaceFramesInvalid";
+    public const string FaceLocationMissing = "FaceLocationMissing";
 
     // 403
     public const string SeekerOnly = "SeekerOnly";
@@ -37,6 +46,8 @@ public static class SocialErrorTypes
     public const string IdentityLocked = "IdentityLocked";
     public const string CannotMessage = "CannotMessage";
     public const string GuidelinesNotAccepted = "GuidelinesNotAccepted";
+    // {state: NeedsPhotos | NotVerified | UnderReview | Rejected}: create and join need a verified photo check (only while FACE_GATE is on).
+    public const string FaceVerifyRequired = "FaceVerifyRequired";
 
     // 404
     public const string RoomNotFound = "RoomNotFound";
@@ -83,6 +94,9 @@ public static class SocialErrorTypes
     // {nextAllowedAt}.
     public const string NameChangeTooSoon = "NameChangeTooSoon";
     public const string OnlyOwnerSends = "OnlyOwnerSends";
+    public const string FaceAlreadyVerified = "FaceAlreadyVerified";
+    public const string FaceAttemptActive = "FaceAttemptActive";
+    public const string FaceSessionExpired = "FaceSessionExpired";
 
     // 410
     public const string MessageGone = "MessageGone";
@@ -99,9 +113,12 @@ public static class SocialErrorTypes
     public const string NewChatLimit = "NewChatLimit";
     // {nextAllowedAt, retryAfterSeconds}: one feedback a week.
     public const string FeedbackTooSoon = "FeedbackTooSoon";
+    public const string FaceTriesExhausted = "FaceTriesExhausted";
 
     // 503
     public const string CityCatalogUnavailable = "CityCatalogUnavailable";
+    public const string FaceBusy = "FaceBusy";
+    public const string FaceDisabled = "FaceDisabled";
 
     // Same wire strings as the tables that own them.
     public const string PersonNotFound = FriendErrorTypes.PersonNotFound;
@@ -137,6 +154,14 @@ public static class SocialErrorTypes
         [InvalidPost] = (400, "Check your trip details."),
         [InvalidCities] = (400, "Pick cities from one state."),
         [InvalidArea] = (400, "Pick a district from the list."),
+        [PhotosMinimum] = (400, "Keep at least 2 photos."),
+        [PhotosMax] = (400, "You can add up to 3 photos."),
+        [PhotoPlanInvalid] = (400, "Check your photos and try again."),
+        [UseBatchPhotos] = (400, "Update your photos from the Photos page."),
+        [PhotosRequired] = (400, "Add at least 2 photos."),
+        [LanguagesRequired] = (400, "Pick 1 to 5 languages."),
+        [FaceFramesInvalid] = (400, "We could not verify you. Please try again."),
+        [FaceLocationMissing] = (400, "We need your location to verify your profile. Please allow it to continue."),
 
         [SeekerOnly] = (403, AuthPolicies.SeekerOnlyMessage),
         [ProfileRequired] = (403, "Complete your profile first."),
@@ -146,6 +171,7 @@ public static class SocialErrorTypes
         [IdentityLocked] = (403, "Gender and birth date cannot be changed. Contact support if they are wrong."),
         [CannotMessage] = (403, "You cannot message this person."),
         [GuidelinesNotAccepted] = (403, "Read and accept the chat guidelines first."),
+        [FaceVerifyRequired] = (403, "Verify your photo first."),
 
         [RoomNotFound] = (404, "Chat not found."),
 
@@ -183,6 +209,9 @@ public static class SocialErrorTypes
         [NotAllowed] = (409, "This cannot be done here."),
         [NameChangeTooSoon] = (409, "You can change your name once every 14 days."),
         [OnlyOwnerSends] = (409, "Only the owner can send messages in this chat."),
+        [FaceAlreadyVerified] = (409, "Your profile is already verified."),
+        [FaceAttemptActive] = (409, "Your photo check is already in progress."),
+        [FaceSessionExpired] = (409, "This took too long. Please try again."),
 
         [MessageGone] = (410, "This message is gone."),
 
@@ -192,8 +221,11 @@ public static class SocialErrorTypes
         [JoinRequestLimit] = (429, "You have reached your open join requests."),
         [NewChatLimit] = (429, "You have used your new chats for today."),
         [FeedbackTooSoon] = (429, "You can send feedback once a week. Try again later."),
+        [FaceTriesExhausted] = (429, "You have used all tries for today. Please try again tomorrow."),
 
         [CityCatalogUnavailable] = (503, "Cities are not available right now. Try again."),
+        [FaceBusy] = (503, "Many people are verifying right now. Please try again in a few minutes."),
+        [FaceDisabled] = (503, "Please try again in a little while."),
     };
 
     // Every wire type of the frozen contract (LANES 2.2) with its HTTP status, whichever table owns the message.

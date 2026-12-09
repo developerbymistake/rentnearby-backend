@@ -3,6 +3,7 @@ using RentNearBy.Api.Handlers.Buddy;
 using RentNearBy.Api.Handlers.Social;
 using RentNearBy.Core.DTOs.Outings;
 using RentNearBy.Core.Interfaces;
+using RentNearBy.Core.Interfaces.Face;
 using RentNearBy.Core.Models.Outings;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Services.Outings.Invite;
@@ -39,12 +40,12 @@ public static class TripInviteLinkHandlers
     // POST /trips/invite-links/redeem {code, clientRequestId}: 200 joined | 202 requested (gender-limited outing).
     public static async Task<IResult> Redeem(
         RedeemInviteRequest body, ClaimsPrincipal principal, OutingInviteLinkService links, ApplicationDbContext db,
-        IRateLimitService limiter, HttpContext http, CancellationToken ct)
+        IRateLimitService limiter, IFaceFlags faceFlags, HttpContext http, CancellationToken ct)
     {
         if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
         // The non-refundable attempt permit first: a caller over outing:try costs no guard or account read.
         if (await SocialHttp.AttemptAsync(limiter, http, me) is { } tooMany) return tooMany;
-        if (await SocialSql.GuardAsync(db, me, touchesOther: true, ct) is { } fail) return SocialHttp.Error(fail.Type, fail.Data);
+        if (await SocialSql.GuardAsync(db, me, touchesOther: true, ct, requireFace: await faceFlags.GateEnabledAsync()) is { } fail) return SocialHttp.Error(fail.Type, fail.Data);
         var createdAt = await TripJoinHandlers.AccountCreatedAtAsync(db, me, ct);
         // New-account brake (ARCH 5.11): an account younger than 24 h cannot redeem; the 48 h returning brake rides the hold.
         var brakeEnds = DateTime.SpecifyKind(createdAt, DateTimeKind.Utc) + OutingLimits.NewAccountFor;

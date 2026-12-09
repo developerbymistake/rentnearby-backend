@@ -14,6 +14,18 @@ using RentNearBy.Api.Pages;
 using RentNearBy.Api.Validators;
 using RentNearBy.Core.Models;
 
+// Not the web host: the benchmark harness and the face worker role (docker-compose service face-worker) start their own lean hosts.
+if (args.FirstOrDefault() == RentNearBy.Api.Face.FaceBench.Command)
+{
+    Environment.ExitCode = await RentNearBy.Api.Face.FaceBench.RunAsync(args);
+    return;
+}
+if (FaceWorkerHost.IsWorkerRole(args))
+{
+    await FaceWorkerHost.RunAsync(args);
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 DtoMappings.ConfigureMappings();

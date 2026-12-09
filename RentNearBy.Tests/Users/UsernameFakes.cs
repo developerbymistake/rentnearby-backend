@@ -27,6 +27,7 @@ public class UserRepoStub : DispatchProxy
         nameof(IUserRepository.GetByVerifiedPhoneAsync) => Task.FromResult(Row),
         nameof(IUserRepository.IsPhoneVerifiedByAnyUserAsync) => Task.FromResult(false),
         nameof(IUserRepository.GetSocialGenderAsync) => Task.FromResult<string?>(null),
+        nameof(IUserRepository.GetPhotoUrlsAsync) => Task.FromResult(new List<string>()),
         _ => throw new NotSupportedException(m?.Name),
     };
 
