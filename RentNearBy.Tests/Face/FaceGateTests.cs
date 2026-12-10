@@ -115,6 +115,16 @@ public class FaceGateTests
     }
 
     [Fact]
+    public void Accepting_an_invite_is_gated_like_a_join()
+    {
+        var src = Source("RentNearBy.Api", "Handlers", "Buddy", "Be2", "TripSharingHandlers.cs");
+        var body = Method(src, "public static Task<IResult> AcceptInvite(", "public static Task<IResult> DeclineInvite(");
+        var gate = body.IndexOf("requireFace: true", StringComparison.Ordinal);
+        Assert.Contains("faceFlags.GateEnabledAsync()", body[..gate]);
+        Assert.True(gate < body.IndexOf("service.AcceptAsync(", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Chat_friend_request_and_the_other_social_writes_stay_open_without_a_photo_check()
     {
         foreach (var file in new[]

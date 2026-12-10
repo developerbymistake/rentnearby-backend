@@ -25,11 +25,11 @@ public class FaceFlagAndModelTests
         }
     }
 
-    private static (FaceFlagReader Reader, CountingScopes Scopes, MemoryCache Cache) Rig()
+    private static (FaceFlagReader Reader, CountingScopes Scopes, MemoryCache Cache) Rig(bool serverReady = true)
     {
         var cache = new MemoryCache(new MemoryCacheOptions());
         var scopes = new CountingScopes();
-        return (new FaceFlagReader(cache, scopes, Options.Create(new FaceOptions()), NullLogger<FaceFlagReader>.Instance), scopes, cache);
+        return (new FaceFlagReader(cache, scopes, Options.Create(new FaceOptions { Enabled = serverReady }), NullLogger<FaceFlagReader>.Instance), scopes, cache);
     }
 
     [Fact]
@@ -51,6 +51,17 @@ public class FaceFlagAndModelTests
         Assert.True(await reader.VerifyEnabledAsync());
         Assert.True(await reader.GateEnabledAsync());
         Assert.Equal(0, scopes.Created);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task The_gate_blocks_nobody_while_no_one_can_get_verified(bool serverReady, bool checkOn)
+    {
+        var (reader, _, cache) = Rig(serverReady);
+        cache.Set("face_flag_verify", checkOn);
+        cache.Set("face_flag_gate", true);
+        Assert.False(await reader.GateEnabledAsync());
     }
 
     [Fact]
@@ -87,14 +98,14 @@ public class FaceFlagAndModelTests
     }
 
     [Fact]
-    public void Both_switches_are_admin_only_check_seeded_on_gate_off()
+    public void Both_switches_are_admin_only_and_seeded_on()
     {
         var lines = Src("RentNearBy.Api", "Endpoints", "AdminEndpoints.cs").Split('\n').Where(l => l.Contains("AdminFaceHandlers.")).ToList();
         Assert.Equal(4, lines.Count);
         Assert.All(lines, l => Assert.Contains("\"AdminOnly\"", l));
         var seeder = Src("RentNearBy.Infrastructure", "Data", "DataSeeder.cs");
         var block = seeder[seeder.IndexOf("FaceVerifyEnabled, AppFeatureKeys.FaceGate", StringComparison.Ordinal)..];
-        Assert.Contains("IsEnabled = key == AppFeatureKeys.FaceVerifyEnabled", block[..400]);
+        Assert.Contains("IsEnabled = true", block[..400]);
     }
 
     private static IEntityType Entity<T>()

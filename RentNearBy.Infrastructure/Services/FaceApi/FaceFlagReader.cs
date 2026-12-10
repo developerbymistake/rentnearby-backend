@@ -20,7 +20,9 @@ public sealed class FaceFlagReader(IMemoryCache cache, IServiceScopeFactory scop
 
     public Task<bool> VerifyEnabledAsync() => ReadAsync(VerifyKey, AppFeatureKeys.FaceVerifyEnabled);
 
-    public Task<bool> GateEnabledAsync() => ReadAsync(GateKey, AppFeatureKeys.FaceGate);
+    // The gate blocks only while a traveller can really get verified (server set up and the check switched on).
+    public async Task<bool> GateEnabledAsync()
+        => options.Value.Enabled && await VerifyEnabledAsync() && await ReadAsync(GateKey, AppFeatureKeys.FaceGate);
 
     public void Invalidate()
     {

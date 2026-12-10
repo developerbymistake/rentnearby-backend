@@ -1,3 +1,4 @@
+using RentNearBy.Core.Interfaces.Face;
 using System.Security.Claims;
 using FluentValidation;
 using Microsoft.AspNetCore.Mvc;
@@ -90,9 +91,15 @@ public static class TripSharingHandlers
         => SocialHttp.ReadAsync(principal, limiter, http, async me => SocialHttp.From(await service.GetAsync(memberId, me, ct)));
 
     public static Task<IResult> AcceptInvite(Guid memberId, ClaimsPrincipal principal, HttpContext http, IRateLimitService limiter,
-        ApplicationDbContext db, [FromServices] TripInviteService service, CancellationToken ct)
+        ApplicationDbContext db, [FromServices] TripInviteService service, IFaceFlags faceFlags, CancellationToken ct)
         => SocialHttp.WriteAsync(principal, db, limiter, http, OutingRateLimits.Write(Caller(principal)), false,
-            async me => TripJoinHandlers.WithRetryAfter(http, await service.AcceptAsync(memberId, me, ct)), ct);
+            async me =>
+            {
+                // Accepting an invite is a join: same photo check gate as a join request.
+                if (await faceFlags.GateEnabledAsync() && await SocialSql.GuardAsync(db, me, touchesOther: true, ct, requireFace: true) is { } fail)
+                    return SocialHttp.Error(fail.Type, fail.Data);
+                return TripJoinHandlers.WithRetryAfter(http, await service.AcceptAsync(memberId, me, ct));
+            }, ct);
 
     public static Task<IResult> DeclineInvite(Guid memberId, ClaimsPrincipal principal, HttpContext http, IRateLimitService limiter,
         ApplicationDbContext db, [FromServices] TripInviteService service, CancellationToken ct)

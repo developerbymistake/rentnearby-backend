@@ -84,14 +84,14 @@ public static class DataSeeder
                 UpdatedAt = DateTime.UtcNow,
             });
 
-        // The face check starts ON, the gate starts OFF; both are changed from the admin app.
+        // Both photo check switches start ON; the admin app changes them.
         foreach (var key in new[] { AppFeatureKeys.FaceVerifyEnabled, AppFeatureKeys.FaceGate })
             if (!keys.Contains(key))
                 db.AppFeatureFlags.Add(new AppFeatureFlag
                 {
                     Id = Guid.NewGuid(),
                     FeatureKey = key,
-                    IsEnabled = key == AppFeatureKeys.FaceVerifyEnabled,
+                    IsEnabled = true,
                     UpdatedAt = DateTime.UtcNow,
                 });
 
