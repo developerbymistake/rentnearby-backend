@@ -9,7 +9,8 @@ public static class FaceAdminSql
 
     private const string ListColumns = """
         c."Id", c."UserId", COALESCE(u."Name", '') AS "Name", p."HomeCityName" AS "HomeCity", c."State", c."Decision", c."CreatedAt", c."DecidedAt",
-        c."DuplicateFlag", c."MockLocation", c."MatchScore"
+        c."DuplicateFlag", c."MockLocation", c."MatchScore",
+        (cardinality(c."NoFacePhotoIds") + cardinality(c."NoMatchPhotoIds") > 0) AS "PhotoMismatch", c."Protrusion", c."LandmarkMismatch"
         """;
 
     private const string ListFrom = """
@@ -47,13 +48,24 @@ public static class FaceAdminSql
         SELECT c."Id", c."UserId", COALESCE(u."Name", '') AS "Name", p."HomeCityName" AS "HomeCity", c."State", c."Decision", c."DecisionReason",
                c."CreatedAt", c."FinishedAt", c."DecidedAt", c."MatchScore", c."SpoofScore", c."Challenge", c."ChallengePassed", c."IntegritySummary",
                c."ModelVersion", c."DuplicateFlag", c."DuplicateOfUserId", c."DeviceHash", c."Latitude", c."Longitude", c."AccuracyM", c."MockLocation",
-               c."IpCity", c."FramePaths"
+               c."IpCity", c."FramePaths", c."PhotoIds", c."NoFacePhotoIds", c."NoMatchPhotoIds", c."Protrusion", c."LandmarkMismatch"
         FROM "FaceChecks" c JOIN "Users" u ON u."Id" = c."UserId" LEFT JOIN "UserProfiles" p ON p."UserId" = c."UserId"
         WHERE c."Id" = @id
         """;
 
     public const string ProfilePhotosSql = """
-        SELECT "PhotoUrl" AS "Value" FROM "UserPhotos" WHERE "UserId" = @user ORDER BY "Position"
+        SELECT "Id", "PhotoUrl" FROM "UserPhotos" WHERE "UserId" = @user ORDER BY "Position"
+        """;
+
+    // Approval holds the user row (the lock every photo change takes) before it reads the photos.
+    public const string LockUserSql = """
+        SELECT "Id" AS "Value" FROM "Users" WHERE "Id" = @user FOR UPDATE
+        """;
+
+    // The admin saw the compared photos; one added after the check still has to be compared.
+    public const string MarkRecheckSql = """
+        UPDATE "UserPhotos" p SET "FaceRecheckDue" = NOT (p."Id" = ANY(c."PhotoIds"))
+        FROM "FaceChecks" c WHERE c."Id" = @id AND p."UserId" = c."UserId"
         """;
 
     // Other accounts that verified or wait with the same device hash, plus this one. FaceVerifications.DeviceHash has no index: detail only, never per list row.

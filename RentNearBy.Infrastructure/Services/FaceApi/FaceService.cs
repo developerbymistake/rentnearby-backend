@@ -15,7 +15,7 @@ namespace RentNearBy.Infrastructure.Services.FaceApi;
 
 public sealed class FaceService(
     IFaceCheckStore checks, IFaceSessionStore sessions, IFaceFlags flags, IFaceQueueDepth queue, Lazy<IFacePhotoStore> photos,
-    IFaceFrameDiscard discard, IRateLimitService limiter, IOptions<FaceOptions> options, ILogger<FaceService> logger, TimeProvider? clock = null)
+    IFaceFrameDiscard discard, IRateLimitService limiter, IOptions<FaceOptions> options, ILogger<FaceService> logger, TimeProvider? clock = null, IFaceReadiness? readiness = null)
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private FaceOptions O => options.Value;
@@ -180,8 +180,9 @@ public sealed class FaceService(
         var me = s.UserId;
         var loc = meta.Location;
         var lease = new RateLimitPermits(limiter);
-        if (await TakeAsync(lease, FaceKeys.Device(deviceHash, O.DevicePer24Hours)) is { } overDevice)
-            return Fail<FaceAcceptedDto>(SocialErrorTypes.TooManyRequests, overDevice);
+        var device = FaceKeys.Device(deviceHash, O.DevicePer24Hours);
+        var taken = await lease.TakeAsync(device.Key, device.Max, device.Window);
+        if (!taken.IsAllowed) return Fail<FaceAcceptedDto>(SocialErrorTypes.TooManyRequests, LimitData(taken, device.Window));
 
         var checkId = Guid.NewGuid();
         var paths = new List<string>(s.Frames.Count);
@@ -220,7 +221,7 @@ public sealed class FaceService(
                 await Cleanup(me, s.SessionId, checkId, paths, lease);
                 return await Protocol<FaceAcceptedDto>(me, SocialErrorTypes.FaceFramesInvalid, "replay");
             }
-            await sessions.SetPayloadAsync(checkId, Payload(session, meta, frameHash), TimeSpan.FromSeconds(O.PayloadTtlSeconds));
+            await sessions.SetPayloadAsync(checkId, Payload(session, meta, frameHash, device.Key, taken.Token), TimeSpan.FromSeconds(O.PayloadTtlSeconds));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -308,7 +309,7 @@ public sealed class FaceService(
     }
 
     private async Task<BuddyResult<T>?> Refused<T>()
-        => O.Enabled && await flags.VerifyEnabledAsync() ? null : Fail<T>(SocialErrorTypes.FaceDisabled, BusyData());
+        => O.Enabled && readiness?.Missing() is null && await flags.VerifyEnabledAsync() ? null : Fail<T>(SocialErrorTypes.FaceDisabled, BusyData());
 
     private async Task<(string Type, object Data)?> BusyAsync()
         => await queue.DepthAsync(O.QueueMax) >= O.QueueMax ? (SocialErrorTypes.FaceBusy, BusyData()) : null;
@@ -321,8 +322,10 @@ public sealed class FaceService(
     private async Task<object?> TakeAsync(RateLimitPermits lease, BuddyRateLimit limit)
     {
         var taken = await lease.TakeAsync(limit.Key, limit.Max, limit.Window);
-        return taken.IsAllowed ? null : RateLimitRetry.Data(taken.RetryAfter, limit.Window) ?? new { retryAfterSeconds = 60 };
+        return taken.IsAllowed ? null : LimitData(taken, limit.Window);
     }
+
+    private static object LimitData(RateLimitResult taken, TimeSpan window) => RateLimitRetry.Data(taken.RetryAfter, window) ?? new { retryAfterSeconds = 60 };
 
     private async Task<BuddyResult<T>> Protocol<T>(Guid me, string type, string reason)
     {
@@ -336,11 +339,11 @@ public sealed class FaceService(
         => (m.IntegrityToken?.Length ?? 0) <= 8192 && (m.Orientation?.Length ?? 0) <= 20 && (m.StepTimingsMs?.Length ?? 0) <= 16
            && (m.Landmarks is not { } lm || (lm.GetRawText().Length <= FaceRules.MaxLandmarkJsonBytes));
 
-    private static string Payload(FaceSessionRecord session, FaceMetaRequest m, string frameHash) => JsonSerializer.Serialize(new
+    private static string Payload(FaceSessionRecord session, FaceMetaRequest m, string frameHash, string deviceKey, string? deviceToken) => JsonSerializer.Serialize(new
     {
         sessionId = session.SessionId, userId = session.UserId, nonce = session.Nonce, steps = session.Steps, frameHash,
         integrityToken = m.IntegrityToken, stepTimingsMs = m.StepTimingsMs, orientation = m.Orientation,
-        landmarks = m.Landmarks, mock = m.Location?.Mock == true,
+        landmarks = m.Landmarks, mock = m.Location?.Mock == true, deviceKey, deviceToken,
     });
 
     private async Task Cleanup(Guid me, Guid sessionId, Guid checkId, List<string> paths, RateLimitPermits lease)

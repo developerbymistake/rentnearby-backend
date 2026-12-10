@@ -1,4 +1,5 @@
 using System.Text.Json;
+using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Social;
 
 namespace RentNearBy.Infrastructure.Services.Photos;
@@ -9,7 +10,7 @@ public sealed record PhotoPlanParse(IReadOnlyList<PhotoPlanItem>? Items, string?
 
 public sealed record NewPhoto(string Url, string FilePath);
 
-public sealed record FinalPhoto(Guid Id, string Url, string Path, DateTime CreatedAt);
+public sealed record FinalPhoto(Guid Id, string Url, string Path, DateTime CreatedAt, bool RecheckDue = false, bool IsNew = false);
 
 public static class UserPhotoPlan
 {
@@ -66,12 +67,12 @@ public static class UserPhotoPlan
             {
                 var row = stored.FirstOrDefault(r => r.Id == id);
                 if (row is null) return null;
-                final.Add(new FinalPhoto(row.Id, row.PhotoUrl, row.FilePath, row.CreatedAt));
+                final.Add(new FinalPhoto(row.Id, row.PhotoUrl, row.FilePath, row.CreatedAt, row.FaceRecheckDue));
             }
             else
             {
                 if (item.NewKey is null || !uploaded.TryGetValue(item.NewKey, out var fresh)) return null;
-                final.Add(new FinalPhoto(Guid.NewGuid(), fresh.Url, fresh.FilePath, DateTime.UtcNow));
+                final.Add(new FinalPhoto(Guid.NewGuid(), fresh.Url, fresh.FilePath, DateTime.UtcNow, IsNew: true));
             }
         }
         return final;
@@ -81,17 +82,23 @@ public static class UserPhotoPlan
     {
         if (stored.All(r => r.Id != photoId)) return null;
         return stored.Where(r => r.Id != photoId).OrderBy(r => r.Position)
-            .Select(r => new FinalPhoto(r.Id, r.PhotoUrl, r.FilePath, r.CreatedAt)).ToList();
+            .Select(r => new FinalPhoto(r.Id, r.PhotoUrl, r.FilePath, r.CreatedAt, r.FaceRecheckDue)).ToList();
     }
 
-    public static bool ResetNeeded(IReadOnlyList<UserPhotoRow> stored, IReadOnlyList<FinalPhoto> final)
+    // A verified user keeps the tick here: new photos are marked and compared with the verified face afterwards. A check that is still
+    // running or waiting is restarted when the Main photo changes or a compared photo goes.
+    public static bool ResetNeeded(IReadOnlyList<UserPhotoRow> stored, IReadOnlyList<FinalPhoto> final, string faceStatus)
     {
         if (stored.Count == 0) return false;
+        // A tick on a profile with no photo means nothing (only an admin removal can get here).
+        if (faceStatus == FaceStatuses.Verified) return final.Count == 0;
         var oldIds = stored.OrderBy(r => r.Position).Select(r => r.Id).ToList();
         if (final.Count == 0 || final[0].Id != oldIds[0]) return true;
         var finalIds = final.Select(f => f.Id).ToHashSet();
         return oldIds.Any(id => !finalIds.Contains(id));
     }
+
+    public static bool RecheckDue(FinalPhoto photo, string faceStatus) => faceStatus == FaceStatuses.Verified && (photo.IsNew || photo.RecheckDue);
 
     public static IReadOnlyList<string> RemovedPaths(IReadOnlyList<UserPhotoRow> stored, string? mirrorPath, IReadOnlyList<FinalPhoto> final)
     {

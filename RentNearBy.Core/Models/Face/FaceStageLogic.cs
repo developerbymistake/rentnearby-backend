@@ -78,8 +78,6 @@ public sealed record PhoneLandmark(float[] Nose, float[] Left, float[] Right)
     public float Protrusion => EarDistance < 1e-4f ? 0f : ((Left[2] + Right[2]) / 2f - Nose[2]) / EarDistance;
 }
 
-public enum FlatnessState { Unknown, Flat, Solid }
-
 public static class FaceChallenge
 {
     public const string TurnPrefix = "turn_";
@@ -144,7 +142,7 @@ public static class FacePhoneLandmarks
         return true;
     }
 
-    // The phone's yaw per frame must follow the one measured in the picture (either sign), else the landmarks were not made from these frames.
+    // The phone's yaw per frame should follow the one measured in the picture (either sign). A flag for the admin, never a verdict.
     public static bool? Consistent(IReadOnlyList<PhoneLandmark>? phone, IReadOnlyList<DetectedFace?> faces, FaceStageOptions o)
     {
         if (phone is null || phone.Count != faces.Count) return null;
@@ -155,22 +153,22 @@ public static class FacePhoneLandmarks
         return Math.Min(same, mirrored) <= o.LandmarkYawTolerance;
     }
 
-    public static FlatnessState Flatness(IReadOnlyList<PhoneLandmark>? phone, FaceStageOptions o)
+    // Median nose protrusion of the phone's 3D points. Recorded and flagged only: the limit is not calibrated on real phones.
+    public static float? MedianProtrusion(IReadOnlyList<PhoneLandmark>? phone)
     {
-        if (phone is null || phone.Count == 0) return FlatnessState.Unknown;
+        if (phone is null || phone.Count == 0) return null;
         var sorted = phone.Select(p => p.Protrusion).OrderBy(x => x).ToList();
         var median = sorted[sorted.Count / 2];
-        return median < o.FlatnessMinProtrusion ? FlatnessState.Flat : FlatnessState.Solid;
+        return float.IsFinite(median) ? median : null;
     }
 }
 
 public static class FaceSpoofRule
 {
-    public static bool Rejects(float meanLive, float screenSignalMax, FlatnessState flatness, FaceStageOptions o)
+    public static bool Rejects(float meanLive, float screenSignalMax, FaceStageOptions o)
     {
         if (meanLive < o.RejectBelowSpoof) return true;
-        var suspect = screenSignalMax >= o.ScreenSignalSuspect || flatness == FlatnessState.Flat;
-        return suspect && meanLive < o.RejectBelowSpoof + o.SpoofSoftBand;
+        return screenSignalMax >= o.ScreenSignalSuspect && meanLive < o.RejectBelowSpoof + o.SpoofSoftBand;
     }
 }
 

@@ -23,9 +23,9 @@ public class UserPhotosBatchSqlTests
     [Fact]
     public void Insert_lists_every_column_of_the_row()
     {
-        foreach (var column in new[] { "Id", "UserId", "Position", "PhotoUrl", "FilePath", "CreatedAt" })
+        foreach (var column in new[] { "Id", "UserId", "Position", "PhotoUrl", "FilePath", "CreatedAt", "FaceRecheckDue" })
             Assert.Contains($"\"{column}\"", UserPhotosService.InsertRowsSql);
-        Assert.Contains("unnest(@ids, @positions, @urls, @paths, @created)", UserPhotosService.InsertRowsSql);
+        Assert.Contains("unnest(@ids, @positions, @urls, @paths, @created, @due)", UserPhotosService.InsertRowsSql);
     }
 
     [Fact]

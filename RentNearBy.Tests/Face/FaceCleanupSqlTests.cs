@@ -99,7 +99,7 @@ public class FaceCleanupSqlTests
         Assert.Contains("unnest(due.\"FramePaths\")", sql);
         Assert.Contains($"UPDATE \"Users\" u SET \"FaceStatus\" = '{FaceStatuses.None}'", sql);
         Assert.Contains($"u.\"FaceStatus\" = '{FaceStatuses.Review}'", sql);
-        Assert.Contains("SELECT \"UserId\" AS \"Value\" FROM moved", sql);
+        Assert.Contains("SELECT \"UserId\", \"Id\" AS \"CheckId\" FROM moved", sql);
     }
 
     [Fact]

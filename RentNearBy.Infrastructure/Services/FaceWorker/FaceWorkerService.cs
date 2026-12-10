@@ -11,7 +11,7 @@ namespace RentNearBy.Infrastructure.Services.FaceWorker;
 // Kill switch off (Face:Enabled or FACE_VERIFY_ENABLED) or no stage runner registered: nothing is claimed; checks already running finish.
 public sealed class FaceWorkerService(
     IFaceWorkStore store, IFaceFlags flags, IServiceProvider services, IOptions<FaceOptions> face, IOptions<FaceWorkerOptions> worker,
-    FaceWorkerMetrics metrics, ILogger<FaceWorkerService> logger) : BackgroundService
+    FaceWorkerMetrics metrics, ILogger<FaceWorkerService> logger, IFaceReadiness? readiness = null) : BackgroundService
 {
     private readonly object _gate = new();
     private readonly List<Task> _running = [];
@@ -86,7 +86,7 @@ public sealed class FaceWorkerService(
     {
         try
         {
-            return face.Value.Enabled && await flags.VerifyEnabledAsync();
+            return face.Value.Enabled && readiness?.Missing() is null && await flags.VerifyEnabledAsync();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

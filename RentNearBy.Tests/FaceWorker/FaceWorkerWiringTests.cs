@@ -99,7 +99,7 @@ public class FaceWorkerWiringTests
         var allowed = new HashSet<string?>
         {
             "FaceStoreStartupCheck", "FaceCleanupService", "FaceCheckPurgeService", "FaceModelStartupLoad",
-            "FaceWorkerService", "FaceStaleSweeper", "FaceWorkerStatsService", "FaceReembedService",
+            "FaceWorkerService", "FaceStaleSweeper", "FaceWorkerStatsService", "FaceReembedService", "FacePhotoRecheckService",
         };
         Assert.True(hosted.IsSubsetOf(allowed), string.Join(", ", hosted.Except(allowed)));
         Assert.Contains("FaceWorkerService", hosted);

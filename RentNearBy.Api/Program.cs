@@ -368,6 +368,7 @@ app.MapGet("/health", async (IServiceProvider sp) =>
         identityCipher = identityCipherConfigured ? "ok" : "not configured",
         atlas = atlasConfigured ? "configured" : "not configured",
         tripPlanner = tripPlannerEnabled ? "on" : "off",
+        face = sp.GetService<RentNearBy.Core.Interfaces.Face.IFaceReadiness>()?.Missing() ?? "ready",
     });
 });
 

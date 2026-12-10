@@ -154,12 +154,12 @@ internal sealed class FaceBenchFrames(FaceBenchWorld world) : IFacePhotoStore
 
 internal sealed class FaceBenchPhotos(FaceBenchWorld world) : IFaceProfilePhotos
 {
-    public async Task<IReadOnlyList<byte[]>> LoadAsync(Guid userId, int max, CancellationToken ct = default)
+    public async Task<IReadOnlyList<FaceProfilePhoto>> LoadAsync(Guid userId, int max, CancellationToken ct = default)
     {
         var pair = world.PairOf(userId);
         if (pair is null) return [];
         var files = Directory.GetFiles(pair.Dir, "photo*.jpg").Order(StringComparer.Ordinal).Take(max);
-        return await Task.WhenAll(files.Select(f => File.ReadAllBytesAsync(f, ct)));
+        return await Task.WhenAll(files.Select(async f => new FaceProfilePhoto(Guid.NewGuid(), await File.ReadAllBytesAsync(f, ct))));
     }
 }
 

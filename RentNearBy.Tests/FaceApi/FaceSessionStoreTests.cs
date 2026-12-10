@@ -25,8 +25,25 @@ public class FaceSessionStoreTests
         var store = new MemoryFaceSessionStore();
         var user = Guid.NewGuid();
         Assert.True(await store.TryStartAsync(Session(user), Session5, Nonce2));
-        Assert.False(await store.TryStartAsync(Session(user), Session5, Nonce2));
         Assert.True(await store.TryStartAsync(Session(), Session5, Nonce2));
+    }
+
+    [Fact]
+    public async Task ANewSessionReplacesAnAbandonedOne_ButNeverAnUploadInFlight()
+    {
+        var store = new MemoryFaceSessionStore();
+        var user = Guid.NewGuid();
+        var first = Session(user);
+        var second = Session(user);
+        Assert.True(await store.TryStartAsync(first, Session5, Nonce2));
+        Assert.True(await store.TryStartAsync(second, Session5, Nonce2));
+        Assert.False(await store.NonceAliveAsync(first.SessionId));
+        Assert.True(await store.NonceAliveAsync(second.SessionId));
+        Assert.True(await store.TryClaimAsync(second.SessionId, Nonce2));
+        Assert.False(await store.TryStartAsync(Session(user), Session5, Nonce2));
+        Assert.True(await store.NonceAliveAsync(second.SessionId));
+        await store.ReleaseClaimAsync(second.SessionId);
+        Assert.True(await store.TryStartAsync(Session(user), Session5, Nonce2));
     }
 
     [Fact]
@@ -65,6 +82,7 @@ public class FaceSessionStoreTests
         var user = Guid.NewGuid();
         var s = Session(user);
         await store.TryStartAsync(s, Session5, Nonce2);
+        await store.TryClaimAsync(s.SessionId, Nonce2);
         await store.ReleaseActiveAsync(user, Guid.NewGuid());
         Assert.False(await store.TryStartAsync(Session(user), Session5, Nonce2));
         await store.ReleaseActiveAsync(user, s.SessionId);
@@ -102,7 +120,9 @@ public class FaceSessionStoreTests
     [Fact]
     public void RedisScripts_AreAtomicAndOwnerChecked()
     {
-        Assert.Contains("'NX'", RedisFaceSessionStore.StartScript);
+        // Replaced only when the lock still holds the id that was read and no upload has claimed it.
+        Assert.Contains("held ~= ARGV[5] or redis.call('EXISTS', KEYS[5]) == 1 then return 0", RedisFaceSessionStore.StartScript);
+        Assert.Contains("redis.call('DEL', KEYS[4])", RedisFaceSessionStore.StartScript);
         Assert.Contains("'EX'", RedisFaceSessionStore.StartScript);
         Assert.Equal(3, RedisFaceSessionStore.StartScript.Split("redis.call('SET'").Length - 1);
         Assert.Contains("redis.call('GET', KEYS[1]) == ARGV[1]", RedisFaceSessionStore.ReleaseScript);

@@ -90,14 +90,17 @@ public class FaceStageRunnerTests
         }
     }
 
+    private static Guid PhotoId(byte tag) => new(tag, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+
     private sealed class FakePhotos(IReadOnlyList<byte[]> photos, bool throws = false) : IFaceProfilePhotos
     {
         public int Calls;
 
-        public Task<IReadOnlyList<byte[]>> LoadAsync(Guid userId, int max, CancellationToken ct = default)
+        public Task<IReadOnlyList<FaceProfilePhoto>> LoadAsync(Guid userId, int max, CancellationToken ct = default)
         {
             Calls++;
-            return throws ? throw new FaceStageUnavailableException("photos") : Task.FromResult(photos);
+            return throws ? throw new FaceStageUnavailableException("photos")
+                : Task.FromResult<IReadOnlyList<FaceProfilePhoto>>(photos.Select(b => new FaceProfilePhoto(PhotoId(b[0]), b)).ToList());
         }
     }
 
@@ -278,7 +281,7 @@ public class FaceStageRunnerTests
     }
 
     [Fact]
-    public async Task A_frame_that_cannot_be_read_as_a_picture_is_a_verdict_and_an_unreadable_profile_photo_is_an_answer_that_cannot_exist()
+    public async Task A_frame_that_cannot_be_read_as_a_picture_is_a_verdict_and_an_unreadable_profile_photo_has_no_face()
     {
         var frame = new Rig();
         var item = frame.Item();
@@ -287,8 +290,9 @@ public class FaceStageRunnerTests
         Assert.Equal((FaceCheckStates.AutoRejected, FaceReasonCodes.FramesInvalid), (outcome.State, outcome.ReasonCode));
 
         var photo = new Rig { Photos = [[Unreadable], [201], [202]] };
-        outcome = Rejected(await photo.Runner().RunAsync(photo.Item(), new Clock(), default));
-        Assert.Equal((FaceCheckStates.Error, FaceReasonCodes.PhotosGone), (outcome.State, outcome.ReasonCode));
+        var pass = Assert.IsType<FaceStageOutcome.Passed>(await photo.Runner().RunAsync(photo.Item(), new Clock(), default)).Data;
+        Assert.Equal([PhotoId(Unreadable)], pass.NoFacePhotoIds);
+        Assert.Empty(pass.NoMatchPhotoIds!);
     }
 
     [Fact]
@@ -321,21 +325,65 @@ public class FaceStageRunnerTests
     }
 
     [Fact]
-    public async Task A_different_person_is_NoMatch()
+    public async Task A_different_person_rejects_and_a_partial_miss_reaches_the_admin_flagged()
     {
         var rig = new Rig();
         foreach (var p in new byte[] { 200, 201, 202 }) rig.Script.Vectors[p] = Vec(-0.2f, 1);
-        var outcome = Rejected(await rig.Runner().RunAsync(rig.Item(), new Clock(), default));
-        Assert.Equal((FaceCheckStates.AutoRejected, FaceReasonCodes.NoMatch), (outcome.State, outcome.ReasonCode));
+        Assert.Equal(FaceReasonCodes.NoMatch, Rejected(await rig.Runner().RunAsync(rig.Item(), new Clock(), default)).ReasonCode);
+        var part = new Rig();
+        part.Script.Vectors[200] = Vec(-0.2f, 1);
+        var pass = Assert.IsType<FaceStageOutcome.Passed>(await part.Runner().RunAsync(part.Item(), new Clock(), default)).Data;
+        Assert.Equal([PhotoId(200)], pass.NoMatchPhotoIds);
     }
 
     [Fact]
-    public async Task Profile_photos_without_any_face_are_NoMatch_a_definite_cannot_match()
+    public async Task Only_the_photo_that_does_not_show_the_person_is_flagged()
+    {
+        var rig = new Rig();
+        rig.Script.Vectors[201] = Vec(-0.2f, 1);
+        rig.Script.Readings[202] = Rig.Frame(0, 202) with { Faces = [] };
+        var pass = Assert.IsType<FaceStageOutcome.Passed>(await rig.Runner().RunAsync(rig.Item(), new Clock(), default)).Data;
+        Assert.Equal([PhotoId(200), PhotoId(201), PhotoId(202)], pass.PhotoIds);
+        Assert.Equal([PhotoId(201)], pass.NoMatchPhotoIds);
+        Assert.Equal([PhotoId(202)], pass.NoFacePhotoIds);
+        Assert.True(pass.MatchScore > 0.9f);
+    }
+
+    [Fact]
+    public async Task Profile_photos_without_any_face_reject()
     {
         var rig = new Rig();
         foreach (var p in new byte[] { 200, 201, 202 }) rig.Script.Readings[p] = Rig.Frame(0, p) with { Faces = [] };
-        var outcome = Rejected(await rig.Runner().RunAsync(rig.Item(), new Clock(), default));
-        Assert.Equal(FaceReasonCodes.NoMatch, outcome.ReasonCode);
+        Assert.Equal(FaceReasonCodes.NoMatch, Rejected(await rig.Runner().RunAsync(rig.Item(), new Clock(), default)).ReasonCode);
+    }
+
+    [Fact]
+    public async Task A_group_photo_that_contains_the_person_matches_even_when_theirs_is_the_smaller_face()
+    {
+        var rig = new Rig();
+        var big = FaceStageLogicTests.Face(noseShift: 0f);
+        var small = big with { Width = big.Width / 2, Height = big.Height / 2 };
+        rig.Script.Readings[200] = Rig.Frame(0, 200) with { Faces = [big, small] };
+        var pass = Assert.IsType<FaceStageOutcome.Passed>(await rig.Runner().RunAsync(rig.Item(), new Clock(), default)).Data;
+        Assert.Empty(pass.NoMatchPhotoIds!);
+        Assert.Empty(pass.NoFacePhotoIds!);
+    }
+
+    [Fact]
+    public async Task Phone_points_that_do_not_follow_the_picture_reject()
+    {
+        var rig = new Rig();
+        object Point(double nx) => new { nose = new[] { nx, 0.5, 0.0 }, left = new[] { 0.3, 0.5, 0.0 }, right = new[] { 0.7, 0.5, 0.0 } };
+        var item = rig.Item();
+        var payload = System.Text.Json.Nodes.JsonNode.Parse(item.PayloadJson!)!;
+        payload["landmarks"] = JsonSerializer.SerializeToNode(new[] { Point(0.9), Point(0.5), Point(0.55) });
+        var outcome = Rejected(await rig.Runner().RunAsync(item with { PayloadJson = payload.ToJsonString() }, new Clock(), default));
+        Assert.Equal(FaceReasonCodes.ChallengeFailed, outcome.ReasonCode);
+
+        var none = new Rig();
+        var without = Assert.IsType<FaceStageOutcome.Passed>(await none.Runner().RunAsync(none.Item(), new Clock(), default)).Data;
+        Assert.Null(without.Protrusion);
+        Assert.False(without.LandmarkMismatch);
     }
 
     [Fact]
@@ -376,8 +424,7 @@ public class FaceStageRunnerTests
     {
         var rig = new Rig();
         rig.Options.RejectBelowMatch = 0.9999f;
-        var outcome = Rejected(await rig.Runner().RunAsync(rig.Item(), new Clock(), default));
-        Assert.Equal(FaceReasonCodes.NoMatch, outcome.ReasonCode);
+        Assert.Equal(FaceReasonCodes.NoMatch, Rejected(await rig.Runner().RunAsync(rig.Item(), new Clock(), default)).ReasonCode);
         var loose = new Rig();
         loose.Script.Live = 0.45f;
         loose.Options.RejectBelowSpoof = 0.4f;

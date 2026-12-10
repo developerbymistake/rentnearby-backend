@@ -22,7 +22,11 @@ public static class FaceAdminExtensions
     public static IServiceCollection AddFaceReembed(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddOptions<FaceAdminOptions>().Bind(configuration.GetSection(FaceAdminOptions.Section));
-        if (FaceRoles.RunsWorker(configuration["Face:Role"] ?? FaceRoles.Api)) services.AddHostedService<FaceReembedService>();
+        if (FaceRoles.RunsWorker(configuration["Face:Role"] ?? FaceRoles.Api))
+        {
+            services.AddHostedService<FaceReembedService>();
+            services.AddHostedService<FacePhotoRecheckService>();
+        }
         return services;
     }
 }

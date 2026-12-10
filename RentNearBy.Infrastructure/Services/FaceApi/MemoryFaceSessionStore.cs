@@ -17,7 +17,12 @@ public sealed class MemoryFaceSessionStore(TimeProvider? clock = null) : IFaceSe
     {
         lock (_gate)
         {
-            if (Live(FaceKeys.Active(s.UserId)) is not null) return Task.FromResult(false);
+            if (Live(FaceKeys.Active(s.UserId)) is { } held)
+            {
+                var earlier = Guid.ParseExact(held, "N");
+                if (Live(FaceKeys.Claim(earlier)) is not null) return Task.FromResult(false);
+                _keys.TryRemove(FaceKeys.Nonce(earlier), out _);
+            }
             Put(FaceKeys.Active(s.UserId), s.SessionId.ToString("N"), nonceTtl);
             Put(FaceKeys.Session(s.SessionId), System.Text.Json.JsonSerializer.Serialize(s), sessionTtl);
             Put(FaceKeys.Nonce(s.SessionId), "1", nonceTtl);

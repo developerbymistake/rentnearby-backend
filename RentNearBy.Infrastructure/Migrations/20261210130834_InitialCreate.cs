@@ -1179,6 +1179,11 @@ namespace RentNearBy.Infrastructure.Migrations
                     MockLocation = table.Column<bool>(type: "boolean", nullable: true),
                     IpCity = table.Column<string>(type: "character varying(80)", maxLength: 80, nullable: true),
                     Embedding = table.Column<byte[]>(type: "bytea", nullable: true),
+                    PhotoIds = table.Column<Guid[]>(type: "uuid[]", nullable: false, defaultValueSql: "'{}'::uuid[]"),
+                    NoFacePhotoIds = table.Column<Guid[]>(type: "uuid[]", nullable: false, defaultValueSql: "'{}'::uuid[]"),
+                    NoMatchPhotoIds = table.Column<Guid[]>(type: "uuid[]", nullable: false, defaultValueSql: "'{}'::uuid[]"),
+                    Protrusion = table.Column<float>(type: "real", nullable: true),
+                    LandmarkMismatch = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
                     FramePaths = table.Column<string[]>(type: "text[]", nullable: false),
                     FramesExpireAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
                     DecidedByAdminId = table.Column<Guid>(type: "uuid", nullable: true),
@@ -1190,7 +1195,7 @@ namespace RentNearBy.Infrastructure.Migrations
                 {
                     table.PrimaryKey("PK_FaceChecks", x => x.Id);
                     table.CheckConstraint("ck_facechecks_decision", "\"Decision\" IS NULL OR \"Decision\" IN ('Approved','Rejected','Retake')");
-                    table.CheckConstraint("ck_facechecks_rejected_clean", "\"State\" <> 'AutoRejected' OR (cardinality(\"FramePaths\") = 0 AND \"Latitude\" IS NULL AND \"Longitude\" IS NULL AND \"Embedding\" IS NULL AND \"MatchScore\" IS NULL AND \"SpoofScore\" IS NULL)");
+                    table.CheckConstraint("ck_facechecks_rejected_clean", "\"State\" <> 'AutoRejected' OR (cardinality(\"FramePaths\") = 0 AND \"Latitude\" IS NULL AND \"Longitude\" IS NULL AND \"Embedding\" IS NULL AND \"MatchScore\" IS NULL AND \"SpoofScore\" IS NULL AND cardinality(\"PhotoIds\") = 0 AND \"Protrusion\" IS NULL)");
                     table.CheckConstraint("ck_facechecks_state", "\"State\" IN ('Queued', 'Running', 'AutoRejected', 'AwaitingAdmin', 'Approved', 'AdminRejected', 'Retake', 'Error')");
                     table.ForeignKey(
                         name: "FK_FaceChecks_Admins_DecidedByAdminId",
@@ -2124,7 +2129,8 @@ namespace RentNearBy.Infrastructure.Migrations
                     Position = table.Column<short>(type: "smallint", nullable: false),
                     PhotoUrl = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: false),
                     FilePath = table.Column<string>(type: "character varying(300)", maxLength: 300, nullable: false),
-                    CreatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false, defaultValueSql: "now()")
+                    CreatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false, defaultValueSql: "now()"),
+                    FaceRecheckDue = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false)
                 },
                 constraints: table =>
                 {
@@ -5726,6 +5732,12 @@ namespace RentNearBy.Infrastructure.Migrations
                 table: "UserNotices",
                 columns: new[] { "UserId", "Kind", "TripId" },
                 unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "ix_userphotos_recheck",
+                table: "UserPhotos",
+                column: "UserId",
+                filter: "\"FaceRecheckDue\"");
 
             migrationBuilder.CreateIndex(
                 name: "ux_userphotos_user_position",

@@ -54,6 +54,9 @@ public sealed class FaceReviewDetailDto
     public IReadOnlyList<string> Flags { get; set; } = [];
     public IReadOnlyList<string> FrameUrls { get; set; } = [];
     public IReadOnlyList<string> PhotoUrls { get; set; } = [];
+    // One per PhotoUrls entry: match, noMatch, noFace or notChecked (added after the check, or the check's data is gone).
+    public IReadOnlyList<string> PhotoChecks { get; set; } = [];
+    public float? Protrusion { get; set; }
     public int UrlExpiresInSeconds { get; set; }
     public float? MatchScore { get; set; }
     public float? SpoofScore { get; set; }

@@ -15,19 +15,19 @@ public sealed class FaceProfilePhotos(IServiceScopeFactory scopes, HttpClient ht
 
     public static HttpClient NewClient() => new(new SocketsHttpHandler { AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.FromMinutes(5) });
 
-    public async Task<IReadOnlyList<byte[]>> LoadAsync(Guid userId, int max, CancellationToken ct = default)
+    public async Task<IReadOnlyList<FaceProfilePhoto>> LoadAsync(Guid userId, int max, CancellationToken ct = default)
     {
         using var scope = scopes.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        var urls = await db.UserPhotos.AsNoTracking().Where(p => p.UserId == userId).OrderBy(p => p.Position).Select(p => p.PhotoUrl).Take(max).ToListAsync(ct);
-        var fetched = await Task.WhenAll(urls.Select(u => FetchAsync(u, ct)));
+        var rows = await db.UserPhotos.AsNoTracking().Where(p => p.UserId == userId).OrderBy(p => p.Position).Select(p => new { p.Id, p.PhotoUrl }).Take(max).ToListAsync(ct);
+        var fetched = await Task.WhenAll(rows.Select(r => FetchAsync(r.PhotoUrl, ct)));
         // One failed fetch is a transient failure (the caller retries the run), not "the user has fewer photos".
         if (fetched.Any(f => f is null))
         {
             logger.LogWarning("face.photos.failed {Count}", fetched.Count(f => f is null));
             throw new FaceStageUnavailableException("photos");
         }
-        return fetched.Select(f => f!).ToList();
+        return rows.Select((r, i) => new FaceProfilePhoto(r.Id, fetched[i]!)).ToList();
     }
 
     private async Task<byte[]?> FetchAsync(string url, CancellationToken ct)

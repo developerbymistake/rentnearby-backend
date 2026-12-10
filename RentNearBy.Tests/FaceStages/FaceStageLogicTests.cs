@@ -138,26 +138,26 @@ public class FaceStageLogicTests
         var faces = new DetectedFace?[] { Face(), Face(), Face() };
         Assert.Null(FacePhoneLandmarks.Consistent(null, faces, O));
         Assert.Null(FacePhoneLandmarks.Consistent(FacePhoneLandmarks.Parse(Json(Landmarks((0, 0.3f), (0.1f, 0.3f)))), faces, O));
-        Assert.Equal(FlatnessState.Unknown, FacePhoneLandmarks.Flatness(null, O));
+        Assert.Null(FacePhoneLandmarks.MedianProtrusion(null));
     }
 
     [Fact]
-    public void A_head_with_no_nose_depth_is_flat_a_normal_head_is_solid()
+    public void Protrusion_is_the_median_nose_depth_over_the_face_width()
     {
-        Assert.Equal(FlatnessState.Flat, FacePhoneLandmarks.Flatness(FacePhoneLandmarks.Parse(Json(Landmarks((0, 0f), (0.2f, 0.01f), (-0.2f, 0f)))), O));
-        Assert.Equal(FlatnessState.Solid, FacePhoneLandmarks.Flatness(FacePhoneLandmarks.Parse(Json(Landmarks((0, 0.3f), (0.2f, 0.25f), (-0.2f, 0.28f)))), O));
+        var flat = FacePhoneLandmarks.MedianProtrusion(FacePhoneLandmarks.Parse(Json(Landmarks((0, 0f), (0.2f, 0.01f), (-0.2f, 0f)))))!.Value;
+        Assert.True(flat < O.FlatnessMinProtrusion);
+        var solid = FacePhoneLandmarks.MedianProtrusion(FacePhoneLandmarks.Parse(Json(Landmarks((0, 0.3f), (0.2f, 0.25f), (-0.2f, 0.28f)))))!.Value;
+        Assert.Equal(0.28f, solid, 3);
     }
 
     [Theory]
-    [InlineData(0.9f, 0f, FlatnessState.Solid, false)]
-    [InlineData(0.4f, 0f, FlatnessState.Solid, true)]
-    [InlineData(0.55f, 0.9f, FlatnessState.Solid, true)]
-    [InlineData(0.55f, 0.1f, FlatnessState.Flat, true)]
-    [InlineData(0.55f, 0.1f, FlatnessState.Solid, false)]
-    [InlineData(0.55f, 0.1f, FlatnessState.Unknown, false)]
-    [InlineData(0.8f, 0.95f, FlatnessState.Flat, false)]
-    public void The_model_decides_and_the_extra_signals_only_tip_a_borderline_score(float live, float screen, FlatnessState flat, bool rejects)
-        => Assert.Equal(rejects, FaceSpoofRule.Rejects(live, screen, flat, O));
+    [InlineData(0.9f, 0f, false)]
+    [InlineData(0.4f, 0f, true)]
+    [InlineData(0.55f, 0.9f, true)]
+    [InlineData(0.55f, 0.1f, false)]
+    [InlineData(0.8f, 0.95f, false)]
+    public void The_model_decides_and_a_screen_signal_only_tips_a_borderline_score(float live, float screen, bool rejects)
+        => Assert.Equal(rejects, FaceSpoofRule.Rejects(live, screen, O));
 
     [Fact]
     public void Cosine_and_best_match_use_every_frame_photo_pair()

@@ -21,8 +21,10 @@ public static class FaceFeatureModel
             e.Property(x => x.PhotoUrl).HasMaxLength(500).IsRequired();
             e.Property(x => x.FilePath).HasMaxLength(300).IsRequired();
             e.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
+            e.Property(x => x.FaceRecheckDue).HasDefaultValue(false);
             e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => new { x.UserId, x.Position }, "ux_userphotos_user_position").IsUnique();
+            e.HasIndex(x => x.UserId, "ix_userphotos_recheck").HasFilter("\"FaceRecheckDue\"");
         });
 
         modelBuilder.Entity<FaceCheck>(e =>
@@ -32,7 +34,7 @@ public static class FaceFeatureModel
                 t.HasCheckConstraint("ck_facechecks_state", $"\"State\" IN ({FaceCheckStates.SqlList})");
                 t.HasCheckConstraint("ck_facechecks_decision", "\"Decision\" IS NULL OR \"Decision\" IN ('Approved','Rejected','Retake')");
                 t.HasCheckConstraint("ck_facechecks_rejected_clean",
-                    $"\"State\" <> '{FaceCheckStates.AutoRejected}' OR (cardinality(\"FramePaths\") = 0 AND \"Latitude\" IS NULL AND \"Longitude\" IS NULL AND \"Embedding\" IS NULL AND \"MatchScore\" IS NULL AND \"SpoofScore\" IS NULL)");
+                    $"\"State\" <> '{FaceCheckStates.AutoRejected}' OR (cardinality(\"FramePaths\") = 0 AND \"Latitude\" IS NULL AND \"Longitude\" IS NULL AND \"Embedding\" IS NULL AND \"MatchScore\" IS NULL AND \"SpoofScore\" IS NULL AND cardinality(\"PhotoIds\") = 0 AND \"Protrusion\" IS NULL)");
             });
             e.HasKey(x => x.Id);
             e.Property(x => x.Id).HasDefaultValueSql("gen_random_uuid()");
@@ -50,6 +52,10 @@ public static class FaceFeatureModel
             e.Property(x => x.IpCity).HasMaxLength(80);
             e.Property(x => x.AccuracyM).HasColumnType("smallint");
             e.Property(x => x.FramePaths).HasColumnType("text[]").IsRequired();
+            e.Property(x => x.PhotoIds).HasColumnType("uuid[]").HasDefaultValueSql("'{}'::uuid[]").IsRequired();
+            e.Property(x => x.NoFacePhotoIds).HasColumnType("uuid[]").HasDefaultValueSql("'{}'::uuid[]").IsRequired();
+            e.Property(x => x.NoMatchPhotoIds).HasColumnType("uuid[]").HasDefaultValueSql("'{}'::uuid[]").IsRequired();
+            e.Property(x => x.LandmarkMismatch).HasDefaultValue(false);
             e.Property(x => x.Decision).HasMaxLength(10);
             e.Property(x => x.DecisionReason).HasMaxLength(300);
             e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);

@@ -5,6 +5,7 @@ using RentNearBy.Core.Interfaces.Face;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Face;
 using RentNearBy.Core.Models.Face.Inference;
+using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Services.FacePhotos;
 
 namespace RentNearBy.Infrastructure.Services.FaceStages;
@@ -83,30 +84,29 @@ public sealed class FaceStageRunner(
 
         var quality = FaceFrameQuality.Evaluate(readings, options);
         if (quality.Reason is not null) return Reject(quality.Reason);
-        if (FaceChallenge.Evaluate(job.Steps, readings, quality, options) is { } challenge) return Reject(challenge);
+        if (FaceChallenge.Evaluate(job.Steps, readings, quality, options) is { } challenge)
+        {
+            // Numbers only, for tuning the phone's turn angle against MinYawSpan.
+            logger.LogInformation("face.challenge.failed {YawSpan} {Frames}", FaceChallenge.YawSpan(quality.Good.Select(i => quality.Faces[i]!)), quality.Good.Count);
+            return Reject(challenge);
+        }
         var phone = FacePhoneLandmarks.Parse(job.Landmarks);
-        if (FacePhoneLandmarks.Consistent(phone, quality.Faces, options) == false) return Reject(FaceReasonCodes.ChallengeFailed);
-        var flatness = FacePhoneLandmarks.Flatness(phone, options);
+        var mismatch = FacePhoneLandmarks.Consistent(phone, quality.Faces, options) == false;
+        if (mismatch) return Reject(FaceReasonCodes.ChallengeFailed);
 
         float spoof;
         using (clock.Stage("spoof"))
             spoof = quality.Good.OrderByDescending(i => readings[i].Sharpness).Take(options.SpoofFramesMax).Average(i => models.Spoof.Score(images[i], quality.Faces[i]!).Live);
-        if (FaceSpoofRule.Rejects(spoof, quality.Good.Max(i => readings[i].ScreenSignal), flatness, options)) return Reject(FaceReasonCodes.SpoofSuspected);
+        if (FaceSpoofRule.Rejects(spoof, quality.Good.Max(i => readings[i].ScreenSignal), options)) return Reject(FaceReasonCodes.SpoofSuspected);
 
-        IReadOnlyList<byte[]> profile;
+        IReadOnlyList<FaceProfilePhoto> profile;
         using (clock.Stage("photos")) profile = await photos.LoadAsync(job.UserId, options.ProfilePhotosMax, ct);
-        if (profile.Count < 2) return Gone(FaceReasonCodes.PhotosGone);
+        if (profile.Count < SocialLimits.PhotosMin) return Gone(FaceReasonCodes.PhotosGone);
 
-        Matched? matched;
-        try
-        {
-            using (clock.Stage("embed")) matched = Match(images, readings, quality, profile);
-        }
-        catch (FaceImageInvalidException)
-        {
-            return Gone(FaceReasonCodes.PhotosGone);
-        }
-        if (matched is null || matched.Score < options.RejectBelowMatch) return Reject(FaceReasonCodes.NoMatch);
+        // No matching photo at all rejects; when only some miss, the admin sees which ones.
+        Matched matched;
+        using (clock.Stage("embed")) matched = Match(images, readings, quality, profile);
+        if (matched.NoFace.Count + matched.NoMatch.Count >= profile.Count) return Reject(FaceReasonCodes.NoMatch);
 
         DuplicateScan scan;
         using (clock.Stage("duplicate")) scan = await index.FindAsync(matched.Embedding, [models.EmbeddingModel, version], job.UserId, options.DuplicateAbove, ct);
@@ -115,7 +115,8 @@ public sealed class FaceStageRunner(
         var embedding = FaceEmbeddings.ToBytes(matched.Embedding);
         return new FaceStageOutcome.Passed(new FacePassData(
             matched.Score, spoof, true, verdict.Summary.Length > FaceCheckLimits.IntegritySummaryMax ? verdict.Summary[..FaceCheckLimits.IntegritySummaryMax] : verdict.Summary, scan.OtherUserId is not null, scan.OtherUserId,
-            embedding, KeepPaths(job.FramePaths, readings, quality.Good, matched.FrameIndex, options.KeepFramesMax), version));
+            embedding, KeepPaths(job.FramePaths, readings, quality.Good, matched.FrameIndex, options.KeepFramesMax), version,
+            profile.Select(p => p.Id).ToList(), matched.NoFace, matched.NoMatch, FacePhoneLandmarks.MedianProtrusion(phone), mismatch));
     }
 
     public string? Cheap(FaceStageJob job)
@@ -138,28 +139,36 @@ public sealed class FaceStageRunner(
         }
     }
 
-    private sealed record Matched(float Score, float[] Embedding, int FrameIndex);
+    private sealed record Matched(float Score, float[] Embedding, int FrameIndex, IReadOnlyList<Guid> NoFace, IReadOnlyList<Guid> NoMatch);
 
-    private Matched? Match(IReadOnlyList<FaceImage> images, IReadOnlyList<FrameReading> readings, FrameQuality quality, IReadOnlyList<byte[]> profile)
+    // The selfie is the frame that matches best; with no match at all it is the most frontal sharp one.
+    private Matched Match(IReadOnlyList<FaceImage> images, IReadOnlyList<FrameReading> readings, FrameQuality quality, IReadOnlyList<FaceProfilePhoto> profile)
     {
-        var photoVectors = new List<float[]>();
-        foreach (var jpeg in profile.Take(options.ProfilePhotosMax))
-        {
-            var image = decoder.Decode(jpeg, options.DecodeMaxEdgePx);
-            var face = models.Detector.Detect(image).Where(f => f.Score >= options.MinFaceScore).OrderByDescending(f => f.Width * f.Height).FirstOrDefault();
-            if (face is not null) photoVectors.Add(models.Embedder.Embed(image, face));
-        }
-        if (photoVectors.Count == 0) return null;
+        var frames = quality.Good.OrderBy(i => Math.Abs(FaceGeometry.YawProxy(quality.Faces[i]!))).ThenByDescending(i => readings[i].Sharpness)
+            .Take(options.MatchFramesMax).Select(i => (Index: i, Vector: models.Embedder.Embed(images[i], quality.Faces[i]!))).ToList();
 
-        var candidates = quality.Good.OrderBy(i => Math.Abs(FaceGeometry.YawProxy(quality.Faces[i]!))).ThenByDescending(i => readings[i].Sharpness).Take(options.MatchFramesMax);
-        Matched? best = null;
-        foreach (var i in candidates)
+        var noFace = new List<Guid>();
+        var noMatch = new List<Guid>();
+        float? best = null;
+        var selfie = frames[0];
+        foreach (var photo in profile)
         {
-            var vector = models.Embedder.Embed(images[i], quality.Faces[i]!);
-            var score = photoVectors.Max(p => FaceEmbeddings.Cosine(vector, p));
-            if (best is null || score > best.Score) best = new Matched(score, vector, i);
+            var vectors = FacePhotoMatch.Vectors(models, decoder, photo.Bytes, options);
+            if (vectors.Count == 0)
+            {
+                noFace.Add(photo.Id);
+                continue;
+            }
+            var photoBest = -1f;
+            foreach (var frame in frames)
+            {
+                var score = FacePhotoMatch.Best(frame.Vector, vectors);
+                photoBest = Math.Max(photoBest, score);
+                if (best is null || score > best) (best, selfie) = (score, frame);
+            }
+            if (photoBest < options.RejectBelowMatch) noMatch.Add(photo.Id);
         }
-        return best;
+        return new Matched(best ?? 0f, selfie.Vector, selfie.Index, noFace, noMatch);
     }
 
     public static IReadOnlyList<string> KeepPaths(IReadOnlyList<string> paths, IReadOnlyList<FrameReading> readings, IReadOnlyList<int> good, int matchedIndex, int max)

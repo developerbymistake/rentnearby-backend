@@ -19,7 +19,10 @@ public sealed record FaceWorkItem(
 
 public sealed record FacePassData(
     float MatchScore, float SpoofScore, bool ChallengePassed, string IntegritySummary, bool DuplicateFlag, Guid? DuplicateOfUserId,
-    byte[] Embedding, IReadOnlyList<string> KeepFramePaths, string ModelVersion);
+    byte[] Embedding, IReadOnlyList<string> KeepFramePaths, string ModelVersion,
+    // The profile photos that were compared, and which of them had no face / did not match (they reach the admin flagged).
+    IReadOnlyList<Guid>? PhotoIds = null, IReadOnlyList<Guid>? NoFacePhotoIds = null, IReadOnlyList<Guid>? NoMatchPhotoIds = null,
+    float? Protrusion = null, bool LandmarkMismatch = false);
 
 public abstract record FaceStageOutcome
 {

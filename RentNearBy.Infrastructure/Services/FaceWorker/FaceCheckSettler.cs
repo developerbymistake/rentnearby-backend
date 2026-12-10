@@ -1,6 +1,9 @@
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using RentNearBy.Core.Interfaces;
+using RentNearBy.Core.Models;
 using RentNearBy.Core.Interfaces.Face;
 using RentNearBy.Core.Models.Face;
 
@@ -20,7 +23,7 @@ public interface IFaceSettledListener
 
 public sealed class FaceCheckSettler(
     IServiceScopeFactory scopes, IFaceSessionStore sessions, IEnumerable<IFaceSettledListener> listeners, IOptions<FaceOptions> options,
-    ILogger<FaceCheckSettler> logger, TimeProvider? clock = null) : IFaceCheckSettler
+    ILogger<FaceCheckSettler> logger, TimeProvider? clock = null, IRateLimitService? limiter = null) : IFaceCheckSettler
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
@@ -40,9 +43,22 @@ public sealed class FaceCheckSettler(
         }, "result", checkId);
         if (FaceRules.TryParseKey(idempotencyKey, out var sessionId, out _))
             await Safe(() => sessions.ReleaseActiveAsync(userId, sessionId), "active", checkId);
+        // A check that ended without an answer costs no try, so it costs no device attempt either.
+        if (checkState == FaceCheckStates.Error && limiter is not null)
+            await Safe(() => ReleaseDeviceAsync(limiter, checkId), "limit", checkId);
         await Safe(() => sessions.DeletePayloadAsync(checkId), "payload", checkId);
         foreach (var listener in listeners)
             await Safe(() => listener.OnSettledAsync(userId, checkId, checkState, CancellationToken.None), "listener", checkId);
+    }
+
+    private async Task ReleaseDeviceAsync(IRateLimitService rate, Guid checkId)
+    {
+        var payload = await sessions.GetPayloadAsync(checkId);
+        if (string.IsNullOrEmpty(payload)) return;
+        using var doc = JsonDocument.Parse(payload);
+        if (doc.RootElement.TryGetProperty("deviceKey", out var k) && k.GetString() is { } key
+            && doc.RootElement.TryGetProperty("deviceToken", out var t) && t.GetString() is { } token)
+            await rate.ReleaseAsync(key, token);
     }
 
     private async Task Safe(Func<Task> step, string what, Guid checkId)

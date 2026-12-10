@@ -59,7 +59,10 @@ public sealed class FaceWorkStore(IServiceScopeFactory scopes) : IFaceWorkStore
                 new NpgsqlParameter("duplicateOf", NpgsqlDbType.Uuid) { Value = (object?)pass.DuplicateOfUserId ?? DBNull.Value },
                 new NpgsqlParameter("embedding", NpgsqlDbType.Bytea) { Value = pass.Embedding },
                 new NpgsqlParameter("keep", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = pass.KeepFramePaths.ToArray() },
-                new NpgsqlParameter("reviewSeconds", NpgsqlDbType.Integer) { Value = reviewSeconds })
+                new NpgsqlParameter("reviewSeconds", NpgsqlDbType.Integer) { Value = reviewSeconds },
+                Ids("photoIds", pass.PhotoIds), Ids("noFace", pass.NoFacePhotoIds), Ids("noMatch", pass.NoMatchPhotoIds),
+                new NpgsqlParameter("protrusion", NpgsqlDbType.Real) { Value = (object?)pass.Protrusion ?? DBNull.Value },
+                new NpgsqlParameter("mismatch", NpgsqlDbType.Boolean) { Value = pass.LandmarkMismatch })
             .ToListAsync(ct);
         return moved.FirstOrDefault() == 1;
     }
@@ -132,6 +135,9 @@ public sealed class FaceWorkStore(IServiceScopeFactory scopes) : IFaceWorkStore
         new("maxAttempts", NpgsqlDbType.Integer) { Value = maxAttempts },
         new("batch", NpgsqlDbType.Integer) { Value = batch },
     ];
+
+    private static NpgsqlParameter Ids(string name, IReadOnlyList<Guid>? ids)
+        => new(name, NpgsqlDbType.Array | NpgsqlDbType.Uuid) { Value = ids?.ToArray() ?? [] };
 
     private static NpgsqlParameter Attempt(int attempt) => new("attempt", NpgsqlDbType.Smallint) { Value = (short)attempt };
 

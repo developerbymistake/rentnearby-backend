@@ -20,8 +20,10 @@ public interface IFaceIntegrityVerifier
 
 public interface IFaceProfilePhotos
 {
-    Task<IReadOnlyList<byte[]>> LoadAsync(Guid userId, int max, CancellationToken ct = default);
+    Task<IReadOnlyList<FaceProfilePhoto>> LoadAsync(Guid userId, int max, CancellationToken ct = default);
 }
+
+public sealed record FaceProfilePhoto(Guid Id, byte[] Bytes);
 
 public sealed record DuplicateScan(Guid? OtherUserId, bool Complete);
 

@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Npgsql;
 using NpgsqlTypes;
 using RentNearBy.Core.Models;
+using RentNearBy.Core.Models.Face;
 using RentNearBy.Infrastructure.Data;
 
 namespace RentNearBy.Infrastructure.Services.FacePhotos;
@@ -55,10 +56,14 @@ public class FaceCheckPurgeService(IServiceScopeFactory scopes, ILogger<FaceChec
             var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
             for (var batch = 0; batch < MaxBatchesPerRun; batch++)
             {
-                var users = await db.Database.SqlQueryRaw<Guid>(FaceCheckSql.ExpireAwaitingSql,
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
+                var expired = await db.Database.SqlQueryRaw<ExpiredRow>(FaceCheckSql.ExpireAwaitingSql,
                     new NpgsqlParameter("batch", NpgsqlDbType.Integer) { Value = BatchSize }).ToListAsync(ct);
-                total += users.Count;
-                if (users.Count < BatchSize) break;
+                if (expired.Count > 0)
+                    await InboxPush.WriteOnceAsync(db, expired.Select(r => FaceNoticeCopy.Retake(r.UserId, r.CheckId)).ToList(), ct);
+                await tx.CommitAsync(ct);
+                total += expired.Count;
+                if (expired.Count < BatchSize) break;
             }
             if (total > 0) logger.LogInformation("face.expired {Count}", total);
         }
@@ -67,6 +72,12 @@ public class FaceCheckPurgeService(IServiceScopeFactory scopes, ILogger<FaceChec
             logger.LogError(ex, "FaceCheckPurgeService expiry failed");
         }
         return total;
+    }
+
+    public sealed class ExpiredRow
+    {
+        public Guid UserId { get; set; }
+        public Guid CheckId { get; set; }
     }
 
     internal async Task<bool> PurgeAsync(DateTime nowUtc, CancellationToken ct)

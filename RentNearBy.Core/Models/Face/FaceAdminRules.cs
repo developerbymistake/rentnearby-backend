@@ -39,6 +39,14 @@ public static class FaceAdminRules
     public const string FlagMockLocation = "mockLocation";
     public const string FlagLowScore = "lowScore";
     public const string FlagManyAccounts = "manyAccounts";
+    public const string FlagPhotoMismatch = "photoMismatch";
+    public const string FlagFlatFace = "flatFace";
+    public const string FlagLandmarkMismatch = "landmarkMismatch";
+
+    public const string PhotoMatch = "match";
+    public const string PhotoNoMatch = "noMatch";
+    public const string PhotoNoFace = "noFace";
+    public const string PhotoNotChecked = "notChecked";
 
     public const string ErrorModelChanged = "FaceModelChanged";
     public const string ErrorModelsUnavailable = "FaceModelsUnavailable";
@@ -63,15 +71,25 @@ public static class FaceAdminRules
         _ => null,
     };
 
-    public static IReadOnlyList<string> Flags(bool duplicate, bool? mock, float? matchScore, int deviceAccounts, FaceAdminOptions o)
+    public static IReadOnlyList<string> Flags(bool duplicate, bool? mock, float? matchScore, int deviceAccounts, FaceAdminOptions o,
+        bool photoMismatch = false, bool flatFace = false, bool landmarkMismatch = false)
     {
-        var flags = new List<string>(4);
+        var flags = new List<string>(7);
         if (duplicate) flags.Add(FlagDuplicate);
         if (mock == true) flags.Add(FlagMockLocation);
         if (matchScore is { } m && m < o.LowScoreBelow) flags.Add(FlagLowScore);
         if (deviceAccounts >= o.ManyAccountsPerDevice) flags.Add(FlagManyAccounts);
+        if (photoMismatch) flags.Add(FlagPhotoMismatch);
+        if (flatFace) flags.Add(FlagFlatFace);
+        if (landmarkMismatch) flags.Add(FlagLandmarkMismatch);
         return flags;
     }
+
+    public static string PhotoCheck(Guid photoId, IReadOnlyCollection<Guid> compared, IReadOnlyCollection<Guid> noFace, IReadOnlyCollection<Guid> noMatch)
+        => !compared.Contains(photoId) ? PhotoNotChecked
+            : noFace.Contains(photoId) ? PhotoNoFace
+            : noMatch.Contains(photoId) ? PhotoNoMatch
+            : PhotoMatch;
 
     public static bool IsReset(bool hasRecord, string faceStatus) => hasRecord && faceStatus != FaceStatuses.Verified;
 

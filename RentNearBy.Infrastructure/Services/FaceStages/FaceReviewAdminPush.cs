@@ -15,7 +15,12 @@ public sealed class FaceReviewAdminPush(IServiceScopeFactory scopes, IOptions<Fa
     public const string ThrottleKey = "face:adminpush";
     public static readonly TimeSpan Poll = TimeSpan.FromSeconds(30);
 
+    // The newest check already told about; a restart tells once more.
+    private DateTime _announced = DateTime.MinValue;
+
     public static bool ShouldPush(int waiting) => waiting > 0;
+
+    public static bool IsNews(DateTime? newest, DateTime announced) => newest is { } at && at > announced;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -50,6 +55,8 @@ public sealed class FaceReviewAdminPush(IServiceScopeFactory scopes, IOptions<Fa
         var db = sp.GetRequiredService<ApplicationDbContext>();
         var waiting = (await db.Database.SqlQueryRaw<int>(FaceStageSql.WaitingCountSql).ToListAsync(ct)).FirstOrDefault();
         if (!ShouldPush(waiting)) return false;
+        var newest = (await db.Database.SqlQueryRaw<DateTime?>(FaceStageSql.NewestWaitingSql).ToListAsync(ct)).FirstOrDefault();
+        if (!IsNews(newest, _announced)) return false;
         var interval = TimeSpan.FromSeconds(Math.Max(options.Value.AdminPushMinIntervalSeconds, 1));
         if (!(await sp.GetRequiredService<IRateLimitService>().CheckAsync(ThrottleKey, 1, interval)).IsAllowed) return false;
 
@@ -70,6 +77,7 @@ public sealed class FaceReviewAdminPush(IServiceScopeFactory scopes, IOptions<Fa
             }
         }
         await unitOfWork.SaveChangesAsync();
+        _announced = newest!.Value;
         return true;
     }
 }

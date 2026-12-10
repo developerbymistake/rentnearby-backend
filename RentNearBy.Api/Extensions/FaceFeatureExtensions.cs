@@ -17,6 +17,7 @@ public static class FaceFeatureExtensions
         services.AddOptions<FaceOptions>().Bind(configuration.GetSection(FaceOptions.Section))
             .PostConfigure(o => o.Enabled = FaceStoreConfig.FaceEnabled(configuration)).ValidateOnStart();
         services.AddSingleton<IValidateOptions<FaceOptions>, FaceOptionsValidation>();
+        services.AddSingleton<IFaceReadiness, FaceReadiness>();
         services.AddSingleton<IFaceFlags, FaceFlagReader>();
         services.AddSingleton<IFaceQueueDepth, FaceQueueDepth>();
         services.AddSingleton<IFaceSessionStore>(sp => sp.GetService<IConnectionMultiplexer>() is null

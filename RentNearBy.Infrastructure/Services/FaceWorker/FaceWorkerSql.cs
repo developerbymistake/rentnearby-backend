@@ -23,6 +23,7 @@ public static class FaceWorkerSql
             UPDATE "FaceChecks" f SET "State" = '{FaceCheckStates.AwaitingAdmin}', "ReasonCode" = NULL, "FinishedAt" = now(), "ModelVersion" = @model,
                 "MatchScore" = @match, "SpoofScore" = @spoof, "ChallengePassed" = @challenge, "IntegritySummary" = @integrity,
                 "DuplicateFlag" = @duplicate, "DuplicateOfUserId" = @duplicateOf, "Embedding" = @embedding,
+                "PhotoIds" = @photoIds, "NoFacePhotoIds" = @noFace, "NoMatchPhotoIds" = @noMatch, "Protrusion" = @protrusion, "LandmarkMismatch" = @mismatch,
                 "FramePaths" = ARRAY(SELECT k FROM unnest(@keep) WITH ORDINALITY AS u(k, n) WHERE k = ANY(cur."FramePaths") ORDER BY n),
                 "FramesExpireAt" = now() + (@reviewSeconds * interval '1 second')
             FROM cur WHERE f."Id" = cur."Id" AND f."State" = '{FaceCheckStates.Running}' AND f."Attempt" = @attempt RETURNING f."Id", f."UserId"),

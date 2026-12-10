@@ -39,6 +39,12 @@ public class FaceCheck
     public bool? MockLocation { get; set; }
     public string? IpCity { get; set; }
     public byte[]? Embedding { get; set; }
+    // Profile photos the check compared; the two other lists are the ones with no face / no match.
+    public Guid[] PhotoIds { get; set; } = [];
+    public Guid[] NoFacePhotoIds { get; set; } = [];
+    public Guid[] NoMatchPhotoIds { get; set; } = [];
+    public float? Protrusion { get; set; }
+    public bool LandmarkMismatch { get; set; }
     public string[] FramePaths { get; set; } = [];
     public DateTime? FramesExpireAt { get; set; }
     public Guid? DecidedByAdminId { get; set; }

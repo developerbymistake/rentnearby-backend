@@ -65,7 +65,7 @@ public class FaceWireShapeTests
         var keys = Keys(new FaceReviewDetailDto());
         Assert.Equal(Sorted(
             "id", "userId", "name", "homeCity", "state", "decision", "decisionReason", "createdAt", "finishedAt", "decidedAt", "flags", "frameUrls",
-            "photoUrls", "urlExpiresInSeconds", "matchScore", "spoofScore", "challenge", "challengePassed", "integritySummary", "modelVersion",
+            "photoUrls", "photoChecks", "protrusion", "urlExpiresInSeconds", "matchScore", "spoofScore", "challenge", "challengePassed", "integritySummary", "modelVersion",
             "location", "deviceAccounts", "duplicate", "triesToday"), keys);
         foreach (var banned in new[] { "embedding", "devicehash", "selfiepath", "framepaths", "phone" })
             Assert.DoesNotContain(keys, k => k.Contains(banned, StringComparison.OrdinalIgnoreCase));

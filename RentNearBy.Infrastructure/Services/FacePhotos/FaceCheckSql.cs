@@ -7,7 +7,8 @@ public static class FaceCheckSql
     public const string ClearSensitiveSet = """
         "FramePaths" = ARRAY[]::text[], "FramesExpireAt" = NULL, "Latitude" = NULL, "Longitude" = NULL, "AccuracyM" = NULL, "MockLocation" = NULL, "IpCity" = NULL,
         "Embedding" = NULL, "MatchScore" = NULL, "SpoofScore" = NULL, "ChallengePassed" = NULL, "DuplicateFlag" = false, "DuplicateOfUserId" = NULL,
-        "DeviceHash" = NULL, "IntegritySummary" = NULL
+        "DeviceHash" = NULL, "IntegritySummary" = NULL,
+        "PhotoIds" = ARRAY[]::uuid[], "NoFacePhotoIds" = ARRAY[]::uuid[], "NoMatchPhotoIds" = ARRAY[]::uuid[], "Protrusion" = NULL, "LandmarkMismatch" = false
         """;
 
     private const string EmptyArray = "ARRAY[]::text[]";
@@ -67,7 +68,7 @@ public static class FaceCheckSql
         reset AS (
             UPDATE "Users" u SET "FaceStatus" = '{FaceStatuses.None}' FROM moved
             WHERE u."Id" = moved."UserId" AND u."FaceStatus" = '{FaceStatuses.Review}' RETURNING u."Id")
-        SELECT "UserId" AS "Value" FROM moved
+        SELECT "UserId", "Id" AS "CheckId" FROM moved
         """;
 
     public const string PurgeTinyRowsSql = $"""

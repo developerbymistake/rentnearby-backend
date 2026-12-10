@@ -7,10 +7,15 @@ namespace RentNearBy.Infrastructure.Services.FaceApi;
 
 public sealed class RedisFaceSessionStore(RedisGuarded redis) : IFaceSessionStore
 {
-    // KEYS: active lock, session record, nonce. ARGV: session id, session json, active+nonce ttl, session ttl.
-    // One atomic step, so a half-made session (lock without nonce) cannot exist.
+    // KEYS: active lock, session record, nonce, earlier nonce, earlier claim. ARGV: session id, session json, active+nonce ttl, session ttl, earlier id.
+    // One atomic step, so a half-made session (lock without nonce) cannot exist. An earlier attempt is replaced unless its upload holds the claim.
     public const string StartScript = """
-        if not redis.call('SET', KEYS[1], ARGV[1], 'NX', 'EX', tonumber(ARGV[3])) then return 0 end
+        local held = redis.call('GET', KEYS[1])
+        if held then
+            if held ~= ARGV[5] or redis.call('EXISTS', KEYS[5]) == 1 then return 0 end
+            redis.call('DEL', KEYS[4])
+        end
+        redis.call('SET', KEYS[1], ARGV[1], 'EX', tonumber(ARGV[3]))
         redis.call('SET', KEYS[2], ARGV[2], 'EX', tonumber(ARGV[4]))
         redis.call('SET', KEYS[3], '1', 'EX', tonumber(ARGV[3]))
         return 1
@@ -25,9 +30,11 @@ public sealed class RedisFaceSessionStore(RedisGuarded redis) : IFaceSessionStor
 
     public async Task<bool> TryStartAsync(FaceSessionRecord s, TimeSpan sessionTtl, TimeSpan nonceTtl)
     {
+        var held = await Run(db => db.StringGetAsync(FaceKeys.Active(s.UserId)));
+        var earlier = Guid.TryParseExact((string?)held, "N", out var id) ? id : Guid.Empty;
         var result = await Run(db => db.ScriptEvaluateAsync(StartScript,
-            [FaceKeys.Active(s.UserId), FaceKeys.Session(s.SessionId), FaceKeys.Nonce(s.SessionId)],
-            [s.SessionId.ToString("N"), JsonSerializer.Serialize(s), (long)Math.Ceiling(nonceTtl.TotalSeconds), (long)Math.Ceiling(sessionTtl.TotalSeconds)]));
+            [FaceKeys.Active(s.UserId), FaceKeys.Session(s.SessionId), FaceKeys.Nonce(s.SessionId), FaceKeys.Nonce(earlier), FaceKeys.Claim(earlier)],
+            [s.SessionId.ToString("N"), JsonSerializer.Serialize(s), (long)Math.Ceiling(nonceTtl.TotalSeconds), (long)Math.Ceiling(sessionTtl.TotalSeconds), earlier.ToString("N")]));
         return (long)result == 1;
     }
 

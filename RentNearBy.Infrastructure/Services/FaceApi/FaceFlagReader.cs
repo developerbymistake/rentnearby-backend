@@ -12,7 +12,7 @@ namespace RentNearBy.Infrastructure.Services.FaceApi;
 
 // FACE_VERIFY_ENABLED and FACE_GATE from the AppFeatureFlags table. Pattern of MapDiscoveryFeatureReader, but a SHORT cache
 // (Face:FlagCacheSeconds): the worker is a separate process and must see an admin toggle without a restart. A missing row or a read error = off.
-public sealed class FaceFlagReader(IMemoryCache cache, IServiceScopeFactory scopes, IOptions<FaceOptions> options, ILogger<FaceFlagReader> logger) : IFaceFlags
+public sealed class FaceFlagReader(IMemoryCache cache, IServiceScopeFactory scopes, IOptions<FaceOptions> options, ILogger<FaceFlagReader> logger, IFaceReadiness? readiness = null) : IFaceFlags
 {
     private const string VerifyKey = "face_flag_verify";
     private const string GateKey = "face_flag_gate";
@@ -22,7 +22,7 @@ public sealed class FaceFlagReader(IMemoryCache cache, IServiceScopeFactory scop
 
     // The gate blocks only while a traveller can really get verified (server set up and the check switched on).
     public async Task<bool> GateEnabledAsync()
-        => options.Value.Enabled && await VerifyEnabledAsync() && await ReadAsync(GateKey, AppFeatureKeys.FaceGate);
+        => options.Value.Enabled && readiness?.Missing() is null && await VerifyEnabledAsync() && await ReadAsync(GateKey, AppFeatureKeys.FaceGate);
 
     public void Invalidate()
     {

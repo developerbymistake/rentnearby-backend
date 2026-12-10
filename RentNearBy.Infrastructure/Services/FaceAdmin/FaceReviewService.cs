@@ -19,7 +19,7 @@ namespace RentNearBy.Infrastructure.Services.FaceAdmin;
 // Admin review of photo checks (BE-ADMIN). Logs hold ids and states only: never a path, a signed URL, a reason chip, an embedding or a coordinate.
 public sealed class FaceReviewService(
     ApplicationDbContext db, Lazy<IFacePhotoStore> store, FaceDeletionQueue deletions, IFaceAdminAudit audit, IFaceCheckSettler settler,
-    IFaceEmbeddingModelResolver models, IOptions<FaceAdminOptions> options, ILogger<FaceReviewService> logger) : IFaceReviewService
+    IFaceEmbeddingModelResolver models, IOptions<FaceAdminOptions> options, FaceStageOptions stage, ILogger<FaceReviewService> logger) : IFaceReviewService
 {
     private FaceAdminOptions Options => options.Value;
 
@@ -49,7 +49,7 @@ public sealed class FaceReviewService(
             UserId = r.UserId,
             Name = r.Name,
             HomeCity = r.HomeCity,
-            Flags = FaceAdminRules.Flags(r.DuplicateFlag, r.MockLocation, r.MatchScore, 0, Options),
+            Flags = FaceAdminRules.Flags(r.DuplicateFlag, r.MockLocation, r.MatchScore, 0, Options, r.PhotoMismatch, Flat(r.Protrusion), r.LandmarkMismatch),
             AgeSeconds = Math.Max(0, (long)(now - Utc(r.CreatedAt)).TotalSeconds),
             State = r.State,
             Decision = r.Decision,
@@ -85,7 +85,7 @@ public sealed class FaceReviewService(
             }
         }
 
-        var photos = await db.Database.SqlQueryRaw<string>(FaceAdminSql.ProfilePhotosSql, Uuid("user", row.UserId)).ToListAsync(ct);
+        var photos = await db.Database.SqlQueryRaw<PhotoRow>(FaceAdminSql.ProfilePhotosSql, Uuid("user", row.UserId)).ToListAsync(ct);
         var deviceAccounts = string.IsNullOrEmpty(row.DeviceHash) ? 0
             : (await db.Database.SqlQueryRaw<int>(FaceAdminSql.DeviceAccountsSql, new NpgsqlParameter("device", NpgsqlDbType.Varchar) { Value = row.DeviceHash }).ToListAsync(ct)).FirstOrDefault();
         var tries = (await db.Database.SqlQueryRaw<int>(FaceAdminSql.TriesTodaySql, Uuid("user", row.UserId)).ToListAsync(ct)).FirstOrDefault();
@@ -109,9 +109,12 @@ public sealed class FaceReviewService(
             CreatedAt = Utc(row.CreatedAt),
             FinishedAt = row.FinishedAt is { } f ? Utc(f) : null,
             DecidedAt = row.DecidedAt is { } da ? Utc(da) : null,
-            Flags = FaceAdminRules.Flags(row.DuplicateFlag, row.MockLocation, row.MatchScore, deviceAccounts, Options),
+            Flags = FaceAdminRules.Flags(row.DuplicateFlag, row.MockLocation, row.MatchScore, deviceAccounts, Options,
+                row.NoFacePhotoIds.Length + row.NoMatchPhotoIds.Length > 0, Flat(row.Protrusion), row.LandmarkMismatch),
             FrameUrls = frameUrls,
-            PhotoUrls = photos,
+            PhotoUrls = photos.Select(x => x.PhotoUrl).ToList(),
+            PhotoChecks = photos.Select(x => FaceAdminRules.PhotoCheck(x.Id, row.PhotoIds, row.NoFacePhotoIds, row.NoMatchPhotoIds)).ToList(),
+            Protrusion = row.Protrusion,
             UrlExpiresInSeconds = FaceAdminRules.UrlSeconds,
             MatchScore = row.MatchScore,
             SpoofScore = row.SpoofScore,
@@ -155,6 +158,7 @@ public sealed class FaceReviewService(
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         try
         {
+            await db.Database.SqlQueryRaw<Guid>(FaceAdminSql.LockUserSql, Uuid("user", facts.UserId)).ToListAsync(ct);
             moved = await db.Database.SqlQueryRaw<DecisionRow>(FaceAdminSql.ApproveSql,
                 Uuid("id", checkId), Admin(adminId),
                 new NpgsqlParameter("selfie", NpgsqlDbType.Varchar) { Value = selfie },
@@ -165,6 +169,7 @@ public sealed class FaceReviewService(
                 await deletions.DiscardAsync([selfie], CancellationToken.None);
                 return FaceAdminResult<bool>.Conflict(FaceAdminRules.ErrorAlreadyDecided);
             }
+            await db.Database.ExecuteSqlRawAsync(FaceAdminSql.MarkRecheckSql, [Uuid("id", checkId)], ct);
             await audit.WriteAsync(AdminAuditActions.FaceApprove, AdminAuditActions.TargetFaceCheck, checkId, null, ct);
             await InboxPush.WriteOnceAsync(db, [FaceNoticeCopy.Verified(facts.UserId, checkId)], ct);
             await tx.CommitAsync(ct);
@@ -305,6 +310,8 @@ public sealed class FaceReviewService(
         return FaceAdminResult<bool>.Conflict(state == FaceCheckStates.AwaitingAdmin ? stillWaitingType : FaceAdminRules.ErrorAlreadyDecided);
     }
 
+    private bool Flat(float? protrusion) => protrusion is { } p && p < stage.FlatnessMinProtrusion;
+
     private static DateTime Utc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
 
     private static NpgsqlParameter Uuid(string name, Guid value) => new(name, NpgsqlDbType.Uuid) { Value = value };
@@ -324,6 +331,15 @@ public sealed class FaceReviewService(
         public bool DuplicateFlag { get; set; }
         public bool? MockLocation { get; set; }
         public float? MatchScore { get; set; }
+        public bool PhotoMismatch { get; set; }
+        public float? Protrusion { get; set; }
+        public bool LandmarkMismatch { get; set; }
+    }
+
+    public sealed class PhotoRow
+    {
+        public Guid Id { get; set; }
+        public string PhotoUrl { get; set; } = string.Empty;
     }
 
     public sealed class DetailRow
@@ -353,6 +369,11 @@ public sealed class FaceReviewService(
         public bool? MockLocation { get; set; }
         public string? IpCity { get; set; }
         public string[] FramePaths { get; set; } = [];
+        public Guid[] PhotoIds { get; set; } = [];
+        public Guid[] NoFacePhotoIds { get; set; } = [];
+        public Guid[] NoMatchPhotoIds { get; set; } = [];
+        public float? Protrusion { get; set; }
+        public bool LandmarkMismatch { get; set; }
     }
 
     public sealed class DuplicateRow

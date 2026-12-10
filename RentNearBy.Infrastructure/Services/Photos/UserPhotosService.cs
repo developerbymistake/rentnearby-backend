@@ -18,9 +18,10 @@ public sealed class UserPhotoRow
     public string PhotoUrl { get; set; } = string.Empty;
     public string FilePath { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; }
+    public bool FaceRecheckDue { get; set; }
 }
 
-public sealed record UserPhotoState(string? MirrorPath, IReadOnlyList<UserPhotoRow> Rows);
+public sealed record UserPhotoState(string? MirrorPath, IReadOnlyList<UserPhotoRow> Rows, string FaceStatus = FaceStatuses.None);
 
 public sealed record UserPhotosApply(string? ErrorType, IReadOnlyList<DeletionRow> Deletions)
 {
@@ -49,8 +50,12 @@ public sealed class UserPhotosService(ApplicationDbContext db, CloudinaryDeletio
         SELECT "ProfilePhotoPath" AS "Value" FROM "Users" WHERE "Id" = @user FOR UPDATE
         """;
 
+    public const string FaceStatusSql = """
+        SELECT "FaceStatus" AS "Value" FROM "Users" WHERE "Id" = @user
+        """;
+
     public const string ReadRowsSql = """
-        SELECT "Id", "Position", "PhotoUrl", "FilePath", "CreatedAt" FROM "UserPhotos" WHERE "UserId" = @user ORDER BY "Position"
+        SELECT "Id", "Position", "PhotoUrl", "FilePath", "CreatedAt", "FaceRecheckDue" FROM "UserPhotos" WHERE "UserId" = @user ORDER BY "Position"
         """;
 
     // A reorder is two statements: the unique index on UserId + Position is not deferrable.
@@ -59,8 +64,8 @@ public sealed class UserPhotosService(ApplicationDbContext db, CloudinaryDeletio
         """;
 
     public const string InsertRowsSql = """
-        INSERT INTO "UserPhotos" ("Id", "UserId", "Position", "PhotoUrl", "FilePath", "CreatedAt")
-        SELECT t.i, @user, t.p, t.u, t.f, t.c FROM unnest(@ids, @positions, @urls, @paths, @created) AS t(i, p, u, f, c)
+        INSERT INTO "UserPhotos" ("Id", "UserId", "Position", "PhotoUrl", "FilePath", "CreatedAt", "FaceRecheckDue")
+        SELECT t.i, @user, t.p, t.u, t.f, t.c, t.d FROM unnest(@ids, @positions, @urls, @paths, @created, @due) AS t(i, p, u, f, c, d)
         """;
 
     public const string MirrorSql = """
@@ -83,7 +88,8 @@ public sealed class UserPhotosService(ApplicationDbContext db, CloudinaryDeletio
         UPDATE "FaceChecks" SET "State" = '{{FaceCheckStates.Retake}}', "Decision" = '{{FaceCheckStates.Retake}}', "DecidedAt" = now(), "FinishedAt" = COALESCE("FinishedAt", now()),
             "FramePaths" = ARRAY[]::text[], "FramesExpireAt" = NULL, "MatchScore" = NULL, "SpoofScore" = NULL, "ChallengePassed" = NULL,
             "DuplicateFlag" = FALSE, "DuplicateOfUserId" = NULL, "Latitude" = NULL, "Longitude" = NULL, "AccuracyM" = NULL,
-            "MockLocation" = NULL, "IpCity" = NULL, "Embedding" = NULL, "DecisionReason" = NULL
+            "MockLocation" = NULL, "IpCity" = NULL, "Embedding" = NULL, "DecisionReason" = NULL,
+            "PhotoIds" = ARRAY[]::uuid[], "NoFacePhotoIds" = ARRAY[]::uuid[], "NoMatchPhotoIds" = ARRAY[]::uuid[], "Protrusion" = NULL, "LandmarkMismatch" = false
         WHERE "UserId" = @user AND "State" IN ('{{FaceCheckStates.Queued}}', '{{FaceCheckStates.Running}}', '{{FaceCheckStates.AwaitingAdmin}}')
         """;
 
@@ -110,7 +116,8 @@ public sealed class UserPhotosService(ApplicationDbContext db, CloudinaryDeletio
         var mirror = await db.Database.SqlQueryRaw<string>(LockUserSql, User(userId)).ToListAsync(ct);
         if (mirror.Count == 0) return null;
         var rows = await db.Database.SqlQueryRaw<UserPhotoRow>(ReadRowsSql, User(userId)).ToListAsync(ct);
-        return new UserPhotoState(mirror[0], rows);
+        var status = (await db.Database.SqlQueryRaw<string>(FaceStatusSql, User(userId)).ToListAsync(ct)).FirstOrDefault();
+        return new UserPhotoState(mirror[0], rows, status ?? FaceStatuses.None);
     }
 
     public async Task<UserPhotosApply> ApplyBatchAsync(
@@ -141,6 +148,7 @@ public sealed class UserPhotosService(ApplicationDbContext db, CloudinaryDeletio
                 new NpgsqlParameter("urls", NpgsqlDbType.Array | NpgsqlDbType.Varchar) { Value = final.Select(f => f.Url).ToArray() },
                 new NpgsqlParameter("paths", NpgsqlDbType.Array | NpgsqlDbType.Varchar) { Value = final.Select(f => f.Path).ToArray() },
                 new NpgsqlParameter("created", NpgsqlDbType.Array | NpgsqlDbType.TimestampTz) { Value = final.Select(f => DateTime.SpecifyKind(f.CreatedAt, DateTimeKind.Utc)).ToArray() },
+                new NpgsqlParameter("due", NpgsqlDbType.Array | NpgsqlDbType.Boolean) { Value = final.Select(f => UserPhotoPlan.RecheckDue(f, state.FaceStatus)).ToArray() },
             ], ct);
         }
         var main = final.Count > 0 ? final[0] : null;
@@ -153,7 +161,7 @@ public sealed class UserPhotosService(ApplicationDbContext db, CloudinaryDeletio
 
         var queued = new List<DeletionRow>();
         queued.AddRange(await deletions.EnqueueAsync(UserPhotoPlan.RemovedPaths(state.Rows, state.MirrorPath, final), ct: ct));
-        if (UserPhotoPlan.ResetNeeded(state.Rows, final)) await ResetFaceAsync(userId, ct);
+        if (UserPhotoPlan.ResetNeeded(state.Rows, final, state.FaceStatus)) await ResetFaceAsync(userId, ct);
         return new UserPhotosApply(null, queued);
     }
 

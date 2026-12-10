@@ -6,7 +6,8 @@ public interface IFaceSessionStore
 {
     bool IsAvailable { get; }
 
-    // Atomic: takes the user's active lock (NX) and stores the session record and the nonce. False = the user already has an active attempt.
+    // Atomic: takes the user's active lock and stores the session record and the nonce. An earlier attempt that is not uploading is replaced
+    // (its nonce dies). False = an upload of the earlier attempt is in flight.
     Task<bool> TryStartAsync(FaceSessionRecord session, TimeSpan sessionTtl, TimeSpan nonceTtl);
 
     Task<FaceSessionRecord?> GetSessionAsync(Guid sessionId);
@@ -46,6 +47,12 @@ public interface IFaceFlags
     Task<bool> GateEnabledAsync();
 
     void Invalidate();
+}
+
+public interface IFaceReadiness
+{
+    // Null = a check can run; else the short name of what is missing.
+    string? Missing();
 }
 
 public interface IFaceQueueDepth

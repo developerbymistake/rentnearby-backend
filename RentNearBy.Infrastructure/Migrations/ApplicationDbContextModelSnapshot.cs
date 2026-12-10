@@ -1613,6 +1613,11 @@ namespace RentNearBy.Infrastructure.Migrations
                         .HasMaxLength(80)
                         .HasColumnType("character varying(80)");
 
+                    b.Property<bool>("LandmarkMismatch")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<float?>("Latitude")
                         .HasColumnType("real");
 
@@ -1630,11 +1635,32 @@ namespace RentNearBy.Infrastructure.Migrations
                         .HasMaxLength(96)
                         .HasColumnType("character varying(96)");
 
+                    b.PrimitiveCollection<Guid[]>("NoFacePhotoIds")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid[]")
+                        .HasDefaultValueSql("'{}'::uuid[]");
+
+                    b.PrimitiveCollection<Guid[]>("NoMatchPhotoIds")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid[]")
+                        .HasDefaultValueSql("'{}'::uuid[]");
+
                     b.Property<DateTime?>("NotBefore")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<short>("PhotoCount")
                         .HasColumnType("smallint");
+
+                    b.PrimitiveCollection<Guid[]>("PhotoIds")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid[]")
+                        .HasDefaultValueSql("'{}'::uuid[]");
+
+                    b.Property<float?>("Protrusion")
+                        .HasColumnType("real");
 
                     b.Property<string>("ReasonCode")
                         .HasMaxLength(20)
@@ -1682,7 +1708,7 @@ namespace RentNearBy.Infrastructure.Migrations
                         {
                             t.HasCheckConstraint("ck_facechecks_decision", "\"Decision\" IS NULL OR \"Decision\" IN ('Approved','Rejected','Retake')");
 
-                            t.HasCheckConstraint("ck_facechecks_rejected_clean", "\"State\" <> 'AutoRejected' OR (cardinality(\"FramePaths\") = 0 AND \"Latitude\" IS NULL AND \"Longitude\" IS NULL AND \"Embedding\" IS NULL AND \"MatchScore\" IS NULL AND \"SpoofScore\" IS NULL)");
+                            t.HasCheckConstraint("ck_facechecks_rejected_clean", "\"State\" <> 'AutoRejected' OR (cardinality(\"FramePaths\") = 0 AND \"Latitude\" IS NULL AND \"Longitude\" IS NULL AND \"Embedding\" IS NULL AND \"MatchScore\" IS NULL AND \"SpoofScore\" IS NULL AND cardinality(\"PhotoIds\") = 0 AND \"Protrusion\" IS NULL)");
 
                             t.HasCheckConstraint("ck_facechecks_state", "\"State\" IN ('Queued', 'Running', 'AutoRejected', 'AwaitingAdmin', 'Approved', 'AdminRejected', 'Retake', 'Error')");
                         });
@@ -7800,6 +7826,11 @@ namespace RentNearBy.Infrastructure.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasDefaultValueSql("now()");
 
+                    b.Property<bool>("FaceRecheckDue")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<string>("FilePath")
                         .IsRequired()
                         .HasMaxLength(300)
@@ -7817,6 +7848,9 @@ namespace RentNearBy.Infrastructure.Migrations
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
+
+                    b.HasIndex(new[] { "UserId" }, "ix_userphotos_recheck")
+                        .HasFilter("\"FaceRecheckDue\"");
 
                     b.HasIndex(new[] { "UserId", "Position" }, "ux_userphotos_user_position")
                         .IsUnique();

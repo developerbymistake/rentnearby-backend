@@ -1,3 +1,4 @@
+using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Services.Photos;
 
@@ -117,21 +118,34 @@ public class UserPhotoPlanTests
     private static FinalPhoto Kept(Guid id) => new(id, "u", $"bakhli/user_u/profile/{id}", DateTime.UtcNow);
     private static FinalPhoto Fresh() => new(Guid.NewGuid(), "u", "pn", DateTime.UtcNow);
 
-    // Q-I truth table: Main changed, or any photo replaced or removed, resets. Adding a third, or swapping 2 and 3, does not.
+    // A check still waiting restarts when Main changes or a photo goes. Adding a third, or swapping 2 and 3, does not.
     [Fact]
     public void Reset_rule_truth_table()
     {
         UserPhotoRow[] three = [Row(A, 1), Row(B, 2), Row(C, 3)];
-        Assert.False(UserPhotoPlan.ResetNeeded(Stored, [Kept(A), Kept(B)]));
-        Assert.False(UserPhotoPlan.ResetNeeded(Stored, [Kept(A), Kept(B), Fresh()]));
-        Assert.False(UserPhotoPlan.ResetNeeded(three, [Kept(A), Kept(C), Kept(B)]));
-        Assert.True(UserPhotoPlan.ResetNeeded(Stored, [Kept(B), Kept(A)]));
-        Assert.True(UserPhotoPlan.ResetNeeded(Stored, [Fresh(), Kept(B)]));
-        Assert.True(UserPhotoPlan.ResetNeeded(Stored, [Kept(A), Fresh()]));
-        Assert.True(UserPhotoPlan.ResetNeeded(three, [Kept(A), Kept(B)]));
-        Assert.True(UserPhotoPlan.ResetNeeded(three, [Kept(B), Kept(C)]));
-        Assert.True(UserPhotoPlan.ResetNeeded(Stored, []));
-        Assert.False(UserPhotoPlan.ResetNeeded([], [Fresh(), Fresh()]));
+        Assert.False(UserPhotoPlan.ResetNeeded(Stored, [Kept(A), Kept(B)], FaceStatuses.Review));
+        Assert.False(UserPhotoPlan.ResetNeeded(Stored, [Kept(A), Kept(B), Fresh()], FaceStatuses.Review));
+        Assert.False(UserPhotoPlan.ResetNeeded(three, [Kept(A), Kept(C), Kept(B)], FaceStatuses.Review));
+        Assert.True(UserPhotoPlan.ResetNeeded(Stored, [Kept(B), Kept(A)], FaceStatuses.Review));
+        Assert.True(UserPhotoPlan.ResetNeeded(Stored, [Fresh(), Kept(B)], FaceStatuses.Review));
+        Assert.True(UserPhotoPlan.ResetNeeded(Stored, [Kept(A), Fresh()], FaceStatuses.Review));
+        Assert.True(UserPhotoPlan.ResetNeeded(three, [Kept(A), Kept(B)], FaceStatuses.Review));
+        Assert.True(UserPhotoPlan.ResetNeeded(three, [Kept(B), Kept(C)], FaceStatuses.Review));
+        Assert.True(UserPhotoPlan.ResetNeeded(Stored, [], FaceStatuses.Review));
+        Assert.False(UserPhotoPlan.ResetNeeded([], [Fresh(), Fresh()], FaceStatuses.Review));
+    }
+
+    [Fact]
+    public void A_verified_user_keeps_the_tick_on_any_change_and_only_unchecked_photos_are_marked()
+    {
+        Assert.False(UserPhotoPlan.ResetNeeded(Stored, [Fresh(), Kept(B)], FaceStatuses.Verified));
+        Assert.False(UserPhotoPlan.ResetNeeded(Stored, [Kept(B)], FaceStatuses.Verified));
+        Assert.True(UserPhotoPlan.ResetNeeded(Stored, [], FaceStatuses.Verified));
+        Assert.True(UserPhotoPlan.RecheckDue(Fresh() with { IsNew = true }, FaceStatuses.Verified));
+        Assert.True(UserPhotoPlan.RecheckDue(Kept(A) with { RecheckDue = true }, FaceStatuses.Verified));
+        Assert.False(UserPhotoPlan.RecheckDue(Kept(A), FaceStatuses.Verified));
+        foreach (var other in new[] { FaceStatuses.None, FaceStatuses.Checking, FaceStatuses.Review, FaceStatuses.Rejected })
+            Assert.False(UserPhotoPlan.RecheckDue(Fresh() with { IsNew = true }, other));
     }
 
     [Fact]

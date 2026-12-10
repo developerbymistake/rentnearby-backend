@@ -103,7 +103,7 @@ public class FaceServiceTests
 
     private sealed class Rig
     {
-        public FaceOptions Options { get; } = new() { Enabled = true };
+        public FaceOptions Options { get; } = new() { Enabled = true, TriesPerDay = 3, SessionsPerHour = 6, DevicePer24Hours = 6, IpPerHour = 30, BadRequestsPerHour = 10 };
         public FakeChecks Checks { get; } = new();
         public FakeFlags Flags { get; } = new();
         public FakeQueue Queue { get; } = new();
@@ -208,14 +208,42 @@ public class FaceServiceTests
     }
 
     [Fact]
-    public async Task Start_SecondSessionWhileOneIsActive_IsAttemptActive_AndGivesItsPermitsBack()
+    public async Task Start_SecondSessionWhileAnUploadIsInFlight_IsAttemptActive_AndGivesItsPermitsBack()
     {
         var rig = new Rig();
-        await rig.Start();
+        var first = await rig.Start();
+        Assert.True(await rig.Sessions.TryClaimAsync(first.SessionId, TimeSpan.FromSeconds(90)));
         var before = rig.Limiter.Taken;
         var r = await rig.Service().StartSessionAsync(rig.Me, "dev-1", "1.1.1.1");
         Assert.Equal(SocialErrorTypes.FaceAttemptActive, r.ErrorType);
         Assert.Equal(rig.Limiter.Taken - before, rig.Limiter.Released);
+    }
+
+    [Fact]
+    public async Task Start_AfterAnAbandonedAttempt_ReplacesItAtOnce_AndTheOldOneIsExpired()
+    {
+        var rig = new Rig();
+        var first = await rig.Start();
+        var second = await rig.Start();
+        Assert.NotEqual(first.SessionId, second.SessionId);
+        var old = await rig.Service().SubmitAsync(rig.Submit(first));
+        Assert.Equal(SocialErrorTypes.FaceSessionExpired, old.ErrorType);
+        Assert.True((await rig.Service().SubmitAsync(rig.Submit(second))).Ok);
+    }
+
+    [Fact]
+    public async Task Nothing_is_accepted_while_the_check_cannot_really_run()
+    {
+        var rig = new Rig();
+        var service = new FaceService(rig.Checks, rig.Sessions, rig.Flags, rig.Queue, new Lazy<IFacePhotoStore>(() => rig.Photos), rig.Discard, rig.Limiter,
+            Microsoft.Extensions.Options.Options.Create(rig.Options), NullLogger<FaceService>.Instance, readiness: new NotReady());
+        Assert.Equal(SocialErrorTypes.FaceDisabled, (await service.StartSessionAsync(rig.Me, "d", "ip")).ErrorType);
+        Assert.Equal(0, rig.Limiter.Taken);
+    }
+
+    private sealed class NotReady : IFaceReadiness
+    {
+        public string? Missing() => "integrity";
     }
 
     [Fact]
