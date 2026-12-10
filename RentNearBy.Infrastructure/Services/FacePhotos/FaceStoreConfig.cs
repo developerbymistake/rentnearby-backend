@@ -32,7 +32,9 @@ public static class FaceStoreConfig
         return main is not null && string.Equals(main, CloudName(c), StringComparison.OrdinalIgnoreCase);
     }
 
-    public static bool FaceEnabled(IConfiguration c) => bool.TryParse(c["Face:Enabled"], out var on) && on;
+    public static bool WantsFace(IConfiguration c) => !bool.TryParse(c["Face:Enabled"], out var on) || on;
+
+    public static bool FaceEnabled(IConfiguration c) => WantsFace(c) && IsConfigured(c) && !SameAccountAsMain(c);
 
     // Throws when the keys are missing or point at the main account. Message names keys only, never values.
     public static void Validate(IConfiguration c)

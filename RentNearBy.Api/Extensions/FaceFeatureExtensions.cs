@@ -1,3 +1,4 @@
+using RentNearBy.Infrastructure.Services.FacePhotos;
 using Microsoft.Extensions.Options;
 using RentNearBy.Api.Endpoints;
 using RentNearBy.Core.Interfaces.Face;
@@ -13,7 +14,8 @@ public static class FaceFeatureExtensions
 {
     public static IServiceCollection AddFaceFeature(this IServiceCollection services, IConfiguration configuration)
     {
-        services.AddOptions<FaceOptions>().Bind(configuration.GetSection(FaceOptions.Section)).ValidateOnStart();
+        services.AddOptions<FaceOptions>().Bind(configuration.GetSection(FaceOptions.Section))
+            .PostConfigure(o => o.Enabled = FaceStoreConfig.FaceEnabled(configuration)).ValidateOnStart();
         services.AddSingleton<IValidateOptions<FaceOptions>, FaceOptionsValidation>();
         services.AddSingleton<IFaceFlags, FaceFlagReader>();
         services.AddSingleton<IFaceQueueDepth, FaceQueueDepth>();

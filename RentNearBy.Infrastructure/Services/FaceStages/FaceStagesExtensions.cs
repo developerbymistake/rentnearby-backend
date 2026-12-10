@@ -1,3 +1,4 @@
+using RentNearBy.Infrastructure.Services.FacePhotos;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -17,7 +18,8 @@ public static class FaceStagesExtensions
         services.AddOptions<FaceStageOptions>().Bind(configuration.GetSection(FaceStageOptions.Section)).ValidateOnStart();
         services.AddSingleton<IValidateOptions<FaceStageOptions>, FaceStageOptionsValidation>();
         services.AddSingleton(sp => sp.GetRequiredService<IOptions<FaceStageOptions>>().Value);
-        services.AddOptions<FaceOptions>().Bind(configuration.GetSection(FaceOptions.Section));
+        services.AddOptions<FaceOptions>().Bind(configuration.GetSection(FaceOptions.Section))
+            .PostConfigure(o => o.Enabled = FaceStoreConfig.FaceEnabled(configuration));
         services.TryAddSingleton(sp => sp.GetRequiredService<IOptions<FaceOptions>>().Value);
 
         // The integrity fake exists only for a staging load test: bypass flag on AND not Production. Otherwise the real Google decode.

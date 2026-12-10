@@ -81,7 +81,10 @@ public class FaceStoreTests
         var off = Config();
         new FaceStoreStartupCheck(off).StartAsync(default).GetAwaiter().GetResult();
         var on = Config(("Face:Enabled", "true"));
-        Assert.Throws<InvalidOperationException>(() => new FaceStoreStartupCheck(on).StartAsync(default).GetAwaiter().GetResult());
+        new FaceStoreStartupCheck(on).StartAsync(default).GetAwaiter().GetResult();
+        Assert.False(FaceStoreConfig.FaceEnabled(on));
+        Assert.True(FaceStoreConfig.FaceEnabled(Good()));
+        Assert.False(FaceStoreConfig.FaceEnabled(Good(("Face:Enabled", "false"))));
         new FaceStoreStartupCheck(Good(("Face:Enabled", "true"))).StartAsync(default).GetAwaiter().GetResult();
     }
 

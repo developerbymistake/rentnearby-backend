@@ -1,6 +1,6 @@
 # Face check settings shared by both services. Every number is a placeholder to measure (see SCALE_RUNBOOK.md, Face B0).
 x-face-env: &face-env
-  Face__Enabled: ${FACE_ENABLED:-false}
+  Face__Enabled: ${FACE_ENABLED:-true}
   CLOUDINARY_FACE_CLOUD_NAME: ${CLOUDINARY_FACE_CLOUD_NAME:-}
   CLOUDINARY_FACE_API_KEY: ${CLOUDINARY_FACE_API_KEY:-}
   CLOUDINARY_FACE_API_SECRET: ${CLOUDINARY_FACE_API_SECRET:-}
