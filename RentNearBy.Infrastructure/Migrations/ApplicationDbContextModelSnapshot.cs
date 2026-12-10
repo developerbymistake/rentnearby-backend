@@ -3002,6 +3002,55 @@ namespace RentNearBy.Infrastructure.Migrations
                     b.ToTable("PaymentEvents");
                 });
 
+            modelBuilder.Entity("RentNearBy.Core.Entities.PhotoSafetyDay", b =>
+                {
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date");
+
+                    b.Property<int>("Checked")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Refused")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Day");
+
+                    b.ToTable("PhotoSafetyDays");
+                });
+
+            modelBuilder.Entity("RentNearBy.Core.Entities.PhotoSafetySetting", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<double>("Threshold")
+                        .HasColumnType("double precision");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedByAdminId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UpdatedByAdminId");
+
+                    b.ToTable("PhotoSafetySettings", t =>
+                        {
+                            t.HasCheckConstraint("ck_photosafetysettings_single", "\"Id\" = 1");
+
+                            t.HasCheckConstraint("ck_photosafetysettings_threshold", "\"Threshold\" >= 0.05 AND \"Threshold\" <= 0.95");
+                        });
+                });
+
             modelBuilder.Entity("RentNearBy.Core.Entities.Plan", b =>
                 {
                     b.Property<Guid>("Id")
@@ -8437,6 +8486,16 @@ namespace RentNearBy.Infrastructure.Migrations
                         .HasForeignKey("TaxiListingId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("RentNearBy.Core.Entities.PhotoSafetySetting", b =>
+                {
+                    b.HasOne("RentNearBy.Core.Entities.Admin", "UpdatedByAdmin")
+                        .WithMany()
+                        .HasForeignKey("UpdatedByAdminId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("UpdatedByAdmin");
                 });
 
             modelBuilder.Entity("RentNearBy.Core.Entities.PlanFeature", b =>

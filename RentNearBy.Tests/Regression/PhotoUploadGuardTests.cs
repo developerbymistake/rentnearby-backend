@@ -10,7 +10,7 @@ using RentNearBy.Tests.Trips;
 namespace RentNearBy.Tests.Regression;
 
 // COMPRESSION_AUDIT 3.2 / CONTRACT_BACKEND_DP 7.10 and 7.11: every upload goes through PhotoUpload.Check, the body cap and
-// the one pipeline. A seventh upload route fails here until it is listed on purpose.
+// the one pipeline. A new upload route fails here until it is listed on purpose.
 public class PhotoUploadGuardTests
 {
     private static string Root => CompletionCounterGuardTests.Root();
@@ -23,6 +23,7 @@ public class PhotoUploadGuardTests
         ["StayHandlers.ReplacePhoto"] = "StayEndpoints.cs",
         ["TaxiHandlers.UploadPlatePhoto"] = "TaxiEndpoints.cs",
         ["TaxiHandlers.UploadPhoto"] = "TaxiEndpoints.cs",
+        ["TaxiHandlers.ReplacePhoto"] = "TaxiEndpoints.cs",
         ["BannerHandlers.AdminCreateBanner"] = "BannerEndpoints.cs",
         ["UserPhotoHandlers.UploadPhoto"] = "UsersEndpoints.cs",
         ["UserPhotoHandlers.PutMyPhotos"] = "UsersEndpoints.cs",

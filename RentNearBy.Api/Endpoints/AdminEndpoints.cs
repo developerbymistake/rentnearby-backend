@@ -93,6 +93,7 @@ public static class AdminEndpoints
         group.MapPost("/broadcast-notification", BroadcastHandlers.SendBroadcast).RequireAuthorization("AdminOnly");
 
         group.MapAdminFaceReviewEndpoints();
+        group.MapAdminPhotoSafetyEndpoints();
 
         return group;
     }

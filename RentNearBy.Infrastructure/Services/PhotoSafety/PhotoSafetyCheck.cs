@@ -22,6 +22,7 @@ public sealed class PhotoSafetyCheck : IPhotoSafetyCheck, IDisposable
     private readonly Func<IPhotoSafetyModel> _load;
     private readonly ILogger<PhotoSafetyCheck>? _logger;
     private readonly TimeProvider _clock;
+    private readonly IPhotoSafetyStore? _store;
     private readonly SemaphoreSlim _gate;
     private readonly TimeSpan _timeout;
     private readonly object _loadLock = new();
@@ -29,8 +30,9 @@ public sealed class PhotoSafetyCheck : IPhotoSafetyCheck, IDisposable
     private DateTimeOffset _loadRetryAt;
 
     public PhotoSafetyCheck(PhotoSafetyOptions options, ILogger<PhotoSafetyCheck>? logger = null, Func<IPhotoSafetyModel>? load = null,
-        TimeProvider? clock = null, TimeSpan? timeout = null)
+        TimeProvider? clock = null, TimeSpan? timeout = null, IPhotoSafetyStore? store = null)
     {
+        _store = store;
         _options = options;
         _logger = logger;
         _load = load ?? (() => OnnxPhotoSafetyModel.Load(options.ModelDir, options.OnnxThreads));
@@ -39,23 +41,24 @@ public sealed class PhotoSafetyCheck : IPhotoSafetyCheck, IDisposable
         _gate = new SemaphoreSlim(options.Concurrency, options.Concurrency);
     }
 
-    public bool Enabled => !string.IsNullOrWhiteSpace(_options.ModelDir);
+    // The admin switch has an effect only with a model folder.
+    public bool ModelConfigured => !string.IsNullOrWhiteSpace(_options.ModelDir);
 
     internal int FreeSlots => _gate.CurrentCount;
 
-    public string State() => !Enabled ? "off" : _model is not null ? "ready" : "not_ready";
+    public string State() => !ModelConfigured ? "off" : _model is not null ? "ready" : "not_ready";
 
     public IPhotoSafetyModel? TryLoad()
     {
         if (_model is { } ready) return ready;
-        if (!Enabled) return null;
+        if (!ModelConfigured) return null;
         lock (_loadLock)
         {
             if (_model is not null || _clock.GetUtcNow() < _loadRetryAt) return _model;
             try
             {
                 _model = _load();
-                _logger?.LogInformation("photo.safety.loaded {Model} {Version} {Threshold}", _model.Manifest.Name, _model.Manifest.Version, _options.Threshold);
+                _logger?.LogInformation("photo.safety.loaded {Model} {Version}", _model.Manifest.Name, _model.Manifest.Version);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -68,7 +71,9 @@ public sealed class PhotoSafetyCheck : IPhotoSafetyCheck, IDisposable
 
     public async Task EnsureAllowedAsync(Stream processedJpeg)
     {
-        if (!Enabled) return;
+        if (!ModelConfigured) return;
+        var setting = _store is null ? PhotoSafetyState.Default : await _store.GetAsync();
+        if (!setting.Enabled) return;
         if (!await _gate.WaitAsync(TimeSpan.FromSeconds(_options.QueueWaitSeconds)))
         {
             _logger?.LogWarning("photo.safety.queue_full");
@@ -108,9 +113,10 @@ public sealed class PhotoSafetyCheck : IPhotoSafetyCheck, IDisposable
             throw ex as PhotoCheckUnavailableException ?? new PhotoCheckUnavailableException("The photo safety check did not finish.", ex);
         }
 
-        var rejected = score >= _options.Threshold;
+        var rejected = score >= setting.Threshold;
         _logger?.LogInformation("photo.safety.checked {Score:F3} {Rejected} {Milliseconds}", score, rejected,
             (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        if (_store != null) await _store.CountAsync(rejected);
         if (rejected) throw new PhotoRejectedException();
     }
 

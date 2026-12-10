@@ -361,6 +361,7 @@ public static class AdminAuditActions
     public const string FaceReset = "FaceReset";
     public const string FaceReverify = "FaceReverify";
     public const string FaceSwitch = "FaceSwitch";
+    public const string PhotoSafetySetting = "PhotoSafetySetting";
 
     public const int ActionMax = 40;
     public const int TargetTypeMax = 20;
@@ -375,6 +376,7 @@ public static class AdminAuditActions
     public const string TargetOfficialChat = "OfficialChat";
     public const string TargetFaceCheck = "FaceCheck";
     public const string TargetFeatureFlag = "FeatureFlag";
+    public const string TargetPhotoSafety = "PhotoSafety";
 
     // A reason of at least ReasonMin characters is a DB rule for these.
     public static readonly IReadOnlyList<string> ReasonRequired = [OutingHide, SocialHold];

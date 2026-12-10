@@ -117,6 +117,7 @@ public class TaxiPhotoWireTests
     {
         var endpoints = Src("RentNearBy.Api", "Endpoints", "TaxiEndpoints.cs");
         Assert.Contains("TaxiHandlers.UploadPhoto).RequireAuthorization(\"CanListTaxis\").DisableAntiforgery().OwnerPhotoLimited()", endpoints);
+        Assert.Contains("MapPut(\"/me/photos/{photoId:guid}\", TaxiHandlers.ReplacePhoto).RequireAuthorization(\"CanListTaxis\").DisableAntiforgery().OwnerPhotoLimited().PhotoBodyLimited()", endpoints);
         Assert.Contains("MapDelete(\"/me/photos/{photoId:guid}\", TaxiHandlers.DeletePhoto).RequireAuthorization(\"CanListTaxis\").OwnerWriteLimited()", endpoints);
         Assert.Contains("MapPut(\"/me/photos/{photoId:guid}/cover\", TaxiHandlers.MakeCoverPhoto).RequireAuthorization(\"CanListTaxis\").OwnerWriteLimited()", endpoints);
         Assert.DoesNotContain("display-photo\", TaxiHandlers", endpoints);
@@ -126,14 +127,14 @@ public class TaxiPhotoWireTests
     public void Taxi_photo_handlers_never_send_to_review_and_run_under_the_taxi_lock()
     {
         var src = Src("RentNearBy.Api", "Handlers", "TaxiHandlers.cs");
-        foreach (var name in new[] { "UploadPhoto(", "DeletePhoto(", "MakeCoverPhoto(" })
+        foreach (var name in new[] { "UploadPhoto(", "ReplacePhoto(", "DeletePhoto(", "MakeCoverPhoto(" })
         {
             var body = Method(src, "public static async Task<IResult> " + name);
             foreach (var banned in new[] { "SendBackToReview", "PublishReviewRequestAsync", "golive.requested", "ListingInReviewAsync", "\"Status\" =" })
                 Assert.DoesNotContain(banned, body);
             Assert.Contains("OwnerLocks.LockTaxiAsync", body);
         }
-        foreach (var sql in new[] { TaxiHandlers.AddPhotoSql, TaxiHandlers.DeletePhotoSql, TaxiHandlers.MakeCoverSql, TaxiHandlers.SyncCoverSql })
+        foreach (var sql in new[] { TaxiHandlers.AddPhotoSql, TaxiHandlers.ReplacePhotoSql, TaxiHandlers.DeletePhotoSql, TaxiHandlers.MakeCoverSql, TaxiHandlers.SyncCoverSql })
         {
             Assert.DoesNotContain("SET \"Status\"", sql);
             Assert.Contains("\"TaxiListingId\" = @id", sql.Replace("t.\"Id\" = @id", "\"TaxiListingId\" = @id"));
@@ -141,6 +142,25 @@ public class TaxiPhotoWireTests
         Assert.Contains("cnt.c < @max", TaxiHandlers.AddPhotoSql);
         Assert.Contains("\"DisplayPhotoUrl\" = (SELECT \"PhotoUrl\"", TaxiHandlers.SyncCoverSql);
         Assert.Equal(4, TaxiPhotoRules.MaxPhotos);
+    }
+
+    // A refused photo must not lose the old one: check and store first, then swap and queue the old file in one transaction.
+    [Fact]
+    public void Replace_checks_the_new_photo_before_it_touches_the_old_one()
+    {
+        var body = Method(Src("RentNearBy.Api", "Handlers", "TaxiHandlers.cs"), "public static async Task<IResult> ReplacePhoto(");
+        var order = new[]
+        {
+            "photoService.SavePhotoAsync", "BeginTransactionAsync", "OwnerLocks.LockTaxiAsync", "ReplacePhotoSql", "SyncCoverSql",
+            "deletions.EnqueueAsync", "CommitAsync", "deletions.RunNowAsync",
+        }.Select(s => body.IndexOf(s, StringComparison.Ordinal)).ToArray();
+        Assert.All(order, i => Assert.True(i >= 0));
+        Assert.Equal(order.Order(), order);
+        Assert.DoesNotContain("DeletePhotoSql", body);
+        Assert.Contains("p.\"TaxiListingId\" = @id", TaxiHandlers.ReplacePhotoSql);
+        Assert.Contains("t.\"UserId\" = @user", TaxiHandlers.ReplacePhotoSql);
+        Assert.Contains("FOR UPDATE OF p", TaxiHandlers.ReplacePhotoSql);
+        Assert.DoesNotContain("\"PhotoOrder\"", TaxiHandlers.ReplacePhotoSql);
     }
 
     [Fact]

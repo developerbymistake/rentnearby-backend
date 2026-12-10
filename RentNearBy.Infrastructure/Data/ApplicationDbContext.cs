@@ -47,6 +47,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<UserBlock> UserBlocks { get; set; }
     public DbSet<AppFeatureFlag> AppFeatureFlags { get; set; }
     public DbSet<AppTab> AppTabs { get; set; }
+    public DbSet<PhotoSafetySetting> PhotoSafetySettings { get; set; }
+    public DbSet<PhotoSafetyDay> PhotoSafetyDays { get; set; }
     public DbSet<AppVersionConfig> AppVersionConfigs { get; set; }
     public DbSet<Coupon> Coupons { get; set; }
     public DbSet<CouponRedemption> CouponRedemptions { get; set; }
@@ -449,6 +451,30 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
              .HasForeignKey(f => f.UpdatedByAdminId)
              .IsRequired(false)
              .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<PhotoSafetySetting>(e =>
+        {
+            e.HasKey(s => s.Id);
+            e.Property(s => s.Id).ValueGeneratedNever();
+            e.Property(s => s.Reason).HasMaxLength(PhotoSafetyRules.ReasonMaxLength);
+            e.HasOne(s => s.UpdatedByAdmin)
+             .WithMany()
+             .HasForeignKey(s => s.UpdatedByAdminId)
+             .IsRequired(false)
+             .OnDelete(DeleteBehavior.SetNull);
+            e.ToTable(t =>
+            {
+                t.HasCheckConstraint("ck_photosafetysettings_single", FormattableString.Invariant($"\"Id\" = {PhotoSafetySetting.SingletonId}"));
+                t.HasCheckConstraint("ck_photosafetysettings_threshold", FormattableString.Invariant(
+                    $"\"Threshold\" >= {PhotoSafetyRules.MinThreshold} AND \"Threshold\" <= {PhotoSafetyRules.MaxThreshold}"));
+            });
+        });
+
+        modelBuilder.Entity<PhotoSafetyDay>(e =>
+        {
+            e.HasKey(d => d.Day);
+            e.Property(d => d.Day).ValueGeneratedNever();
         });
 
         modelBuilder.Entity<AppTab>(e =>

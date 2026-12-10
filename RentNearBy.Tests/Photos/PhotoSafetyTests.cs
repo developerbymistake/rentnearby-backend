@@ -32,8 +32,21 @@ public class PhotoSafetyTests
         public override DateTimeOffset GetUtcNow() => Now;
     }
 
-    private static PhotoSafetyOptions On(double threshold = 0.4, int queueWait = 5)
-        => new() { ModelDir = "set", Threshold = threshold, QueueWaitSeconds = queueWait };
+    private static PhotoSafetyOptions On(int queueWait = 5)
+        => new() { ModelDir = "set", QueueWaitSeconds = queueWait };
+
+    private sealed class FakeStore(PhotoSafetyState state) : IPhotoSafetyStore
+    {
+        public PhotoSafetyState State { get; set; } = state;
+        public List<bool> Counted { get; } = [];
+        public Task<PhotoSafetyState> GetAsync() => Task.FromResult(State);
+        public void Invalidate() { }
+        public Task CountAsync(bool refused)
+        {
+            Counted.Add(refused);
+            return Task.CompletedTask;
+        }
+    }
 
     private static float[] Logits(double neutral, double low, double medium, double high)
         => [(float)Math.Log(neutral), (float)Math.Log(low), (float)Math.Log(medium), (float)Math.Log(high)];
@@ -41,7 +54,7 @@ public class PhotoSafetyTests
     private static float[] Clean => Logits(0.97, 0.01, 0.01, 0.01);
 
     private static PhotoSafetyCheck Check(float[] logits, double threshold = 0.4)
-        => new(On(threshold), load: () => new FakeModel((_, _) => logits));
+        => new(On(), load: () => new FakeModel((_, _) => logits), store: new FakeStore(new(true, threshold)));
 
     private static MemoryStream Jpeg() => new(TestImages.SmallJpeg());
 
@@ -52,24 +65,21 @@ public class PhotoSafetyTests
         ("Cloudinary:CloudName", "unit"), ("Cloudinary:ApiKey", "unit"), ("Cloudinary:ApiSecret", "unit")), safety);
 
     [Fact]
-    public void Settings_default_to_off_and_0_40()
+    public void Defaults_are_no_model_folder_and_a_switched_on_check_at_0_40()
     {
-        var o = PhotoSafetyOptions.From(Config());
-        Assert.Equal(string.Empty, o.ModelDir);
-        Assert.Equal(0.40, o.Threshold);
+        Assert.Equal(string.Empty, PhotoSafetyOptions.From(Config()).ModelDir);
+        Assert.Equal(new PhotoSafetyState(true, 0.40), PhotoSafetyState.Default);
     }
 
     [Fact]
-    public void Folder_comes_from_the_environment_name_and_threshold_from_the_section()
+    public void Folder_comes_from_the_environment_name_and_threads_from_the_section()
     {
-        var o = PhotoSafetyOptions.From(Config(("PHOTO_SAFETY_MODEL_DIR", "/safety_models"), ("PhotoSafety:Threshold", "0.55")));
+        var o = PhotoSafetyOptions.From(Config(("PHOTO_SAFETY_MODEL_DIR", "/safety_models"), ("PhotoSafety:OnnxThreads", "4")));
         Assert.Equal("/safety_models", o.ModelDir);
-        Assert.Equal(0.55, o.Threshold);
+        Assert.Equal(4, o.OnnxThreads);
     }
 
     [Theory]
-    [InlineData("Threshold", "0")]
-    [InlineData("Threshold", "1.5")]
     [InlineData("OnnxThreads", "0")]
     [InlineData("Concurrency", "0")]
     [InlineData("TimeoutSeconds", "0")]
@@ -93,6 +103,35 @@ public class PhotoSafetyTests
         var error = await Record.ExceptionAsync(() => check.EnsureAllowedAsync(Jpeg()));
         if (refused) Assert.IsType<PhotoRejectedException>(error);
         else Assert.Null(error);
+    }
+
+    [Fact]
+    public async Task A_switched_off_check_lets_the_photo_pass_without_running_or_counting()
+    {
+        var store = new FakeStore(new(false, 0.40));
+        using var check = new PhotoSafetyCheck(On(), load: () => throw new InvalidOperationException("must not load"), store: store);
+        await check.EnsureAllowedAsync(Jpeg());
+        Assert.Empty(store.Counted);
+    }
+
+    [Fact]
+    public async Task A_changed_setting_is_used_by_the_next_check_and_every_judged_photo_is_counted()
+    {
+        var store = new FakeStore(new(true, 0.90));
+        using var check = new PhotoSafetyCheck(On(), load: () => new FakeModel((_, _) => Logits(0.1, 0.1, 0.4, 0.4)), store: store);
+        await check.EnsureAllowedAsync(Jpeg());
+        store.State = new(true, 0.50);
+        await Assert.ThrowsAsync<PhotoRejectedException>(() => check.EnsureAllowedAsync(Jpeg()));
+        Assert.Equal([false, true], store.Counted);
+    }
+
+    [Fact]
+    public async Task A_check_that_cannot_run_counts_nothing()
+    {
+        var store = new FakeStore(PhotoSafetyState.Default);
+        using var check = new PhotoSafetyCheck(On(), load: () => throw new InvalidDataException("sha256"), store: store);
+        await Assert.ThrowsAsync<PhotoCheckUnavailableException>(() => check.EnsureAllowedAsync(Jpeg()));
+        Assert.Empty(store.Counted);
     }
 
     [Fact]

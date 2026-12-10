@@ -334,6 +334,19 @@ namespace RentNearBy.Infrastructure.Migrations
                 });
 
             migrationBuilder.CreateTable(
+                name: "PhotoSafetyDays",
+                columns: table => new
+                {
+                    Day = table.Column<DateOnly>(type: "date", nullable: false),
+                    Checked = table.Column<int>(type: "integer", nullable: false),
+                    Refused = table.Column<int>(type: "integer", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_PhotoSafetyDays", x => x.Day);
+                });
+
+            migrationBuilder.CreateTable(
                 name: "Plans",
                 columns: table => new
                 {
@@ -752,6 +765,30 @@ namespace RentNearBy.Infrastructure.Migrations
                     table.ForeignKey(
                         name: "FK_OfficialChatMessages_Admins_CreatedByAdminId",
                         column: x => x.CreatedByAdminId,
+                        principalTable: "Admins",
+                        principalColumn: "Id",
+                        onDelete: ReferentialAction.SetNull);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "PhotoSafetySettings",
+                columns: table => new
+                {
+                    Id = table.Column<int>(type: "integer", nullable: false),
+                    Enabled = table.Column<bool>(type: "boolean", nullable: false),
+                    Threshold = table.Column<double>(type: "double precision", nullable: false),
+                    UpdatedByAdminId = table.Column<Guid>(type: "uuid", nullable: true),
+                    UpdatedAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: false),
+                    Reason = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("PK_PhotoSafetySettings", x => x.Id);
+                    table.CheckConstraint("ck_photosafetysettings_single", "\"Id\" = 1");
+                    table.CheckConstraint("ck_photosafetysettings_threshold", "\"Threshold\" >= 0.05 AND \"Threshold\" <= 0.95");
+                    table.ForeignKey(
+                        name: "FK_PhotoSafetySettings_Admins_UpdatedByAdminId",
+                        column: x => x.UpdatedByAdminId,
                         principalTable: "Admins",
                         principalColumn: "Id",
                         onDelete: ReferentialAction.SetNull);
@@ -4262,6 +4299,11 @@ namespace RentNearBy.Infrastructure.Migrations
                 column: "ReceivedAt");
 
             migrationBuilder.CreateIndex(
+                name: "IX_PhotoSafetySettings_UpdatedByAdminId",
+                table: "PhotoSafetySettings",
+                column: "UpdatedByAdminId");
+
+            migrationBuilder.CreateIndex(
                 name: "IX_PlanFeatures_PlanId_Key",
                 table: "PlanFeatures",
                 columns: new[] { "PlanId", "Key" },
@@ -5998,6 +6040,12 @@ namespace RentNearBy.Infrastructure.Migrations
 
             migrationBuilder.DropTable(
                 name: "PaymentEvents");
+
+            migrationBuilder.DropTable(
+                name: "PhotoSafetyDays");
+
+            migrationBuilder.DropTable(
+                name: "PhotoSafetySettings");
 
             migrationBuilder.DropTable(
                 name: "PlanFeatures");

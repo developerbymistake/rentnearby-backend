@@ -25,6 +25,7 @@ using RentNearBy.Infrastructure.Services.TaxiRequests;
 using StackExchange.Redis;
 using RentNearBy.Api.Handlers.Owner;
 using RentNearBy.Api.Handlers.Photos;
+using RentNearBy.Infrastructure.Services.Photos;
 using RentNearBy.Api.Handlers.Paged;
 using RentNearBy.Core.Models.Paging;
 using static RentNearBy.Api.Extensions.ApiResults;
@@ -668,6 +669,21 @@ public static class TaxiHandlers
         DELETE FROM "TaxiPhotos" WHERE "Id" = @pid AND "TaxiListingId" = @id RETURNING "FilePath"
         """;
 
+    // Keeps "Id" and "PhotoOrder". Ownership sits in the write statement itself.
+    public const string ReplacePhotoSql = """
+        WITH old AS (
+            SELECT p."Id", p."FilePath" FROM "TaxiPhotos" p
+            JOIN "TaxiListings" t ON t."Id" = p."TaxiListingId"
+            WHERE p."Id" = @pid AND p."TaxiListingId" = @id AND t."UserId" = @user AND NOT t."IsDeleted"
+            FOR UPDATE OF p
+        )
+        UPDATE "TaxiPhotos" p
+        SET "PhotoUrl" = @url, "FilePath" = @path, "UploadedAt" = now()
+        FROM old
+        WHERE p."Id" = old."Id"
+        RETURNING old."FilePath" AS "FilePath"
+        """;
+
     public const string MakeCoverSql = """
         WITH r AS (
             SELECT "Id", row_number() OVER (ORDER BY ("Id" = @pid) DESC, "PhotoOrder", "UploadedAt") - 1 AS n
@@ -811,6 +827,65 @@ public static class TaxiHandlers
         if (owned.Status == TaxiStatuses.Approved)
             await TaxiCache.InvalidateAsync(sp.GetService<IConnectionMultiplexer>(), owned.DistrictId);
         return OkResponse(await PhotosBodyAsync(db, owned.Id));
+    }
+
+    // PUT /taxis/me/photos/{photoId}: swaps one photo in place (same Id and PhotoOrder, so also at the full count; any status, no
+    // review). The new picture is processed, checked and stored first; a refusal there throws and the old photo is untouched.
+    // The row swap, the cover and the old file's deletion queue row commit together. Lock order TaxiListings -> TaxiPhotos.
+    public static async Task<IResult> ReplacePhoto(
+        Guid photoId, IFormFile photo, ClaimsPrincipal principal, ApplicationDbContext db, IPhotoService photoService,
+        CloudinaryDeletionQueue deletions, IServiceProvider sp)
+    {
+        if (!UsersHandlers.TryGetUserId(principal, out var userId))
+            return UnauthorizedResponse();
+        var owned = await OwnedTaxiAsync(db, userId);
+        if (owned == null) return NotFoundResponse(TaxiNotFound);
+        if (!await db.TaxiPhotos.AsNoTracking().AnyAsync(p => p.Id == photoId && p.TaxiListingId == owned.Id))
+            return NotFoundResponse("Photo not found");
+        if (PhotoUpload.Check(photo, PhotoNotImage, PhotoTooBig) is { } bad) return bad;
+
+        using var stream = photo.OpenReadStream();
+        var logger = PhotoCleanup.Logger(sp);
+        var (url, filePath) = await photoService.SavePhotoAsync(stream, photo.FileName, userId, owned.Id);
+
+        IReadOnlyList<DeletionRow> queued = [];
+        IResult? refused = null;
+        try
+        {
+            await using var tx = await db.Database.BeginTransactionAsync();
+            if (!await OwnerLocks.LockTaxiAsync(db, owned.Id)) refused = NotFoundResponse(TaxiNotFound);
+            else
+            {
+                var old = await db.Database.SqlQueryRaw<PathRow>(ReplacePhotoSql,
+                    Uuid("pid", photoId), Uuid("id", owned.Id), Uuid("user", userId),
+                    new NpgsqlParameter("url", NpgsqlDbType.Varchar) { Value = url },
+                    new NpgsqlParameter("path", NpgsqlDbType.Varchar) { Value = filePath }).ToListAsync();
+                if (old.Count == 0) refused = NotFoundResponse("Photo not found");
+                else
+                {
+                    await db.Database.ExecuteSqlRawAsync(SyncCoverSql, Uuid("id", owned.Id));
+                    queued = await deletions.EnqueueAsync([old[0].FilePath]);
+                }
+            }
+            if (refused != null) await tx.RollbackAsync();
+            else await tx.CommitAsync();
+        }
+        catch
+        {
+            await PhotoCleanup.TryDeleteAsync(photoService, filePath, logger);
+            throw;
+        }
+        if (refused != null)
+        {
+            await PhotoCleanup.TryDeleteAsync(photoService, filePath, logger);
+            return refused;
+        }
+
+        // Best effort now; what fails stays queued for the sweeper.
+        await deletions.RunNowAsync(queued);
+        if (owned.Status == TaxiStatuses.Approved)
+            await TaxiCache.InvalidateAsync(sp.GetService<IConnectionMultiplexer>(), owned.DistrictId);
+        return OkResponse(await PhotosBodyAsync(db, owned.Id, new { photoId, photoUrl = url }));
     }
 
     // PUT /taxis/me/photos/{photoId}/cover: moves the photo to the front (the rest keep their order).

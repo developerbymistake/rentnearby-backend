@@ -20,6 +20,7 @@ public static class TaxiEndpoints
         group.MapPut("/me/basic", TaxiHandlers.UpsertBasic).RequireAuthorization("CanListTaxis").OwnerWriteLimited();
         group.MapPost("/me/plate-photo", TaxiHandlers.UploadPlatePhoto).RequireAuthorization("CanListTaxis").DisableAntiforgery().OwnerPhotoLimited().PhotoBodyLimited();
         group.MapPost("/me/photos", TaxiHandlers.UploadPhoto).RequireAuthorization("CanListTaxis").DisableAntiforgery().OwnerPhotoLimited().PhotoBodyLimited();
+        group.MapPut("/me/photos/{photoId:guid}", TaxiHandlers.ReplacePhoto).RequireAuthorization("CanListTaxis").DisableAntiforgery().OwnerPhotoLimited().PhotoBodyLimited();
         group.MapDelete("/me/photos/{photoId:guid}", TaxiHandlers.DeletePhoto).RequireAuthorization("CanListTaxis").OwnerWriteLimited();
         group.MapPut("/me/photos/{photoId:guid}/cover", TaxiHandlers.MakeCoverPhoto).RequireAuthorization("CanListTaxis").OwnerWriteLimited();
         group.MapPut("/me/routes", TaxiHandlers.UpsertRoutes).RequireAuthorization("CanListTaxis").OwnerWriteLimited();

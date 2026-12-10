@@ -8,6 +8,7 @@ namespace RentNearBy.Tests.Api;
 
 public class ErrorHandlingMiddlewareTests
 {
+    private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
     private const string GenericMessage = "An error occurred while processing your request.";
 
     private static async Task<(HttpContext Context, ApiResponse<object> Body)> RunAsync(Exception exception)
@@ -19,7 +20,7 @@ public class ErrorHandlingMiddlewareTests
         await middleware.InvokeAsync(context);
 
         context.Response.Body.Position = 0;
-        var body = await JsonSerializer.DeserializeAsync<ApiResponse<object>>(context.Response.Body);
+        var body = await JsonSerializer.DeserializeAsync<ApiResponse<object>>(context.Response.Body, Web);
         Assert.NotNull(body);
         return (context, body);
     }
@@ -59,6 +60,19 @@ public class ErrorHandlingMiddlewareTests
         }
         Assert.Null(body.Data);
         Assert.True(body.Timestamp > 0);
+    }
+
+    // The app reads these names; a handler answer uses the same ones.
+    [Fact]
+    public async Task InvokeAsync_Envelope_UsesTheLowerCaseNames()
+    {
+        var (context, _) = await RunAsync(new RentNearBy.Infrastructure.Services.PhotoBusyException());
+
+        context.Response.Body.Position = 0;
+        using var doc = await JsonDocument.ParseAsync(context.Response.Body, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(["data", "status", "code", "timestamp", "error"], doc.RootElement.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal("PhotoBusy", doc.RootElement.GetProperty("error").GetProperty("type").GetString());
+        Assert.False(string.IsNullOrEmpty(doc.RootElement.GetProperty("error").GetProperty("message").GetString()));
     }
 
     [Fact]

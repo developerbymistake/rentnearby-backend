@@ -1,5 +1,4 @@
 using System.Net;
-using System.Text.Json;
 using RentNearBy.Core.DTOs.Responses;
 using RentNearBy.Infrastructure.Services;
 using RentNearBy.Infrastructure.Services.PhotoSafety;
@@ -8,8 +7,6 @@ namespace RentNearBy.Api.Middleware;
 
 public class ErrorHandlingMiddleware(RequestDelegate next, ILogger<ErrorHandlingMiddleware> logger)
 {
-    private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
-
     public async Task InvokeAsync(HttpContext context)
     {
         try
@@ -69,10 +66,8 @@ public class ErrorHandlingMiddleware(RequestDelegate next, ILogger<ErrorHandling
             Error = new ApiError { Message = message, Type = type }
         };
 
-        context.Response.ContentType = "application/json";
         context.Response.StatusCode = (int)code;
-        // The app reads the lower case names (error.type, data.photos), like every handler answer.
-        var options = exception is PhotoRejectedException or PhotoCheckUnavailableException ? WebJson : null;
-        return context.Response.WriteAsync(JsonSerializer.Serialize(response, options));
+        // The app's own JSON options, so this answer has the same names as every handler answer (error.type, data.photos).
+        return context.Response.WriteAsJsonAsync(response, options: null, contentType: "application/json");
     }
 }

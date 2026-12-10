@@ -41,7 +41,6 @@ services:
       Face__Role: api
       # Unsafe photo check on upload (this process serves the uploads). Empty = off. Set to /safety_models after the model is on the host.
       PHOTO_SAFETY_MODEL_DIR: ${PHOTO_SAFETY_MODEL_DIR:-}
-      PhotoSafety__Threshold: ${PHOTO_SAFETY_THRESHOLD:-0.40}
     volumes:
       - ${PHOTO_SAFETY_HOST_DIR:-./photo_safety_model}:/safety_models:ro
     # No host port is published: only the proxy reaches the container, on the Docker network.

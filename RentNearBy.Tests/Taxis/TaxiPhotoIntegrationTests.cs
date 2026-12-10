@@ -13,6 +13,8 @@ using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Repositories;
 using RentNearBy.Infrastructure.Services;
 using RentNearBy.Infrastructure.Services.Owner;
+using RentNearBy.Infrastructure.Services.Photos;
+using RentNearBy.Infrastructure.Services.PhotoSafety;
 using RentNearBy.Tests.Data;
 using RentNearBy.Tests.Integration;
 using RentNearBy.Tests.Integration.Journeys;
@@ -76,6 +78,48 @@ public class TaxiPhotoIntegrationTests(TestDatabase db) : IntegrationTestBase(db
     {
         await using var c = CreateContext();
         return await TaxiHandlers.UploadPhoto(file ?? Upload(Jpeg), JourneyHarness.Principal(userId), c, photos, Services(redis));
+    }
+
+    private async Task<IResult> ReplaceAsync(Guid userId, Guid photoId, IPhotoService photos)
+    {
+        await using var c = CreateContext();
+        var queue = new CloudinaryDeletionQueue(c, photos, NullLogger<CloudinaryDeletionQueue>.Instance);
+        return await TaxiHandlers.ReplacePhoto(photoId, Upload(Jpeg), JourneyHarness.Principal(userId), c, photos, queue, Services());
+    }
+
+    [IntegrationFact]
+    public async Task Replace_with_a_full_set_swaps_in_place_and_queues_the_old_file()
+    {
+        await using var seed = CreateContext();
+        var driver = await OwnerSeed.TaxiDriverAsync(seed, TaxiStatuses.Approved);
+        await SeedPhotosAsync(driver.ListingId, TaxiPhotoRules.MaxPhotos);
+        var first = (await PhotosAsync(driver.ListingId))[0];
+        var photos = new RecordingPhotoService();
+
+        Assert.Equal(200, Status(await ReplaceAsync(driver.UserId, first.Id, photos)));
+
+        var after = await PhotosAsync(driver.ListingId);
+        Assert.Equal(TaxiPhotoRules.MaxPhotos, after.Count);
+        Assert.Equal((first.Id, first.PhotoOrder, photos.Saved.Single()), (after[0].Id, after[0].PhotoOrder, after[0].FilePath));
+        Assert.Equal(after[0].FilePath, (await ReadAsync(driver.ListingId)).DisplayPhotoPath);
+        Assert.Equal([first.FilePath], photos.Deleted.ToArray());
+        Assert.Equal(1, await seed.Database.SqlQueryRaw<int>(
+            "SELECT count(*)::int AS \"Value\" FROM \"CloudinaryDeletions\" WHERE \"Path\" = {0}", first.FilePath).SingleAsync(TestContext.Current.CancellationToken));
+    }
+
+    [IntegrationFact]
+    public async Task A_refused_replacement_keeps_the_old_photo()
+    {
+        await using var seed = CreateContext();
+        var driver = await OwnerSeed.TaxiDriverAsync(seed, TaxiStatuses.Approved);
+        await SeedPhotosAsync(driver.ListingId, TaxiPhotoRules.MaxPhotos);
+        var before = await PhotosAsync(driver.ListingId);
+        var photos = new RecordingPhotoService(new PhotoRejectedException());
+
+        await Assert.ThrowsAsync<PhotoRejectedException>(() => ReplaceAsync(driver.UserId, before[0].Id, photos));
+
+        Assert.Equal(before.Select(p => p.FilePath), (await PhotosAsync(driver.ListingId)).Select(p => p.FilePath));
+        Assert.Empty(photos.Deleted);
     }
 
     private async Task<IResult> DeleteAsync(Guid userId, Guid photoId, IPhotoService photos)

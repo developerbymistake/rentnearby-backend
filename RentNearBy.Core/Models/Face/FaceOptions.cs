@@ -24,12 +24,12 @@ public sealed class FaceOptions
     public string RequiredIntegrity { get; set; } = "MEETS_DEVICE_INTEGRITY";
     public bool LoadTestBypassIntegrity { get; set; }
 
-    // TEMPORARY for owner testing (2026-12-10): revert to 3, 6, 6, 30, 10 before go-live.
-    public int TriesPerDay { get; set; } = 10000;
-    public int SessionsPerHour { get; set; } = 10000;
-    public int DevicePer24Hours { get; set; } = 10000;
-    public int IpPerHour { get; set; } = 10000;
-    public int BadRequestsPerHour { get; set; } = 10000;
+    // TEMPORARY for owner testing (owner order 2026-12-11: 200). Real values 3, 6, 6, 30, 10 come back on his word, before go-live.
+    public int TriesPerDay { get; set; } = 200;
+    public int SessionsPerHour { get; set; } = 200;
+    public int DevicePer24Hours { get; set; } = 200;
+    public int IpPerHour { get; set; } = 200;
+    public int BadRequestsPerHour { get; set; } = 200;
 
     public int SessionTtlSeconds { get; set; } = 300;
     public int NonceTtlSeconds { get; set; } = 120;
