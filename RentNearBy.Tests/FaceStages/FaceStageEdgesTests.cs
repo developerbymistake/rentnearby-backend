@@ -32,7 +32,15 @@ public class FaceStageEdgesTests
     private static IntegrityVerdict Judge(JsonElement payload, string level = "MEETS_DEVICE_INTEGRITY", string nonce = "N1")
         => PlayIntegrityEvaluator.Evaluate(payload, nonce, Package, new HashSet<string> { PlayIntegrityEvaluator.Normalise(CertHex) }, level, Now, TimeSpan.FromMinutes(30));
 
-    [Fact]
+[Theory]
+    [InlineData("ab-_cd", "ab-_cd=", IntegrityOutcome.Trusted)]
+    [InlineData("ab-_cd", "ab+/cd==", IntegrityOutcome.Trusted)]
+    [InlineData("ab-_cd", "ab-_ce", IntegrityOutcome.Untrusted)]
+    public void Nonce_PaddingAndAlphabetDoNotMatter_TheBytesDo(string sent, string returned, IntegrityOutcome expected)
+        => Assert.Equal(expected, PlayIntegrityEvaluator.Evaluate(Payload(nonce: returned, cert: PlayIntegrityEvaluator.Normalise(CertHex), device: ["MEETS_DEVICE_INTEGRITY"]), sent, Package,
+            new HashSet<string> { PlayIntegrityEvaluator.Normalise(CertHex) }, "MEETS_DEVICE_INTEGRITY", Now, TimeSpan.FromMinutes(30)).Outcome);
+
+        [Fact]
     public void A_recognised_app_on_a_device_with_our_nonce_and_certificate_is_trusted()
     {
         var verdict = Judge(Payload());

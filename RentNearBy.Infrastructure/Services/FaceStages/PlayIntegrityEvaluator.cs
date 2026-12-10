@@ -15,7 +15,9 @@ public static class PlayIntegrityEvaluator
     {
         if (!payload.TryGetProperty("requestDetails", out var request) || request.ValueKind != JsonValueKind.Object) return Untrusted("no request details");
         var nonce = Text(request, "nonce") ?? Text(request, "requestHash");
-        if (nonce is null || !SameText(nonce, expectedNonce)) return Untrusted("nonce");
+        // Google may hand the nonce back padded or in the other base64 alphabet; the bytes are what must match.
+        if (nonce is null || !SameText(Normalise64(nonce), Normalise64(expectedNonce)))
+            return Untrusted($"nonce got={nonce?.Length ?? 0} want={expectedNonce.Length}");
         if (!SameText(Text(request, "requestPackageName") ?? string.Empty, packageName)) return Untrusted("package");
         if (long.TryParse(Text(request, "timestampMillis"), out var millis))
         {
@@ -34,6 +36,8 @@ public static class PlayIntegrityEvaluator
         if (!ok) return Untrusted("device");
         return new IntegrityVerdict(IntegrityOutcome.Trusted, labels.Contains(Strong) ? "strong" : "device");
     }
+
+    private static string Normalise64(string value) => value.TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
     public static string Normalise(string digest)
     {
