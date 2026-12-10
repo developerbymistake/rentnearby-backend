@@ -60,10 +60,10 @@ public class FaceDuplicateIndexTests
     }
 
     [Fact]
-    public void Load_counts_the_vectors_it_had_to_leave_out_and_skips_wrong_sizes()
+    public void Load_counts_the_vectors_it_had_to_leave_out_and_skips_empty_ones()
     {
         var index = new FaceDuplicateIndex();
-        var skipped = index.Load(Enumerable.Range(0, 5).Select(i => (Guid.NewGuid(), "m", Unit(i))).Append((Guid.NewGuid(), "m", new float[3])), 3);
+        var skipped = index.Load(Enumerable.Range(0, 5).Select(i => (Guid.NewGuid(), "m", Unit(i))).Append((Guid.NewGuid(), "m", Array.Empty<float>())), 3);
         Assert.Equal(2, skipped);
         Assert.Equal(3, index.Count);
     }

@@ -177,7 +177,9 @@ public class FaceStageLogicTests
         var bytes = FaceEmbeddings.ToBytes(v);
         Assert.Equal(FaceEmbeddings.ByteLength, bytes.Length);
         Assert.Equal(v, FaceEmbeddings.FromBytes(bytes));
-        Assert.Null(FaceEmbeddings.FromBytes(bytes[..100]));
+        Assert.Null(FaceEmbeddings.FromBytes(bytes[..100], FaceEmbeddings.Dimensions));
+        Assert.Null(FaceEmbeddings.FromBytes(bytes[..99]));
+        Assert.Null(FaceEmbeddings.FromBytes([]));
         Assert.Null(FaceEmbeddings.FromBytes(null));
     }
 

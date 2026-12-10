@@ -190,8 +190,8 @@ public class FaceReadinessTests
     {
         var o = new FaceStageOptions();
         float[] person = [1, 0, 0], same = [0.9f, 0.1f, 0], other = [0, 1, 0];
-        Assert.True(FacePhotoMatch.Shows(person, [other, same], o));
-        Assert.False(FacePhotoMatch.Shows(person, [other], o));
-        Assert.False(FacePhotoMatch.Shows(person, [], o));
+        Assert.True(FacePhotoMatch.Shows(person, [other, same], o.RejectBelowMatch));
+        Assert.False(FacePhotoMatch.Shows(person, [other], o.RejectBelowMatch));
+        Assert.False(FacePhotoMatch.Shows(person, [], o.RejectBelowMatch));
     }
 }

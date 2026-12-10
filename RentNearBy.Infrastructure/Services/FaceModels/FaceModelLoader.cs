@@ -8,12 +8,16 @@ namespace RentNearBy.Infrastructure.Services.FaceModels;
 // Reads models.json, checks the sha256 of every file, opens each session ONCE. Called once per worker process; never per check.
 public static class FaceModelLoader
 {
-    public static FaceModelSet Load(string dir, int onnxThreads, FaceModelOptions options)
+    public static FaceModelSet Load(string dir, int onnxThreads, FaceModelOptions options, FaceStageOptions? stage = null)
     {
+        stage ??= new FaceStageOptions();
         if (string.IsNullOrWhiteSpace(dir)) throw new FaceModelException($"{FaceModelOptions.DirEnvironmentVariable} is not set.");
         var manifestPath = Path.Combine(dir, FaceModelOptions.ManifestFileName);
         if (!File.Exists(manifestPath)) throw new FaceModelException($"{FaceModelOptions.ManifestFileName} was not found in the model folder.");
         var manifest = ParseManifest(File.ReadAllText(manifestPath));
+        float match, duplicate;
+        try { (match, duplicate) = manifest.Thresholds(stage.RejectBelowMatch, stage.DuplicateAbove); }
+        catch (InvalidDataException e) { throw new FaceModelException(e.Message, e); }
 
         var opened = new List<InferenceSession>();
         try
@@ -24,10 +28,10 @@ public static class FaceModelLoader
             var det = manifest.Models.Single(m => m.Role == FaceModelRoles.Detector);
             var emb = manifest.Models.Single(m => m.Role == FaceModelRoles.Embedder);
             var detector = new OnnxYuNetDetector(Open(det), det.InputSize, options);
-            var embedder = new OnnxSFaceEmbedder(Open(emb));
+            var embedder = FaceEmbedders.Create(Open(emb), emb);
             var spoof = new OnnxSpoofClassifier(manifest.Models.Where(m => m.Role == FaceModelRoles.Spoof).Select(m => (Open(m), m.Scale, m.InputSize)).ToList());
             return new FaceModelSet(detector, spoof, embedder, manifest.ModelVersion(), manifest.EmbeddingModel(),
-                manifest.Models.Select(m => new FaceModelInfo(m.Role, m.Name, m.Version, m.Sha256.ToLowerInvariant())).ToList(), opened);
+                manifest.Models.Select(m => new FaceModelInfo(m.Role, m.Name, m.Version, m.Sha256.ToLowerInvariant())).ToList(), match, duplicate, opened);
         }
         catch
         {
@@ -54,13 +58,15 @@ public static class FaceModelLoader
 
 // The loaded models of this process. Disposed with the host.
 public sealed class FaceModelSet(IFaceDetector detector, ISpoofClassifier spoof, IFaceEmbedder embedder, string modelVersion, string embeddingModel,
-    IReadOnlyList<FaceModelInfo> models, IReadOnlyList<IDisposable>? owned = null) : IFaceModelSet, IDisposable
+    IReadOnlyList<FaceModelInfo> models, float matchThreshold, float duplicateThreshold, IReadOnlyList<IDisposable>? owned = null) : IFaceModelSet, IDisposable
 {
     public IFaceDetector Detector { get; } = detector;
     public ISpoofClassifier Spoof { get; } = spoof;
     public IFaceEmbedder Embedder { get; } = embedder;
     public string ModelVersion { get; } = modelVersion;
     public string EmbeddingModel { get; } = embeddingModel;
+    public float MatchThreshold { get; } = matchThreshold;
+    public float DuplicateThreshold { get; } = duplicateThreshold;
     public IReadOnlyList<FaceModelInfo> Models { get; } = models;
 
     public void Dispose()

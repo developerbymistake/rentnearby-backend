@@ -108,10 +108,13 @@ public sealed class FaceStageRunner(
         // No matching photo at all rejects; when only some miss, the admin sees which ones.
         Matched matched;
         using (clock.Stage("embed")) matched = Match(images, readings, quality, profile);
+        // Numbers only: how close the worst frame (often a turned head) comes to the threshold.
+        logger.LogInformation("face.frames.consistency {Lowest} {Frames}", matched.LowestFrameScore, quality.Good.Count);
         if (matched.NoFace.Count + matched.NoMatch.Count >= profile.Count) return Reject(FaceReasonCodes.NoMatch);
+        if (matched.LowestFrameScore < models.MatchThreshold) return Reject(FaceReasonCodes.ChallengeFailed);
 
         DuplicateScan scan;
-        using (clock.Stage("duplicate")) scan = await index.FindAsync(matched.Embedding, [models.EmbeddingModel, version], job.UserId, options.DuplicateAbove, ct);
+        using (clock.Stage("duplicate")) scan = await index.FindAsync(matched.Embedding, [models.EmbeddingModel, version], job.UserId, models.DuplicateThreshold, ct);
         if (!scan.Complete) logger.LogWarning("face.duplicate.incomplete {CheckId}", job.CheckId);
 
         var embedding = FaceEmbeddings.ToBytes(matched.Embedding);
@@ -141,7 +144,7 @@ public sealed class FaceStageRunner(
         }
     }
 
-    private sealed record Matched(float Score, float[] Embedding, int FrameIndex, IReadOnlyList<Guid> NoFace, IReadOnlyList<Guid> NoMatch);
+    private sealed record Matched(float Score, float[] Embedding, int FrameIndex, IReadOnlyList<Guid> NoFace, IReadOnlyList<Guid> NoMatch, float LowestFrameScore);
 
     // The selfie is the frame that matches best; with no match at all it is the most frontal sharp one.
     private Matched Match(IReadOnlyList<FaceImage> images, IReadOnlyList<FrameReading> readings, FrameQuality quality, IReadOnlyList<FaceProfilePhoto> profile)
@@ -168,9 +171,18 @@ public sealed class FaceStageRunner(
                 photoBest = Math.Max(photoBest, score);
                 if (best is null || score > best) (best, selfie) = (score, frame);
             }
-            if (photoBest < options.RejectBelowMatch) noMatch.Add(photo.Id);
+            if (photoBest < models.MatchThreshold) noMatch.Add(photo.Id);
         }
-        return new Matched(best ?? 0f, selfie.Vector, selfie.Index, noFace, noMatch);
+
+        // Every good frame, the turned ones too, must be the selfie's person.
+        var embedded = frames.ToDictionary(f => f.Index, f => f.Vector);
+        var lowest = 1f;
+        foreach (var i in quality.Good.Where(i => i != selfie.Index))
+        {
+            var vector = embedded.TryGetValue(i, out var known) ? known : models.Embedder.Embed(images[i], quality.Faces[i]!);
+            lowest = Math.Min(lowest, FaceEmbeddings.Cosine(selfie.Vector, vector));
+        }
+        return new Matched(best ?? 0f, selfie.Vector, selfie.Index, noFace, noMatch, lowest);
     }
 
     public static IReadOnlyList<string> KeepPaths(IReadOnlyList<string> paths, IReadOnlyList<FrameReading> readings, IReadOnlyList<int> good, int matchedIndex, int max)

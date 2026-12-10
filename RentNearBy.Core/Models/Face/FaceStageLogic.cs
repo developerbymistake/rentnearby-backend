@@ -174,6 +174,7 @@ public static class FaceSpoofRule
 
 public static class FaceEmbeddings
 {
+    // SFace's size only. The running size comes from the loaded embedder (IFaceEmbedder.Dimensions).
     public const int Dimensions = 128;
     public const int ByteLength = Dimensions * sizeof(float);
 
@@ -206,10 +207,12 @@ public static class FaceEmbeddings
         return bytes;
     }
 
-    public static float[]? FromBytes(byte[]? bytes)
+    // Without dimensions any whole vector is read: the caller keeps it under its model key and never compares other lengths.
+    public static float[]? FromBytes(byte[]? bytes, int? dimensions = null)
     {
-        if (bytes is null || bytes.Length != ByteLength) return null;
-        var v = new float[Dimensions];
+        if (bytes is null || bytes.Length == 0 || bytes.Length % sizeof(float) != 0) return null;
+        if (dimensions is { } expected && bytes.Length != expected * sizeof(float)) return null;
+        var v = new float[bytes.Length / sizeof(float)];
         Buffer.BlockCopy(bytes, 0, v, 0, bytes.Length);
         return v;
     }

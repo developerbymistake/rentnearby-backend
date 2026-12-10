@@ -21,6 +21,17 @@ public sealed class FaceModelEntry
     public string Sha256 { get; set; } = string.Empty;
     public int InputSize { get; set; }
     public float Scale { get; set; }
+
+    // Embedder only. Pixel preprocessing (x - inputMean) / inputStd and the cosine limits of THIS model; required for every embedder but SFace.
+    public float? InputMean { get; set; }
+    public float? InputStd { get; set; }
+    public float? MatchThreshold { get; set; }
+    public float? DuplicateThreshold { get; set; }
+
+    // "sface" as a whole word of the name or the file name (e.g. face_recognition_sface_<date>.onnx), so an existing models.json needs no change.
+    public bool IsSFace => Words(Name).Concat(Words(File)).Contains("sface", StringComparer.OrdinalIgnoreCase);
+
+    private static string[] Words(string value) => value.Split(['_', '-', '.', ' ', '/', '\\'], StringSplitOptions.RemoveEmptyEntries);
 }
 
 public sealed class FaceModelManifest
@@ -54,14 +65,43 @@ public sealed class FaceModelManifest
             if (string.IsNullOrWhiteSpace(m.Name) || string.IsNullOrWhiteSpace(m.Version)) problems.Add("a model needs name and version.");
             if (m.InputSize < 16) problems.Add($"inputSize of '{m.Name}' is missing.");
             if (m.Role == FaceModelRoles.Spoof && m.Scale < 1f) problems.Add($"scale of '{m.Name}' is missing.");
+            if (m.Role == FaceModelRoles.Embedder) EmbedderProblems(m, problems);
         }
         return problems;
+    }
+
+    private static void EmbedderProblems(FaceModelEntry m, List<string> problems)
+    {
+        static bool Bad(float? v) => v is { } t && !(t > 0f && t <= 1f);
+        if (Bad(m.MatchThreshold)) problems.Add($"matchThreshold of '{m.Name}' must be above 0 and at most 1.");
+        if (Bad(m.DuplicateThreshold)) problems.Add($"duplicateThreshold of '{m.Name}' must be above 0 and at most 1.");
+        if (m.DuplicateThreshold < m.MatchThreshold) problems.Add($"duplicateThreshold of '{m.Name}' must not be below its matchThreshold.");
+        if (m.IsSFace)
+        {
+            if (m.InputMean is not null || m.InputStd is not null) problems.Add($"'{m.Name}' takes raw pixels: remove inputMean and inputStd.");
+            return;
+        }
+        if (m.InputMean is not { } mean || !float.IsFinite(mean) || mean < 0f) problems.Add($"inputMean of '{m.Name}' is missing or not valid.");
+        if (m.InputStd is not { } std || !float.IsFinite(std) || std <= 0f) problems.Add($"inputStd of '{m.Name}' is missing or not valid.");
+        if (m.MatchThreshold is null) problems.Add($"matchThreshold of '{m.Name}' is missing.");
+        if (m.DuplicateThreshold is null) problems.Add($"duplicateThreshold of '{m.Name}' is missing.");
+        if (m.InputSize != 112) problems.Add($"inputSize of '{m.Name}' must be 112 (the aligned face crop).");
+    }
+
+    // The values of the manifest; the options values stand in for SFace only (they were set for that model).
+    public (float Match, float Duplicate) Thresholds(float sfaceMatch, float sfaceDuplicate)
+    {
+        var e = Models.First(m => m.Role == FaceModelRoles.Embedder);
+        var match = e.MatchThreshold ?? (e.IsSFace ? sfaceMatch : throw new InvalidDataException($"matchThreshold of '{e.Name}' is missing."));
+        var duplicate = e.DuplicateThreshold ?? (e.IsSFace ? sfaceDuplicate : throw new InvalidDataException($"duplicateThreshold of '{e.Name}' is missing."));
+        if (duplicate < match) throw new InvalidDataException($"The duplicate threshold of '{e.Name}' is below its match threshold.");
+        return (match, duplicate);
     }
 
     // "<manifest version>:<12 hex of the hash over every model sha256>", so two builds with the same label but other weights differ.
     public string ModelVersion()
     {
-        var all = string.Join("|", Models.OrderBy(m => m.Role).ThenBy(m => m.Name).Select(m => m.Sha256.ToLowerInvariant()));
+        var all = string.Join("|", Models.OrderBy(m => m.Role).ThenBy(m => m.Name).Select(Fingerprint));
         var fp = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(all)))[..12].ToLowerInvariant();
         var label = Version.Length > VersionColumnMax - 13 ? Version[..(VersionColumnMax - 13)] : Version;
         return $"{label}:{fp}";
@@ -70,7 +110,15 @@ public sealed class FaceModelManifest
     public string EmbeddingModel()
     {
         var e = Models.First(m => m.Role == FaceModelRoles.Embedder);
-        var s = $"{e.Name}-{e.Version}:{e.Sha256[..12].ToLowerInvariant()}";
+        var print = e.IsSFace ? Fingerprint(e) : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Fingerprint(e)))).ToLowerInvariant();
+        var s = $"{e.Name}-{e.Version}:{print[..12]}";
         return s.Length > VersionColumnMax ? s[..VersionColumnMax] : s;
+    }
+
+    // Another mean or std makes other vectors from the same weights, so it is part of a non-SFace embedder's identity. SFace stays the file hash.
+    private static string Fingerprint(FaceModelEntry m)
+    {
+        var sha = m.Sha256.ToLowerInvariant();
+        return m.Role != FaceModelRoles.Embedder || m.IsSFace ? sha : FormattableString.Invariant($"{sha}@{m.InputMean}/{m.InputStd}");
     }
 }
