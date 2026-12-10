@@ -150,7 +150,7 @@ public class PhotoSafetyTests
 
         await Assert.ThrowsAsync<PhotoCheckUnavailableException>(() => check.EnsureAllowedAsync(Jpeg()));
         Assert.Equal(0, check.FreeSlots);
-        await Assert.ThrowsAsync<PhotoBusyException>(() => check.EnsureAllowedAsync(Jpeg()));
+        await Assert.ThrowsAsync<PhotoCheckUnavailableException>(() => check.EnsureAllowedAsync(Jpeg()));
 
         release.Set();
         for (var i = 0; i < 100 && check.FreeSlots == 0; i++) await Task.Delay(20, TestContext.Current.CancellationToken);
@@ -312,6 +312,28 @@ public class PhotoSafetyTests
         var json = JsonSerializer.Serialize(Manifest with { Classes = ["high", "medium", "low", "neutral"] },
             new JsonSerializerOptions(JsonSerializerDefaults.Web));
         Assert.Throws<InvalidDataException>(() => PhotoSafetyManifest.Parse(json));
+    }
+
+    // The registrations of the API: the photo service must get the check, and a folder without a model must refuse.
+    [Fact]
+    public async Task The_registered_photo_service_refuses_when_the_model_folder_is_unusable()
+    {
+        var dir = Directory.CreateTempSubdirectory("photo-safety-");
+        try
+        {
+            var config = Config(("PHOTO_SAFETY_MODEL_DIR", dir.FullName), ("Cloudinary:CloudName", "unit"),
+                ("Cloudinary:ApiKey", "unit"), ("Cloudinary:ApiSecret", "unit"));
+            var services = new ServiceCollection().AddLogging().AddSingleton(config);
+            services.AddPhotoSafety(config);
+            services.AddScoped<IPhotoService, PhotoService>();
+            await using var provider = services.BuildServiceProvider();
+            await using var scope = provider.CreateAsyncScope();
+            var photos = scope.ServiceProvider.GetRequiredService<IPhotoService>();
+
+            await Assert.ThrowsAsync<PhotoCheckUnavailableException>(() => photos.SaveProfilePhotoAsync(Jpeg(), "a.jpg", Guid.NewGuid()));
+            Assert.Equal("not_ready", provider.GetRequiredService<IPhotoSafetyCheck>().State());
+        }
+        finally { dir.Delete(true); }
     }
 
     // Runs when PHOTO_SAFETY_TEST_MODEL_DIR points at an exported model folder (not part of the repository).

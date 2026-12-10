@@ -5,8 +5,8 @@ namespace RentNearBy.Infrastructure.Services.PhotoSafety;
 
 public interface IPhotoSafetyCheck
 {
-    // Returns when the photo may be used (or the check is off). Throws PhotoRejectedException, PhotoCheckUnavailableException
-    // or PhotoBusyException. The stream is left at its start.
+    // Returns when the photo may be used (or the check is off). Throws PhotoRejectedException or
+    // PhotoCheckUnavailableException. The stream is left at its start.
     Task EnsureAllowedAsync(Stream processedJpeg);
     // "off", "ready" or "not_ready" (GET /health).
     string State();
@@ -69,7 +69,11 @@ public sealed class PhotoSafetyCheck : IPhotoSafetyCheck, IDisposable
     public async Task EnsureAllowedAsync(Stream processedJpeg)
     {
         if (!Enabled) return;
-        if (!await _gate.WaitAsync(TimeSpan.FromSeconds(_options.QueueWaitSeconds))) throw new PhotoBusyException();
+        if (!await _gate.WaitAsync(TimeSpan.FromSeconds(_options.QueueWaitSeconds)))
+        {
+            _logger?.LogWarning("photo.safety.queue_full");
+            throw new PhotoCheckUnavailableException("No free photo safety slot.");
+        }
 
         var started = Stopwatch.GetTimestamp();
         var cancel = new CancellationTokenSource(_timeout);
