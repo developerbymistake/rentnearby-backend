@@ -31,8 +31,8 @@ public class ErrorHandlingMiddlewareTests
         { new ArgumentNullException("p", "secret"), 400, "ValidationException", "Invalid request." },
         { new ArgumentOutOfRangeException("year", "secret"), 400, "ValidationException", "Invalid request." },
         { new UnauthorizedAccessException("secret"), 500, "InternalServerError", GenericMessage },
-        { new KeyNotFoundException("gone"), 404, "NotFoundException", "gone" },
-        { new FileNotFoundException("file"), 404, "NotFoundException", "file" },
+        { new KeyNotFoundException("secret key"), 404, "NotFoundException", "Not found." },
+        { new FileNotFoundException("secret /app/keys"), 404, "NotFoundException", "Not found." },
         { new InvalidOperationException("secret"), 500, "InternalServerError", GenericMessage },
         { new Exception("secret"), 500, "InternalServerError", GenericMessage },
     };
@@ -49,7 +49,7 @@ public class ErrorHandlingMiddlewareTests
         Assert.Equal(status, body.Code);
         Assert.NotNull(body.Error);
         Assert.Equal(type, body.Error.Type);
-        if (status is 500 or 400)
+        if (status is 500 or 400 or 404)
         {
             Assert.StartsWith(message + " Ref ", body.Error.Message);
             Assert.DoesNotContain("secret", body.Error.Message);

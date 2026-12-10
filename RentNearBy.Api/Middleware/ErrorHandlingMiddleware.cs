@@ -48,7 +48,8 @@ public class ErrorHandlingMiddleware(RequestDelegate next, ILogger<ErrorHandling
             PhotoCheckUnavailableException => (HttpStatusCode.ServiceUnavailable, PhotoCheckUnavailableException.ErrorType,
                 PhotoCheckUnavailableException.UserMessage),
             ArgumentNullException or ArgumentException => (HttpStatusCode.BadRequest, "ValidationException", $"Invalid request. Ref {id}"),
-            KeyNotFoundException or FileNotFoundException => (HttpStatusCode.NotFound, "NotFoundException", exception.Message),
+            // The exception text can name a server path or a dictionary key; the app shows this message, so only the reference goes out.
+            KeyNotFoundException or FileNotFoundException => (HttpStatusCode.NotFound, "NotFoundException", $"Not found. Ref {id}"),
             _ => (HttpStatusCode.InternalServerError, "InternalServerError",
                 $"An error occurred while processing your request. Ref {id}")
         };
