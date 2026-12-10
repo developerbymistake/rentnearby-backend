@@ -104,6 +104,17 @@ public static class PaymentStates
     };
 }
 
+public static class ExpenseRequestStatuses
+{
+    public const string Waiting = "Waiting";
+    public const string Accepted = "Accepted";
+    public const string Rejected = "Rejected";
+    public const string Withdrawn = "Withdrawn";
+
+    public static readonly IReadOnlyList<string> All = [Waiting, Accepted, Rejected, Withdrawn];
+    public static readonly string SqlList = BuddySql.List(All);
+}
+
 // Kinds stored in UserNotices. Rows hold ids only (actor, trip, ref): never a title, name or text.
 public static class NoticeKinds
 {
@@ -123,6 +134,8 @@ public static class NoticeKinds
     public const string ExpensesChanged = "ExpensesChanged";
     public const string ExpenseAdded = "ExpenseAdded";
     public const string ShareChanged = "ShareChanged";
+    // To the owner, one row per trip: Amount = requests waiting, ActorUserId = the requester (null when more than one).
+    public const string ExpenseRequests = "ExpenseRequests";
     // TripId is the entity slot: NoTrip, or the festival id for FestivalReminder.
     public const string StayEditApproved = "StayEditApproved";
     public const string StayEditRejected = "StayEditRejected";
@@ -165,7 +178,7 @@ public static class NoticeKinds
         PaymentSaidPaid, SettleReminder, PaymentNotReceived, ExpensesChanged, ExpenseAdded, ShareChanged,
         StayEditApproved, StayEditRejected, FestivalReminder, PlanLimitsChanged, PlansStarting,
         JoinRequest, JoinAccepted, JoinDeclined, NearbyPosted, ProfileViewsDaily, FriendReqWaiting, JoinSeatsFull,
-        FriendPosted,
+        FriendPosted, ExpenseRequests,
     ];
     public static readonly IReadOnlyList<string> WithAmount = [PaymentSaidPaid, SettleReminder, PaymentNotReceived, ExpenseAdded, ShareChanged];
     // Rows that go with the outing kinds when a person stops being a member (removed, blocked, left): OutingNotices.GoneKinds.

@@ -40,6 +40,9 @@ public sealed class BuddyLiveHints(IHubContext<ChatHub> hub, LiveHintGate gate, 
     public Task TripExpensesChangedAsync(Guid tripId, long balancesVersion, IReadOnlyCollection<Guid> userIds)
         => ToUsers(userIds, TripExpensesChanged, new { tripId, balancesVersion });
 
+    public Task TripExpenseRequestsChangedAsync(Guid tripId, IReadOnlyCollection<Guid> userIds)
+        => ToUsers(userIds, TripExpensesChanged, new { tripId });
+
     public Task PlanChangedAsync(Guid? tripId, string scope, IReadOnlyCollection<Guid> userIds)
         => ToUsers(userIds, OutingLive.Event, new PlanChangedDto { TripId = tripId, Scope = scope });
 

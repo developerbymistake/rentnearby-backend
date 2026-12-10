@@ -114,6 +114,57 @@ public static class TripExpenseHandlers
         return Answer(await reader.SummaryAsync(tripId, me, ct));
     }
 
+    public static async Task<IResult> Requests(
+        Guid tripId, ClaimsPrincipal principal, TripExpenseService service, IRateLimitService limiter, HttpContext http, CancellationToken ct)
+    {
+        if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
+        if (await BuddyHttp.ReadLimitAsync(limiter, http, BuddyRateLimitKeys.ExpenseRead(me)) is { } limited) return limited;
+        return Answer(await service.ListRequestsAsync(tripId, me, ct));
+    }
+
+    public static async Task<IResult> SubmitRequest(
+        Guid tripId, Guid requestId, SaveExpenseRequestBodyDto body, ClaimsPrincipal principal, TripExpenseService service,
+        IRateLimitService limiter, HttpContext http, CancellationToken ct)
+    {
+        if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
+        if (requestId == Guid.Empty || body.OpId == Guid.Empty) return BuddyHttp.Error(BuddyErrorTypes.BadRequest);
+        return await BuddyHttp.ActionLimitAsync(limiter, http, BuddyRateLimitKeys.ExpenseWrite(me), async () =>
+        {
+            var result = await service.SubmitRequestAsync(tripId, requestId, me, body, ct);
+            if (result.IsOk && result.Created)
+                return CreatedResponse(result.Value, $"/api/v1/trips/{tripId}/expense-requests/{requestId}");
+            return Answer(result);
+        });
+    }
+
+    public static async Task<IResult> AcceptRequest(
+        Guid tripId, Guid requestId, AcceptExpenseRequestDto body, ClaimsPrincipal principal, TripExpenseService service,
+        IRateLimitService limiter, HttpContext http, CancellationToken ct)
+    {
+        if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
+        if (body.OpId == Guid.Empty) return BuddyHttp.Error(BuddyErrorTypes.BadRequest);
+        return await BuddyHttp.ActionLimitAsync(limiter, http, BuddyRateLimitKeys.ExpenseWrite(me),
+            async () => Answer(await service.AcceptRequestAsync(tripId, requestId, me, body.OpId, ct)));
+    }
+
+    public static async Task<IResult> RejectRequest(
+        Guid tripId, Guid requestId, RejectExpenseRequestDto body, ClaimsPrincipal principal, TripExpenseService service,
+        IRateLimitService limiter, HttpContext http, CancellationToken ct)
+    {
+        if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
+        return await BuddyHttp.ActionLimitAsync(limiter, http, BuddyRateLimitKeys.ExpenseWrite(me),
+            async () => Answer(await service.RejectRequestAsync(tripId, requestId, me, body.Reason, ct)));
+    }
+
+    public static async Task<IResult> WithdrawRequest(
+        Guid tripId, Guid requestId, ClaimsPrincipal principal, TripExpenseService service, IRateLimitService limiter, HttpContext http,
+        CancellationToken ct)
+    {
+        if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
+        return await BuddyHttp.ActionLimitAsync(limiter, http, BuddyRateLimitKeys.ExpenseWrite(me),
+            async () => Answer(await service.WithdrawRequestAsync(tripId, requestId, me, ct)));
+    }
+
     private static IResult Answer<T>(ExpenseResult<T> result)
     {
         if (result.IsOk) return OkResponse(result.Value);

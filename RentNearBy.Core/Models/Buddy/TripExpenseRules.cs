@@ -1,5 +1,6 @@
 using System.Text.Json;
 using RentNearBy.Core.DTOs.Buddy;
+using RentNearBy.Core.Entities.Buddy;
 
 namespace RentNearBy.Core.Models.Buddy;
 
@@ -31,6 +32,20 @@ public static class TripExpenseRules
         return Math.Clamp(day, 1, Math.Max(1, dayCount));
     }
 
+    // Expenses and expense requests open on the start day; a plan without a start date stays closed.
+    public static bool IsOpen(DateOnly? startDate, DateOnly todayIst) => startDate is { } start && todayIst >= start;
+
+    public static bool SimilarTitle(string a, string b)
+    {
+        static string Norm(string s) => string.Join(' ', s.ToLowerInvariant().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        var x = Norm(a);
+        var y = Norm(b);
+        return x.Length > 0 && y.Length > 0 && (x.Contains(y, StringComparison.Ordinal) || y.Contains(x, StringComparison.Ordinal));
+    }
+
+    public static ExpenseMatchDto? FindDuplicate(int dayNumber, int amount, string title, IEnumerable<ExpenseMatchDto> others)
+        => others.FirstOrDefault(o => o.DayNumber == dayNumber && o.Amount == amount && SimilarTitle(o.Title, title));
+
     public static bool TripEnded(DateOnly? endDate, DateOnly todayIst) => endDate is not null && todayIst > endDate.Value;
 
     public static DateOnly? ClosesOn(DateOnly? endDate, DateTime? completedAt)
@@ -49,6 +64,9 @@ public static class TripExpenseRules
     public static DateOnly? DateOf(DateOnly? startDate, int dayNumber) => startDate?.AddDays(dayNumber - 1);
 
     public static int MaxDay(int dayCount) => Math.Max(1, dayCount);
+
+    public static int DayShift(DateOnly? oldStart, DateOnly? newStart)
+        => oldStart is { } o && newStart is { } n ? n.DayNumber - o.DayNumber : 0;
 
     // Start to leaving day, both counted (an event: 1); 0 without both dates (rough plan).
     public static int DayCount(DateOnly? startDate, DateOnly? endDate)
@@ -123,6 +141,18 @@ public static class TripExpenseRules
         if (sharers.Count > BuddyLimits.MaxSharers) return SplitOutcome.Fail(BuddyErrorTypes.TooManySharers);
         var split = TripExpenseEngine.EqualSplit(input.Amount, canonical, sharers, input.PaidByUserId);
         return new SplitOutcome(split.Shares, split.LeftoverUserId, null);
+    }
+
+    public static bool SameRequest(TripExpenseRequest stored, CleanExpenseInput input)
+    {
+        if (stored.Status != ExpenseRequestStatuses.Waiting || stored.Amount != input.Amount || stored.Title != input.Title
+            || stored.Category != input.Category || stored.DayNumber != input.DayNumber || stored.SplitMode != input.SplitMode
+            || stored.Note != input.Note) return false;
+        var shares = ParseShares(stored.SharesJson);
+        if (input.SplitMode == SplitModes.Custom)
+            return SameShares(shares.Where(s => s.Share > 0).ToList(), input.Shares.Where(s => s.Share > 0).ToList());
+        if (input.Sharers.Count == 0) return input.SplitMode == SplitModes.AllTravellers;
+        return shares.Select(s => s.UserId).ToHashSet().SetEquals(input.Sharers);
     }
 
     public static ExpenseFacts Facts(CleanExpenseInput input, SplitOutcome split) => new(

@@ -27,6 +27,7 @@ public static class NoticeRoutes
             NoticeKinds.JoinRequest => new(OutingRoutes.Outing, Args(("tripId", refId?.ToString() ?? string.Empty), ("openRequests", "true"))),
             NoticeKinds.JoinDeclined or NoticeKinds.MemberRemoved or NoticeKinds.PlanDeleted or NoticeKinds.PlanHidden
                 => new(OutingRoutes.MyOutings, Args()),
+            NoticeKinds.ExpenseRequests => new(UserNotificationRoutes.TripExpenseRequests, Args(("tripId", trip))),
             NoticeKinds.PaymentSaidPaid => new(UserNotificationRoutes.TripExpenses, Args(("tripId", trip), ("tab", "balances"))),
             NoticeKinds.SettleReminder or NoticeKinds.PaymentNotReceived or NoticeKinds.ExpensesChanged
                 or NoticeKinds.ExpenseAdded or NoticeKinds.ShareChanged

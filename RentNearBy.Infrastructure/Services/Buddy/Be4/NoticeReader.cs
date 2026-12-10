@@ -188,7 +188,7 @@ public sealed class NoticeReader(ApplicationDbContext db, IPaymentFeatureReader?
             ActorUserId = r.ActorUserId,
             ActorName = r.ActorName,
             RefId = isJoin ? r.TripId : r.RefId,
-            Amount = r.Amount,
+            Amount = r.Kind == NoticeKinds.ExpenseRequests ? null : r.Amount,
             ActorPhotoUrl = CloudinaryThumb.Apply(r.ActorPhotoUrl, CloudinaryThumb.PersonFace),
             ActorUsername = r.ActorUsername,
             Preview = r.Preview,
@@ -196,7 +196,7 @@ public sealed class NoticeReader(ApplicationDbContext db, IPaymentFeatureReader?
             RefDateFrom = r.RefDateFrom,
             RefDateTo = r.RefDateTo,
             Travellers = r.Travellers,
-            Count = r.Count,
+            Count = r.Kind == NoticeKinds.ExpenseRequests ? r.Amount ?? r.Count : r.Count,
             CreatedAt = DateTime.SpecifyKind(r.CreatedAt, DateTimeKind.Utc),
             UpdatedAt = DateTime.SpecifyKind(r.UpdatedAt, DateTimeKind.Utc),
             IsRead = r.ReadAt != null,
@@ -286,13 +286,13 @@ public sealed class NoticeReader(ApplicationDbContext db, IPaymentFeatureReader?
         Kind = r.Kind,
         Actor = r.HasActor ? OutingPeople.Lite(r, todayIst, paymentOn) : null,
         TripId = r.Kind == NoticeKinds.JoinRequest ? r.RefId
-            : NoticeKinds.Outing.Contains(r.Kind) && r.Slot != NoticeKinds.NoTrip ? r.Slot : null,
+            : (NoticeKinds.Outing.Contains(r.Kind) || r.Kind == NoticeKinds.ExpenseRequests) && r.Slot != NoticeKinds.NoTrip ? r.Slot : null,
         TripTitle = r.TripTitle,
         TripKind = r.TripKind is { } kind ? OutingKinds.ToWire(kind) : null,
         PlaceName = r.PlaceName,
         CreatedAt = DateTime.SpecifyKind(r.UpdatedAt, DateTimeKind.Utc),
         Read = r.ReadAt != null,
-        Count = r.Kind is NoticeKinds.ProfileViewsDaily or NoticeKinds.FriendReqWaiting ? r.Amount : null,
+        Count = r.Kind is NoticeKinds.ProfileViewsDaily or NoticeKinds.FriendReqWaiting or NoticeKinds.ExpenseRequests ? r.Amount : null,
     };
 
     internal sealed class TabRow : OutingPersonCols

@@ -19,6 +19,8 @@ public static class BuddyLimits
     public const int MaxSharers = 51;
     public const int TitleMax = 60;
     public const int NoteMax = 200;
+    public const int MaxWaitingRequests = 3;
+    public const int RejectReasonMax = 120;
     public const int ReportNoteMax = 200;
     public const int ShareWithMaxItems = 50;
     public const int FrozenAfterTripEndDays = 30;

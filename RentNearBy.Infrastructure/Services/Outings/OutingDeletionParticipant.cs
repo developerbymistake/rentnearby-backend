@@ -91,6 +91,7 @@ public sealed class OutingDeletionParticipant(
         if (left.Count == 0) return;
         var trips = left.Select(l => l.TripId).ToList();
         await seats.GiveBackEachAsync(trips, ct);
+        await ExpenseRequestCleanup.DropForMemberAsync(db, userId, trips, ct);
         await groupChat.OnMemberGoneFromAsync(userId, trips, ct);
         await outingNotices.NeutraliseEachAsync(userId, trips, ct);
         if (afterCommit is null) return;
@@ -108,6 +109,7 @@ public sealed class OutingDeletionParticipant(
         await db.Database.ExecuteSqlRawAsync(RequestsSql, [FriendDb.Uuids("trips", owned)], ct);
         await db.Database.ExecuteSqlRawAsync(TombstoneSql, [FriendDb.Uuids("trips", owned)], ct);
         await groupChat.OnOutingsDeletedAsync(owned, ct);
+        await ExpenseRequestCleanup.DropForTripsAsync(db, owned, ct);
         await outingNotices.NeutraliseEachAsync(null, owned, ct);
         if (members.Count == 0) return;
         await notices.UpsertAsync(members.Select(m => new NoticeUpsert(m.UserId, NoticeKinds.PlanDeleted, m.TripId, null)).ToList(), ct);

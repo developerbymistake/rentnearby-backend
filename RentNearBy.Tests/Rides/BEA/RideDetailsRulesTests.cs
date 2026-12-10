@@ -239,9 +239,9 @@ public class RideDetailsRulesTests
     }
 
     [Fact]
-    public void Plan_and_event_carry_no_meeting_point()
+    public void A_plan_carries_no_meeting_point()
     {
-        foreach (var kind in new[] { OutingKinds.Plan, OutingKinds.Event })
+        foreach (var kind in new[] { OutingKinds.Plan })
         {
             var r = RideRow();
             r.Kind = kind;

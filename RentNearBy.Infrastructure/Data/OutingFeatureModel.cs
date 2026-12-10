@@ -53,7 +53,8 @@ public static class OutingFeatureModel
                     + $" AND \"WindowMonths\" BETWEEN {OutingLimits.WindowMonthsMin} AND {OutingLimits.WindowMonthsMax} AND \"WindowUntil\" IS NOT NULL)))");
                 t.HasCheckConstraint("ck_trips_event",
                     $"\"Kind\" <> '{E}' OR (\"EventAt\" IS NOT NULL AND \"PlaceName\" IS NOT NULL AND \"PlaceLatitude\" IS NOT NULL AND \"PlaceLongitude\" IS NOT NULL"
-                    + " AND \"DateMode\" IS NULL AND \"StartDate\" IS NOT NULL AND \"EndDate\" = \"StartDate\" AND \"WindowMonths\" IS NULL AND \"WindowUntil\" IS NULL)");
+                    + " AND \"DateMode\" IS NULL AND \"StartDate\" IS NOT NULL AND \"EndDate\" = \"StartDate\" AND \"WindowMonths\" IS NULL AND \"WindowUntil\" IS NULL"
+                    + " AND \"MeetName\" IS NOT NULL AND \"MeetLandmark\" IS NOT NULL AND \"MeetLatitude\" IS NOT NULL AND \"MeetLongitude\" IS NOT NULL)");
                 t.HasCheckConstraint("ck_trips_ride",
                     $"\"Kind\" <> '{Rd}' OR (\"EventAt\" IS NOT NULL AND \"DateMode\" IS NULL AND \"StartDate\" IS NOT NULL AND \"EndDate\" = \"StartDate\""
                     + " AND \"WindowMonths\" IS NULL AND \"WindowUntil\" IS NULL"
@@ -62,7 +63,7 @@ public static class OutingFeatureModel
                     + " OR (\"PlaceName\" IS NOT NULL AND \"PlaceLatitude\" IS NOT NULL AND \"PlaceLongitude\" IS NOT NULL"
                     + $" AND \"PlaceRef\" IS NOT NULL AND starts_with(\"PlaceRef\", '{OutingFields.SpotRefPrefix}'))))");
                 t.HasCheckConstraint("ck_trips_meet",
-                    $"\"Kind\" = '{Rd}' OR (\"MeetName\" IS NULL AND \"MeetDetail\" IS NULL AND \"MeetLandmark\" IS NULL AND \"MeetLatitude\" IS NULL AND \"MeetLongitude\" IS NULL)");
+                    $"\"Kind\" IN ('{E}', '{Rd}') OR (\"MeetName\" IS NULL AND \"MeetDetail\" IS NULL AND \"MeetLandmark\" IS NULL AND \"MeetLatitude\" IS NULL AND \"MeetLongitude\" IS NULL)");
                 t.HasCheckConstraint("ck_trips_coords",
                     "\"CityLatitude\" BETWEEN -90 AND 90 AND \"CityLongitude\" BETWEEN -180 AND 180"
                     + " AND (\"PlaceLatitude\" IS NULL OR \"PlaceLatitude\" BETWEEN -90 AND 90)"

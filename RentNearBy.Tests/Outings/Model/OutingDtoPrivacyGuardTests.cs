@@ -145,7 +145,7 @@ public class OutingDtoPrivacyGuardTests
             Sorted("ClientTripId", "Kind", "Title", "About", "Seats", "JoinGender", "Visibility", "CityKey", "When", "EventAt", "DevicePoint", "SpotId", "Meet"),
             Names(typeof(CreateTripRequest)));
         Assert.Equal(Sorted("Name", "Detail", "Landmark", "Latitude", "Longitude"), Names(typeof(MeetPointRequest)));
-        Assert.Equal(Sorted("District", "Items"), Names(typeof(DistrictCitiesDto)));
+        Assert.Equal(Sorted("District", "DistrictId", "Items"), Names(typeof(DistrictCitiesDto)));
         Assert.Equal(Sorted("When", "Adults", "Children", "Version"), Names(typeof(TravelRequest)));
         Assert.Equal(Sorted("Available", "WithinGuard", "City"), Names(typeof(NearestCityDto)));
     }
@@ -164,7 +164,8 @@ public class OutingDtoPrivacyGuardTests
             .Concat([typeof(TravellerProfileDto), typeof(ProfileViewsDto), typeof(ProfileViewItemDto), typeof(SocialMeCountsDto), typeof(SocialLimitsDto)]);
         foreach (var type in types)
             foreach (var name in type.GetProperties().Select(p => p.Name))
-                Assert.False(banned.Contains(name), $"{type.Name}.{name}");
+                // The caller's own district of a point he sent: the create screen checks the pin of an event against it.
+                Assert.False(banned.Contains(name) && !(type == typeof(DistrictCitiesDto) && name == "DistrictId"), $"{type.Name}.{name}");
     }
 
     [Fact]

@@ -186,6 +186,8 @@ public class OutingCoreIntegrationTests(TestDatabase db) : IntegrationTestBase(d
             ClientTripId = Guid.NewGuid(), Kind = OutingKinds.WireEvent, Title = "Sunset at the boat club", Seats = 4,
             JoinGender = JoinGenders.Anyone, Visibility = OutingVisibilities.WirePublic, EventAt = DateTimeOffset.UtcNow.AddDays(2),
             CityKey = FakeCityCatalog.Almora, DevicePoint = new DevicePointRequest { Latitude = 29.3919, Longitude = 79.4542 },
+            About = "Evening by the lake.",
+            Meet = new MeetPointRequest { Name = "Boat Club gate", Landmark = "Near the temple", Latitude = 29.3919, Longitude = 79.4542 },
         };
         Assert.Equal(SocialErrorTypes.PlaceOutsideCity, (await h.Service.CreateAsync(owner, head, body)).ErrorType);
 

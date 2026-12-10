@@ -7,6 +7,9 @@ public interface IBuddyLiveHints
 
     Task TripExpensesChangedAsync(Guid tripId, long balancesVersion, IReadOnlyCollection<Guid> userIds);
 
+    // An expense request changed: the same event without balancesVersion (the ledger did not move), so the app always refetches.
+    Task TripExpenseRequestsChangedAsync(Guid tripId, IReadOnlyCollection<Guid> userIds);
+
     // PlanChanged {tripId, scope} to the named users: a trip scope (requests, members) or, with tripId null, a user scope
     // (OutingLive.Friends, FriendRequests, Limits). Not coalesced: each one names a change those few users must not miss.
     Task PlanChangedAsync(Guid? tripId, string scope, IReadOnlyCollection<Guid> userIds);

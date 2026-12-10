@@ -49,12 +49,12 @@ public class SocialRouteGuardTests
     ];
 
     [Fact]
-    public void Seeker_lists_hold_27_social_routes_and_the_gate_total_is_136()
+    public void Seeker_lists_hold_27_social_routes_and_the_gate_total_is_141()
     {
         Assert.Equal(22, SeekerOnly.SeekerRouteTable.Social.Length);
         Assert.Equal(27, Seeker.Count(IsSocial));
         // GET /trips/next-up (the Home card, trip reminders 2026-12-04) is the 126th; the chat sync and telemetry routes (2026-12-06) make 127; the traveller photos list and batch (2026-12-09) make 129; the official chat (2026-12-09) adds read, mute and the page: 132; the photo check adds status, sessions, frames and checks (2026-12-09): 136.
-        Assert.Equal(136, Seeker.Length);
+        Assert.Equal(141, Seeker.Length);
         foreach (var key in ExploreRoutes)
         {
             Assert.Contains(key, Seeker);

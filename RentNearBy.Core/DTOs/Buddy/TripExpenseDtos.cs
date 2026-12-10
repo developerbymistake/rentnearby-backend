@@ -83,6 +83,8 @@ public class ExpenseDetailDto
     public DateTime UpdatedAt { get; set; }
     public bool Deleted { get; set; }
     public List<ExpenseShareDto> Shares { get; set; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? AddedByUserId { get; set; }
 }
 
 public class SaveExpenseResponseDto
@@ -186,6 +188,8 @@ public class ExpenseListItemDto
     public Guid? LinkId { get; set; }
     public bool BookingCancelled { get; set; }
     public DateTime CreatedAt { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? AddedByUserId { get; set; }
 }
 
 // Header fields are null on a cursor page (only items and nextCursor are sent).
@@ -213,6 +217,9 @@ public class ExpenseListDto
     public LatePromptDto? LatePrompt { get; set; }
     public List<ExpenseListItemDto> Items { get; set; } = [];
     public string? NextCursor { get; set; }
+    public bool IsOpen { get; set; }
+    public bool CanRequest { get; set; }
+    public int RequestCount { get; set; }
 }
 
 // E4
@@ -382,4 +389,70 @@ public sealed class ExpenseResult<T>
 
     public static ExpenseResult<T> Ok(T value, bool created = false) => new() { Value = value, Created = created };
     public static ExpenseResult<T> Fail(string error, object? data = null) => new() { Error = error, ErrorData = data };
+}
+
+// PUT /trips/{tripId}/expense-requests/{id}. The payer is always the caller.
+public class SaveExpenseRequestBodyDto
+{
+    public Guid OpId { get; set; }
+    public int Amount { get; set; }
+    public string? Title { get; set; }
+    public string? Category { get; set; }
+    public int DayNumber { get; set; }
+    public string? SplitMode { get; set; }
+    public List<Guid>? Sharers { get; set; }
+    public List<ExpenseShareDto>? Shares { get; set; }
+    public string? Note { get; set; }
+    public bool AllowDuplicate { get; set; }
+}
+
+public class AcceptExpenseRequestDto
+{
+    public Guid OpId { get; set; }
+}
+
+public class RejectExpenseRequestDto
+{
+    public string? Reason { get; set; }
+}
+
+public class ExpenseMatchDto
+{
+    public string Title { get; set; } = string.Empty;
+    public int Amount { get; set; }
+    public int DayNumber { get; set; }
+    public Guid PaidByUserId { get; set; }
+}
+
+public class DuplicateExpenseDto
+{
+    public ExpenseMatchDto Match { get; set; } = new();
+}
+
+public class ExpenseRequestListDto
+{
+    public Guid TripId { get; set; }
+    public string TripTitle { get; set; } = string.Empty;
+    public string OwnerName { get; set; } = string.Empty;
+    public bool IsOwner { get; set; }
+    public List<ExpenseRequestItemDto> Items { get; set; } = [];
+}
+
+public class ExpenseRequestItemDto
+{
+    public Guid Id { get; set; }
+    public Guid RequesterId { get; set; }
+    public string RequesterName { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+    public string Category { get; set; } = string.Empty;
+    public int Amount { get; set; }
+    public int DayNumber { get; set; }
+    public int SharedBy { get; set; }
+    public string Status { get; set; } = string.Empty;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Reason { get; set; }
+    public bool PossibleDuplicate { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ExpenseMatchDto? Duplicate { get; set; }
+    public DateTime CreatedAt { get; set; }
 }

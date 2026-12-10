@@ -149,9 +149,14 @@ public static class SeekerRouteTable
         "POST /api/v1/trips/{id:guid}/leave",
     ];
 
-    // 10 routes
+    // 15 routes
     public static readonly string[] Expenses =
     [
+        "GET /api/v1/trips/{tripId:guid}/expense-requests",
+        "PUT /api/v1/trips/{tripId:guid}/expense-requests/{requestId:guid}",
+        "POST /api/v1/trips/{tripId:guid}/expense-requests/{requestId:guid}/accept",
+        "POST /api/v1/trips/{tripId:guid}/expense-requests/{requestId:guid}/reject",
+        "DELETE /api/v1/trips/{tripId:guid}/expense-requests/{requestId:guid}",
         "GET /api/v1/trips/{tripId:guid}/expenses",
         "GET /api/v1/trips/{tripId:guid}/expenses/summary",
         "POST /api/v1/trips/{tripId:guid}/expenses/suggestions/skip",

@@ -34,6 +34,7 @@ public static class UserNotificationRoutes
     public const string TripTravellers = "/trip-travellers";
     public const string TripView = "/trip-view";
     public const string TripExpenses = "/trip-expenses";
+    public const string TripExpenseRequests = "/trip-expense-requests";
 
     // Owner roles (AU-15). /my-taxi with { section: "routes" } and /main with { tab: "home" } reuse existing route names.
     public const string StayCalendar = "/stay-calendar";

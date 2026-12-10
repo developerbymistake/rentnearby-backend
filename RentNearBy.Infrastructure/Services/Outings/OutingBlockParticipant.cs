@@ -46,6 +46,7 @@ public sealed class OutingBlockParticipant(
                 FriendDb.Uuid("trip", r.TripId), FriendDb.Uuid("user", r.UserId), FriendDb.Text("status", status)).ToListAsync(ct)).FirstOrDefault();
             if (via is null) continue;
             await seats.GiveBackAsync(r.TripId, ct);
+            await ExpenseRequestCleanup.DropForMemberAsync(db, r.UserId, [r.TripId], ct);
             if (r.ByOwner && via == TripJoinedVia.Link)
                 await OutingInviteLinkService.RotateAfterRemoveAsync(db, r.TripId, ct);
             await groupChat.OnMemberGoneAsync(r.TripId, r.UserId, r.ByOwner ? ChatLockReasons.Removed : ChatLockReasons.Left, ct);

@@ -71,7 +71,7 @@ internal static class Be3Sql
 
     public static ExpenseDetailDto Detail(
         Guid tripId, Guid id, ExpenseFacts f, int version, int editedTimes, DateTime createdAt, DateTime updatedAt, bool deleted,
-        ExpenseLinkDto? link, DateOnly? startDate, IReadOnlyList<Guid> canonical) => new()
+        ExpenseLinkDto? link, DateOnly? startDate, IReadOnlyList<Guid> canonical, Guid? addedBy = null) => new()
     {
         Id = id,
         TripId = tripId,
@@ -90,6 +90,7 @@ internal static class Be3Sql
         CreatedAt = createdAt,
         UpdatedAt = updatedAt,
         Deleted = deleted,
+        AddedByUserId = addedBy,
         Shares = TripExpenseRules.ShareDtos(f.Shares, canonical),
     };
 

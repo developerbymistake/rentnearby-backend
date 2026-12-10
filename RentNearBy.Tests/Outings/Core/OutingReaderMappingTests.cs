@@ -214,11 +214,17 @@ public class OutingReaderMappingTests
     }
 
     [Fact]
-    public void Event_page_point_is_the_venue_and_place_line_is_set()
+    public void Event_page_point_is_the_pin_and_place_line_is_set()
     {
         var r = Row(kind: OutingKinds.Event);
+        r.MeetName = "Boat Club gate";
+        r.MeetLandmark = "Near the temple";
+        r.MeetLatitude = 29.3911;
+        r.MeetLongitude = 79.4622;
         var page = OutingReader.ToPage(r, Access(r), Now, Base, null);
-        Assert.Equal(29.3803, page.Point.Latitude);
+        Assert.Equal(29.3911, page.Point.Latitude);
+        Assert.Equal("Boat Club gate", page.Meet!.Name);
+        Assert.Null(page.MeetName);
         Assert.Equal("Tallital Boat Club", page.Place!.Name);
     }
 

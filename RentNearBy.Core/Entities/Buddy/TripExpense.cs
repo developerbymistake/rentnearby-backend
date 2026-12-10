@@ -23,4 +23,6 @@ public class TripExpense
     public DateTime UpdatedAt { get; set; }
     public DateTime? DeletedAt { get; set; }
     public Guid? DeletedByUserId { get; set; }
+    // The member whose accepted request created this expense.
+    public Guid? RequestedByUserId { get; set; }
 }

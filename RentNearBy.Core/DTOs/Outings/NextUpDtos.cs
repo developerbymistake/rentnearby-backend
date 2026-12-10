@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 namespace RentNearBy.Core.DTOs.Outings;
 
 // GET /trips/next-up, the Home card: the caller's plans and events that start within 15 days, run now, or ended with money
-// open. At most 5. A member is absent from the JSON when it does not apply.
+// open. At most 2. A member is absent from the JSON when it does not apply.
 public class NextUpDto
 {
     // The IST day the answer was built on.
@@ -34,6 +34,10 @@ public class NextUpItemDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? TotalDays { get; set; }
     public int GoingCount { get; set; }
+    public string Visibility { get; set; } = string.Empty;
+    public IReadOnlyList<NextUpPersonDto> Going { get; set; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Former { get; set; }
 
     // Owner only, and never on an ended row. Nobody sees another person's stay or taxi.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -48,6 +52,14 @@ public class NextUpItemDto
     // Ended rows only.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TripMoneyStateDto? Money { get; set; }
+}
+
+public class NextUpPersonDto
+{
+    public Guid UserId { get; set; }
+    public string Initial { get; set; } = string.Empty;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PhotoUrl { get; set; }
 }
 
 // state: none | asked | offered | booked; source: request | enquiry.

@@ -44,6 +44,7 @@ public class OutingLockRulesTests
     [Theory]
     [InlineData("/api/v1/trips/{tripId:guid}/expenses/{expenseId:guid}", true)]
     [InlineData("/api/v1/trips/{tripId:guid}/expenses/share-with", true)]
+    [InlineData("/api/v1/trips/{tripId:guid}/expense-requests/{requestId:guid}/accept", true)]
     [InlineData("/api/v1/trips/{tripId:guid}/complete", true)]
     [InlineData("/api/v1/trips/{tripId:guid}/mute", true)]
     [InlineData("/api/v1/trips/{tripId:guid}/problems", true)]

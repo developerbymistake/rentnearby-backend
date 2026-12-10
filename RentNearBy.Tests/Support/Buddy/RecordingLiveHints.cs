@@ -6,6 +6,7 @@ public sealed class RecordingLiveHints : IBuddyLiveHints
 {
     public List<(Guid TripId, IReadOnlyCollection<Guid> UserIds)> TripViewChanged { get; } = [];
     public List<(Guid TripId, long BalancesVersion, IReadOnlyCollection<Guid> UserIds)> TripExpensesChanged { get; } = [];
+    public List<(Guid TripId, IReadOnlyCollection<Guid> UserIds)> TripExpenseRequestsChanged { get; } = [];
     public List<(Guid? TripId, string Scope, IReadOnlyCollection<Guid> UserIds)> PlanChanged { get; } = [];
     public List<(Guid TripId, string Scope)> PlanWatchers { get; } = [];
     public List<(string Scope, IReadOnlyCollection<Guid> UserIds)> SocialChanged { get; } = [];
@@ -19,6 +20,12 @@ public sealed class RecordingLiveHints : IBuddyLiveHints
     public Task TripExpensesChangedAsync(Guid tripId, long balancesVersion, IReadOnlyCollection<Guid> userIds)
     {
         TripExpensesChanged.Add((tripId, balancesVersion, userIds.ToList()));
+        return Task.CompletedTask;
+    }
+
+    public Task TripExpenseRequestsChangedAsync(Guid tripId, IReadOnlyCollection<Guid> userIds)
+    {
+        TripExpenseRequestsChanged.Add((tripId, userIds.ToList()));
         return Task.CompletedTask;
     }
 

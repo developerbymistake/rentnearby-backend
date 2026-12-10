@@ -246,7 +246,7 @@ public class TripArrangeRulesTests
     };
 
     [Fact]
-    public void Home_order_is_running_upcoming_ended_and_at_most_five()
+    public void Home_order_is_running_upcoming_ended_and_at_most_two()
     {
         var ranOld = Item(NextUpPhases.Running, -2, 1);
         var ranNew = Item(NextUpPhases.Running, -1, 1);
@@ -257,7 +257,8 @@ public class TripArrangeRulesTests
         var endedNew = Item(NextUpPhases.Ended, -5, -2);
 
         var ordered = NextUpRules.Order([endedOld, later, soonLate, ranNew, endedNew, soonEarly, ranOld]);
-        Assert.Equal([ranOld.TripId, ranNew.TripId, soonEarly.TripId, soonLate.TripId, later.TripId], ordered.Select(i => i.TripId));
+        Assert.Equal([ranOld.TripId, ranNew.TripId], ordered.Select(i => i.TripId));
+        Assert.Equal([soonEarly.TripId, soonLate.TripId], NextUpRules.Order([endedOld, later, soonLate, soonEarly]).Select(i => i.TripId));
         Assert.Equal([endedNew.TripId, endedOld.TripId], NextUpRules.Order([endedOld, endedNew]).Select(i => i.TripId));
     }
 

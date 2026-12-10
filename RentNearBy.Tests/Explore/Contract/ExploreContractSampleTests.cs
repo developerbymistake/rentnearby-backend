@@ -238,6 +238,17 @@ public class ExploreContractSampleTests
         Assert.Equal(Sorted("FriendExploreDto", "NearPeopleDto", "PeopleGoingDto", "PersonCardDto", "PersonGoingDto"), inNamespace.Select(t => t.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray());
     }
 
+    // next_up.json is a shape sample, not a real feed: one row of each kind and phase (so it holds more than
+    // NextUpRules.MaxItems), but every visibility must be a value the server really sends.
+    [Fact]
+    public void NextUpSample_UsesOnlyRealVisibilityValues()
+    {
+        var items = JsonNode.Parse(Text("next_up.json"))!["items"]!.AsArray();
+        var wire = new[] { OutingVisibilities.Public, OutingVisibilities.Friends, OutingVisibilities.InviteOnly }
+            .Select(OutingVisibilities.ToWire).ToArray();
+        Assert.All(items, i => Assert.Contains((string)i!["visibility"]!, wire));
+    }
+
     // No sample of a person carries a contact, a birth field, a coordinate, a distance or a district of that person.
     [Fact]
     public void NoSample_CarriesContactBirthPlaceOrDistance()

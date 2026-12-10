@@ -40,6 +40,9 @@ public sealed class CreateTripRequestValidator : AbstractValidator<CreateTripReq
             RuleFor(r => r.DevicePoint).Null().WithErrorCode(OutingFields.FieldDevicePoint);
             RuleFor(r => r.EventAt).NotNull().WithErrorCode(OutingFields.FieldEventAt);
             RuleFor(r => r.CityKey).NotNull().WithErrorCode(OutingFields.FieldCityKey).GreaterThan(0).WithErrorCode(OutingFields.FieldCityKey);
+        });
+        When(r => r.Kind is OutingKinds.WireEvent or OutingKinds.WireRide, () =>
+        {
             RuleFor(r => r.Meet).NotNull().WithErrorCode(OutingFields.FieldMeet);
             RuleFor(r => r.Meet!).Must(m => OutingFields.IsValidMeetPoint(m.Latitude, m.Longitude))
                 .When(r => r.Meet is not null).WithErrorCode(OutingFields.FieldMeet);
@@ -48,7 +51,7 @@ public sealed class CreateTripRequestValidator : AbstractValidator<CreateTripReq
             RuleFor(r => r.Meet!.Landmark).NotEmpty().WithErrorCode(OutingFields.FieldMeetLandmark).MaximumLength(OutingLimits.MeetLandmarkMax * 4)
                 .When(r => r.Meet is not null).WithErrorCode(OutingFields.FieldMeetLandmark);
         });
-        RuleFor(r => r.Meet).Null().When(r => r.Kind != OutingKinds.WireRide).WithErrorCode(OutingFields.FieldMeet);
+        RuleFor(r => r.Meet).Null().When(r => r.Kind == OutingKinds.WirePlan).WithErrorCode(OutingFields.FieldMeet);
     }
 }
 

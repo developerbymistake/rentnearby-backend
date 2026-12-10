@@ -13,7 +13,7 @@ using RentNearBy.Infrastructure.Data;
 namespace RentNearBy.Infrastructure.Migrations
 {
     [DbContext(typeof(ApplicationDbContext))]
-    [Migration("20261209180805_InitialCreate")]
+    [Migration("20261210075246_InitialCreate")]
     partial class InitialCreate
     {
         /// <inheritdoc />
@@ -432,6 +432,9 @@ namespace RentNearBy.Infrastructure.Migrations
                     b.Property<Guid>("PaidByUserId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("RequestedByUserId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("SplitMode")
                         .IsRequired()
                         .HasMaxLength(6)
@@ -484,6 +487,86 @@ namespace RentNearBy.Infrastructure.Migrations
                             t.HasCheckConstraint("ck_tripexpenses_linkkind", "\"LinkKind\" IS NULL OR \"LinkKind\" IN ('Stay', 'Taxi')");
 
                             t.HasCheckConstraint("ck_tripexpenses_splitmode", "\"SplitMode\" IN ('All', 'Chosen', 'Custom')");
+                        });
+                });
+
+            modelBuilder.Entity("RentNearBy.Core.Entities.Buddy.TripExpenseRequest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Amount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<short>("DayNumber")
+                        .HasColumnType("smallint");
+
+                    b.Property<DateTime?>("DecidedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("RejectReason")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<Guid>("RequesterId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("SharesJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("Shares");
+
+                    b.Property<string>("SplitMode")
+                        .IsRequired()
+                        .HasMaxLength(6)
+                        .HasColumnType("character varying(6)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(9)
+                        .HasColumnType("character varying(9)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<Guid>("TripId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RequesterId");
+
+                    b.HasIndex(new[] { "TripId", "RequesterId" }, "ix_tripexpenserequests_trip_requester");
+
+                    b.HasIndex(new[] { "TripId", "Status" }, "ix_tripexpenserequests_trip_status");
+
+                    b.ToTable("TripExpenseRequests", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_tripexpenserequests_amount", "\"Amount\" BETWEEN 1 AND 500000");
+
+                            t.HasCheckConstraint("ck_tripexpenserequests_category", "\"Category\" IN ('Stay', 'Taxi', 'Food', 'Fuel', 'Tickets', 'Other')");
+
+                            t.HasCheckConstraint("ck_tripexpenserequests_day", "\"DayNumber\" >= 1");
+
+                            t.HasCheckConstraint("ck_tripexpenserequests_splitmode", "\"SplitMode\" IN ('All', 'Chosen', 'Custom')");
+
+                            t.HasCheckConstraint("ck_tripexpenserequests_status", "\"Status\" IN ('Waiting', 'Accepted', 'Rejected', 'Withdrawn')");
                         });
                 });
 
@@ -886,7 +969,7 @@ namespace RentNearBy.Infrastructure.Migrations
                         {
                             t.HasCheckConstraint("ck_usernotices_count", "\"Count\" >= 1");
 
-                            t.HasCheckConstraint("ck_usernotices_kind", "\"Kind\" IN ('FriendRequest', 'FriendAccepted', 'PlanInvite', 'PlanJoined', 'MemberRemoved', 'PlanUpdated', 'PlanDeleted', 'PlanHidden', 'LinkJoined', 'FriendJoined', 'PaymentSaidPaid', 'SettleReminder', 'PaymentNotReceived', 'ExpensesChanged', 'ExpenseAdded', 'ShareChanged', 'StayEditApproved', 'StayEditRejected', 'FestivalReminder', 'PlanLimitsChanged', 'PlansStarting', 'JoinRequest', 'JoinAccepted', 'JoinDeclined', 'NearbyPosted', 'ProfileViewsDaily', 'FriendReqWaiting', 'JoinSeatsFull', 'FriendPosted')");
+                            t.HasCheckConstraint("ck_usernotices_kind", "\"Kind\" IN ('FriendRequest', 'FriendAccepted', 'PlanInvite', 'PlanJoined', 'MemberRemoved', 'PlanUpdated', 'PlanDeleted', 'PlanHidden', 'LinkJoined', 'FriendJoined', 'PaymentSaidPaid', 'SettleReminder', 'PaymentNotReceived', 'ExpensesChanged', 'ExpenseAdded', 'ShareChanged', 'StayEditApproved', 'StayEditRejected', 'FestivalReminder', 'PlanLimitsChanged', 'PlansStarting', 'JoinRequest', 'JoinAccepted', 'JoinDeclined', 'NearbyPosted', 'ProfileViewsDaily', 'FriendReqWaiting', 'JoinSeatsFull', 'FriendPosted', 'ExpenseRequests')");
                         });
 
                     b.HasAnnotation("Npgsql:StorageParameter:autovacuum_vacuum_scale_factor", 0.02);
@@ -6847,7 +6930,7 @@ namespace RentNearBy.Infrastructure.Migrations
 
                             t.HasCheckConstraint("ck_trips_delete_alone", "\"State\" <> 'D' OR \"MemberCount\" = 0");
 
-                            t.HasCheckConstraint("ck_trips_event", "\"Kind\" <> 'E' OR (\"EventAt\" IS NOT NULL AND \"PlaceName\" IS NOT NULL AND \"PlaceLatitude\" IS NOT NULL AND \"PlaceLongitude\" IS NOT NULL AND \"DateMode\" IS NULL AND \"StartDate\" IS NOT NULL AND \"EndDate\" = \"StartDate\" AND \"WindowMonths\" IS NULL AND \"WindowUntil\" IS NULL)");
+                            t.HasCheckConstraint("ck_trips_event", "\"Kind\" <> 'E' OR (\"EventAt\" IS NOT NULL AND \"PlaceName\" IS NOT NULL AND \"PlaceLatitude\" IS NOT NULL AND \"PlaceLongitude\" IS NOT NULL AND \"DateMode\" IS NULL AND \"StartDate\" IS NOT NULL AND \"EndDate\" = \"StartDate\" AND \"WindowMonths\" IS NULL AND \"WindowUntil\" IS NULL AND \"MeetName\" IS NOT NULL AND \"MeetLandmark\" IS NOT NULL AND \"MeetLatitude\" IS NOT NULL AND \"MeetLongitude\" IS NOT NULL)");
 
                             t.HasCheckConstraint("ck_trips_invite_uses", "\"InviteLinkUses\" >= 0 AND \"InviteLinkUses\" <= \"Seats\"");
 
@@ -6855,7 +6938,7 @@ namespace RentNearBy.Infrastructure.Migrations
 
                             t.HasCheckConstraint("ck_trips_kind", "\"Kind\" IN ('P', 'E', 'R')");
 
-                            t.HasCheckConstraint("ck_trips_meet", "\"Kind\" = 'R' OR (\"MeetName\" IS NULL AND \"MeetDetail\" IS NULL AND \"MeetLandmark\" IS NULL AND \"MeetLatitude\" IS NULL AND \"MeetLongitude\" IS NULL)");
+                            t.HasCheckConstraint("ck_trips_meet", "\"Kind\" IN ('E', 'R') OR (\"MeetName\" IS NULL AND \"MeetDetail\" IS NULL AND \"MeetLandmark\" IS NULL AND \"MeetLatitude\" IS NULL AND \"MeetLongitude\" IS NULL)");
 
                             t.HasCheckConstraint("ck_trips_members", "\"MemberCount\" >= 0 AND \"MemberCount\" <= \"Seats\"");
 
@@ -7952,6 +8035,21 @@ namespace RentNearBy.Infrastructure.Migrations
 
             modelBuilder.Entity("RentNearBy.Core.Entities.Buddy.TripExpense", b =>
                 {
+                    b.HasOne("RentNearBy.Core.Entities.Trip", null)
+                        .WithMany()
+                        .HasForeignKey("TripId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("RentNearBy.Core.Entities.Buddy.TripExpenseRequest", b =>
+                {
+                    b.HasOne("RentNearBy.Core.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("RequesterId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
                     b.HasOne("RentNearBy.Core.Entities.Trip", null)
                         .WithMany()
                         .HasForeignKey("TripId")

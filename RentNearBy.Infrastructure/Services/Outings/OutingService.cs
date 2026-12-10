@@ -182,6 +182,7 @@ public sealed class OutingService(
         if (title.Error is { } te) return OutingResult<OutingPageDto>.Fail(te.ErrorType, te.Data);
         var about = OutingFields.About(r.About);
         if (about.Error is { } ae) return OutingResult<OutingPageDto>.Fail(ae.ErrorType, ae.Data);
+        if (about.Value.Length == 0) return Invalid(OutingFields.FieldAbout);
 
         if (await ReplayAsync(me, r, kind, visibility, title.Value, ct) is { } replay) return replay;
 
@@ -351,9 +352,9 @@ public sealed class OutingService(
     private async Task<(string Type, object? Data)?> FillEventAsync(Trip trip, CreateTripRequest r, DateTime now, CancellationToken ct)
     {
         if (r.When is not null) return (SocialErrorTypes.InvalidPlan, new { field = OutingFields.FieldWhen });
-        if (r.Meet is not null) return (SocialErrorTypes.InvalidPlan, new { field = OutingFields.FieldMeet });
         if (r.EventAt is not { } eventAt || !OutingClock.IsValidEventTime(eventAt.UtcDateTime, now))
             return (SocialErrorTypes.InvalidPlan, new { field = OutingFields.FieldEventAt });
+        if (MeetFieldError(r.Meet) is { } meetError) return meetError;
         var lat = r.DevicePoint?.Latitude;
         var lng = r.DevicePoint?.Longitude;
         if (lat is null || lng is null || !OutingFields.IsValidCoordinates(lat.Value, lng.Value))
@@ -362,8 +363,12 @@ public sealed class OutingService(
         if (cityKey <= 0) return (SocialErrorTypes.InvalidPlan, new { field = OutingFields.FieldCityKey });
         var answer = await eventCity.CheckAsync(lat.Value, lng.Value, cityKey, ct);
         if (answer.Error is { } error) return (error, null);
+        var meet = r.Meet!;
+        var pin = await eventCity.OfPointAsync(meet.Latitude!.Value, meet.Longitude!.Value, ct);
+        if (pin.District?.Id != answer.DistrictId) return (SocialErrorTypes.InvalidPlan, new { field = OutingFields.FieldMeet });
         SetCity(trip, answer.City!);
         SetVenue(trip, answer.City!);
+        SetMeet(trip, meet);
         trip.DistrictId = answer.DistrictId;
         var at = eventAt.UtcDateTime;
         trip.EventAt = at;
@@ -377,18 +382,11 @@ public sealed class OutingService(
     private async Task<(string Type, object? Data)?> FillRideAsync(Trip trip, CreateTripRequest r, DateTime now, CancellationToken ct)
     {
         if (RideFieldError(r, now) is { } error) return error;
-        var meet = r.Meet!;
-        var name = OutingFields.MeetName(meet.Name);
-        var landmark = OutingFields.MeetLandmark(meet.Landmark);
         var (available, city) = await catalog.FindAsync(r.CityKey!.Value, ct);
         if (!available) return (SocialErrorTypes.CityCatalogUnavailable, null);
         if (city is null || city.Status != TripSpotStatuses.Ready) return (SocialErrorTypes.InvalidPlan, new { field = OutingFields.FieldCityKey });
         SetCity(trip, city);
-        trip.MeetName = name.Value;
-        trip.MeetDetail = OutingFields.MeetDetail(meet.Detail);
-        trip.MeetLandmark = landmark.Value;
-        trip.MeetLatitude = meet.Latitude;
-        trip.MeetLongitude = meet.Longitude;
+        SetMeet(trip, r.Meet!);
         var at = r.EventAt!.Value.UtcDateTime;
         trip.EventAt = at;
         trip.StartDate = trip.EndDate = OutingClock.EventDate(at);
@@ -404,11 +402,26 @@ public sealed class OutingService(
         if (r.EventAt is not { } eventAt || !OutingClock.IsValidEventTime(eventAt.UtcDateTime, nowUtc))
             return (SocialErrorTypes.InvalidPlan, new { field = OutingFields.FieldEventAt });
         if (r.CityKey is not > 0) return (SocialErrorTypes.InvalidPlan, new { field = OutingFields.FieldCityKey });
-        if (r.Meet is not { } meet || !OutingFields.IsValidMeetPoint(meet.Latitude, meet.Longitude))
+        return MeetFieldError(r.Meet);
+    }
+
+    // The meeting place of a ride and an event. Null = valid.
+    public static (string Type, object? Data)? MeetFieldError(MeetPointRequest? given)
+    {
+        if (given is not { } meet || !OutingFields.IsValidMeetPoint(meet.Latitude, meet.Longitude))
             return (SocialErrorTypes.InvalidPlan, new { field = OutingFields.FieldMeet });
         if (OutingFields.MeetName(meet.Name).Error is { } ne) return (ne.ErrorType, ne.Data);
         if (OutingFields.MeetLandmark(meet.Landmark).Error is { } le) return (le.ErrorType, le.Data);
         return null;
+    }
+
+    private static void SetMeet(Trip trip, MeetPointRequest meet)
+    {
+        trip.MeetName = OutingFields.MeetName(meet.Name).Value;
+        trip.MeetDetail = OutingFields.MeetDetail(meet.Detail);
+        trip.MeetLandmark = OutingFields.MeetLandmark(meet.Landmark).Value;
+        trip.MeetLatitude = meet.Latitude;
+        trip.MeetLongitude = meet.Longitude;
     }
 
     private static void SetCity(Trip trip, TripCityInfo city)
@@ -491,6 +504,7 @@ public sealed class OutingService(
         {
             var a = OutingFields.About(r.About);
             if (a.Error is { } ae) return OutingResult<OutingPageDto>.Fail(ae.ErrorType, ae.Data);
+            if (a.Value.Length == 0) return Invalid(OutingFields.FieldAbout);
             about = a.Value;
         }
         if (r.Seats is { } seats && !OutingFields.IsValidSeats(seats)) return Invalid(OutingFields.FieldSeats);
@@ -633,6 +647,7 @@ public sealed class OutingService(
             await db.Database.ExecuteSqlRawAsync(CloseWaitingSql, [Uuids("trips", [tripId])], ct);
             await db.Database.ExecuteSqlRawAsync(CancelInvitesSql, [Uuid("trip", tripId)], ct);
             await groupChat.OnOutingDeletedAsync(tripId, ct);
+            await ExpenseRequestCleanup.DropForTripsAsync(db, [tripId], ct);
             await notices.NeutraliseAsync(null, tripId, ct);
             await tx.CommitAsync(ct);
         }

@@ -18,6 +18,11 @@ public static class TripExpenseEndpoints
         group.MapGet("/{tripId:guid}/expenses/{expenseId:guid}/history", ListPageHandlers.ExpenseHistory).SeekerOnly();
         group.MapPut("/{tripId:guid}/expenses/{expenseId:guid}", TripExpenseHandlers.Save).SeekerOnly();
         group.MapDelete("/{tripId:guid}/expenses/{expenseId:guid}", TripExpenseHandlers.Delete).SeekerOnly();
+        group.MapGet("/{tripId:guid}/expense-requests", TripExpenseHandlers.Requests).SeekerOnly();
+        group.MapPut("/{tripId:guid}/expense-requests/{requestId:guid}", TripExpenseHandlers.SubmitRequest).SeekerOnly();
+        group.MapPost("/{tripId:guid}/expense-requests/{requestId:guid}/accept", TripExpenseHandlers.AcceptRequest).SeekerOnly();
+        group.MapPost("/{tripId:guid}/expense-requests/{requestId:guid}/reject", TripExpenseHandlers.RejectRequest).SeekerOnly();
+        group.MapDelete("/{tripId:guid}/expense-requests/{requestId:guid}", TripExpenseHandlers.WithdrawRequest).SeekerOnly();
         group.MapGet("/{tripId:guid}/balances", TripExpenseHandlers.Balances).SeekerOnly();
         return group;
     }

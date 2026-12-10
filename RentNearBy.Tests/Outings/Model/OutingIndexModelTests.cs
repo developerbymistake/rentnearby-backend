@@ -355,6 +355,7 @@ public class OutingIndexModelTests
         Assert.StartsWith("\"Kind\" <> 'E' OR (", ev);
         Assert.Contains("\"EventAt\" IS NOT NULL AND \"PlaceName\" IS NOT NULL AND \"PlaceLatitude\" IS NOT NULL AND \"PlaceLongitude\" IS NOT NULL", ev);
         Assert.Contains("\"DateMode\" IS NULL AND \"StartDate\" IS NOT NULL AND \"EndDate\" = \"StartDate\"", ev);
+        Assert.Contains("\"MeetName\" IS NOT NULL AND \"MeetLandmark\" IS NOT NULL AND \"MeetLatitude\" IS NOT NULL AND \"MeetLongitude\" IS NOT NULL", ev);
 
         var ride = Check<Trip>("ck_trips_ride");
         Assert.Equal(
@@ -366,7 +367,7 @@ public class OutingIndexModelTests
             + " AND \"PlaceRef\" IS NOT NULL AND starts_with(\"PlaceRef\", 'spot:'))))",
             ride);
         Assert.Equal(
-            "\"Kind\" = 'R' OR (\"MeetName\" IS NULL AND \"MeetDetail\" IS NULL AND \"MeetLandmark\" IS NULL AND \"MeetLatitude\" IS NULL AND \"MeetLongitude\" IS NULL)",
+            "\"Kind\" IN ('E', 'R') OR (\"MeetName\" IS NULL AND \"MeetDetail\" IS NULL AND \"MeetLandmark\" IS NULL AND \"MeetLatitude\" IS NULL AND \"MeetLongitude\" IS NULL)",
             Check<Trip>("ck_trips_meet"));
         var coords = Check<Trip>("ck_trips_coords");
         Assert.Contains("(\"MeetLatitude\" IS NULL OR \"MeetLatitude\" BETWEEN -90 AND 90)", coords);

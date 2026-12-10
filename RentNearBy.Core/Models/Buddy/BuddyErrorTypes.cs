@@ -47,6 +47,10 @@ public static class BuddyErrorTypes
     public const string BadRequest = "BadRequest";
     // Social contract 2.5: a member joined by request before the trip starts.
     public const string OpensAtStart = "OpensAtStart";
+    public const string RequestLimitReached = "RequestLimitReached";
+    public const string PossibleDuplicate = "PossibleDuplicate";
+    public const string RequestNotFound = "RequestNotFound";
+    public const string RequestStateChanged = "RequestStateChanged";
 
     // NotOnTrip is 409 on S12 and 403 on S14.
     public const int NotOnTripViewStatus = 403;
@@ -93,6 +97,10 @@ public static class BuddyErrorTypes
         [TooManyRequests] = (429, "Too many tries. Please wait."),
         [BadRequest] = (400, "Invalid request."),
         [OpensAtStart] = (409, "This opens when the trip starts."),
+        [RequestLimitReached] = (409, "You can have 3 requests waiting. Withdraw one first."),
+        [PossibleDuplicate] = (409, "This trip has an expense like yours."),
+        [RequestNotFound] = (404, "Request not found."),
+        [RequestStateChanged] = (409, "This request has already changed."),
     };
 
     public static IReadOnlyCollection<string> All => Table.Keys;

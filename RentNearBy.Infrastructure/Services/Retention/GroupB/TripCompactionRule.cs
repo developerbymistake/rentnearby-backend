@@ -13,6 +13,7 @@ using RentNearBy.Core.Models.Buddy;
 using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.Social;
 using RentNearBy.Core.Models.TaxiRequests;
+using RentNearBy.Infrastructure.Services.Buddy;
 
 namespace RentNearBy.Infrastructure.Services.Retention.GroupB;
 
@@ -275,6 +276,7 @@ public sealed class TripCompactionStore : ITripCompactionStore
         // Kept: TripMembers, invites, expenses and their shares/payments, enquiries, offers, taxi requests and bookings
         // (their own retention rules decide), problem logs, reports.
         await db.TripPlaces.Where(p => p.TripId == tripId).ExecuteDeleteAsync(ct);
+        await ExpenseRequestCleanup.DropForTripsAsync(db, [tripId], ct);
         await db.Set<ChatRoom>().Where(r => r.TripId == tripId && r.Kind == ChatKinds.Trip).ExecuteDeleteAsync(ct);
         await db.TripShortlistItems.Where(i => i.TripId == tripId).ExecuteDeleteAsync(ct);
         await db.Set<TripJoinRequest>().Where(j => j.TripId == tripId).ExecuteDeleteAsync(ct);

@@ -61,6 +61,10 @@ public sealed class TripBuilder
             t.PlaceRef = "spot:boat-club";
             t.PlaceLatitude = 29.3803;
             t.PlaceLongitude = 79.4636;
+            t.MeetName = "Boat Club gate";
+            t.MeetLandmark = "Near the temple";
+            t.MeetLatitude = 29.3803;
+            t.MeetLongitude = 79.4636;
             t.EndsAt = OutingClock.EndsAtEvent(at);
         });
     }

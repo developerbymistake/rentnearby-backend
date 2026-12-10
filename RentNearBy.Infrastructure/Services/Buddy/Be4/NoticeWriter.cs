@@ -34,7 +34,7 @@ public sealed class NoticeWriter(ApplicationDbContext db, IOutboxSignal? signal 
     internal static readonly IReadOnlySet<string> CollapsingKinds = new HashSet<string>
     {
         NotificationTypes.FriendRequestAccepted, NotificationTypes.TripMemberJoined, NotificationTypes.TripPlanUpdated,
-        NotificationTypes.TripExpensesUpdated, NotificationTypes.TripPaymentReceived, NotificationTypes.TripPaymentWithdrawn,
+        NotificationTypes.TripExpensesUpdated, NotificationTypes.TripExpenseRequest, NotificationTypes.TripPaymentReceived, NotificationTypes.TripPaymentWithdrawn,
     };
 
     // Rows of deleted accounts are skipped (FK), duplicates in one call keep the last.

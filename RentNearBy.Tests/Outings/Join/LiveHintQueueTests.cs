@@ -60,6 +60,26 @@ public class LiveHintQueueTests
         }
     }
 
+    // The app drops an expense hint whose balancesVersion it already knows, so a request hint must not carry one.
+    [Fact]
+    public async Task A_request_hint_is_the_expense_event_without_a_balances_version()
+    {
+        var (hints, hub) = Build();
+        await hints.StartAsync(CancellationToken.None);
+        try
+        {
+            var trip = Guid.NewGuid();
+            await hints.TripExpenseRequestsChangedAsync(trip, [Guid.NewGuid()]);
+            await WaitForAsync(() => hub.Sent.Count >= 1, 3000);
+            Assert.Equal(BuddyLiveHints.TripExpensesChanged, Assert.Single(hub.Sent).Event);
+            Assert.Equal($"{{\"tripId\":\"{trip}\"}}", System.Text.Json.JsonSerializer.Serialize(Assert.Single(hub.Payloads)));
+        }
+        finally
+        {
+            await hints.StopAsync(CancellationToken.None);
+        }
+    }
+
     [Fact]
     public async Task A_failing_hub_is_logged_never_thrown_and_later_hints_still_go_out()
     {
@@ -115,6 +135,7 @@ public class LiveHintQueueTests
         }
 
         public System.Collections.Concurrent.ConcurrentQueue<(string Target, string Event)> Sent { get; } = new();
+        public System.Collections.Concurrent.ConcurrentQueue<object?> Payloads { get; } = new();
         public int Started => StartedCount;
         public bool FailNext { get; set; }
 
@@ -144,6 +165,7 @@ public class LiveHintQueueTests
                 hub.FailNext = false;
                 throw new InvalidOperationException("socket gone");
             }
+            hub.Payloads.Enqueue(args.Length > 0 ? args[0] : null);
             hub.Sent.Enqueue((target, method));
         }
     }

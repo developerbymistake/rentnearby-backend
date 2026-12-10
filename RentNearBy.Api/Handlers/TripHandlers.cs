@@ -323,6 +323,7 @@ public static class TripHandlers
     public static DistrictCitiesDto DistrictCitiesOf(EventDistrictAnswer answer) => new()
     {
         District = answer.District?.Name,
+        DistrictId = answer.District?.Id,
         Items = answer.District?.Cities.Select(ToCityDto).ToList() ?? [],
     };
 

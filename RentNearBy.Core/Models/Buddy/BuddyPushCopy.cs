@@ -85,6 +85,17 @@ public static class BuddyPushCopy
         "Expenses updated", $"{First(ownerName)} updated the expenses of your trip.",
         UserNotificationRoutes.TripExpenses, TripArgs(tripId), $"exp:{N(tripId)}", BuddyLimits.ExpensePushDelay);
 
+    // To the owner, one push per trip and window however many requests arrive.
+    public static PushSpec TripExpenseRequest(Guid ownerUserId, Guid tripId, string requesterName, DateTime nowUtc) => new(
+        ownerUserId, NotificationTypes.TripExpenseRequest, $"exreq:{N(tripId)}:{N(ownerUserId)}:{Bucket(nowUtc, BuddyLimits.ExpensePushBucketMinutes)}",
+        "Expenses to check", $"{First(requesterName)} sent an expense to check.",
+        UserNotificationRoutes.TripExpenseRequests, TripArgs(tripId), $"exreq:{N(tripId)}", BuddyLimits.ExpensePushDelay);
+
+    public static PushSpec TripExpenseRequestRejected(Guid userId, Guid requestId, Guid tripId, string ownerName) => new(
+        userId, NotificationTypes.TripExpenseRequestRejected, $"exrej:{N(requestId)}",
+        "Not accepted", $"{First(ownerName)} did not accept your expense.",
+        UserNotificationRoutes.TripExpenseRequests, TripArgs(tripId), $"exrej:{N(tripId)}");
+
     private static string ReminderBody(IReadOnlyList<(string ReceiverName, long Amount)> owed)
     {
         if (owed.Count == 1) return $"You owe {First(owed[0].ReceiverName)} {Rupees(owed[0].Amount)}.";

@@ -116,6 +116,8 @@ public class DistrictCitiesDto
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? District { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? DistrictId { get; set; }
     public List<TripCityDto> Items { get; set; } = [];
 }
 

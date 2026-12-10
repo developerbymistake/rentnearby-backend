@@ -126,6 +126,7 @@ public static class TripTravelHandlers
                 return VersionConflict(locked.EditVersion);
             }
 
+            if (datesMoved) await MoveExpenseDaysAsync(db, tripId, locked.StartDate, write.Start, write.End, ct);
             if (datesMoved) await CloseAsksOutsideAsync(db, chat, locked.Id, me, write, posts, pushes, now, ct);
             await groupChat.OnOutingChangedAsync(tripId, ct);
             await OutingMemberTell.TellAsync(db, notices, me, tripId, locked.Kind, now, ct);
@@ -138,6 +139,18 @@ public static class TripTravelHandlers
             await TripEnquiryHandlers.AfterCommitAsync(chat, posts, pushes, unitOfWork, notifier, loggers);
         loggers.CreateLogger("TripTravel").LogInformation("outing.travel {UserId} {TripId}", me, tripId);
         return await AnswerAsync(reader, me, tripId, ct);
+    }
+
+    // Expenses and requests keep their calendar day; a day outside the new dates is pulled inside.
+    private static async Task MoveExpenseDaysAsync(
+        ApplicationDbContext db, Guid tripId, DateOnly? oldStart, DateOnly? newStart, DateOnly? newEnd, CancellationToken ct)
+    {
+        var shift = TripExpenseRules.DayShift(oldStart, newStart);
+        var max = TripExpenseRules.MaxDay(TripExpenseRules.DayCount(newStart, newEnd));
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"""UPDATE "TripExpenses" SET "DayNumber" = LEAST(GREATEST("DayNumber" - {shift}, 1), {max}) WHERE "TripId" = {tripId}""", ct);
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"""UPDATE "TripExpenseRequests" SET "DayNumber" = LEAST(GREATEST("DayNumber" - {shift}, 1), {max}) WHERE "TripId" = {tripId}""", ct);
     }
 
     public static TripTravelFacts FactsOf(Trip t)

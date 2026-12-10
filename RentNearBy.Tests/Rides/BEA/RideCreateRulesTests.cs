@@ -74,8 +74,7 @@ public class RideCreateRulesTests
 
     [Theory]
     [InlineData(OutingKinds.WirePlan)]
-    [InlineData(OutingKinds.WireEvent)]
-    public void A_plan_or_event_body_with_a_meeting_point_is_refused(string kind)
+    public void A_plan_body_with_a_meeting_point_is_refused(string kind)
     {
         var r = Ride(b =>
         {
@@ -86,7 +85,30 @@ public class RideCreateRulesTests
     }
 
     [Fact]
-    public void A_plan_or_event_body_without_meet_has_no_meet_error()
+    public void An_event_body_needs_a_meeting_point_as_a_ride_does()
+    {
+        var without = Ride(b =>
+        {
+            b.Kind = OutingKinds.WireEvent;
+            b.Meet = null;
+        });
+        Assert.Contains(OutingFields.FieldMeet, Codes(without));
+        var noLandmark = Ride(b =>
+        {
+            b.Kind = OutingKinds.WireEvent;
+            b.Meet = Meet(landmark: null);
+        });
+        Assert.Contains(OutingFields.FieldMeetLandmark, Codes(noLandmark));
+        var given = Ride(b =>
+        {
+            b.Kind = OutingKinds.WireEvent;
+            b.Meet = Meet();
+        });
+        Assert.DoesNotContain(OutingFields.FieldMeet, Codes(given));
+    }
+
+    [Fact]
+    public void A_plan_body_without_meet_has_no_meet_error()
     {
         var plan = Ride(b =>
         {

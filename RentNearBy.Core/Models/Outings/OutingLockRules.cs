@@ -36,6 +36,7 @@ public static class OutingLockRules
     {
         var p = (routePattern ?? string.Empty).TrimEnd('/');
         return p.Contains("/expenses", StringComparison.Ordinal)
+               || p.Contains("/expense-requests", StringComparison.Ordinal)
                || p.EndsWith("/complete", StringComparison.Ordinal)
                || p.EndsWith("/mute", StringComparison.Ordinal)
                || p.EndsWith("/problems", StringComparison.Ordinal);

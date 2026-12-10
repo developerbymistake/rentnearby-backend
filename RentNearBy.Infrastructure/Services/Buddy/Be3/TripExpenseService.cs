@@ -14,7 +14,7 @@ namespace RentNearBy.Infrastructure.Services.Buddy.Be3;
 
 // Expense writes E2, E3, E5, E6, E7 (contract 2.3, 5.1, 5.2). Every money write: trip lock -> access -> travellers -> probe ->
 // one set-based write -> ledger refresh -> notices, all in one transaction with one retry on 40P01/40001.
-public sealed class TripExpenseService(
+public sealed partial class TripExpenseService(
     ApplicationDbContext db, ITripAccess access, ITripLedger ledger, INoticeWriter notices, IBuddyLiveHints hints,
     TimeProvider time, ILogger<TripExpenseService> logger)
 {
@@ -23,7 +23,7 @@ public sealed class TripExpenseService(
                COALESCE(st."ReceivedCount", 0) AS "ReceivedCount", COALESCE(st."Version", 0) AS "StateVersion",
                e."Id" AS "ExpenseId", e."TripId" AS "ExpenseTripId", e."Amount", e."Title", e."Category", e."DayNumber"::int AS "DayNumber",
                e."LinkKind", e."LinkId", e."PaidByUserId", e."SplitMode", e."LeftoverUserId", e."Note", e."Version", e."CreatedOpId",
-               e."CreatedAt", e."UpdatedAt", e."DeletedAt",
+               e."CreatedAt", e."UpdatedAt", e."DeletedAt", e."RequestedByUserId",
                {SharesJsonOf} AS "SharesJson",
                {EditedTimesOf} AS "EditedTimes",
                (SELECT r."Version" FROM "TripExpenseRevisions" r WHERE r."ExpenseId" = @id AND r."OpId" = @op) AS "ReplayVersion",
@@ -37,8 +37,9 @@ public sealed class TripExpenseService(
     private const string CreateSql = """
         WITH ins AS (
           INSERT INTO "TripExpenses" ("Id", "TripId", "Amount", "Title", "Category", "DayNumber", "LinkKind", "LinkId", "PaidByUserId", "SplitMode",
-                                      "LeftoverUserId", "Note", "Version", "CreatedByUserId", "UpdatedByUserId", "CreatedOpId", "LastOpId", "CreatedAt", "UpdatedAt")
-          VALUES (@id, @trip, @amount, @title, @category, @day, @linkKind, @linkId, @payer, @mode, @leftover, @note, 1, @actor, @actor, @op, @op, now(), now())
+                                      "LeftoverUserId", "Note", "Version", "CreatedByUserId", "UpdatedByUserId", "CreatedOpId", "LastOpId", "CreatedAt", "UpdatedAt",
+                                      "RequestedByUserId")
+          VALUES (@id, @trip, @amount, @title, @category, @day, @linkKind, @linkId, @payer, @mode, @leftover, @note, 1, @actor, @actor, @op, @op, now(), now(), @requestedBy)
           ON CONFLICT ("Id") DO NOTHING
           RETURNING "Id", "Version", "CreatedAt", "UpdatedAt"
         ), sh AS (
@@ -88,7 +89,7 @@ public sealed class TripExpenseService(
 
     private static readonly string ShareWithProbeSql = $"""
         SELECT e."Id", e."Amount", e."Title", e."Category", e."DayNumber"::int AS "DayNumber", e."LinkKind", e."LinkId", e."PaidByUserId",
-               e."SplitMode", e."LeftoverUserId", e."Note", e."Version", e."CreatedAt", e."UpdatedAt", e."DeletedAt",
+               e."SplitMode", e."LeftoverUserId", e."Note", e."Version", e."CreatedAt", e."UpdatedAt", e."DeletedAt", e."RequestedByUserId",
                COALESCE(st."SaidPaidCount", 0) AS "SaidPaidCount", COALESCE(st."ReceivedCount", 0) AS "ReceivedCount",
                {SharesJsonOf} AS "SharesJson",
                {EditedTimesOf} AS "EditedTimes",
@@ -158,72 +159,92 @@ public sealed class TripExpenseService(
             var trip = await access.GetAsync(tripId, callerId, c);
             if (trip is null) return ExpenseResult<SaveExpenseResponseDto>.Fail(BuddyErrorTypes.TripNotFound);
             if (trip.Level != TripAccessLevel.Owner) return ExpenseResult<SaveExpenseResponseDto>.Fail(BuddyErrorTypes.NotTripOwner);
-            var travellers = await access.GetTravellersAsync(tripId, includeFormer: true, c);
-            var canonical = MoneyPeople.CanonicalOrder(travellers, []);
-            var probe = await ProbeAsync(tripId, expenseId, request.OpId, input!.LinkKind, input.LinkId, c);
-            var stored = probe.StoredFacts();
-            var isCreate = request.BaseVersion == 0;
-            var storedHere = probe.ExpenseId is not null && probe.ExpenseTripId == tripId;
-
-            if (isCreate && storedHere && probe.CreatedOpId == request.OpId || !isCreate && storedHere && probe.ReplayVersion is not null)
-                return ExpenseResult<SaveExpenseResponseDto>.Ok(Response(trip, probe, canonical, created: false));
-
-            if (TripExpenseRules.Frozen(trip.EndDate, trip.CompletedAt, TodayIst))
-                return ExpenseResult<SaveExpenseResponseDto>.Fail(BuddyErrorTypes.TripExpensesFrozen);
-            if (isCreate)
-            {
-                if (probe.ExpenseId is not null) return ExpenseResult<SaveExpenseResponseDto>.Fail(BuddyErrorTypes.ExpenseIdTaken);
-                if (probe.LiveCount >= BuddyLimits.MaxLiveExpenses) return ExpenseResult<SaveExpenseResponseDto>.Fail(BuddyErrorTypes.ExpenseLimitReached);
-            }
-            else
-            {
-                if (!storedHere || probe.DeletedAt is not null) return ExpenseResult<SaveExpenseResponseDto>.Fail(BuddyErrorTypes.ExpenseNotFound);
-                if (probe.Version != request.BaseVersion)
-                    return ExpenseResult<SaveExpenseResponseDto>.Fail(BuddyErrorTypes.ExpenseVersionConflict,
-                        new ExpenseConflictDto { Current = probe.ToDetail(tripId, trip.StartDate, canonical) });
-            }
-            if (input.DayNumber > TripExpenseRules.MaxDay(trip.DayCount)) return ExpenseResult<SaveExpenseResponseDto>.Fail(BuddyErrorTypes.InvalidDay);
-            var keepsStoredLink = !isCreate && stored!.LinkKind == input.LinkKind && stored.LinkId == input.LinkId;
-            if (input.LinkKind is not null && probe.WantedLabel is null && !keepsStoredLink)
-                return ExpenseResult<SaveExpenseResponseDto>.Fail(BuddyErrorTypes.LinkNotInTrip);
-
-            var current = TripExpenseRules.CurrentIds(travellers);
-            var peopleError = TripExpenseRules.CheckPeople(input, current, isCreate ? null : stored);
-            if (peopleError is not null) return ExpenseResult<SaveExpenseResponseDto>.Fail(peopleError);
-            var split = TripExpenseRules.Split(input, canonical, current);
-            if (split.Error is not null) return ExpenseResult<SaveExpenseResponseDto>.Fail(split.Error);
-            var facts = TripExpenseRules.Facts(input, split);
-
-            if (!isCreate && !TripExpenseRules.AnyChange(stored!, facts))
-                return ExpenseResult<SaveExpenseResponseDto>.Ok(Response(trip, probe, canonical, created: false));
-            var moneyChanges = isCreate || TripExpenseRules.MoneyChanged(stored!, facts);
-            if (!isCreate && TripExpenseRules.NeedsAcknowledge(moneyChanges, probe.SaidPaidCount, probe.ReceivedCount, request.PaymentsAcknowledged))
-                return ExpenseResult<SaveExpenseResponseDto>.Fail(BuddyErrorTypes.PaymentsNotAcknowledged);
-
-            var changes = isCreate ? [] : TripExpenseRules.Diff(stored!, facts);
-            var rows = await db.Database.SqlQueryRaw<WriteRow>(isCreate ? CreateSql : EditSql,
-                WriteParams(tripId, expenseId, callerId, request.OpId, request.BaseVersion, facts, changes)).ToListAsync(c);
-            if (rows.Count == 0)
-                return ExpenseResult<SaveExpenseResponseDto>.Fail(isCreate ? BuddyErrorTypes.ExpenseIdTaken : BuddyErrorTypes.ExpenseVersionConflict);
-
-            var row = rows[0];
-            var affected = moneyChanges ? TripExpenseRules.Affected(isCreate ? null : stored, facts, trip.OwnerUserId) : [];
-            var snapshot = moneyChanges ? await AfterMoneyWriteAsync(trip, travellers, canonical, expenseId, affected, [(expenseId, isCreate ? null : stored, facts)], c) : null;
+            var (written, committed) = await WriteAsync(trip, expenseId, callerId, request, input!, requestedBy: null, c);
+            if (!written.IsOk) return written;
             await tx.CommitAsync(c);
-
-            var link = input.LinkKind is null ? null
-                : keepsStoredLink ? Link(input.LinkKind, input.LinkId, probe.StoredLabel, probe.StoredStatus)
-                : Link(input.LinkKind, input.LinkId, probe.WantedLabel, probe.WantedStatus);
-            var editedTimes = probe.EditedTimes + (isCreate ? 0 : 1);
-            var detail = Detail(tripId, expenseId, facts, row.Version, isCreate ? 0 : editedTimes, row.CreatedAt, row.UpdatedAt, false, link, trip.StartDate, canonical);
-            var version = snapshot?.Version ?? probe.StateVersion;
-            done = new Committed(tripId, version, travellers, callerId, moneyChanges);
-            return ExpenseResult<SaveExpenseResponseDto>.Ok(new SaveExpenseResponseDto { Expense = detail, BalancesVersion = version, Created = isCreate }, isCreate);
+            done = committed;
+            return written;
         }, ct, logger), ExpenseResult<SaveExpenseResponseDto>.Fail(BuddyErrorTypes.TooManyRequests));
 
         await AfterCommitAsync(done);
         return result;
     }
+
+    // The one create/edit path of an expense, inside the caller's transaction and trip lock; the caller commits when Ok.
+    private async Task<(ExpenseResult<SaveExpenseResponseDto> Result, Committed? Done)> WriteAsync(
+        TripAccessInfo trip, Guid expenseId, Guid actorId, SaveExpenseRequestDto request, CleanExpenseInput input, Guid? requestedBy,
+        CancellationToken c)
+    {
+        var tripId = trip.TripId;
+        var travellers = await access.GetTravellersAsync(tripId, includeFormer: true, c);
+        var canonical = MoneyPeople.CanonicalOrder(travellers, []);
+        var probe = await ProbeAsync(tripId, expenseId, request.OpId, input!.LinkKind, input.LinkId, c);
+        var stored = probe.StoredFacts();
+        var isCreate = request.BaseVersion == 0;
+        var storedHere = probe.ExpenseId is not null && probe.ExpenseTripId == tripId;
+
+        if (isCreate && storedHere && probe.CreatedOpId == request.OpId || !isCreate && storedHere && probe.ReplayVersion is not null)
+            return Unchanged(Response(trip, probe, canonical, created: false));
+
+        if (TripExpenseRules.Frozen(trip.EndDate, trip.CompletedAt, TodayIst))
+            return Refused(BuddyErrorTypes.TripExpensesFrozen);
+        if (isCreate && !TripExpenseRules.IsOpen(trip.StartDate, TodayIst)) return Refused(BuddyErrorTypes.OpensAtStart);
+        if (isCreate)
+        {
+            if (probe.ExpenseId is not null) return Refused(BuddyErrorTypes.ExpenseIdTaken);
+            if (probe.LiveCount >= BuddyLimits.MaxLiveExpenses) return Refused(BuddyErrorTypes.ExpenseLimitReached);
+        }
+        else
+        {
+            if (!storedHere || probe.DeletedAt is not null) return Refused(BuddyErrorTypes.ExpenseNotFound);
+            if (probe.Version != request.BaseVersion)
+                return Refused(BuddyErrorTypes.ExpenseVersionConflict,
+                    new ExpenseConflictDto { Current = probe.ToDetail(tripId, trip.StartDate, canonical) });
+        }
+        if (input.DayNumber > TripExpenseRules.MaxDay(trip.DayCount)) return Refused(BuddyErrorTypes.InvalidDay);
+        var keepsStoredLink = !isCreate && stored!.LinkKind == input.LinkKind && stored.LinkId == input.LinkId;
+        if (input.LinkKind is not null && probe.WantedLabel is null && !keepsStoredLink)
+            return Refused(BuddyErrorTypes.LinkNotInTrip);
+
+        var current = TripExpenseRules.CurrentIds(travellers);
+        var peopleError = TripExpenseRules.CheckPeople(input, current, isCreate ? null : stored);
+        if (peopleError is not null) return Refused(peopleError);
+        var split = TripExpenseRules.Split(input, canonical, current);
+        if (split.Error is not null) return Refused(split.Error);
+        var facts = TripExpenseRules.Facts(input, split);
+
+        if (!isCreate && !TripExpenseRules.AnyChange(stored!, facts))
+            return Unchanged(Response(trip, probe, canonical, created: false));
+        var moneyChanges = isCreate || TripExpenseRules.MoneyChanged(stored!, facts);
+        if (!isCreate && TripExpenseRules.NeedsAcknowledge(moneyChanges, probe.SaidPaidCount, probe.ReceivedCount, request.PaymentsAcknowledged))
+            return Refused(BuddyErrorTypes.PaymentsNotAcknowledged);
+
+        var changes = isCreate ? [] : TripExpenseRules.Diff(stored!, facts);
+        var rows = await db.Database.SqlQueryRaw<WriteRow>(isCreate ? CreateSql : EditSql,
+            WriteParams(tripId, expenseId, actorId, request.OpId, request.BaseVersion, facts, changes, requestedBy)).ToListAsync(c);
+        if (rows.Count == 0)
+            return Refused(isCreate ? BuddyErrorTypes.ExpenseIdTaken : BuddyErrorTypes.ExpenseVersionConflict);
+
+        var row = rows[0];
+        var affected = moneyChanges ? TripExpenseRules.Affected(isCreate ? null : stored, facts, trip.OwnerUserId) : [];
+        var snapshot = moneyChanges ? await AfterMoneyWriteAsync(trip, travellers, canonical, expenseId, affected, [(expenseId, isCreate ? null : stored, facts)], c) : null;
+
+        var link = input.LinkKind is null ? null
+            : keepsStoredLink ? Link(input.LinkKind, input.LinkId, probe.StoredLabel, probe.StoredStatus)
+            : Link(input.LinkKind, input.LinkId, probe.WantedLabel, probe.WantedStatus);
+        var editedTimes = probe.EditedTimes + (isCreate ? 0 : 1);
+        var detail = Detail(tripId, expenseId, facts, row.Version, isCreate ? 0 : editedTimes, row.CreatedAt, row.UpdatedAt, false, link, trip.StartDate, canonical,
+            isCreate ? requestedBy : probe.RequestedByUserId);
+        var version = snapshot?.Version ?? probe.StateVersion;
+        return (ExpenseResult<SaveExpenseResponseDto>.Ok(new SaveExpenseResponseDto { Expense = detail, BalancesVersion = version, Created = isCreate }, isCreate),
+            new Committed(tripId, version, travellers, actorId, moneyChanges));
+    }
+
+    private static (ExpenseResult<SaveExpenseResponseDto>, Committed?) Refused(string error, object? data = null)
+        => (ExpenseResult<SaveExpenseResponseDto>.Fail(error, data), null);
+
+    private static (ExpenseResult<SaveExpenseResponseDto>, Committed?) Unchanged(SaveExpenseResponseDto response)
+        => (ExpenseResult<SaveExpenseResponseDto>.Ok(response), null);
 
     // E3
     public async Task<ExpenseResult<BalancesVersionDto>> DeleteAsync(
@@ -352,7 +373,8 @@ public sealed class TripExpenseService(
             {
                 var w = writtenById[p.Row.Id];
                 return Detail(tripId, p.Row.Id, p.Now, w.Version, p.Row.EditedTimes + 1, w.CreatedAt, w.UpdatedAt, false,
-                    Link(p.Now.LinkKind, p.Now.LinkId, p.Row.StoredLabel, p.Row.StoredStatus), trip.StartDate, canonical);
+                    Link(p.Now.LinkKind, p.Now.LinkId, p.Row.StoredLabel, p.Row.StoredStatus), trip.StartDate, canonical,
+                    p.Row.RequestedByUserId);
             }).ToList();
             done = new Committed(tripId, snapshot.Version, travellers, callerId, true);
             return ExpenseResult<ShareWithResponseDto>.Ok(new ShareWithResponseDto
@@ -460,13 +482,14 @@ public sealed class TripExpenseService(
     };
 
     private static NpgsqlParameter[] WriteParams(
-        Guid tripId, Guid expenseId, Guid actor, Guid opId, int baseVersion, ExpenseFacts f, IReadOnlyList<ExpenseChange> changes) =>
+        Guid tripId, Guid expenseId, Guid actor, Guid opId, int baseVersion, ExpenseFacts f, IReadOnlyList<ExpenseChange> changes, Guid? requestedBy = null) =>
     [
         Uuid("id", expenseId), Uuid("trip", tripId), Int("amount", f.Amount), Text("title", f.Title), Text("category", f.Category),
         Small("day", f.DayNumber), Text("linkKind", f.LinkKind), Uuid("linkId", f.LinkId), Uuid("payer", f.PaidByUserId),
         Text("mode", f.SplitMode), Uuid("leftover", f.LeftoverUserId), Text("note", f.Note), Uuid("actor", actor), Uuid("op", opId),
         Int("base", baseVersion), Uuids("users", f.Shares.Select(s => s.UserId)), Ints("shares", f.Shares.Select(s => s.Share)),
         Text("changes", TripExpenseRules.ChangesJson(changes)), Text("sharesJson", TripExpenseRules.SharesJson(f.Shares)),
+        Uuid("requestedBy", requestedBy),
     ];
 
     private sealed record Committed(Guid TripId, long Version, IReadOnlyList<TripTraveller> Travellers, Guid CallerId, bool MoneyChanged);
@@ -502,6 +525,7 @@ public sealed class TripExpenseService(
         public DateTime? CreatedAt { get; set; }
         public DateTime? UpdatedAt { get; set; }
         public DateTime? DeletedAt { get; set; }
+        public Guid? RequestedByUserId { get; set; }
         public string? SharesJson { get; set; }
         public int EditedTimes { get; set; }
         public int? ReplayVersion { get; set; }
@@ -516,7 +540,7 @@ public sealed class TripExpenseService(
 
         public ExpenseDetailDto ToDetail(Guid tripId, DateOnly? startDate, IReadOnlyList<Guid> canonical)
             => Detail(tripId, ExpenseId!.Value, StoredFacts()!, Version ?? 0, EditedTimes, CreatedAt ?? default, UpdatedAt ?? default,
-                DeletedAt is not null, Link(LinkKind, LinkId, StoredLabel, StoredStatus), startDate, canonical);
+                DeletedAt is not null, Link(LinkKind, LinkId, StoredLabel, StoredStatus), startDate, canonical, RequestedByUserId);
     }
 
     private sealed class ShareWithRow
@@ -536,6 +560,7 @@ public sealed class TripExpenseService(
         public DateTime CreatedAt { get; set; }
         public DateTime UpdatedAt { get; set; }
         public DateTime? DeletedAt { get; set; }
+        public Guid? RequestedByUserId { get; set; }
         public int SaidPaidCount { get; set; }
         public int ReceivedCount { get; set; }
         public string? SharesJson { get; set; }
@@ -549,6 +574,6 @@ public sealed class TripExpenseService(
 
         public ExpenseDetailDto ToDetail(Guid tripId, DateOnly? startDate, IReadOnlyList<Guid> canonical)
             => Detail(tripId, Id, Facts(), Version, EditedTimes, CreatedAt, UpdatedAt, DeletedAt is not null,
-                Link(LinkKind, LinkId, StoredLabel, StoredStatus), startDate, canonical);
+                Link(LinkKind, LinkId, StoredLabel, StoredStatus), startDate, canonical, RequestedByUserId);
     }
 }

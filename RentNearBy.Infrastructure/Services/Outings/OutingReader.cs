@@ -515,11 +515,10 @@ public sealed class OutingReader(
         var page = new OutingPageDto();
         Fill(page, r, myState, nowUtc, ownerLockReason);
         page.About = r.About;
-        page.Point = r.Kind == OutingKinds.Ride && r.MeetLatitude is { } mlat && r.MeetLongitude is { } mlng
+        // The pinned meeting point of a ride and an event; else the city.
+        page.Point = OutingKinds.IsTimed(r.Kind) && r.MeetLatitude is { } mlat && r.MeetLongitude is { } mlng
             ? new GeoPointDto { Latitude = mlat, Longitude = mlng }
-            : r.Kind == OutingKinds.Event && r.PlaceLatitude is { } plat && r.PlaceLongitude is { } plng
-                ? new GeoPointDto { Latitude = plat, Longitude = plng }
-                : new GeoPointDto { Latitude = r.CityLatitude, Longitude = r.CityLongitude };
+            : new GeoPointDto { Latitude = r.CityLatitude, Longitude = r.CityLongitude };
         page.Meet = Meet(r);
         page.Place = r.Kind == OutingKinds.Event && r.PlaceName is { } pname
             ? new OutingPlaceLineDto { Name = pname, Detail = r.PlaceDetail }
@@ -546,9 +545,9 @@ public sealed class OutingReader(
         return page;
     }
 
-    // The meeting point of a ride; null for a plan and an event.
+    // The meeting point of a ride and an event; null for a plan.
     public static OutingMeetDto? Meet(OutingCardRow r)
-        => r.Kind == OutingKinds.Ride && r.MeetName is { } name && r.MeetLatitude is { } lat && r.MeetLongitude is { } lng
+        => OutingKinds.IsTimed(r.Kind) && r.MeetName is { } name && r.MeetLatitude is { } lat && r.MeetLongitude is { } lng
             ? new OutingMeetDto { Name = name, Detail = r.MeetDetail, Landmark = r.MeetLandmark ?? string.Empty, Latitude = lat, Longitude = lng }
             : null;
 

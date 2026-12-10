@@ -48,7 +48,8 @@ public static class OutingServiceKit
     // The EventDistrictFakes.NainitalDistrict row must exist in the database.
     public static CreateTripRequest Event(string visibility) => new()
     {
-        ClientTripId = Guid.NewGuid(), Kind = OutingKinds.WireEvent, Title = "Sunset at the boat club", Seats = 4,
+        ClientTripId = Guid.NewGuid(), Kind = OutingKinds.WireEvent, Title = "Sunset at the boat club", About = "Evening by the lake.", Seats = 4,
+        Meet = new MeetPointRequest { Name = "Boat Club gate", Landmark = "Near the temple", Latitude = 29.3919, Longitude = 79.4542 },
         JoinGender = JoinGenders.Anyone, Visibility = visibility, EventAt = DateTimeOffset.UtcNow.AddDays(2),
         CityKey = EventDistrictFakes.Haldwani, DevicePoint = new DevicePointRequest { Latitude = 29.3919, Longitude = 79.4542 },
     };

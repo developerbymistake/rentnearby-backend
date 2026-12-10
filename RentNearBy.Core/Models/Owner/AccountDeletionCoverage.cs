@@ -87,6 +87,7 @@ public static class AccountDeletionCoverage
         new("TaxiRatings", DeletionModes.Anonymised, "Rating rows keep no name; on the never-delete list."),
         new("DriverDispatchStates", DeletionModes.Anonymised, "Fair-queue counters keyed by listing, no person data; the pool joins live listings only."),
         new("TripExpenses", DeletionModes.Anonymised | DeletionModes.Participant, "Kept for the other travellers' ledger, shown as a deleted user; MoneyAccountDeletion blocks while money is open."),
+        new("TripExpenseRequests", DeletionModes.Cascade, "Users cascade on RequesterId; never part of the ledger."),
         new("TripExpenseShares", DeletionModes.Anonymised | DeletionModes.Participant, "Kept for the other travellers' ledger, shown as a deleted user."),
         new("TripExpenseRevisions", DeletionModes.Anonymised, "Edit history of shared expenses for the other travellers; ActorUserId is a plain reference."),
         new("TripPayments", DeletionModes.Anonymised | DeletionModes.Participant, "Kept for the other travellers' ledger; MoneyAccountDeletion blocks while a payment is open."),

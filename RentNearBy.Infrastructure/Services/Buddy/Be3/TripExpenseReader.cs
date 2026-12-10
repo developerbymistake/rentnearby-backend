@@ -4,6 +4,7 @@ using RentNearBy.Core.DTOs.Buddy;
 using RentNearBy.Core.Interfaces.Buddy;
 using RentNearBy.Core.Models;
 using RentNearBy.Core.Models.Buddy;
+using RentNearBy.Core.Models.Outings;
 using RentNearBy.Core.Models.Paging;
 using RentNearBy.Infrastructure.Data;
 using static RentNearBy.Infrastructure.Services.Buddy.Be3.Be3Sql;
@@ -23,7 +24,11 @@ public sealed class TripExpenseReader(ApplicationDbContext db, ITripAccess acces
                       WHERE e."TripId" = @trip AND e."DeletedAt" IS NULL)
                     ELSE ARRAY(
                       SELECT s."UserId" FROM "TripExpenseShares" s WHERE s."TripId" = @trip
-                      UNION SELECT e."PaidByUserId" FROM "TripExpenses" e WHERE e."TripId" = @trip AND e."DeletedAt" IS NULL) END AS "MoneyUserIds"
+                      UNION SELECT e."PaidByUserId" FROM "TripExpenses" e WHERE e."TripId" = @trip AND e."DeletedAt" IS NULL) END AS "MoneyUserIds",
+               (SELECT t."Kind" FROM "Trips" t WHERE t."Id" = @trip) AS "Kind",
+               (SELECT count(*)::int FROM "TripExpenseRequests" r
+                JOIN "TripMembers" rm ON rm."TripId" = r."TripId" AND rm."UserId" = r."RequesterId" AND rm."Status" = 'Joined'
+                WHERE r."TripId" = @trip AND r."Status" = 'Waiting' AND NOT @former AND (@owner OR r."RequesterId" = @me)) AS "RequestCount"
         FROM (SELECT 1) one
         LEFT JOIN "TripExpenseState" st ON st."TripId" = @trip
         """;
@@ -42,7 +47,7 @@ public sealed class TripExpenseReader(ApplicationDbContext db, ITripAccess acces
 
     private static string ItemsSqlOf(string cursorFilter) => $"""
         SELECT e."Id", e."Title", e."Category", e."Amount", e."DayNumber"::int AS "DayNumber", e."PaidByUserId", e."Version",
-               e."LinkKind", e."LinkId", e."CreatedAt",
+               e."LinkKind", e."LinkId", e."CreatedAt", e."RequestedByUserId",
                (SELECT count(*)::int FROM "TripExpenseShares" s WHERE s."ExpenseId" = e."Id") AS "SharedBy",
                COALESCE((SELECT s."Share" FROM "TripExpenseShares" s WHERE s."ExpenseId" = e."Id" AND s."UserId" = @me), 0) AS "MyShare",
                CASE e."LinkKind" WHEN 'Stay' THEN (SELECT q."Status" FROM "TripEnquiries" q WHERE q."Id" = e."LinkId")
@@ -84,7 +89,7 @@ public sealed class TripExpenseReader(ApplicationDbContext db, ITripAccess acces
 
     private static readonly string DetailSql = $"""
         SELECT e."Id", e."Amount", e."Title", e."Category", e."DayNumber"::int AS "DayNumber", e."LinkKind", e."LinkId", e."PaidByUserId",
-               e."SplitMode", e."LeftoverUserId", e."Note", e."Version", e."CreatedAt", e."UpdatedAt", e."DeletedAt",
+               e."SplitMode", e."LeftoverUserId", e."Note", e."Version", e."CreatedAt", e."UpdatedAt", e."DeletedAt", e."RequestedByUserId",
                {SharesJsonOf} AS "SharesJson",
                {EditedTimesOf} AS "EditedTimes",
                {LinkColumns("e.\"LinkKind\"", "e.\"LinkId\"", "e.\"TripId\"", "Stored")}
@@ -131,12 +136,13 @@ public sealed class TripExpenseReader(ApplicationDbContext db, ITripAccess acces
         }
 
         var travellers = await access.GetTravellersAsync(tripId, includeFormer: true, ct);
-        var header = (await db.Database.SqlQueryRaw<HeaderRow>(HeaderSql, Uuid("trip", tripId), Uuid("me", callerId), Bool("former", former)).ToListAsync(ct))[0];
+        var header = (await db.Database.SqlQueryRaw<HeaderRow>(HeaderSql, Uuid("trip", tripId), Uuid("me", callerId), Bool("former", former), Bool("owner", isOwner)).ToListAsync(ct))[0];
         var days = await db.Database.SqlQueryRaw<DayRow>(DaysSql, Uuid("trip", tripId), Uuid("me", callerId), Bool("former", former)).ToListAsync(ct);
         var (items, nextCursor) = await ItemsAsync(tripId, callerId, former, null, limit, ct);
 
         var today = TodayIst;
         var frozen = TripExpenseRules.Frozen(trip.EndDate, trip.CompletedAt, today);
+        var isOpen = TripExpenseRules.IsOpen(trip.StartDate, today);
         TripExpenseSuggestions.Block? block = null;
         LatePromptDto? late = null;
         if (isOwner)
@@ -158,6 +164,9 @@ public sealed class TripExpenseReader(ApplicationDbContext db, ITripAccess acces
             DayToday = TripExpenseRules.DayToday(trip.StartDate, trip.DayCount, today),
             TripEnded = TripExpenseRules.TripEnded(trip.EndDate, today),
             Frozen = frozen,
+            IsOpen = isOpen,
+            CanRequest = header.Kind != OutingKinds.Event && trip.Level == TripAccessLevel.Viewer && isOpen && !frozen,
+            RequestCount = frozen ? 0 : header.RequestCount,
             ClosesOn = TripExpenseRules.ClosesOn(trip.EndDate, trip.CompletedAt),
             BalancesVersion = header.Version,
             LimitReached = !former && header.ExpenseCount >= BuddyLimits.MaxLiveExpenses,
@@ -203,7 +212,7 @@ public sealed class TripExpenseReader(ApplicationDbContext db, ITripAccess acces
         {
             Id = r.Id, Title = r.Title, Category = r.Category, Amount = r.Amount, DayNumber = r.DayNumber, PaidByUserId = r.PaidByUserId,
             SharedBy = r.SharedBy, MyShare = r.MyShare, Version = r.Version, Edited = r.Version > 1, LinkKind = r.LinkKind, LinkId = r.LinkId,
-            BookingCancelled = LinkCancelled(r.LinkKind, r.LinkStatus), CreatedAt = r.CreatedAt,
+            BookingCancelled = LinkCancelled(r.LinkKind, r.LinkStatus), CreatedAt = r.CreatedAt, AddedByUserId = r.RequestedByUserId,
         }).ToList();
         var next = rows.Count > limit ? BuddyCursors.EncodeExpense(page[^1].DayNumber, page[^1].CreatedAt, page[^1].Id) : null;
         return (page, next);
@@ -245,7 +254,7 @@ public sealed class TripExpenseReader(ApplicationDbContext db, ITripAccess acces
         return ExpenseResult<ExpenseDetailResponseDto>.Ok(new ExpenseDetailResponseDto
         {
             Expense = Detail(tripId, row.Id, facts, row.Version, row.EditedTimes, row.CreatedAt, row.UpdatedAt, deleted,
-                Link(row.LinkKind, row.LinkId, row.StoredLabel, row.StoredStatus), trip.StartDate, canonical),
+                Link(row.LinkKind, row.LinkId, row.StoredLabel, row.StoredStatus), trip.StartDate, canonical, row.RequestedByUserId),
             People = MoneyPeople.Build(travellers.Where(t => named.Contains(t.UserId)).ToList(), named, callerId),
             History = lines,
             HistoryNextCursor = historyPage.NextCursor,
@@ -332,6 +341,8 @@ public sealed class TripExpenseReader(ApplicationDbContext db, ITripAccess acces
         public long MyShare { get; set; }
         public long MyPaid { get; set; }
         public Guid[]? MoneyUserIds { get; set; }
+        public string? Kind { get; set; }
+        public int RequestCount { get; set; }
     }
 
     private sealed class DayRow
@@ -356,6 +367,7 @@ public sealed class TripExpenseReader(ApplicationDbContext db, ITripAccess acces
         public int SharedBy { get; set; }
         public int MyShare { get; set; }
         public string? LinkStatus { get; set; }
+        public Guid? RequestedByUserId { get; set; }
     }
 
     private sealed class LateRow
@@ -385,6 +397,7 @@ public sealed class TripExpenseReader(ApplicationDbContext db, ITripAccess acces
         public DateTime CreatedAt { get; set; }
         public DateTime UpdatedAt { get; set; }
         public DateTime? DeletedAt { get; set; }
+        public Guid? RequestedByUserId { get; set; }
         public string? SharesJson { get; set; }
         public int EditedTimes { get; set; }
         public string? StoredLabel { get; set; }

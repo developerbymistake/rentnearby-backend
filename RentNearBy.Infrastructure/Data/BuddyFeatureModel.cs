@@ -85,6 +85,34 @@ public static class BuddyFeatureModel
             e.HasIndex(x => x.TripId, "ix_tripexpenses_trip");
         });
 
+        modelBuilder.Entity<TripExpenseRequest>(e =>
+        {
+            e.ToTable("TripExpenseRequests", t =>
+            {
+                t.HasCheckConstraint("ck_tripexpenserequests_amount", $"\"Amount\" BETWEEN {BuddyLimits.MinAmount} AND {BuddyLimits.MaxAmount}");
+                t.HasCheckConstraint("ck_tripexpenserequests_category", $"\"Category\" IN ({ExpenseCategories.SqlList})");
+                t.HasCheckConstraint("ck_tripexpenserequests_splitmode", $"\"SplitMode\" IN ({SplitModes.SqlList})");
+                t.HasCheckConstraint("ck_tripexpenserequests_day", "\"DayNumber\" >= 1");
+                t.HasCheckConstraint("ck_tripexpenserequests_status", $"\"Status\" IN ({ExpenseRequestStatuses.SqlList})");
+            });
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).ValueGeneratedNever();
+            e.Property(x => x.Title).HasMaxLength(BuddyLimits.TitleMax).IsRequired();
+            e.Property(x => x.Category).HasMaxLength(10).IsRequired();
+            e.Property(x => x.SplitMode).HasMaxLength(6).IsRequired();
+            e.Property(x => x.SharesJson).HasColumnName("Shares").HasColumnType("jsonb").IsRequired();
+            e.Property(x => x.Note).HasMaxLength(BuddyLimits.NoteMax);
+            e.Property(x => x.Status).HasMaxLength(9).IsRequired();
+            e.Property(x => x.RejectReason).HasMaxLength(BuddyLimits.RejectReasonMax);
+            e.Property(x => x.CreatedAt).HasDefaultValueSql("now()");
+
+            e.HasOne<Trip>().WithMany().HasForeignKey(x => x.TripId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.RequesterId).OnDelete(DeleteBehavior.Cascade);
+
+            e.HasIndex(x => new { x.TripId, x.Status }, "ix_tripexpenserequests_trip_status");
+            e.HasIndex(x => new { x.TripId, x.RequesterId }, "ix_tripexpenserequests_trip_requester");
+        });
+
         modelBuilder.Entity<TripExpenseShare>(e =>
         {
             e.ToTable("TripExpenseShares", t => t.HasCheckConstraint("ck_tripexpenseshares_share", "\"Share\" > 0"));

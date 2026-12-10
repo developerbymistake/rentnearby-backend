@@ -89,6 +89,8 @@ public static class NotificationTypes
     public const string TripMemberRemoved = "TripMemberRemoved";
     public const string TripDeletedForViewer = "TripDeletedForViewer";
     public const string TripExpensesUpdated = "TripExpensesUpdated";
+    public const string TripExpenseRequest = "TripExpenseRequest";
+    public const string TripExpenseRequestRejected = "TripExpenseRequestRejected";
     public const string TripSettleReminder = "TripSettleReminder";
     public const string TripPaymentSaidPaid = "TripPaymentSaidPaid";
     public const string TripPaymentReceived = "TripPaymentReceived";
@@ -163,7 +165,7 @@ public static class NotificationTypes
     public static readonly IReadOnlyList<string> BuddyPushKinds =
     [
         FriendRequestReceived, FriendRequestAccepted, TripInvite, TripMemberJoined, TripPlanUpdated, TripMemberRemoved,
-        TripDeletedForViewer, TripExpensesUpdated, TripSettleReminder, TripPaymentSaidPaid, TripPaymentReceived,
+        TripDeletedForViewer, TripExpensesUpdated, TripExpenseRequest, TripExpenseRequestRejected, TripSettleReminder, TripPaymentSaidPaid, TripPaymentReceived,
         TripPaymentWithdrawn, TripPaymentNotReceived,
         SocialJoinRequest, SocialJoinAccepted, SocialChatMessage,
         SocialTripChatMessage, SocialNearbyTrips, SocialJoinRequestsFull, PlanHidden, LinkJoined, FriendJoined, ProfileViewed,
@@ -250,6 +252,8 @@ public static class NotificationTypes
         [TripMemberRemoved] = "trip_member_removed",
         [TripDeletedForViewer] = "trip_deleted_for_viewer",
         [TripExpensesUpdated] = "trip_expenses_updated",
+        [TripExpenseRequest] = "trip_expense_request",
+        [TripExpenseRequestRejected] = "trip_expense_request_rejected",
         [TripSettleReminder] = "trip_settle_reminder",
         [TripPaymentSaidPaid] = "trip_payment_said_paid",
         [TripPaymentReceived] = "trip_payment_received",

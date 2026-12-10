@@ -43,7 +43,7 @@ public class Be3IntegrationTests(TestDatabase db) : IntegrationTestBase(db)
     {
         var people = await BuddySeed.UsersAsync(ctx, Math.Min(rows, 11) + 1);
         _owner = people[0];
-        _trip = await BuddySeed.TripAsync(ctx, _owner, days: 5);
+        _trip = await BuddySeed.TripAsync(ctx, _owner, days: 5, start: IstTime.TodayIst(DateTime.UtcNow));
         await BuddySeed.MembersAsync(ctx, _trip, _owner, people.Skip(1));
         _expenses = await BuddySeed.ExpensesAsync(ctx, _trip, _owner, rows, people, days: 5);
         await new TripLedger(ctx, NullLogger<TripLedger>.Instance).RefreshStateAsync(_trip, people, null);
@@ -55,7 +55,7 @@ public class Be3IntegrationTests(TestDatabase db) : IntegrationTestBase(db)
     {
         var people = await BuddySeed.UsersAsync(ctx, viewers + 1);
         _owner = people[0];
-        _trip = await BuddySeed.TripAsync(ctx, _owner, days: 5);
+        _trip = await BuddySeed.TripAsync(ctx, _owner, days: 5, start: IstTime.TodayIst(DateTime.UtcNow));
         await BuddySeed.MembersAsync(ctx, _trip, _owner, people.Skip(1));
         _people = people;
         _expenses = [];

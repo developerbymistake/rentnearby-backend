@@ -131,6 +131,7 @@ public class SeekerInviteRulesTests
         NotificationTypes.FriendRequestReceived, NotificationTypes.FriendRequestAccepted, NotificationTypes.TripInvite,
         NotificationTypes.TripMemberJoined, NotificationTypes.TripPlanUpdated, NotificationTypes.TripMemberRemoved,
         NotificationTypes.TripDeletedForViewer, NotificationTypes.TripExpensesUpdated, NotificationTypes.TripSettleReminder,
+        NotificationTypes.TripExpenseRequest, NotificationTypes.TripExpenseRequestRejected,
         NotificationTypes.TripPaymentSaidPaid, NotificationTypes.TripPaymentReceived, NotificationTypes.TripPaymentWithdrawn,
         NotificationTypes.TripPaymentNotReceived,
         NotificationTypes.SocialJoinRequest, NotificationTypes.SocialJoinAccepted, NotificationTypes.SocialChatMessage,

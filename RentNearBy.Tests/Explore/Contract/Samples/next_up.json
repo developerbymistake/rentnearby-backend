@@ -14,6 +14,8 @@
       "endDate": "2026-12-14",
       "daysLeft": 15,
       "goingCount": 3,
+      "visibility": "public",
+      "going": [{ "userId": "66666666-6666-4666-8666-666666666666", "initial": "R", "photoUrl": "https://x.test/r.jpg" }, { "userId": "77777777-7777-4777-8777-777777777777", "initial": "A" }],
       "joinRequests": 2,
       "canRequestTaxi": true,
       "stay": { "state": "none" },
@@ -32,7 +34,9 @@
       "endDate": "2026-12-07",
       "eventAt": "2026-12-07T12:30:00Z",
       "daysLeft": 10,
-      "goingCount": 4
+      "goingCount": 4,
+      "visibility": "friends",
+      "going": [{ "userId": "66666666-6666-4666-8666-666666666666", "initial": "R", "photoUrl": "https://x.test/r.jpg" }, { "userId": "77777777-7777-4777-8777-777777777777", "initial": "A" }]
     },
     {
       "tripId": "44444444-4444-4444-8444-444444444444",
@@ -47,7 +51,9 @@
       "endDate": "2026-11-28",
       "dayNumber": 2,
       "totalDays": 3,
-      "goingCount": 3
+      "goingCount": 3,
+      "visibility": "private",
+      "going": [{ "userId": "66666666-6666-4666-8666-666666666666", "initial": "R", "photoUrl": "https://x.test/r.jpg" }, { "userId": "77777777-7777-4777-8777-777777777777", "initial": "A" }]
     },
     {
       "tripId": "55555555-5555-4555-8555-555555555555",
@@ -61,6 +67,8 @@
       "startDate": "2026-11-20",
       "endDate": "2026-11-22",
       "goingCount": 3,
+      "visibility": "public",
+      "going": [{ "userId": "66666666-6666-4666-8666-666666666666", "initial": "R", "photoUrl": "https://x.test/r.jpg" }, { "userId": "77777777-7777-4777-8777-777777777777", "initial": "A" }],
       "money": { "state": "owe", "amount": 450, "people": 1, "name": "Aman", "frozen": false, "canAdd": false }
     }
   ]
