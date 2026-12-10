@@ -33,6 +33,7 @@ public class FaceStageRunnerTests
         public HashSet<byte> Flat = [];
         public Dictionary<byte, float[]> Vectors = [];
         public float Live = 0.95f;
+        public float MatchThreshold = 0.363f;
         public Exception? DetectThrows;
         public int DetectCalls, EmbedCalls;
     }
@@ -61,6 +62,8 @@ public class FaceStageRunnerTests
         public IFaceEmbedder Embedder => this;
         public string ModelVersion => "v:abc";
         public string EmbeddingModel => "emb:abc";
+        public float MatchThreshold => s.MatchThreshold;
+        public float DuplicateThreshold => 0.5f;
         public IReadOnlyList<FaceModelInfo> Models => [];
 
         public IReadOnlyList<DetectedFace> Detect(FaceImage image)
@@ -107,10 +110,12 @@ public class FaceStageRunnerTests
     private sealed class FakeIndex(Guid? hit = null, bool complete = true) : IFaceEmbeddingIndex
     {
         public IReadOnlyList<string>? Keys;
+        public float Threshold;
 
         public Task<DuplicateScan> FindAsync(float[] query, IReadOnlyList<string> modelKeys, Guid exceptUser, float threshold, CancellationToken ct = default)
         {
             Keys = modelKeys;
+            Threshold = threshold;
             return Task.FromResult(new DuplicateScan(hit, complete));
         }
 
@@ -199,6 +204,7 @@ public class FaceStageRunnerTests
         Assert.True(pass.KeepFramePaths.Count is >= 1 and <= 3);
         Assert.Equal(["integrity", "read", "decode", "detect", "spoof", "photos", "embed", "duplicate"], clock.Stages);
         Assert.Equal(["emb:abc", "v:abc"], rig.LastIndex!.Keys);
+        Assert.Equal(0.5f, rig.LastIndex.Threshold);
     }
 
     [Fact]
@@ -358,15 +364,43 @@ public class FaceStageRunnerTests
     }
 
     [Fact]
-    public async Task A_group_photo_that_contains_the_person_matches_even_when_theirs_is_the_smaller_face()
+    public async Task A_group_photo_matches_through_a_face_of_comparable_size_even_when_it_is_not_the_largest()
     {
         var rig = new Rig();
+        var embedded = await EmbedCallsWithSecondFace(rig, 0.5f);
+        Assert.Equal(embedded.One + 1, embedded.Two);
+    }
+
+    [Fact]
+    public async Task A_background_face_under_half_the_width_of_the_largest_does_not_count()
+    {
+        var rig = new Rig();
+        var embedded = await EmbedCallsWithSecondFace(rig, 0.49f);
+        Assert.Equal(embedded.One, embedded.Two);
+    }
+
+    // Embedder calls of one passing check, without and with a second face in the first profile photo.
+    private static async Task<(int One, int Two)> EmbedCallsWithSecondFace(Rig rig, float widthShare)
+    {
+        Assert.IsType<FaceStageOutcome.Passed>(await rig.Runner().RunAsync(rig.Item(), new Clock(), default));
+        var one = rig.Script.EmbedCalls;
         var big = FaceStageLogicTests.Face(noseShift: 0f);
-        var small = big with { Width = big.Width / 2, Height = big.Height / 2 };
-        rig.Script.Readings[200] = Rig.Frame(0, 200) with { Faces = [big, small] };
-        var pass = Assert.IsType<FaceStageOutcome.Passed>(await rig.Runner().RunAsync(rig.Item(), new Clock(), default)).Data;
-        Assert.Empty(pass.NoMatchPhotoIds!);
-        Assert.Empty(pass.NoFacePhotoIds!);
+        rig.Script.Readings[200] = Rig.Frame(0, 200) with { Faces = [big, big with { Width = big.Width * widthShare }] };
+        rig.Script.EmbedCalls = 0;
+        Assert.IsType<FaceStageOutcome.Passed>(await rig.Runner().RunAsync(rig.Item(), new Clock(), default));
+        return (one, rig.Script.EmbedCalls);
+    }
+
+    [Theory]
+    [InlineData((byte)1)]
+    [InlineData((byte)2)]
+    [InlineData((byte)3)]
+    public async Task Any_good_frame_of_another_person_fails_the_challenge(byte frame)
+    {
+        var rig = new Rig();
+        rig.Script.Vectors[frame] = Vec(-0.2f, 1);
+        var outcome = Rejected(await rig.Runner().RunAsync(rig.Item(), new Clock(), default));
+        Assert.Equal((FaceCheckStates.AutoRejected, FaceReasonCodes.ChallengeFailed), (outcome.State, outcome.ReasonCode));
     }
 
     [Fact]
@@ -423,7 +457,7 @@ public class FaceStageRunnerTests
     public async Task The_thresholds_come_from_options_not_from_constants()
     {
         var rig = new Rig();
-        rig.Options.RejectBelowMatch = 0.9999f;
+        rig.Script.MatchThreshold = 0.9999f;
         Assert.Equal(FaceReasonCodes.NoMatch, Rejected(await rig.Runner().RunAsync(rig.Item(), new Clock(), default)).ReasonCode);
         var loose = new Rig();
         loose.Script.Live = 0.45f;

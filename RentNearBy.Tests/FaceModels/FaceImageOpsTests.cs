@@ -75,6 +75,18 @@ public class FaceImageOpsTests
     }
 
     [Fact]
+    public void Align112_OutsideThePicture_RepeatsTheEdge_OrIsBlackWhenAsked()
+    {
+        var rgb = new byte[20 * 20 * 3];
+        Array.Fill(rgb, (byte)200);
+        var img = new FaceImage(20, 20, rgb);
+        Assert.Equal(200, FaceImageOps.Align112(img, FaceImageOps.AlignTemplate112).Rgb[^1]);
+        var black = FaceImageOps.Align112(img, FaceImageOps.AlignTemplate112, zeroOutside: true);
+        Assert.Equal(0, black.Rgb[^1]);
+        Assert.Equal(200, black.Rgb[(5 * 112 + 5) * 3]);
+    }
+
+    [Fact]
     public void Align112_RefusesDegeneratePoints() =>
         Assert.Throws<ArgumentException>(() => FaceImageOps.Align112(Gradient(20, 20), Enumerable.Repeat(new FacePoint(5, 5), 5).ToArray()));
 

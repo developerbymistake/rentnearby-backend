@@ -108,7 +108,7 @@ public class FaceAdminRulesTests
         try
         {
             var h = new string('a', 64);
-            var json = $$"""{"version":"t1","models":[{"role":"detector","name":"d","version":"1","file":"d.onnx","sha256":"{{h}}","inputSize":64},{"role":"embedder","name":"e","version":"2","file":"e.onnx","sha256":"{{h}}","inputSize":112},{"role":"spoof","name":"s","version":"3","file":"s.onnx","sha256":"{{h}}","inputSize":80,"scale":2.7}]}""";
+            var json = $$"""{"version":"t1","models":[{"role":"detector","name":"d","version":"1","file":"d.onnx","sha256":"{{h}}","inputSize":64},{"role":"embedder","name":"sface","version":"2","file":"e.onnx","sha256":"{{h}}","inputSize":112},{"role":"spoof","name":"s","version":"3","file":"s.onnx","sha256":"{{h}}","inputSize":80,"scale":2.7}]}""";
             File.WriteAllText(Path.Combine(dir, "models.json"), json);
             var manifest = FaceModelManifest.Parse(json);
             var names = new FaceEmbeddingModelResolver(Microsoft.Extensions.Options.Options.Create(new RentNearBy.Infrastructure.Services.FaceModels.FaceModelOptions { Dir = dir })).Current();

@@ -29,16 +29,15 @@ public sealed class OnnxYuNetDetector(InferenceSession session, int inputSize, F
 {
     private readonly string _input = session.InputMetadata.Keys.First();
 
-    public IReadOnlyList<DetectedFace> Detect(FaceImage image)
+    public IReadOnlyList<DetectedFace> Detect(FaceImage image) => FaceLetterbox.Detect(image, inputSize, options.DetectRetryShrink, Run);
+
+    private IReadOnlyList<DetectedFace> Run(FaceImage input)
     {
-        var resized = FaceImageOps.ResizeBilinear(image, inputSize, inputSize);
-        var tensor = OnnxSessions.Input(FaceImageOps.ToChw(resized, bgr: true), inputSize);
+        var tensor = OnnxSessions.Input(FaceImageOps.ToChw(input, bgr: true), inputSize);
         using var results = session.Run([NamedOnnxValue.CreateFromTensor(_input, tensor)]);
         var heads = YuNetDecoder.Strides.Select(s => new YuNetDecoder.Head(
             Out(results, $"cls_{s}"), Out(results, $"obj_{s}"), Out(results, $"bbox_{s}"), Out(results, $"kps_{s}"))).ToList();
-        var faces = YuNetDecoder.Decode(heads, inputSize, options.DetectScoreThreshold, options.DetectNmsThreshold, options.DetectMaxFaces);
-        float sx = (float)image.Width / inputSize, sy = (float)image.Height / inputSize;
-        return faces.Select(f => YuNetDecoder.ToSource(f, sx, sy)).ToList();
+        return YuNetDecoder.Decode(heads, inputSize, options.DetectScoreThreshold, options.DetectNmsThreshold, options.DetectMaxFaces);
     }
 
     private static float[] Out(IDisposableReadOnlyCollection<DisposableNamedOnnxValue> r, string name) =>

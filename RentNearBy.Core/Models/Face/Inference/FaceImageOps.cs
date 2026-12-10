@@ -7,11 +7,12 @@ public static class FaceImageOps
         new(38.2946f, 51.6963f), new(73.5318f, 51.5014f), new(56.0252f, 71.7366f), new(41.5493f, 92.3655f), new(70.7299f, 92.2041f),
     ];
 
-    public static FaceImage ResizeBilinear(FaceImage src, int width, int height)
+    // With scale, both axes sample at that one scale (width and height are only the rounded output size).
+    public static FaceImage ResizeBilinear(FaceImage src, int width, int height, float? scale = null)
     {
         var dst = new byte[width * height * 3];
-        var sx = (float)src.Width / width;
-        var sy = (float)src.Height / height;
+        var sx = scale is { } s ? 1f / s : (float)src.Width / width;
+        var sy = scale is { } t ? 1f / t : (float)src.Height / height;
         for (var y = 0; y < height; y++)
             for (var x = 0; x < width; x++)
                 Sample(src, (x + 0.5f) * sx - 0.5f, (y + 0.5f) * sy - 0.5f, dst, (y * width + x) * 3);
@@ -69,7 +70,8 @@ public static class FaceImageOps
         return (a, b, tmx - (a * fmx - b * fmy), tmy - (b * fmx + a * fmy));
     }
 
-    public static FaceImage Align112(FaceImage src, IReadOnlyList<FacePoint> landmarks)
+    // zeroOutside: pixels outside the picture count as black (cv2.warpAffine, borderValue 0) instead of repeating the edge.
+    public static FaceImage Align112(FaceImage src, IReadOnlyList<FacePoint> landmarks, bool zeroOutside = false)
     {
         const int size = 112;
         var (a, b, tx, ty) = FitSimilarity(landmarks, AlignTemplate112);
@@ -81,7 +83,8 @@ public static class FaceImageOps
                 float dx = x - tx, dy = y - ty;
                 var sx = (a * dx + b * dy) / det;
                 var sy = (-b * dx + a * dy) / det;
-                Sample(src, sx, sy, dst, (y * size + x) * 3);
+                if (zeroOutside) SampleZeroBorder(src, sx, sy, dst, (y * size + x) * 3);
+                else Sample(src, sx, sy, dst, (y * size + x) * 3);
             }
         return new FaceImage(size, size, dst);
     }
@@ -119,6 +122,19 @@ public static class FaceImageOps
         double dot = 0, na = 0, nb = 0;
         for (var i = 0; i < a.Length; i++) { dot += (double)a[i] * b[i]; na += (double)a[i] * a[i]; nb += (double)b[i] * b[i]; }
         return na < 1e-12 || nb < 1e-12 ? 0f : (float)(dot / Math.Sqrt(na * nb));
+    }
+
+    private static void SampleZeroBorder(FaceImage src, float fx, float fy, byte[] dst, int o)
+    {
+        int x0 = (int)MathF.Floor(fx), y0 = (int)MathF.Floor(fy);
+        float wx = fx - x0, wy = fy - y0;
+        float At(int x, int y, int c) => x < 0 || y < 0 || x >= src.Width || y >= src.Height ? 0f : src.Rgb[(y * src.Width + x) * 3 + c];
+        for (var c = 0; c < 3; c++)
+        {
+            var top = At(x0, y0, c) * (1 - wx) + At(x0 + 1, y0, c) * wx;
+            var bot = At(x0, y0 + 1, c) * (1 - wx) + At(x0 + 1, y0 + 1, c) * wx;
+            dst[o + c] = (byte)Math.Clamp(top * (1 - wy) + bot * wy + 0.5f, 0, 255);
+        }
     }
 
     private static void Sample(FaceImage src, float fx, float fy, byte[] dst, int o)

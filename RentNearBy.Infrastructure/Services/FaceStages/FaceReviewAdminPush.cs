@@ -65,19 +65,32 @@ public sealed class FaceReviewAdminPush(IServiceScopeFactory scopes, IOptions<Fa
         var wire = NotificationTypes.ToWireValue(NotificationTypes.FaceReviewWaiting);
         var destination = new NotificationDestination(AdminNotificationRoutes.FaceReviews);
         var body = FaceNoticeCopy.AdminBody(waiting);
-        foreach (var token in (await unitOfWork.AdminDeviceTokens.GetAllValidAsync()).ToList())
+        var tokens = (await unitOfWork.AdminDeviceTokens.GetAllValidAsync()).Select(t => t.Token).ToList();
+        var sent = await SendToAllAsync(tokens, t => fcm.SendAsync(t, FaceNoticeCopy.AdminTitle, body, wire, destination), unitOfWork.AdminDeviceTokens.MarkInvalidAsync, logger);
+        await unitOfWork.SaveChangesAsync();
+        _announced = Announced(_announced, newest!.Value, sent);
+        return sent > 0;
+    }
+
+    // How many sends succeeded. A false answer is a dead token; a throw is a failure that leaves the token alone.
+    public static async Task<int> SendToAllAsync(IReadOnlyList<string> tokens, Func<string, Task<bool>> send, Func<string, Task> markInvalid, ILogger logger)
+    {
+        var sent = 0;
+        foreach (var token in tokens)
         {
             try
             {
-                if (!await fcm.SendAsync(token.Token, FaceNoticeCopy.AdminTitle, body, wire, destination)) await unitOfWork.AdminDeviceTokens.MarkInvalidAsync(token.Token);
+                if (await send(token)) sent++;
+                else await markInvalid(token);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 logger.LogWarning("face.adminpush.send.failed {Kind}", ex.GetType().Name);
             }
         }
-        await unitOfWork.SaveChangesAsync();
-        _announced = newest!.Value;
-        return true;
+        return sent;
     }
+
+    // With nothing delivered the check stays news, so a later tick tries again (still one try per throttle interval).
+    public static DateTime Announced(DateTime announced, DateTime newest, int sent) => sent > 0 ? newest : announced;
 }

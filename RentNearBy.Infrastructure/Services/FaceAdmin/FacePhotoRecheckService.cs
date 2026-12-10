@@ -110,13 +110,13 @@ public sealed class FacePhotoRecheckService(
         var shown = new List<Guid>();
         var notShown = new List<Guid>();
         foreach (var photo in marked)
-            (FacePhotoMatch.Shows(person, FacePhotoMatch.Vectors(models, decoder, photo.Bytes, stage), stage) ? shown : notShown).Add(photo.Id);
+            (FacePhotoMatch.Shows(person, FacePhotoMatch.Vectors(models, decoder, photo.Bytes, stage), models.MatchThreshold) ? shown : notShown).Add(photo.Id);
         return (shown, notShown);
     }
 
     private async Task CheckAsync(ApplicationDbContext db, FaceRecheckCandidate row, CancellationToken ct)
     {
-        if (FaceEmbeddings.FromBytes(row.Embedding) is not { } person) return;
+        if (FaceEmbeddings.FromBytes(row.Embedding, models.Embedder.Dimensions) is not { } person) return;
         var due = await db.Database.SqlQueryRaw<Guid>(DueSql, Uuid("user", row.UserId)).ToListAsync(ct);
         if (due.Count == 0) return;
         var loaded = await photos.LoadAsync(row.UserId, stage.ProfilePhotosMax, ct);

@@ -30,5 +30,8 @@ public interface IFaceModelSet
     string ModelVersion { get; }
     // Embedder name + version only: vectors of different embedders must never be compared.
     string EmbeddingModel { get; }
+    // Cosine limits of the loaded embedder: below MatchThreshold is not the same person, DuplicateThreshold and up flags another account.
+    float MatchThreshold { get; }
+    float DuplicateThreshold { get; }
     IReadOnlyList<FaceModelInfo> Models { get; }
 }

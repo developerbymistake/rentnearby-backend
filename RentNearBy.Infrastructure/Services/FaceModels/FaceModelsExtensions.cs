@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using RentNearBy.Core.Interfaces.Face;
 using RentNearBy.Core.Models.Face;
+using RentNearBy.Infrastructure.Services.FaceStages;
 
 namespace RentNearBy.Infrastructure.Services.FaceModels;
 
@@ -18,9 +19,10 @@ public static class FaceModelsExtensions
         services.AddSingleton(sp => new FaceModelState(() =>
         {
             var o = sp.GetRequiredService<IOptions<FaceModelOptions>>().Value;
-            if (o.UseFake) return new FakeFaceModels(o.FakeLatencyMilliseconds, o.FakeFailureRate, o.FakeLiveScore).AsSet();
+            var stage = sp.GetService<FaceStageOptions>() ?? FaceStageOptionsBinder.From(configuration);
+            if (o.UseFake) return new FakeFaceModels(o.FakeLatencyMilliseconds, o.FakeFailureRate, o.FakeLiveScore).AsSet(stage);
             var threads = sp.GetRequiredService<IOptions<FaceOptions>>().Value.OnnxThreads;
-            return FaceModelLoader.Load(o.ResolvedDir(), threads, o);
+            return FaceModelLoader.Load(o.ResolvedDir(), threads, o, stage);
         }, sp.GetService<ILogger<FaceModelState>>()));
         services.AddSingleton<IFaceModelSet>(sp => new StateFaceModels(sp.GetRequiredService<FaceModelState>()));
         services.AddHostedService<FaceModelStartupLoad>();
@@ -47,6 +49,7 @@ public sealed class FaceModelState(Func<IFaceModelSet> load, ILogger<FaceModelSt
             try
             {
                 _set = load();
+                logger?.LogInformation("face.models.loaded {Embedder} {MatchThreshold} {DuplicateThreshold}", _set.EmbeddingModel, _set.MatchThreshold, _set.DuplicateThreshold);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -70,6 +73,8 @@ internal sealed class StateFaceModels(FaceModelState state) : IFaceModelSet
     public IFaceEmbedder Embedder => state.Get().Embedder;
     public string ModelVersion => state.Get().ModelVersion;
     public string EmbeddingModel => state.Get().EmbeddingModel;
+    public float MatchThreshold => state.Get().MatchThreshold;
+    public float DuplicateThreshold => state.Get().DuplicateThreshold;
     public IReadOnlyList<FaceModelInfo> Models => state.Get().Models;
 }
 

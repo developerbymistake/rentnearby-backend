@@ -15,6 +15,8 @@ public sealed class FaceModelOptions
     public float DetectScoreThreshold { get; set; } = 0.7f;
     public float DetectNmsThreshold { get; set; } = 0.3f;
     public int DetectMaxFaces { get; set; } = 5;
+    // Picture size of the second detection pass, run when the first finds nothing (1 = no second pass). Chosen, not measured.
+    public float DetectRetryShrink { get; set; } = 0.5f;
 
     public bool UseFake { get; set; }
     public int FakeLatencyMilliseconds { get; set; }
@@ -34,6 +36,7 @@ public static class FaceModelOptionsRules
         if (o.UseFake && production) problems.Add("Face:Models:UseFake must be off in Production.");
         if (o.DetectScoreThreshold is <= 0f or >= 1f) problems.Add("Face:Models:DetectScoreThreshold must be between 0 and 1.");
         if (o.DetectNmsThreshold is <= 0f or >= 1f) problems.Add("Face:Models:DetectNmsThreshold must be between 0 and 1.");
+        if (o.DetectRetryShrink is not (> 0f and <= 1f)) problems.Add("Face:Models:DetectRetryShrink must be above 0 and at most 1.");
         if (o.DetectMaxFaces < 1 || o.DetectMaxFaces > 50) problems.Add("Face:Models:DetectMaxFaces is out of range.");
         if (o.FakeLatencyMilliseconds < 0 || o.FakeFailureRate is < 0 or > 1) problems.Add("Face:Models fake values are not valid.");
         return problems;

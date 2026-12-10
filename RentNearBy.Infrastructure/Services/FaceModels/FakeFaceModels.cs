@@ -1,4 +1,5 @@
 using RentNearBy.Core.Interfaces.Face;
+using RentNearBy.Core.Models.Face;
 using RentNearBy.Core.Models.Face.Inference;
 
 namespace RentNearBy.Infrastructure.Services.FaceModels;
@@ -49,6 +50,12 @@ public sealed class FakeFaceModels(int latencyMilliseconds = 0, double failureRa
         if (failureRate > 0 && _random() < failureRate) throw new FaceModelException("Injected model failure.");
     }
 
-    public IFaceModelSet AsSet() => new FaceModelSet(this, this, this, "fake:000000000000", "fake-fingerprint:000000000000",
-        [new("detector", "fake", "0", new string('0', 64)), new("spoof", "fake", "0", new string('0', 64)), new("embedder", "fake", "0", new string('0', 64))]);
+    // The fake stands in for SFace: it takes the options thresholds.
+    public IFaceModelSet AsSet(FaceStageOptions? stage = null)
+    {
+        stage ??= new FaceStageOptions();
+        return new FaceModelSet(this, this, this, "fake:000000000000", "fake-fingerprint:000000000000",
+            [new("detector", "fake", "0", new string('0', 64)), new("spoof", "fake", "0", new string('0', 64)), new("embedder", "fake", "0", new string('0', 64))],
+            stage.RejectBelowMatch, stage.DuplicateAbove);
+    }
 }

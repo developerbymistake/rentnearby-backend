@@ -4,6 +4,7 @@ public sealed class FaceStageOptions
 {
     public const string Section = "Face";
 
+    // RejectBelowMatch and DuplicateAbove are SFace values; readers use IFaceModelSet.MatchThreshold / DuplicateThreshold.
     public float RejectBelowMatch { get; set; } = 0.363f;
     public float RejectBelowSpoof { get; set; } = 0.5f;
     public float SpoofSoftBand { get; set; } = 0.1f;
@@ -20,6 +21,8 @@ public sealed class FaceStageOptions
     public float MinBrightness { get; set; } = 45f;
     public float MaxBrightness { get; set; } = 230f;
     public float MinFaceScore { get; set; } = 0.6f;
+    // A face in a profile photo narrower than this share of the widest face there is background (0 = every face counts). Chosen, not measured.
+    public float ProfileFaceMinWidthRatio { get; set; } = 0.5f;
 
     public int StepMinMs { get; set; } = 300;
     public int StepMaxMs { get; set; } = 20_000;
@@ -43,8 +46,8 @@ public static class FaceStageRules
     {
         var p = new List<string>();
         static bool Unit(float v) => v is >= 0f and <= 1f;
-        if (!Unit(o.RejectBelowMatch) || !Unit(o.RejectBelowSpoof) || !Unit(o.DuplicateAbove) || !Unit(o.SpoofSoftBand) || !Unit(o.ScreenSignalSuspect) || !Unit(o.MinFaceScore) || !Unit(o.MinFaceEdgeRatio))
-            p.Add("Face match, spoof, duplicate, screen and face-size thresholds must be between 0 and 1.");
+        if (!Unit(o.RejectBelowMatch) || !Unit(o.RejectBelowSpoof) || !Unit(o.DuplicateAbove) || !Unit(o.SpoofSoftBand) || !Unit(o.ScreenSignalSuspect) || !Unit(o.MinFaceScore) || !Unit(o.MinFaceEdgeRatio) || !Unit(o.ProfileFaceMinWidthRatio))
+            p.Add("Face match, spoof, duplicate, screen, face-size and face-width values must be between 0 and 1.");
         if (o.DuplicateAbove < o.RejectBelowMatch) p.Add("Face:DuplicateAbove must not be below Face:RejectBelowMatch.");
         if (o.DuplicateScanBudgetMs < 1 || o.DuplicateMaxVectors < 1 || o.DuplicateReloadSeconds < 1) p.Add("Face duplicate scan values must be at least 1.");
         if (o.MinGoodFrames < 1 || o.SpoofFramesMax < 1 || o.MatchFramesMax < 1 || o.ProfilePhotosMax < 1 || o.KeepFramesMax < 1 || o.KeepFramesMax > 5)
