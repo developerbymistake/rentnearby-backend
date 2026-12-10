@@ -268,7 +268,7 @@ public sealed class SocialProfileService(
             if (traveller)
             {
                 // The Users row lock is the one every photo change takes: the count below cannot change before the commit.
-                await db.Database.SqlQueryRaw<string>(UserPhotosService.LockUserSql, Uuid("me", me)).ToListAsync(c);
+                await db.Database.SqlQueryRaw<string>(UserPhotosService.LockUserSql, Uuid("user", me)).ToListAsync(c);
                 var photos = (await db.Database.SqlQueryRaw<int>(UserPhotosService.CountSql, Uuid("user", me)).ToListAsync(c)).FirstOrDefault();
                 if (photos < SocialLimits.PhotosMin) return SocialErrorTypes.PhotosRequired;
             }
