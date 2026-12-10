@@ -27,10 +27,7 @@ public static class LocationsHandlers
             return OkResponse(LocationContext.Response(payload, LocationContext.NearestCityId(payload, lat, lng)));
         }
 
-        var match = await db.Districts
-            .AsNoTracking()
-            .Include(d => d.Cities.OrderBy(c => c.Name))
-            .FirstOrDefaultAsync(d => d.Id == id);
+        var match = await AddressDistrictQuery(db, id).FirstOrDefaultAsync();
         if (match == null)
             return NotFoundResponse("No district found for given coordinates");
 
@@ -50,6 +47,13 @@ public static class LocationsHandlers
 
         return OkResponse(AddressResponse(match, responseCities, resolvedCity?.Id ?? nearestCity?.Id, address, cityResolved));
     }
+
+    // Split query: the boundary polygon is read once, not repeated on every city row.
+    internal static IQueryable<District> AddressDistrictQuery(ApplicationDbContext db, Guid districtId) => db.Districts
+        .AsNoTracking()
+        .Include(d => d.Cities.OrderBy(c => c.Name))
+        .AsSplitQuery()
+        .Where(d => d.Id == districtId);
 
     // cityResolved: nearestCityId is the reverse-geocoded city, not the nearest-row fallback.
     public static object AddressResponse(District district, IEnumerable<City> cities, Guid? nearestCityId, string? address, bool cityResolved) => new
