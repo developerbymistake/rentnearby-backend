@@ -9,6 +9,7 @@ using SixLabors.ImageSharp.Formats.Webp;
 using SixLabors.ImageSharp.Processing;
 using RentNearBy.Core.Models.Owner.Quote;
 using RentNearBy.Infrastructure.Services.Owner.Quote;
+using RentNearBy.Infrastructure.Services.PhotoSafety;
 
 namespace RentNearBy.Infrastructure.Services;
 
@@ -22,9 +23,12 @@ public class PhotoService : IPhotoService, IQuoteImageStore
     public const long MaxPixels = 40_000_000;
     // The stream is always the re-encoded JPEG; the client file name is never sent.
     private const string UploadFileName = "photo.jpg";
+    // Runs on the processed picture, the one that is stored, after the decode gate is released.
+    private readonly IPhotoSafetyCheck? _safety;
 
-    public PhotoService(IConfiguration configuration)
+    public PhotoService(IConfiguration configuration, IPhotoSafetyCheck? safety = null)
     {
+        _safety = safety;
         var cloudName = configuration["CLOUDINARY_CLOUD_NAME"] ?? configuration["Cloudinary:CloudName"]
             ?? throw new InvalidOperationException("CLOUDINARY_CLOUD_NAME is not configured.");
         var apiKey = configuration["CLOUDINARY_API_KEY"] ?? configuration["Cloudinary:ApiKey"]
@@ -36,10 +40,18 @@ public class PhotoService : IPhotoService, IQuoteImageStore
         _cloudinary.Api.Secure = true;
     }
 
-    public async Task<(string url, string filePath)> SavePhotoAsync(
-        Stream photoStream, string fileName, Guid userId, Guid listingId)
+    // Stay and taxi pictures other people see.
+    public Task<(string url, string filePath)> SavePhotoAsync(Stream photoStream, string fileName, Guid userId, Guid listingId)
+        => SaveListingAsync(photoStream, userId, listingId, _safety);
+
+    // Number plate proof: seen only by the admin, not part of the safety check.
+    public Task<(string url, string filePath)> SaveProofPhotoAsync(Stream photoStream, string fileName, Guid userId, Guid listingId)
+        => SaveListingAsync(photoStream, userId, listingId, null);
+
+    private async Task<(string url, string filePath)> SaveListingAsync(Stream photoStream, Guid userId, Guid listingId, IPhotoSafetyCheck? safety)
     {
         using var processed = await ProcessImageAsync(photoStream);
+        if (safety != null) await safety.EnsureAllowedAsync(processed);
         var publicId = $"bakhli/user_{userId}/listing_{listingId}/{Guid.NewGuid()}";
 
         var result = await _cloudinary.UploadAsync(new ImageUploadParams
@@ -78,6 +90,7 @@ public class PhotoService : IPhotoService, IQuoteImageStore
         Stream photoStream, string fileName, Guid userId)
     {
         using var processed = await ProcessImageAsync(photoStream, ProfileDimension, square: true);
+        if (_safety != null) await _safety.EnsureAllowedAsync(processed);
         var publicId = $"bakhli/user_{userId}/profile/{Guid.NewGuid()}";
 
         var result = await _cloudinary.UploadAsync(new ImageUploadParams

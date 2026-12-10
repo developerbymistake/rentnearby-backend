@@ -12,6 +12,7 @@ using RentNearBy.Core.Models.Social;
 using RentNearBy.Infrastructure.Data;
 using RentNearBy.Infrastructure.Services;
 using RentNearBy.Infrastructure.Services.Photos;
+using RentNearBy.Infrastructure.Services.PhotoSafety;
 using static RentNearBy.Api.Extensions.ApiResults;
 
 namespace RentNearBy.Api.Handlers;
@@ -144,6 +145,8 @@ public static class UserPhotoHandlers
         if (!await photos.OwnsAllAsync(userId, existing)) return SocialHttp.Error(SocialErrorTypes.PhotoPlanInvalid);
 
         var uploaded = new Dictionary<string, NewPhoto>(StringComparer.Ordinal);
+        // Every new photo is checked, so one answer names all the refused ones.
+        var rejected = new List<string>();
         UserPhotosApply applied;
         try
         {
@@ -151,9 +154,17 @@ public static class UserPhotoHandlers
             {
                 var file = byName[key];
                 using var stream = file.OpenReadStream();
-                var (url, path) = await photoService.SaveProfilePhotoAsync(stream, file.FileName, userId);
-                uploaded[key] = new NewPhoto(url, path);
+                try
+                {
+                    var (url, path) = await photoService.SaveProfilePhotoAsync(stream, file.FileName, userId);
+                    uploaded[key] = new NewPhoto(url, path);
+                }
+                catch (PhotoRejectedException)
+                {
+                    rejected.Add(key);
+                }
             }
+            if (rejected.Count > 0) throw new PhotoRejectedException(rejected);
             applied = await photos.ApplyBatchAsync(userId, items, uploaded);
         }
         catch

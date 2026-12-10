@@ -1,3 +1,4 @@
+using RentNearBy.Infrastructure.Services.PhotoSafety;
 using RentNearBy.Api.Endpoints;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -48,6 +49,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IUnitOfWork, UnitOfWork>();
         services.AddScoped<IJwtService, JwtService>();
         services.AddScoped<IUsernameService, UsernameService>();
+        services.AddPhotoSafety(configuration);
         services.AddScoped<IPhotoService, PhotoService>();
         services.AddScoped<CloudinaryDeletionQueue>();
         services.AddScoped<UserPhotosService>();

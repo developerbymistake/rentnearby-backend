@@ -83,7 +83,7 @@ public class PhotoUploadGuardTests
 
             var body = Method(HandlerSource(type), method.Name);
             var check = body.IndexOf("PhotoUpload.Check(", StringComparison.Ordinal);
-            var save = Regex.Match(body, @"Save(Photo|Banner|ProfilePhoto)Async\(").Index;
+            var save = Regex.Match(body, @"Save(Photo|ProofPhoto|Banner|ProfilePhoto)Async\(").Index;
             Assert.True(check > 0, $"{type.Name}.{method.Name} has no PhotoUpload.Check");
             Assert.True(save > check, $"{type.Name}.{method.Name} saves before the check");
         }
@@ -120,7 +120,8 @@ public class PhotoUploadGuardTests
         foreach (var at in uploads)
         {
             var methodStart = Math.Max(
-                src.LastIndexOf("public async Task<(string url, string filePath)>", at, StringComparison.Ordinal),
+                Math.Max(src.LastIndexOf("public async Task<(string url, string filePath)>", at, StringComparison.Ordinal),
+                    src.LastIndexOf("private async Task<(string url, string filePath)> SaveListingAsync(", at, StringComparison.Ordinal)),
                 src.LastIndexOf("public async Task<string> SaveQuoteImageAsync(", at, StringComparison.Ordinal));
             var process = src.IndexOf("ProcessImageAsync(", methodStart, StringComparison.Ordinal);
             Assert.True(process > methodStart && process < at);

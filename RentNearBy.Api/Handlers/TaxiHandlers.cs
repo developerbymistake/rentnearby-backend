@@ -625,7 +625,7 @@ public static class TaxiHandlers
         var logger = loggerFactory?.CreateLogger("Photos");
         // Same Cloudinary prefix as the other listings (user_{userId}/listing_{id}), so the shared
         // purge/account-deletion photo cleanup covers it.
-        var (url, filePath) = await photoService.SavePhotoAsync(stream, photo.FileName, userId, taxi.Id);
+        var (url, filePath) = await photoService.SaveProofPhotoAsync(stream, photo.FileName, userId, taxi.Id);
 
         var oldPath = taxi.PlatePhotoPath;
         taxi.PlatePhotoUrl = url;

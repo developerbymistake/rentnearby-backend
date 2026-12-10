@@ -230,7 +230,7 @@ public class TaxiPhotoWireTests
         var body = Method(Src("RentNearBy.Api", "Handlers", "TaxiHandlers.cs"), "public static async Task<IResult> UploadPlatePhoto(");
         var locked = body.IndexOf("TaxiPhotoRules.ProofLocked(taxi)", StringComparison.Ordinal);
         Assert.True(locked >= 0);
-        Assert.True(locked < body.IndexOf("SavePhotoAsync", StringComparison.Ordinal));
+        Assert.True(locked < body.IndexOf("SaveProofPhotoAsync", StringComparison.Ordinal));
         Assert.True(locked < body.IndexOf("OpenReadStream", StringComparison.Ordinal));
         Assert.DoesNotContain("SendBackToReview", body);
         Assert.DoesNotContain("PublishReviewRequestAsync", body);

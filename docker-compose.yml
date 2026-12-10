@@ -37,8 +37,13 @@ services:
       # Two listen ports = two Traefik server URLs (one socket per user, 20,000 sockets).
       Edge__Ports: "5000,5001"
       <<: *face-env
-      # The API never loads a model and never runs a check: the face-worker service does.
+      # The API never loads a face model and never runs a face check: the face-worker service does.
       Face__Role: api
+      # Unsafe photo check on upload (this process serves the uploads). Empty = off. Set to /safety_models after the model is on the host.
+      PHOTO_SAFETY_MODEL_DIR: ${PHOTO_SAFETY_MODEL_DIR:-}
+      PhotoSafety__Threshold: ${PHOTO_SAFETY_THRESHOLD:-0.40}
+    volumes:
+      - ${PHOTO_SAFETY_HOST_DIR:-./photo_safety_model}:/safety_models:ro
     # No host port is published: only the proxy reaches the container, on the Docker network.
     expose:
       - "5000"

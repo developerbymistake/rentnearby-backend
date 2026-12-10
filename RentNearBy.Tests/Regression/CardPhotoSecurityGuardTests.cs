@@ -32,7 +32,7 @@ public class CardPhotoSecurityGuardTests
         var review = body.IndexOf("taxi.Status == TaxiStatuses.PendingReview) return LockedResponse()", StringComparison.Ordinal);
         Assert.True(review >= 0);
         Assert.True(review < body.IndexOf("OpenReadStream", StringComparison.Ordinal));
-        Assert.True(review < body.IndexOf("SavePhotoAsync", StringComparison.Ordinal));
+        Assert.True(review < body.IndexOf("SaveProofPhotoAsync", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -369,6 +369,7 @@ app.MapGet("/health", async (IServiceProvider sp) =>
         atlas = atlasConfigured ? "configured" : "not configured",
         tripPlanner = tripPlannerEnabled ? "on" : "off",
         face = sp.GetService<RentNearBy.Core.Interfaces.Face.IFaceReadiness>()?.Missing() ?? "ready",
+        photoSafety = sp.GetService<RentNearBy.Infrastructure.Services.PhotoSafety.IPhotoSafetyCheck>()?.State() ?? "off",
     });
 });
 

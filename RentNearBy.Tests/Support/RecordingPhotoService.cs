@@ -22,6 +22,15 @@ public sealed class RecordingPhotoService(Exception? throwOnSave = null) : IPhot
         return Task.FromResult(($"https://res.cloudinary.com/test/image/upload/{path}.jpg", path));
     }
 
+    public ConcurrentQueue<string> ProofSaves { get; } = new();
+
+    public async Task<(string url, string filePath)> SaveProofPhotoAsync(Stream photoStream, string fileName, Guid userId, Guid listingId)
+    {
+        var saved = await SavePhotoAsync(photoStream, fileName, userId, listingId);
+        ProofSaves.Enqueue(saved.filePath);
+        return saved;
+    }
+
     public Task<(string url, string filePath)> SaveBannerAsync(Stream photoStream, string fileName, Guid districtId)
     {
         if (throwOnSave != null) throw throwOnSave;
