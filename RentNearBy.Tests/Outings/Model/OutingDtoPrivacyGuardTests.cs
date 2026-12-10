@@ -98,7 +98,7 @@ public class OutingDtoPrivacyGuardTests
     [Fact]
     public void SocialMe_AllowedProperties()
     {
-        Assert.Equal(Sorted("GuidelinesAccepted", "FaceStatus", "PhotoCount", "Profile", "Limits", "Counts", "Plus", "EventCity", "EventDistrict", "ServerNow"), Names(typeof(SocialMeDto)));
+        Assert.Equal(Sorted("GuidelinesAccepted", "FaceStatus", "PhotoCount", "FaceGate", "Profile", "Limits", "Counts", "Plus", "EventCity", "EventDistrict", "ServerNow"), Names(typeof(SocialMeDto)));
         Assert.Equal(Sorted("Plans", "Events", "Rides", "JoinRequests", "PlanState", "GenderOnlyTrips", "WomenOnlyOpen", "NearMe", "TravelMode", "ProfileViews", "GroupChat",
             "PeopleSearch", "CanUpgrade"),
             Names(typeof(SocialLimitsDto)));

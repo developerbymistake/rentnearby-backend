@@ -115,6 +115,14 @@ public class FaceGateTests
     }
 
     [Fact]
+    public void Me_tells_the_app_that_the_gate_is_on()
+    {
+        var src = Source("RentNearBy.Api", "Handlers", "Social", "ProfileHandlers.cs");
+        Assert.Contains("dto.FaceGate = await faceFlags.GateEnabledAsync();", src);
+        Assert.NotNull(typeof(RentNearBy.Core.DTOs.Social.SocialMeDto).GetProperty("FaceGate"));
+    }
+
+    [Fact]
     public void Accepting_an_invite_is_gated_like_a_join()
     {
         var src = Source("RentNearBy.Api", "Handlers", "Buddy", "Be2", "TripSharingHandlers.cs");

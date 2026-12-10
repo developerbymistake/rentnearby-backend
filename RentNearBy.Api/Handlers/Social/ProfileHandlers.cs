@@ -1,3 +1,4 @@
+using RentNearBy.Core.Interfaces.Face;
 using System.Globalization;
 using System.Security.Claims;
 using FluentValidation;
@@ -16,8 +17,14 @@ namespace RentNearBy.Api.Handlers.Social;
 // Contract 2.2: GET /social/me, onboarding, profile, privacy, traveller profile.
 public static class ProfileHandlers
 {
-    public static Task<IResult> GetMe(ClaimsPrincipal principal, SocialProfileService profiles, IRateLimitService limiter, HttpContext http, CancellationToken ct)
-        => SocialHttp.ReadAsync(principal, limiter, http, async me => OkResponse(await profiles.GetMeAsync(me, ct)));
+    public static Task<IResult> GetMe(ClaimsPrincipal principal, SocialProfileService profiles, IRateLimitService limiter, HttpContext http, IFaceFlags faceFlags,
+        CancellationToken ct)
+        => SocialHttp.ReadAsync(principal, limiter, http, async me =>
+        {
+            var dto = await profiles.GetMeAsync(me, ct);
+            dto.FaceGate = await faceFlags.GateEnabledAsync();
+            return OkResponse(dto);
+        });
 
     // Any role (existing accounts finishing the 3 steps); written once.
     public static async Task<IResult> Onboard(

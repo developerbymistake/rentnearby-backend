@@ -241,7 +241,7 @@ public class OutingContractSampleTests
     {
         var text = OutingModel.SampleText("social_me.json");
         var me = JsonNode.Parse(text)!.AsObject();
-        Assert.Equal(new[] { "counts", "eventCity", "faceStatus", "guidelinesAccepted", "limits", "photoCount", "plus", "profile", "serverNow" },
+        Assert.Equal(new[] { "counts", "eventCity", "faceGate", "faceStatus", "guidelinesAccepted", "limits", "photoCount", "plus", "profile", "serverNow" },
             me.Select(p => p.Key).OrderBy(k => k, StringComparer.Ordinal).ToArray());
         Assert.Equal(new[] { "canUpgrade", "events", "genderOnlyTrips", "groupChat", "joinRequests", "nearMe", "peopleSearch", "planState", "plans",
                 "profileViews", "rides", "travelMode", "womenOnlyOpen" },

@@ -143,6 +143,8 @@ public class SocialMeDto
     public bool GuidelinesAccepted { get; set; }
     public string FaceStatus { get; set; } = FaceStatuses.None;
     public int PhotoCount { get; set; }
+    // True while create and join need a verified photo check: the app then shows its sheet at the tap.
+    public bool FaceGate { get; set; }
     public MyProfileDto? Profile { get; set; }
     public SocialLimitsDto Limits { get; set; } = new();
     public SocialMeCountsDto Counts { get; set; } = new();
