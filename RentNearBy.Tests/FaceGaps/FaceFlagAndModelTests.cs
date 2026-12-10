@@ -87,14 +87,14 @@ public class FaceFlagAndModelTests
     }
 
     [Fact]
-    public void Both_switches_are_admin_only_and_seeded_off()
+    public void Both_switches_are_admin_only_check_seeded_on_gate_off()
     {
         var lines = Src("RentNearBy.Api", "Endpoints", "AdminEndpoints.cs").Split('\n').Where(l => l.Contains("AdminFaceHandlers.")).ToList();
         Assert.Equal(4, lines.Count);
         Assert.All(lines, l => Assert.Contains("\"AdminOnly\"", l));
         var seeder = Src("RentNearBy.Infrastructure", "Data", "DataSeeder.cs");
         var block = seeder[seeder.IndexOf("FaceVerifyEnabled, AppFeatureKeys.FaceGate", StringComparison.Ordinal)..];
-        Assert.Contains("IsEnabled = false", block[..400]);
+        Assert.Contains("IsEnabled = key == AppFeatureKeys.FaceVerifyEnabled", block[..400]);
     }
 
     private static IEntityType Entity<T>()

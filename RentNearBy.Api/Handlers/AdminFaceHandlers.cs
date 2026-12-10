@@ -9,7 +9,7 @@ using RentNearBy.Infrastructure.Data;
 
 namespace RentNearBy.Api.Handlers;
 
-// The two photo-check switches (AppFeatureKeys.FaceVerifyEnabled, FaceGate; both seeded off). Body in AdminFeatureSwitch.
+// The two photo-check switches (AppFeatureKeys.FaceVerifyEnabled seeded on, FaceGate seeded off). Body in AdminFeatureSwitch.
 public static class AdminFaceHandlers
 {
     private const string NotFound = "Setting not found";
