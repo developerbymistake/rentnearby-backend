@@ -32,20 +32,27 @@ public sealed class FaceProfilePhotos(IServiceScopeFactory scopes, HttpClient ht
 
     private async Task<byte[]?> FetchAsync(string url, CancellationToken ct)
     {
-        if (OutingFeedReader.OwnPhoto(url) is null || !Uri.TryCreate(url, UriKind.Absolute, out var uri)) return null;
+        if (OutingFeedReader.OwnPhoto(url) is null || !Uri.TryCreate(url, UriKind.Absolute, out var uri)) return Missed("host", 0);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(FetchTimeout);
         using var response = await http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-        if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaxBytes) return null;
+        if (!response.IsSuccessStatusCode) return Missed("status", (int)response.StatusCode);
+        if (response.Content.Headers.ContentLength > MaxBytes) return Missed("size", 0);
         await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
         using var buffer = new MemoryStream();
         var chunk = new byte[81920];
         int read;
         while ((read = await stream.ReadAsync(chunk, timeout.Token)) > 0)
         {
-            if (buffer.Length + read > MaxBytes) return null;
+            if (buffer.Length + read > MaxBytes) return Missed("size", 0);
             buffer.Write(chunk, 0, read);
         }
         return buffer.ToArray();
+    }
+
+    private byte[]? Missed(string why, int status)
+    {
+        logger.LogWarning("face.photos.fetch {Why} {Status}", why, status);
+        return null;
     }
 }

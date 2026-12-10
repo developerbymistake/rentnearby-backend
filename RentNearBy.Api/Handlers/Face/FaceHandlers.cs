@@ -43,7 +43,10 @@ public static class FaceHandlers
 
         if (!FaceRules.TryParseKey(request.Headers[IdempotencyHeader].ToString(), out var keySession, out var attempt) || keySession != sessionId
             || !request.HasFormContentType)
+        {
+            LogRefused(http, SocialErrorTypes.FaceFramesInvalid, "key_or_content_type");
             return SocialHttp.Error(SocialErrorTypes.FaceFramesInvalid);
+        }
 
         // The cheap refusals run before the body is read: a disabled switch, a full queue or a dead session never buffers a frame.
         var pre = await face.PrecheckAsync(me, sessionId, attempt);
@@ -58,6 +61,7 @@ public static class FaceHandlers
         catch (Exception ex) when (ex is InvalidDataException or BadHttpRequestException or IOException)
         {
             var refused = await face.MalformedBodyAsync(me);
+            LogRefused(http, SocialErrorTypes.FaceFramesInvalid, ex.GetType().Name);
             return ex is BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge }
                 ? Results.StatusCode(StatusCodes.Status413PayloadTooLarge)
                 : Respond(http, refused);
@@ -85,6 +89,13 @@ public static class FaceHandlers
         => SocialHttp.ReadAsync(principal, limiter, http, async me =>
             await face.CheckAsync(me, checkId) is { } status ? OkResponse(status) : NotFoundResponse(CheckNotFound));
 
+    private static void LogRefused(HttpContext http, string type, string source)
+    {
+        var logger = http.RequestServices?.GetService<ILoggerFactory>()?.CreateLogger("RentNearBy.Face");
+        if (logger is null) return;
+        logger.LogWarning("face.request.refused {Reason} {Kind}", type, source);
+    }
+
     internal static FaceMetaRequest? ParseMeta(string raw, FaceOptions o)
     {
         if (string.IsNullOrWhiteSpace(raw) || raw.Length > o.MetaMaxBytes) return null;
@@ -101,6 +112,7 @@ public static class FaceHandlers
     private static IResult Respond<T>(HttpContext http, BuddyResult<T> result)
     {
         if (result.Ok) return OkResponse(result.Value!);
+        LogRefused(http, result.ErrorType!, "service");
         SocialHttp.StampWait(http, result.ErrorData);
         return SocialHttp.Error(result.ErrorType!, result.ErrorData);
     }

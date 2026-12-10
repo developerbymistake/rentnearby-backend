@@ -63,6 +63,8 @@ public sealed class FaceStageRunner(
 
         IntegrityVerdict verdict;
         using (clock.Stage("integrity")) verdict = await VerifyAsync(job, ct);
+        if (verdict.Outcome != IntegrityOutcome.Trusted)
+            logger.LogWarning("face.integrity.verdict {Outcome} {Why} {CheckId}", verdict.Outcome, verdict.Summary, job.CheckId);
         if (verdict.Outcome == IntegrityOutcome.Unavailable) throw new FaceStageUnavailableException("integrity");
         if (verdict.Outcome == IntegrityOutcome.Untrusted) return Reject(FaceReasonCodes.DeviceUntrusted);
 

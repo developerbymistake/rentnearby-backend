@@ -105,6 +105,7 @@ public sealed class FaceCheckProcessor(
                 if (await WriteAsync(() => store.CompletePassAsync(claimed.CheckId, claimed.Attempt, passed.Data, O.ReviewDays * 86400, CancellationToken.None)))
                 {
                     metrics.OnPassed();
+                    logger.LogInformation("face.check.passed {CheckId}", claimed.CheckId);
                     await settler.SettleAsync(claimed.UserId, claimed.CheckId, claimed.IdempotencyKey, FaceCheckStates.AwaitingAdmin);
                 }
                 else metrics.OnLost();
@@ -151,7 +152,11 @@ public sealed class FaceCheckProcessor(
                 metrics.OnDeadLettered();
                 logger.LogWarning("face.check.dead_letter {CheckId} {Reason}", claimed.CheckId, reason);
             }
-            else metrics.OnRejected();
+            else
+            {
+                metrics.OnRejected();
+                logger.LogInformation("face.check.rejected {CheckId} {Reason}", claimed.CheckId, reason);
+            }
             await settler.SettleAsync(claimed.UserId, claimed.CheckId, claimed.IdempotencyKey, state);
         }
         else metrics.OnLost();
@@ -159,7 +164,9 @@ public sealed class FaceCheckProcessor(
 
     private async Task FailedAsync(FaceWorkItem claimed, Exception ex)
     {
-        logger.LogWarning("face.check.failed {CheckId} {Attempt} {Error}", claimed.CheckId, claimed.Attempt, ex.GetType().Name);
+        // Type, stage and stack only: an exception message can carry stored data.
+        logger.LogWarning("face.check.failed {CheckId} {Attempt} {Error} {Stage} {Trace}", claimed.CheckId, claimed.Attempt, ex.GetType().Name,
+            (ex as FaceStageUnavailableException)?.Stage ?? "-", ex.StackTrace);
         if (await WriteAsync(() => store.RequeueAsync(claimed.CheckId, claimed.Attempt, O.MaxAttempts, refund: false, O.RetryDelaySeconds, CancellationToken.None)))
         {
             metrics.OnRetried();

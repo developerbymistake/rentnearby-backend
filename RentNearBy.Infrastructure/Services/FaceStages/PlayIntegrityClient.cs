@@ -51,7 +51,8 @@ public sealed class PlayIntegrityClient : IFaceIntegrityVerifier, IDisposable
             if (!response.IsSuccessStatusCode)
             {
                 var failed = Failure(response.StatusCode);
-                _logger.LogWarning("face.integrity.failed {Status} {Outcome}", (int)response.StatusCode, failed.Outcome);
+                var detail = failed.Outcome == IntegrityOutcome.Unavailable ? ErrorDetail(await response.Content.ReadAsStringAsync(ct)) : "-";
+                _logger.LogWarning("face.integrity.failed {Status} {Outcome} {Detail}", (int)response.StatusCode, failed.Outcome, detail);
                 return failed;
             }
             using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
@@ -60,8 +61,26 @@ public sealed class PlayIntegrityClient : IFaceIntegrityVerifier, IDisposable
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            _logger.LogWarning("face.integrity.unavailable {Kind}", ex.GetType().Name);
+            // Google's sign-in error code (for example invalid_grant): a bad or revoked service account.
+            var signIn = (ex as Google.Apis.Auth.OAuth2.Responses.TokenResponseException)?.Error?.Error ?? "-";
+            _logger.LogWarning("face.integrity.unavailable {Kind} {Code}", ex.GetType().Name, signIn);
             return new IntegrityVerdict(IntegrityOutcome.Unavailable, "call failed");
+        }
+    }
+
+    // Google's own error status and text (API disabled, project not linked, no permission): our server config, nothing about the user.
+    private static string ErrorDetail(string body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            var error = doc.RootElement.GetProperty("error");
+            var text = $"{error.GetProperty("status").GetString()}: {error.GetProperty("message").GetString()}";
+            return text.Length > 300 ? text[..300] : text;
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            return "-";
         }
     }
 

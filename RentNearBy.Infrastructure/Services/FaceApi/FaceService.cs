@@ -63,6 +63,7 @@ public sealed class FaceService(
             await lease.ReleaseAllAsync();
             return Fail<FaceSessionDto>(SocialErrorTypes.FaceAttemptActive);
         }
+        logger.LogInformation("face.session.started");
         return BuddyResult<FaceSessionDto>.Success(new FaceSessionDto
         {
             SessionId = record.SessionId,
@@ -97,7 +98,8 @@ public sealed class FaceService(
         if (session is not null && session.UserId == me && !alive && claimHeld)
             return new FacePrecheck(await InFlightAsync(me, FaceRules.KeyOf(sessionId, attempt)), null);
         if (session is null || session.UserId != me || !alive)
-            return new FacePrecheck(await Protocol<FaceAcceptedDto>(me, SocialErrorTypes.FaceSessionExpired, "session"), null);
+            return new FacePrecheck(await Protocol<FaceAcceptedDto>(me, SocialErrorTypes.FaceSessionExpired,
+                session is null ? "session_missing" : session.UserId != me ? "session_owner" : "nonce_expired"), null);
         if (await BusyAsync() is { } busy) return new FacePrecheck(Fail<FaceAcceptedDto>(busy.Type, busy.Data), null);
         return new FacePrecheck(null, session);
     }
@@ -116,14 +118,15 @@ public sealed class FaceService(
         }
 
         var meta = s.Meta;
-        if (meta is null) return await Protocol<FaceAcceptedDto>(me, SocialErrorTypes.FaceFramesInvalid, "meta");
+        if (meta is null) return await Protocol<FaceAcceptedDto>(me, SocialErrorTypes.FaceFramesInvalid, "meta_unreadable");
         if (!FaceRules.NonceEquals(meta.Nonce, session.Nonce)) return await Protocol<FaceAcceptedDto>(me, SocialErrorTypes.FaceSessionExpired, "nonce");
 
-        if (!FaceRules.FramesShapeOk(s.Frames.Select(f => (long)f.Length).ToList(), O)) return await Protocol<FaceAcceptedDto>(me, SocialErrorTypes.FaceFramesInvalid, "shape");
+        if (!FaceRules.FramesShapeOk(s.Frames.Select(f => (long)f.Length).ToList(), O)) return await Protocol<FaceAcceptedDto>(me, SocialErrorTypes.FaceFramesInvalid,
+            s.Frames.Count < O.FrameMin || s.Frames.Count > O.FrameMax ? "shape_count" : "shape_bytes");
         foreach (var frame in s.Frames)
             if (!FaceRules.FrameOk(frame, O, out var why)) return await Protocol<FaceAcceptedDto>(me, SocialErrorTypes.FaceFramesInvalid, why);
         if (meta.Lens != FaceRules.FrontLens) return await Protocol<FaceAcceptedDto>(me, SocialErrorTypes.FaceFramesInvalid, "lens");
-        if (!MetaOk(meta)) return await Protocol<FaceAcceptedDto>(me, SocialErrorTypes.FaceFramesInvalid, "meta");
+        if (!MetaOk(meta)) return await Protocol<FaceAcceptedDto>(me, SocialErrorTypes.FaceFramesInvalid, "meta_limits");
         var loc = meta.Location;
         if (!FaceRules.LocationOk(loc?.Lat, loc?.Lon, loc?.Accuracy, O)) return await Protocol<FaceAcceptedDto>(me, SocialErrorTypes.FaceLocationMissing, "location");
         var deviceHash = FaceRules.DeviceHash(meta.DeviceId, O.DeviceSalt);
@@ -209,6 +212,7 @@ public sealed class FaceService(
         {
             if (!await sessions.ConsumeNonceAsync(s.SessionId))
             {
+                logger.LogWarning("face.frames.nonce_gone");
                 await discard.DiscardAsync(paths);
                 await lease.ReleaseAllAsync();
                 return await checks.FindByKeyAsync(me, key) is { } raced ? Accepted(raced.Id) : Fail<FaceAcceptedDto>(SocialErrorTypes.FaceSessionExpired);
@@ -271,6 +275,7 @@ public sealed class FaceService(
             return Fail<FaceAcceptedDto>(now?.FaceStatus == FaceStatuses.Verified ? SocialErrorTypes.FaceAlreadyVerified : SocialErrorTypes.FaceAttemptActive);
         }
 
+        logger.LogInformation("face.frames.accepted");
         await BestEffort(async () =>
         {
             await sessions.SetResultAsync(checkId, new FaceResult(me, FaceUserStates.Checking, triesLeft - 1, null), TimeSpan.FromSeconds(O.ResultTtlSeconds));
@@ -329,7 +334,7 @@ public sealed class FaceService(
 
     private async Task<BuddyResult<T>> Protocol<T>(Guid me, string type, string reason)
     {
-        logger.LogInformation("face.protocol.refused {Reason}", reason);
+        logger.LogWarning("face.protocol.refused {Reason}", reason);
         var bad = FaceKeys.Bad(me, O.BadRequestsPerHour);
         var taken = await limiter.CheckAsync(bad.Key, bad.Max, bad.Window);
         return taken.IsAllowed ? Fail<T>(type) : Fail<T>(SocialErrorTypes.TooManyRequests, RateLimitRetry.Data(taken.RetryAfter, bad.Window));
