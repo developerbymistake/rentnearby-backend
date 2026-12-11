@@ -79,7 +79,7 @@ public interface IFaceCheckStore
 
 public sealed record FaceUserFacts(string FaceStatus, DateTime? FaceVerifiedAt, int PhotoCount);
 
-public sealed record FaceCheckRow(Guid Id, string State, DateTime CreatedAt);
+public sealed record FaceCheckRow(Guid Id, string State, DateTime CreatedAt, string? Reason = null);
 
 public sealed record FaceQueuedInsert(
     Guid Id, Guid UserId, string Key, string Challenge, int PhotoCount, int FrameCount, string[] FramePaths, DateTime FramesExpireAt,

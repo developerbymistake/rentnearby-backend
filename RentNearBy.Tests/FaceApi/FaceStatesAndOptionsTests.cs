@@ -129,13 +129,36 @@ public class FaceStatesAndOptionsTests
     }
 
     [Fact]
-    public void FaceResult_RoundTrips_AndHoldsNoReason()
+    public void FaceHints_MapOnlyAutoRejectedQualityMatchAndDeviceReasons()
+    {
+        var codes = typeof(FaceReasonCodes).GetFields().Where(f => f.IsLiteral).Select(f => (string)f.GetRawConstantValue()!).ToList();
+        var mapped = new Dictionary<string, string>
+        {
+            [FaceReasonCodes.NoFace] = FaceHints.FaceNotClear, [FaceReasonCodes.SmallFace] = FaceHints.FaceNotClear,
+            [FaceReasonCodes.Dark] = FaceHints.PictureNotClear, [FaceReasonCodes.Blurry] = FaceHints.PictureNotClear,
+            [FaceReasonCodes.MultiFace] = FaceHints.MoreThanOneFace, [FaceReasonCodes.NoMatch] = FaceHints.PhotosNoMatch,
+            [FaceReasonCodes.DeviceUntrusted] = FaceHints.AppNotConfirmed,
+        };
+        foreach (var code in codes)
+        {
+            Assert.Equal(mapped.GetValueOrDefault(code), FaceHints.Of(FaceCheckStates.AutoRejected, code));
+            foreach (var state in new[] { FaceCheckStates.AdminRejected, FaceCheckStates.Retake, FaceCheckStates.Error, FaceCheckStates.Approved, FaceCheckStates.AwaitingAdmin, FaceCheckStates.Queued })
+                Assert.Null(FaceHints.Of(state, code));
+        }
+        Assert.Null(FaceHints.Of(FaceCheckStates.AutoRejected, null));
+        Assert.Null(FaceHints.Of(FaceCheckStates.AutoRejected, "Unknown"));
+    }
+
+    [Fact]
+    public void FaceResult_RoundTrips_WithTheHintAndNoRawReason()
     {
         var user = Guid.NewGuid();
-        var encoded = new FaceResult(user, FaceUserStates.NotPassed, 2, Now).Encode();
+        var encoded = new FaceResult(user, FaceUserStates.NotPassed, 2, Now, FaceHints.PhotosNoMatch).Encode();
         var back = FaceResult.Decode(encoded)!;
-        Assert.Equal((user, FaceUserStates.NotPassed, 2, (DateTime?)Now), (back.UserId, back.State, back.TriesLeft, back.NextTryAt));
+        Assert.Equal((user, FaceUserStates.NotPassed, 2, (DateTime?)Now, FaceHints.PhotosNoMatch), (back.UserId, back.State, back.TriesLeft, back.NextTryAt, back.Hint));
         Assert.DoesNotContain("reason", encoded, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(FaceResult.Decode($"{{\"U\":\"{user}\",\"S\":\"NotPassed\",\"T\":1}}")!.Hint);
+        Assert.Null(FaceResult.Decode($"{{\"U\":\"{user}\",\"S\":\"NotPassed\",\"T\":1,\"H\":\"SpoofSuspected\"}}")!.Hint);
         Assert.Null(FaceResult.Decode(null));
         Assert.Null(FaceResult.Decode("not json"));
         Assert.Null(FaceResult.Decode($"{{\"U\":\"{user}\",\"S\":\"Spoofed\",\"T\":1}}"));

@@ -139,10 +139,11 @@ internal sealed class FakeWorkStore : IFaceWorkStore
 internal sealed class FakeSettler : IFaceCheckSettler
 {
     public readonly List<(Guid CheckId, string State)> Settled = [];
+    public readonly List<string?> Reasons = [];
 
-    public Task SettleAsync(Guid userId, Guid checkId, string idempotencyKey, string checkState)
+    public Task SettleAsync(Guid userId, Guid checkId, string idempotencyKey, string checkState, string? reasonCode = null)
     {
-        lock (Settled) Settled.Add((checkId, checkState));
+        lock (Settled) { Settled.Add((checkId, checkState)); Reasons.Add(reasonCode); }
         return Task.CompletedTask;
     }
 }

@@ -13,7 +13,7 @@ namespace RentNearBy.Infrastructure.Services.FaceWorker;
 // then the listeners (user notice, throttled admin push). Every step is best effort: the table already holds the truth and the status route falls back to it.
 public interface IFaceCheckSettler
 {
-    Task SettleAsync(Guid userId, Guid checkId, string idempotencyKey, string checkState);
+    Task SettleAsync(Guid userId, Guid checkId, string idempotencyKey, string checkState, string? reasonCode = null);
 }
 
 public interface IFaceSettledListener
@@ -27,7 +27,7 @@ public sealed class FaceCheckSettler(
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
-    public async Task SettleAsync(Guid userId, Guid checkId, string idempotencyKey, string checkState)
+    public async Task SettleAsync(Guid userId, Guid checkId, string idempotencyKey, string checkState, string? reasonCode = null)
     {
         var o = options.Value;
         await Safe(async () =>
@@ -39,7 +39,7 @@ public sealed class FaceCheckSettler(
                 var times = await scope.ServiceProvider.GetRequiredService<IFaceCheckStore>().TryTimesAsync(userId);
                 (left, next) = FaceTries.Compute(times, o.TriesPerDay, _clock.GetUtcNow().UtcDateTime);
             }
-            await sessions.SetResultAsync(checkId, new FaceResult(userId, FaceUserStates.Of(checkState), left, next), TimeSpan.FromSeconds(o.ResultTtlSeconds));
+            await sessions.SetResultAsync(checkId, new FaceResult(userId, FaceUserStates.Of(checkState), left, next, FaceHints.Of(checkState, reasonCode)), TimeSpan.FromSeconds(o.ResultTtlSeconds));
         }, "result", checkId);
         if (FaceRules.TryParseKey(idempotencyKey, out var sessionId, out _))
             await Safe(() => sessions.ReleaseActiveAsync(userId, sessionId), "active", checkId);

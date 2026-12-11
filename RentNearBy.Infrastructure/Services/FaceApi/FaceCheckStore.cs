@@ -50,7 +50,7 @@ public sealed class FaceCheckStore(ApplicationDbContext db) : IFaceCheckStore
     private async Task<FaceCheckRow?> First(string sql, params NpgsqlParameter[] args)
     {
         var row = await db.Database.SqlQueryRaw<CheckRow>(sql, args).AsNoTracking().FirstOrDefaultAsync();
-        return row is null ? null : new FaceCheckRow(row.Id, row.State, DateTime.SpecifyKind(row.CreatedAt, DateTimeKind.Utc));
+        return row is null ? null : new FaceCheckRow(row.Id, row.State, DateTime.SpecifyKind(row.CreatedAt, DateTimeKind.Utc), row.Reason);
     }
 
     private static NpgsqlParameter Uuid(string name, Guid value) => new(name, NpgsqlDbType.Uuid) { Value = value };
@@ -67,5 +67,6 @@ public sealed class FaceCheckStore(ApplicationDbContext db) : IFaceCheckStore
         public Guid Id { get; set; }
         public string State { get; set; } = string.Empty;
         public DateTime CreatedAt { get; set; }
+        public string? Reason { get; set; }
     }
 }

@@ -1,6 +1,6 @@
 namespace RentNearBy.Core.Models.Face;
 
-// The ONLY vocabulary a user ever gets about a check (N-52/N-53/N-55): it never says which check failed or how the check works.
+// The ONLY state vocabulary a user gets about a check (N-52/N-53/N-55); the one extra detail is the closed FaceHints token below.
 // Every stage-1 reject, every admin reject and every retake is NotPassed; a dead-lettered check is TryAgain (not a try).
 public static class FaceUserStates
 {
@@ -22,6 +22,28 @@ public static class FaceUserStates
     };
 
     public static bool CountsAsTry(string checkState) => checkState is not (FaceCheckStates.Error or FaceCheckStates.Retake);
+}
+
+// The only reject detail a response may carry (owner-approved): one of five tokens, never the raw ReasonCode. Spoof, challenge and admin ends stay null.
+public static class FaceHints
+{
+    public const string FaceNotClear = "FaceNotClear";
+    public const string PictureNotClear = "PictureNotClear";
+    public const string MoreThanOneFace = "MoreThanOneFace";
+    public const string PhotosNoMatch = "PhotosNoMatch";
+    public const string AppNotConfirmed = "AppNotConfirmed";
+
+    public static readonly IReadOnlyList<string> All = [FaceNotClear, PictureNotClear, MoreThanOneFace, PhotosNoMatch, AppNotConfirmed];
+
+    public static string? Of(string checkState, string? reasonCode) => checkState != FaceCheckStates.AutoRejected ? null : reasonCode switch
+    {
+        FaceReasonCodes.NoFace or FaceReasonCodes.SmallFace => FaceNotClear,
+        FaceReasonCodes.Dark or FaceReasonCodes.Blurry => PictureNotClear,
+        FaceReasonCodes.MultiFace => MoreThanOneFace,
+        FaceReasonCodes.NoMatch => PhotosNoMatch,
+        FaceReasonCodes.DeviceUntrusted => AppNotConfirmed,
+        _ => null,
+    };
 }
 
 public static class FaceTries

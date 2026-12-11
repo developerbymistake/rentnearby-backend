@@ -43,6 +43,7 @@ public class FaceCheckProcessorTests
         Assert.Equal(FaceCheckStates.AutoRejected, row.State);
         Assert.Equal(FaceReasonCodes.SpoofSuspected, row.Reason);
         Assert.Equal([(row.Id, FaceCheckStates.AutoRejected)], _settler.Settled);
+        Assert.Equal([FaceReasonCodes.SpoofSuspected], _settler.Reasons);
         Assert.Equal(1, _metrics.Rejected);
         Assert.Equal(0, _metrics.DeadLettered);
     }

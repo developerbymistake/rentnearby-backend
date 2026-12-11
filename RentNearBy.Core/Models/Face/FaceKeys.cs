@@ -24,9 +24,9 @@ public static class FaceKeys
     public static BuddyRateLimit Bad(Guid userId, int max) => new($"face:bad:{userId:N}", max, Hour);
 }
 
-public sealed record FaceResult(Guid UserId, string State, int TriesLeft, DateTime? NextTryAt)
+public sealed record FaceResult(Guid UserId, string State, int TriesLeft, DateTime? NextTryAt, string? Hint = null)
 {
-    public string Encode() => JsonSerializer.Serialize(new Wire(UserId, State, TriesLeft, NextTryAt));
+    public string Encode() => JsonSerializer.Serialize(new Wire(UserId, State, TriesLeft, NextTryAt, Hint));
 
     public static FaceResult? Decode(string? value)
     {
@@ -34,7 +34,7 @@ public sealed record FaceResult(Guid UserId, string State, int TriesLeft, DateTi
         try
         {
             var w = JsonSerializer.Deserialize<Wire>(value);
-            return w is null || w.U == Guid.Empty || !FaceUserStates.All.Contains(w.S) ? null : new FaceResult(w.U, w.S, w.T, w.N);
+            return w is null || w.U == Guid.Empty || !FaceUserStates.All.Contains(w.S) ? null : new FaceResult(w.U, w.S, w.T, w.N, w.H is null || FaceHints.All.Contains(w.H) ? w.H : null);
         }
         catch (JsonException)
         {
@@ -42,7 +42,7 @@ public sealed record FaceResult(Guid UserId, string State, int TriesLeft, DateTi
         }
     }
 
-    private sealed record Wire(Guid U, string S, int T, DateTime? N);
+    private sealed record Wire(Guid U, string S, int T, DateTime? N, string? H = null);
 }
 
 public sealed record FaceSessionRecord(Guid SessionId, Guid UserId, string Nonce, string[] Steps, string? DeviceHash, DateTime CreatedAt);

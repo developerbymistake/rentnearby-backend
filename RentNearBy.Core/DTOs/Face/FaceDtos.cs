@@ -20,11 +20,13 @@ public sealed class FaceCheckStatusDto
     public string State { get; set; } = string.Empty;
     public int TriesLeft { get; set; }
     public DateTime? NextTryAt { get; set; }
+    public string? Hint { get; set; }
 }
 
 public sealed class FaceLastResultDto
 {
     public string State { get; set; } = string.Empty;
+    public string? Hint { get; set; }
 }
 
 public sealed class FaceStatusDto
