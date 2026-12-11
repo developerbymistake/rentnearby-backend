@@ -182728,4 +182728,16 @@
 {"name":"Zhevishe","districtName":"Zunheboto","latitude":25.9777178,"longitude":94.388691}, 
 {"name":"Zunheboto","districtName":"Zunheboto","latitude":26.0150293,"longitude":94.5288731}, 
 {"name":"Zunheboto HQ","districtName":"Zunheboto","latitude":26.0222555,"longitude":94.5301444}, 
-{"name":"Shimla","districtName":"Shimla","latitude":31.1048,"longitude":77.1734}]
+{"name":"Shimla","districtName":"Shimla","latitude":31.1048,"longitude":77.1734}, 
+{"name":"Nagpur","districtName":"Nagpur","latitude":21.1498134,"longitude":79.0820556}, 
+{"name":"Jabalpur","districtName":"Jabalpur","latitude":23.1701522,"longitude":79.9324505}, 
+{"name":"Thane","districtName":"Thane","latitude":19.1943294,"longitude":72.9701779}, 
+{"name":"Jhansi","districtName":"Jhansi","latitude":25.4502464,"longitude":78.5800085}, 
+{"name":"Noida","districtName":"Gautam Buddha Nagar","latitude":28.5706333,"longitude":77.3272147}, 
+{"name":"Panvel","districtName":"Raigad","latitude":18.9895249,"longitude":73.1221935}, 
+{"name":"Ambarnath","districtName":"Thane","latitude":19.2015607,"longitude":73.2004771}, 
+{"name":"Bengaluru","districtName":"Bengaluru Urban","latitude":12.9767936,"longitude":77.590082}, 
+{"name":"Chennai","districtName":"Chennai","latitude":13.0836939,"longitude":80.270186}, 
+{"name":"Madurai","districtName":"Madurai","latitude":9.9261153,"longitude":78.1140983}, 
+{"name":"Tiruchirappalli","districtName":"Tiruchirappalli","latitude":10.8071144,"longitude":78.6880939}, 
+{"name":"Aihole","districtName":"Bagalkote","latitude":16.0204269,"longitude":75.8827044}]
