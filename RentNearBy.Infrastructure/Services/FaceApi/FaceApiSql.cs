@@ -19,15 +19,15 @@ public static class FaceApiSql
         """;
 
     public const string FindByKeySql = """
-        SELECT "Id", "State", "CreatedAt" FROM "FaceChecks" WHERE "UserId" = @user AND "IdempotencyKey" = @key
+        SELECT "Id", "State", "CreatedAt", NULL::varchar AS "Reason" FROM "FaceChecks" WHERE "UserId" = @user AND "IdempotencyKey" = @key
         """;
 
     public const string GetSql = """
-        SELECT "Id", "State", "CreatedAt" FROM "FaceChecks" WHERE "Id" = @id AND "UserId" = @user
+        SELECT "Id", "State", "CreatedAt", "ReasonCode" AS "Reason" FROM "FaceChecks" WHERE "Id" = @id AND "UserId" = @user
         """;
 
     public const string LastSql = """
-        SELECT "Id", "State", "CreatedAt" FROM "FaceChecks" WHERE "UserId" = @user ORDER BY "CreatedAt" DESC LIMIT 1
+        SELECT "Id", "State", "CreatedAt", "ReasonCode" AS "Reason" FROM "FaceChecks" WHERE "UserId" = @user ORDER BY "CreatedAt" DESC LIMIT 1
         """;
 
     public const string InsertQueuedSql = $"""

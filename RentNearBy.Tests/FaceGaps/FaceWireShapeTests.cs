@@ -18,8 +18,8 @@ public class FaceWireShapeTests
         => Assert.Equal(Sorted("status", "verifiedAt", "triesLeft", "nextTryAt", "photoCount", "lastResult"), Keys(new FaceStatusDto()));
 
     [Fact]
-    public void The_last_result_holds_only_the_state()
-        => Assert.Equal(Sorted("state"), Keys(new FaceLastResultDto()));
+    public void The_last_result_holds_only_the_state_and_the_hint()
+        => Assert.Equal(Sorted("state", "hint"), Keys(new FaceLastResultDto()));
 
     [Fact]
     public void The_session_answer_has_the_six_keys_the_app_reads()
@@ -30,8 +30,8 @@ public class FaceWireShapeTests
         => Assert.Equal(Sorted("checkId"), Keys(new FaceAcceptedDto()));
 
     [Fact]
-    public void The_check_answer_has_the_three_keys_the_app_reads()
-        => Assert.Equal(Sorted("state", "triesLeft", "nextTryAt"), Keys(new FaceCheckStatusDto()));
+    public void The_check_answer_has_the_four_keys_the_app_reads()
+        => Assert.Equal(Sorted("state", "triesLeft", "nextTryAt", "hint"), Keys(new FaceCheckStatusDto()));
 
     [Fact]
     public void The_meta_part_the_app_sends_binds_to_the_keys_it_writes()

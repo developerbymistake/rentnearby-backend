@@ -298,7 +298,7 @@ public sealed class FaceService(
             TriesLeft = tries.Left,
             NextTryAt = tries.NextTryAt,
             PhotoCount = facts.PhotoCount,
-            LastResult = last is null ? null : new FaceLastResultDto { State = FaceUserStates.Of(last.State) },
+            LastResult = last is null ? null : new FaceLastResultDto { State = FaceUserStates.Of(last.State), Hint = FaceHints.Of(last.State, last.Reason) },
         });
     }
 
@@ -306,11 +306,11 @@ public sealed class FaceService(
     {
         var cached = await sessions.GetResultAsync(checkId);
         if (cached is not null)
-            return cached.UserId == me ? new FaceCheckStatusDto { State = cached.State, TriesLeft = cached.TriesLeft, NextTryAt = cached.NextTryAt } : null;
+            return cached.UserId == me ? new FaceCheckStatusDto { State = cached.State, TriesLeft = cached.TriesLeft, NextTryAt = cached.NextTryAt, Hint = cached.Hint } : null;
         var row = await checks.GetAsync(me, checkId);
         if (row is null) return null;
         var tries = FaceTries.Compute(await checks.TryTimesAsync(me), O.TriesPerDay, Now);
-        return new FaceCheckStatusDto { State = FaceUserStates.Of(row.State), TriesLeft = tries.Left, NextTryAt = tries.NextTryAt };
+        return new FaceCheckStatusDto { State = FaceUserStates.Of(row.State), TriesLeft = tries.Left, NextTryAt = tries.NextTryAt, Hint = FaceHints.Of(row.State, row.Reason) };
     }
 
     private async Task<BuddyResult<T>?> Refused<T>()

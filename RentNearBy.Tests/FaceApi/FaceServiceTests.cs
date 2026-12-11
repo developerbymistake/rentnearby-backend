@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using RentNearBy.Core.DTOs.Face;
@@ -624,6 +625,46 @@ public class FaceServiceTests
     }
 
     [Fact]
+    public async Task Check_FromRedis_CarriesTheCachedHint()
+    {
+        var rig = new Rig();
+        var id = Guid.NewGuid();
+        await rig.Sessions.SetResultAsync(id, new FaceResult(rig.Me, FaceUserStates.NotPassed, 2, null, FaceHints.FaceNotClear), TimeSpan.FromMinutes(1));
+        Assert.Equal(FaceHints.FaceNotClear, (await rig.Service().CheckAsync(rig.Me, id))!.Hint);
+    }
+
+    [Theory]
+    [InlineData(FaceCheckStates.AutoRejected, FaceReasonCodes.Blurry, FaceHints.PictureNotClear)]
+    [InlineData(FaceCheckStates.AutoRejected, FaceReasonCodes.SpoofSuspected, null)]
+    [InlineData(FaceCheckStates.AdminRejected, FaceReasonCodes.Blurry, null)]
+    [InlineData(FaceCheckStates.Error, FaceReasonCodes.FramesGone, null)]
+    [InlineData(FaceCheckStates.Queued, null, null)]
+    public async Task Check_AndStatus_FromTheTable_GiveTheSameHint(string state, string? reason, string? hint)
+    {
+        var rig = new Rig();
+        var id = Guid.NewGuid();
+        rig.Checks.Facts = new FaceUserFacts(FaceStatuses.Rejected, null, 2);
+        rig.Checks.Rows.Add((rig.Me, "k", new FaceCheckRow(id, state, DateTime.UtcNow, reason)));
+        Assert.Equal(hint, (await rig.Service().CheckAsync(rig.Me, id))!.Hint);
+        Assert.Equal(hint, (await rig.Service().StatusAsync(rig.Me)).Value!.LastResult!.Hint);
+    }
+
+    [Theory]
+    [InlineData(FaceReasonCodes.NoMatch, FaceHints.PhotosNoMatch)]
+    [InlineData(FaceReasonCodes.SpoofSuspected, null)]
+    public async Task TheRealSettler_WritesTheHintTheCheckRouteServes(string reason, string? hint)
+    {
+        var rig = new Rig();
+        var id = Guid.NewGuid();
+        var services = new ServiceCollection().AddSingleton<IFaceCheckStore>(rig.Checks).BuildServiceProvider();
+        var settler = new RentNearBy.Infrastructure.Services.FaceWorker.FaceCheckSettler(
+            services.GetRequiredService<IServiceScopeFactory>(),
+            rig.Sessions, [], Microsoft.Extensions.Options.Options.Create(new FaceOptions()), NullLogger<RentNearBy.Infrastructure.Services.FaceWorker.FaceCheckSettler>.Instance);
+        await settler.SettleAsync(rig.Me, id, "k:1", FaceCheckStates.AutoRejected, reason);
+        Assert.Equal(hint, (await rig.Service().CheckAsync(rig.Me, id))!.Hint);
+    }
+
+    [Fact]
     public async Task Check_StillAnswersWhileTheKillSwitchIsOff()
     {
         var rig = new Rig();
@@ -634,7 +675,7 @@ public class FaceServiceTests
     }
 
     [Fact]
-    public async Task Status_ShowsVerifiedDateOnlyWhenVerified_AndNoReason()
+    public async Task Status_ShowsVerifiedDateOnlyWhenVerified()
     {
         var rig = new Rig();
         rig.Checks.Facts = new FaceUserFacts(FaceStatuses.Review, DateTime.UtcNow, 2);
@@ -650,13 +691,14 @@ public class FaceServiceTests
     }
 
     [Fact]
-    public void NoDtoCarriesAReasonScoreLocationDeviceOrPicture()
+    public void NoDtoCarriesARawReasonScoreLocationDeviceOrPicture()
     {
         string[] forbidden = ["reason", "score", "lat", "lon", "device", "hash", "path", "url", "embedding", "token", "integrity"];
         foreach (var type in new[] { typeof(FaceStatusDto), typeof(FaceCheckStatusDto), typeof(FaceAcceptedDto), typeof(FaceLastResultDto) })
             foreach (var p in type.GetProperties())
                 foreach (var word in forbidden)
                     Assert.DoesNotContain(word, p.Name, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(5, FaceHints.All.Count);
         Assert.DoesNotContain(typeof(FaceSessionDto).GetProperties(), p => p.Name.Contains("Photo", StringComparison.OrdinalIgnoreCase));
     }
 }

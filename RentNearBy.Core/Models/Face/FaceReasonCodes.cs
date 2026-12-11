@@ -1,6 +1,6 @@
 namespace RentNearBy.Core.Models.Face;
 
-// FaceChecks.ReasonCode of a stage-1 end (varchar 20). Internal only: tuning and audit, never in a user response (N-52).
+// FaceChecks.ReasonCode of a stage-1 end (varchar 20). Internal only: tuning and audit; a response never carries the raw code, only the five FaceHints tokens mapped by FaceHints.Of (N-52).
 public static class FaceReasonCodes
 {
     public const string NoFace = "NoFace";

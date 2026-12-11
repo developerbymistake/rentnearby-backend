@@ -52,7 +52,9 @@ public class FaceApiSqlTests
         Assert.Contains("\"UserId\" = @user", FaceApiSql.GetSql);
         Assert.Contains("\"UserId\" = @user", FaceApiSql.LastSql);
         Assert.Contains("\"Id\" = @user", FaceApiSql.FactsSql);
-        Assert.DoesNotContain("ReasonCode", FaceApiSql.GetSql + FaceApiSql.LastSql + FaceApiSql.FindByKeySql + FaceApiSql.FactsSql);
+        Assert.DoesNotContain("ReasonCode", FaceApiSql.FindByKeySql + FaceApiSql.FactsSql);
+        Assert.Contains("\"ReasonCode\" AS \"Reason\"", FaceApiSql.GetSql);
+        Assert.Contains("\"ReasonCode\" AS \"Reason\"", FaceApiSql.LastSql);
     }
 
     [Fact]

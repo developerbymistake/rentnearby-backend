@@ -157,7 +157,7 @@ public sealed class FaceCheckProcessor(
                 metrics.OnRejected();
                 logger.LogInformation("face.check.rejected {CheckId} {Reason}", claimed.CheckId, reason);
             }
-            await settler.SettleAsync(claimed.UserId, claimed.CheckId, claimed.IdempotencyKey, state);
+            await settler.SettleAsync(claimed.UserId, claimed.CheckId, claimed.IdempotencyKey, state, reason);
         }
         else metrics.OnLost();
     }

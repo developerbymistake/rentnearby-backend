@@ -1,7 +1,7 @@
 namespace RentNearBy.Core.Models.Face;
 
-// Words, route and dedupe key of the five photo-check notices (BE-26). One generic text for every reject (N-52: never which check failed or how
-// it works); no promise or time statement (N-55). The admin-decision lane (B3) uses Verified, Rejected and Retake from here.
+// Words, route and dedupe key of the five photo-check notices (BE-26). One generic text for every reject in push and inbox (N-52: never which check failed or how
+// it works; the on-screen result alone may carry a FaceHints token); no promise or time statement (N-55). The admin-decision lane (B3) uses Verified, Rejected and Retake from here.
 public static class FaceNoticeCopy
 {
     public const string Title = "Photo check";

@@ -145,7 +145,7 @@ public static class NotificationTypes
     // Their wire values "report" and "broadcast" are what the app reads.
     public const string ListingReported = "ListingReported";
     public const string Broadcast = "Broadcast";
-    // Photo check (face verification). Inbox row + push to the traveller; the text is the same generic one for every reject (N-52).
+    // Photo check (face verification). Inbox row + push to the traveller; push and inbox text is the same generic one for every reject (N-52).
     public const string FaceNotPassed = "FaceNotPassed";
     public const string FaceUnderReview = "FaceUnderReview";
     public const string FaceVerified = "FaceVerified";
