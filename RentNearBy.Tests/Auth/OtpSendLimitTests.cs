@@ -244,11 +244,23 @@ public class OtpSendLimitTests
     {
         Assert.False(new PhoneLoginSendOtpRequestValidator().Validate(new PhoneLoginSendOtpRequest { PhoneNumber = phone }).IsValid);
         Assert.False(new PhoneLoginVerifyOtpRequestValidator().Validate(new PhoneLoginVerifyOtpRequest { PhoneNumber = phone, Otp = "1234" }).IsValid);
-        Assert.False(new PhoneOnboardingRequestValidator().Validate(new PhoneOnboardingRequest { PhoneNumber = phone, Name = "A" }).IsValid);
+        Assert.False(new PhoneOnboardingRequestValidator().Validate(new PhoneOnboardingRequest { PhoneNumber = phone, Name = "A", Gender = "Male", BirthMonth = 5, BirthYear = 1995 }).IsValid);
         Assert.False(new SendOtpRequestValidator().Validate(new SendOtpRequest { PhoneNumber = phone }).IsValid);
         Assert.False(new VerifyOtpRequestValidator().Validate(new VerifyOtpRequest { PhoneNumber = phone, Otp = "1234" }).IsValid);
         Assert.False(new VerifyPhoneRequestValidator().Validate(new VerifyPhoneRequest(phone, "1234")).IsValid);
     }
+
+    [Theory]
+    [InlineData("Male", true)]
+    [InlineData("Female", true)]
+    [InlineData("Other", true)]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("male", false)]
+    [InlineData("Robot", false)]
+    public void Account_creation_requires_a_known_gender(string? gender, bool ok)
+        => Assert.Equal(ok, new PhoneOnboardingRequestValidator()
+            .Validate(new PhoneOnboardingRequest { PhoneNumber = "9876543210", Name = "A", Gender = gender, BirthMonth = 5, BirthYear = 1995 }).IsValid);
 
     // The mapped route itself: the minimal API must bind every parameter of the handler, or the API would not start.
     [Fact]

@@ -34,11 +34,16 @@ public sealed class SocialProfileService(
 {
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
 
-    // The onboarding body as a UserProfile row (new and existing accounts share it). Under 18 = Under18, nothing stored.
-    public static ProfileBuild Build(Guid userId, SocialOnboardingRequest r, DateOnly todayIst, bool traveller)
+    // The onboarding body as a UserProfile row (new and existing accounts share it). Gender and birth saved on the account win
+    // over the body's (account creation requires them, the app sends none here); neither = InvalidProfile{gender / birth}.
+    // Under 18 = Under18, nothing stored. About and languages are optional.
+    public static ProfileBuild Build(Guid userId, SocialOnboardingRequest r, DateOnly todayIst, bool traveller, string? accountGender = null,
+        (short Month, short Year)? accountBirth = null)
     {
-        if (r.Gender is null || !SocialGenders.All.Contains(r.Gender)) return Invalid("gender");
-        if (r.BirthMonth is not { } month || r.BirthYear is not { } year || !SocialRules.IsValidBirth(year, month)) return Invalid("birth");
+        var gender = accountGender ?? r.Gender;
+        if (gender is null || !SocialGenders.All.Contains(gender)) return Invalid("gender");
+        var (givenMonth, givenYear) = accountBirth is { } saved ? (saved.Month, saved.Year) : (r.BirthMonth, r.BirthYear);
+        if (givenMonth is not { } month || givenYear is not { } year || !SocialRules.IsValidBirth(year, month)) return Invalid("birth");
         if (!SocialRules.IsAdult(year, month, todayIst)) return new ProfileBuild(null, SocialErrorTypes.Under18, null);
         var interests = SocialRules.CatalogList(r.Interests ?? [], SocialCatalog.Interests, SocialLimits.InterestsMin, SocialLimits.InterestsMax);
         if (interests is null) return Invalid("interests");
@@ -56,7 +61,7 @@ public sealed class SocialProfileService(
         if (state.Check == HomeCheck.NotAllowed) return NotAllowed("homeState");
         return new ProfileBuild(new UserProfile
         {
-            UserId = userId, Gender = r.Gender, BirthMonth = (short)month, BirthYear = (short)year, About = about.Text!,
+            UserId = userId, Gender = gender, BirthMonth = (short)month, BirthYear = (short)year, About = about.Text!,
             Interests = interests, Skills = skills, Languages = languages, HomeCityName = city.Value, HomeStateName = state.Value,
             IsPrivate = false, MessagePolicy = MessagePolicies.Everyone, NotifyMessages = true, NotifyFriends = true, NotifyPlanUpdates = true,
             NotifyProfileViews = true, ShowPlusBadge = true,
@@ -67,9 +72,10 @@ public sealed class SocialProfileService(
 
     private static ProfileBuild NotAllowed(string field) => new(null, SocialErrorTypes.TextNotAllowed, new { field });
 
-    private static (string? Text, ProfileBuild? Error) CleanAbout(string? about)
+    internal static (string? Text, ProfileBuild? Error) CleanAbout(string? about)
     {
         var text = ContactMask.StripInvisible(about ?? string.Empty).Trim();
+        if (text.Length == 0) return (string.Empty, null);
         if (text.Length < SocialLimits.AboutMin || text.Length > SocialLimits.AboutMax) return (null, Invalid("about"));
         var (masked, hit) = ContactMask.Apply(text);
         if (hit && ContactMask.IsOnlyMarks(masked)) return (null, NotAllowed("about"));
@@ -245,10 +251,24 @@ public sealed class SocialProfileService(
         ON CONFLICT ("UserId") DO NOTHING
         """;
 
+    // An account that changed its phone to a returning number never ran ReturningAccount for it: as at account creation the
+    // record's identity wins over the account's, else the profile would be refused (IdentityLocked) with nothing to correct.
     internal static readonly string OnboardFactsSql = $"""
         SELECT (u."RoleId" = '{UserRoles.SeekerId}'::uuid) AS "IsSeeker",
+               CASE WHEN u."Gender" IS NULL THEN NULL ELSE COALESCE(r."Gender", u."Gender") END AS "Gender",
+               CASE WHEN u."BirthMonth" IS NULL THEN NULL ELSE COALESCE(r."BirthMonth", u."BirthMonth") END AS "BirthMonth",
+               CASE WHEN u."BirthYear" IS NULL THEN NULL ELSE COALESCE(r."BirthYear", u."BirthYear") END AS "BirthYear",
                (SELECT count(*)::int FROM "UserPhotos" ph WHERE ph."UserId" = u."Id") AS "Photos"
-        FROM "Users" u WHERE u."Id" = @me
+        FROM "Users" u
+        LEFT JOIN LATERAL (SELECT d."Gender", d."BirthMonth", d."BirthYear" FROM "DeletedAccountRecords" d
+                           WHERE d."PhoneNumber" = u."PhoneNumber" ORDER BY d."DeletedAt" DESC LIMIT 1) r ON true
+        WHERE u."Id" = @me
+        """;
+
+    private const string AccountIdentitySql = """
+        UPDATE "Users" SET "Gender" = COALESCE("Gender", @gender), "BirthMonth" = COALESCE("BirthMonth", @bm),
+               "BirthYear" = COALESCE("BirthYear", @by), "UpdatedAt" = now()
+        WHERE "Id" = @me AND ("Gender" IS NULL OR "BirthMonth" IS NULL)
         """;
 
     private const string PhoneSql = """SELECT u."PhoneNumber" AS "Value" FROM "Users" u WHERE u."Id" = @me""";
@@ -257,7 +277,8 @@ public sealed class SocialProfileService(
     {
         var facts = (await db.Database.SqlQueryRaw<OnboardFactsRow>(OnboardFactsSql, Uuid("me", me)).ToListAsync(ct)).FirstOrDefault();
         var traveller = facts?.IsSeeker ?? false;
-        var built = Build(me, request, IstTime.TodayIst(Now), traveller);
+        var built = Build(me, request, IstTime.TodayIst(Now), traveller, facts?.Gender,
+            facts is { BirthMonth: { } bm, BirthYear: { } by } ? (bm, by) : null);
         if (built.Profile is null) return BuddyResult<MyProfileDto>.Fail(built.ErrorType!, built.ErrorData);
         if (traveller && facts!.Photos < SocialLimits.PhotosMin) return BuddyResult<MyProfileDto>.Fail(SocialErrorTypes.PhotosRequired);
         var p = built.Profile;
@@ -280,6 +301,12 @@ public sealed class SocialProfileService(
                 NullText("city", p.HomeCityName), NullText("state", p.HomeStateName),
             ], c);
             if (inserted == 0) return SocialErrorTypes.IdentityLocked;
+            // An account without gender or birth takes what its profile was made with (rolled back with the rest on a refusal).
+            await db.Database.ExecuteSqlRawAsync(AccountIdentitySql,
+            [
+                Uuid("me", me), Text("gender", p.Gender), new NpgsqlParameter("bm", NpgsqlTypes.NpgsqlDbType.Smallint) { Value = p.BirthMonth },
+                new NpgsqlParameter("by", NpgsqlTypes.NpgsqlDbType.Smallint) { Value = p.BirthYear },
+            ], c);
             var phone = (await db.Database.SqlQueryRaw<string>(PhoneSql, Uuid("me", me)).ToListAsync(c)).FirstOrDefault();
             if (!string.IsNullOrEmpty(phone) && await returning.ApplyAsync(me, phone, c) is { Ok: false } refused)
             {
@@ -612,6 +639,11 @@ public sealed class SocialProfileService(
             if (r.Gender != null) p.Gender = r.Gender;
             p.BirthMonth = (short)month;
             p.BirthYear = (short)year;
+            // The account carries the same identity as the profile.
+            user.Gender = p.Gender;
+            user.BirthMonth = p.BirthMonth;
+            user.BirthYear = p.BirthYear;
+            user.UpdatedAt = Now;
             p.GenderReviewAt = null;
             p.UpdatedAt = Now;
             // Spec 22: the poster's own gender no longer limits his posts' join rule, so a correction leaves his posts as they are.
@@ -685,6 +717,9 @@ public sealed class SocialProfileService(
     private sealed class OnboardFactsRow
     {
         public bool IsSeeker { get; set; }
+        public string? Gender { get; set; }
+        public short? BirthMonth { get; set; }
+        public short? BirthYear { get; set; }
         public int Photos { get; set; }
     }
 }

@@ -7673,6 +7673,12 @@ namespace RentNearBy.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasDefaultValueSql("gen_random_uuid()");
 
+                    b.Property<short?>("BirthMonth")
+                        .HasColumnType("smallint");
+
+                    b.Property<short?>("BirthYear")
+                        .HasColumnType("smallint");
+
                     b.Property<int>("CompletedBookingsCount")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
@@ -7700,6 +7706,10 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     b.Property<DateTime?>("FriendRequestsHeldUntil")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Gender")
+                        .HasMaxLength(6)
+                        .HasColumnType("character varying(6)");
 
                     b.Property<bool>("HasUsedPhoneChange")
                         .HasColumnType("boolean");
@@ -7782,11 +7792,19 @@ namespace RentNearBy.Infrastructure.Migrations
 
                     b.ToTable("Users", t =>
                         {
+                            t.HasCheckConstraint("ck_users_birthmonth", "\"BirthMonth\" BETWEEN 1 AND 12");
+
+                            t.HasCheckConstraint("ck_users_birthpair", "(\"BirthMonth\" IS NULL) = (\"BirthYear\" IS NULL)");
+
+                            t.HasCheckConstraint("ck_users_birthyear", "\"BirthYear\" BETWEEN 1900 AND 2100");
+
                             t.HasCheckConstraint("ck_users_completedbookings_nonneg", "\"CompletedBookingsCount\" >= 0");
 
                             t.HasCheckConstraint("ck_users_completedtrips_nonneg", "\"CompletedTripsCount\" >= 0");
 
                             t.HasCheckConstraint("ck_users_facestatus", "\"FaceStatus\" IN ('None', 'Checking', 'Review', 'Verified', 'Rejected')");
+
+                            t.HasCheckConstraint("ck_users_gender", "\"Gender\" IN ('Male', 'Female', 'Other')");
 
                             t.HasCheckConstraint("ck_users_profilephoto_pair", "(\"ProfilePhotoUrl\" IS NULL) = (\"ProfilePhotoPath\" IS NULL)");
                         });

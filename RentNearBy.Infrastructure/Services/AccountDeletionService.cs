@@ -239,10 +239,12 @@ public class AccountDeletionService(
     // Blockers capped at the column CHECK (1000); bans only of outings still live (a banned row on an ended outing means nothing).
     // An account with no profile row never ran ReturningAccount (it runs at onboarding), so nothing of the phone's previous
     // deletion record was put back on it: "prev" (the newest record of the phone, read only then) is carried into the new
-    // record, so identity, gender review, hold, blockers and bans survive any number of deletions.
+    // record, so identity, gender review, hold, blockers and bans survive any number of deletions. With no profile and no
+    // previous record the identity chosen at account creation (Users) is stored, so deleting before the profile keeps the lock.
     internal static readonly string CarryOverSql = $"""
-        SELECT COALESCE(p."Gender", prev."Gender") AS "Gender", COALESCE(p."BirthMonth", prev."BirthMonth") AS "BirthMonth",
-               COALESCE(p."BirthYear", prev."BirthYear") AS "BirthYear",
+        SELECT COALESCE(p."Gender", prev."Gender", u."Gender") AS "Gender",
+               COALESCE(p."BirthMonth", prev."BirthMonth", u."BirthMonth") AS "BirthMonth",
+               COALESCE(p."BirthYear", prev."BirthYear", u."BirthYear") AS "BirthYear",
                COALESCE(p."GenderReviewAt", prev."GenderReviewAt") AS "GenderReviewAt",
                prev."FriendRequestsHeldUntil" AS "PreviousHeldUntil",
                ARRAY(SELECT x.id FROM (

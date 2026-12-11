@@ -31,7 +31,7 @@ public class ProfileLanguagesPhotosTests
 
     public static TheoryData<string[]?> BadLists => new()
     {
-        null, Array.Empty<string>(), new[] { "Hindi", "English", "Punjabi", "Gujarati", "Marathi", "Bengali" },
+        new[] { "Hindi", "English", "Punjabi", "Gujarati", "Marathi", "Bengali" },
         new[] { "Klingon" }, new[] { "Hindi", "Klingon" }, new[] { "hindi" },
     };
 
@@ -45,6 +45,58 @@ public class ProfileLanguagesPhotosTests
         Assert.Equal(400, SocialErrorTypes.StatusOf(SocialErrorTypes.LanguagesRequired));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_traveller_without_languages_is_accepted_and_stores_none(bool emptyList)
+    {
+        var built = SocialProfileService.Build(Guid.NewGuid(), Body(emptyList ? [] : null), Today, traveller: true);
+        Assert.Null(built.ErrorType);
+        Assert.Empty(built.Profile!.Languages);
+    }
+
+    // The About rule UpdateProfileAsync applies: an emptied field is stored as empty, not refused.
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("\u200B \u200B")]
+    public void An_emptied_about_on_update_is_accepted_and_stored_empty(string about)
+    {
+        var cleaned = SocialProfileService.CleanAbout(about);
+        Assert.Null(cleaned.Error);
+        Assert.Equal(string.Empty, cleaned.Text);
+    }
+
+    [Fact]
+    public void A_short_about_on_update_is_still_refused()
+        => Assert.Equal(SocialErrorTypes.InvalidProfile, SocialProfileService.CleanAbout("Too short").Error!.ErrorType);
+
+    [Fact]
+    public void The_account_gender_and_birth_win_and_about_is_optional()
+    {
+        var built = SocialProfileService.Build(Guid.NewGuid(), new SocialOnboardingRequest(), Today, traveller: true,
+            accountGender: "Female", accountBirth: (3, 1990));
+        Assert.Null(built.ErrorType);
+        Assert.Equal(("Female", (short)3, (short)1990, ""),
+            (built.Profile!.Gender, built.Profile.BirthMonth, built.Profile.BirthYear, built.Profile.About));
+        var withBody = SocialProfileService.Build(Guid.NewGuid(), Body(null), Today, traveller: true, accountGender: "Female", accountBirth: (3, 1990)).Profile!;
+        Assert.Equal(("Female", (short)3, (short)1990), (withBody.Gender, withBody.BirthMonth, withBody.BirthYear));
+    }
+
+    [Fact]
+    public void No_gender_or_no_birth_anywhere_is_refused()
+    {
+        var none = SocialProfileService.Build(Guid.NewGuid(), new SocialOnboardingRequest(), Today, traveller: true);
+        Assert.Equal(SocialErrorTypes.InvalidProfile, none.ErrorType);
+        Assert.Contains("gender", System.Text.Json.JsonSerializer.Serialize(none.ErrorData));
+        foreach (var body in new[] { new SocialOnboardingRequest(), new SocialOnboardingRequest { BirthYear = 1995 }, new SocialOnboardingRequest { BirthMonth = 5 } })
+        {
+            var refused = SocialProfileService.Build(Guid.NewGuid(), body, Today, traveller: true, accountGender: "Male");
+            Assert.Equal(SocialErrorTypes.InvalidProfile, refused.ErrorType);
+            Assert.Contains("birth", System.Text.Json.JsonSerializer.Serialize(refused.ErrorData));
+        }
+    }
+
     [Fact]
     public void A_traveller_with_one_to_five_catalog_languages_is_stored_trimmed_and_distinct()
     {
@@ -55,10 +107,12 @@ public class ProfileLanguagesPhotosTests
     }
 
     [Fact]
-    public void The_signup_request_carries_no_profile_block_so_the_profile_is_only_created_by_onboarding()
+    public void The_signup_request_carries_gender_and_birth_but_no_profile_block_so_the_profile_is_only_created_by_onboarding()
     {
         var names = typeof(RentNearBy.Core.DTOs.Requests.PhoneOnboardingRequest).GetProperties().Select(p => p.Name).ToHashSet();
-        foreach (var field in new[] { "Gender", "BirthMonth", "BirthYear", "Interests", "Skills", "About", "HomeCityName", "HomeStateName", "Languages" })
+        foreach (var field in new[] { "Gender", "BirthMonth", "BirthYear" })
+            Assert.Contains(field, names);
+        foreach (var field in new[] { "Interests", "Skills", "About", "HomeCityName", "HomeStateName", "Languages" })
             Assert.DoesNotContain(field, names);
     }
 

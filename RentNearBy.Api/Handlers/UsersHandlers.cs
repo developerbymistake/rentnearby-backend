@@ -116,8 +116,10 @@ public static class UsersHandlers
     {
         await usernames.EnsureAsync(user);
         var dto = user.Adapt<UserDto>();
-        dto.Gender = await unitOfWork.Users.GetSocialGenderAsync(user.Id);
-        dto.ProfileCompleted = dto.Gender != null;
+        var profileGender = await unitOfWork.Users.GetSocialGenderAsync(user.Id);
+        dto.ProfileCompleted = profileGender != null;
+        // Before the profile exists this is the gender chosen at account creation.
+        dto.Gender = profileGender ?? user.Gender;
         // Owners have no profile photos; one indexed read (at most 3 rows) for a traveller.
         if (user.RoleId == UserRoles.SeekerId)
             dto.Photos = (await unitOfWork.Users.GetPhotoUrlsAsync(user.Id)).Select((url, i) => new ProfilePhotoDto { Position = i + 1, Url = url }).ToList();

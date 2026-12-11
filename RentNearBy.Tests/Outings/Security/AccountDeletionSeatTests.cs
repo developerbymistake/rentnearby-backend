@@ -380,6 +380,25 @@ public class AccountReturningCarryTests(TestDatabase db) : IntegrationTestBase(d
         Assert.Empty(carry.BlockedBy);
     }
 
+    // Deleted before any profile (owners and drivers may never have one): the identity typed at creation is what is kept.
+    [IntegrationFact]
+    public async Task An_account_with_no_profile_and_no_previous_record_keeps_its_own_identity()
+    {
+        Guid me;
+        await using (var seed = CreateContext())
+        {
+            me = (await BuddySeed.UsersAsync(seed, 1))[0];
+            await seed.Users.Where(u => u.Id == me).ExecuteUpdateAsync(s => s.SetProperty(u => u.Gender, SocialGenders.Male)
+                .SetProperty(u => u.BirthMonth, (short?)5).SetProperty(u => u.BirthYear, (short?)1995));
+        }
+        await using var ctx = CreateContext();
+        var carry = (await ctx.Database.SqlQueryRaw<AccountDeletionService.CarryOverRow>(AccountDeletionService.CarryOverSql, SocialSql.Uuid("user", me))
+            .ToListAsync())[0];
+        Assert.Equal(SocialGenders.Male, carry.Gender);
+        Assert.Equal((short)5, carry.BirthMonth);
+        Assert.Equal((short)1995, carry.BirthYear);
+    }
+
     [Fact]
     public void The_carried_hold_is_the_later_one_and_only_while_it_runs()
     {

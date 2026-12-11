@@ -8,6 +8,11 @@ public class User
     public string PhoneNumber { get; set; } = string.Empty;
     public string? Name { get; set; }
     public string? Username { get; set; }
+    // Male / Female / Other, chosen at account creation (null only for rows made without that route). The profile row copies it.
+    public string? Gender { get; set; }
+    // Birth month and year, 18+, saved at account creation like Gender (both or neither).
+    public short? BirthMonth { get; set; }
+    public short? BirthYear { get; set; }
     public bool IsActive { get; set; } = true;
     public bool IsPhoneVerified { get; set; } = false;
     // Last saved feedback (one a week). Written only by FeedbackService's SQL; clearing feedback never resets it.

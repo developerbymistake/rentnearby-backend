@@ -112,7 +112,7 @@ public class ProfilePhotoJourneyTests
         => ((ApiResponse<PhoneLoginResponse>)((IValueHttpResult)verified).Value!).Data!.Username!;
 
     private static Task<IResult> Complete(UsernameWorld w, string? username = null)
-        => AuthHandlers.PhoneCompleteOnboarding(new PhoneOnboardingRequest { PhoneNumber = Phone, Name = "Asha", Username = username },
+        => AuthHandlers.PhoneCompleteOnboarding(new PhoneOnboardingRequest { PhoneNumber = Phone, Name = "Asha", Gender = "Female", BirthMonth = 5, BirthYear = 1995, Username = username },
             new PhoneOnboardingRequestValidator(), w.Uow, new Jwt(), Cache(), w.Service(),
             new AllowAll(), new DefaultHttpContext(), new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
 

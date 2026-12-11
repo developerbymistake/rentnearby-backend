@@ -69,13 +69,17 @@ public class AuthUsernameTests
         w.UowState.OnSave = _ => atSave ??= w.Repo.Added.SingleOrDefault();
 
         var body = Body(await AuthHandlers.PhoneCompleteOnboarding(
-            new PhoneOnboardingRequest { PhoneNumber = Phone, Name = "Asha", Username = shown },
+            new PhoneOnboardingRequest { PhoneNumber = Phone, Name = "Asha", Gender = "Female", BirthMonth = 5, BirthYear = 1995, Username = shown },
             new PhoneOnboardingRequestValidator(), w.Uow, new Jwt(), Cache(), w.Service("Bakhli#11111111"),
             new AllowAll(), new DefaultHttpContext(), new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build()));
 
         var created = Assert.Single(w.Repo.Added);
         Assert.Same(created, atSave);
         Assert.Equal(shown, created.Username);
+        Assert.Equal("Female", created.Gender);
+        Assert.Equal("Female", body.User!.Gender);
+        Assert.Equal(((short?)5, (short?)1995), (created.BirthMonth, created.BirthYear));
+        Assert.False(body.User.ProfileCompleted);
         Assert.False(body.NeedsOnboarding);
         Assert.Equal(shown, body.Username);
         Assert.Equal(shown, body.User!.Username);

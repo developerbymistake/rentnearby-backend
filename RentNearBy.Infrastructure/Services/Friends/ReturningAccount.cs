@@ -8,7 +8,8 @@ using RentNearBy.Infrastructure.Data;
 namespace RentNearBy.Infrastructure.Services.Friends;
 
 // A phone that deleted its account and comes back (ARCH 5.20). Runs in the caller's onboarding transaction, after the new
-// UserProfiles row is written: identity must equal the record (else IdentityLocked and the caller rolls back), the hold comes
+// UserProfiles row is written, and at account creation (no profile yet): a profile's identity must equal the record's (else
+// IdentityLocked and the caller rolls back). The record's gender and birth replace the account's. The hold comes
 // back, a gender review that was open comes back (only an admin clears it), every stored blocker blocks again, every live
 // outing it was banned from bans it again, and for 48 h it cannot reach out (the brake rides the one hold column, which
 // SocialSql.GuardAsync and the friend send already refuse on). The creates of the 24 h before the deletion keep counting
@@ -41,6 +42,12 @@ public sealed class ReturningAccount(ApplicationDbContext db) : IReturningAccoun
             GREATEST(COALESCE("FriendRequestsHeldUntil", now()), COALESCE(@held, now()), now() + interval '{OutingLimits.ReturningAccountHours} hours')
         WHERE "Id" = @me
         RETURNING "FriendRequestsHeldUntil" AS "Value"
+        """;
+
+    // The record's identity wins over what was typed at creation, so a returning phone is never stuck on another choice.
+    private const string IdentitySql = """
+        UPDATE "Users" SET "Gender" = @gender, "BirthMonth" = COALESCE(@bm, "BirthMonth"), "BirthYear" = COALESCE(@by, "BirthYear")
+        WHERE "Id" = @me
         """;
 
     // Never clears or moves a review the new profile already has; no profile row yet = nothing (the onboarding call applies it).
@@ -76,6 +83,10 @@ public sealed class ReturningAccount(ApplicationDbContext db) : IReturningAccoun
             && (r.Gender != r.NowGender || r.BirthMonth != r.NowBirthMonth || r.BirthYear != r.NowBirthYear))
             return new ReturningAccountResult(SocialErrorTypes.IdentityLocked, null);
 
+        if (r.Gender is not null)
+            await db.Database.ExecuteSqlRawAsync(IdentitySql,
+                [FriendDb.Uuid("me", userId), FriendDb.Text("gender", r.Gender), Small("bm", r.BirthMonth), Small("by", r.BirthYear)], ct);
+
         var held = r.FriendRequestsHeldUntil is { } h ? DateTime.SpecifyKind(h, DateTimeKind.Utc) : (DateTime?)null;
         var brake = (await db.Database.SqlQueryRaw<DateTime?>(HoldSql, FriendDb.Uuid("me", userId),
             new Npgsql.NpgsqlParameter("held", NpgsqlTypes.NpgsqlDbType.TimestampTz) { Value = (object?)held ?? DBNull.Value })
@@ -88,6 +99,9 @@ public sealed class ReturningAccount(ApplicationDbContext db) : IReturningAccoun
             await db.Database.ExecuteSqlRawAsync(BansSql, [FriendDb.Uuid("me", userId), FriendDb.Uuids("trips", r.BannedTripIds)], ct);
         return new ReturningAccountResult(null, brake is { } b ? DateTime.SpecifyKind(b, DateTimeKind.Utc) : null);
     }
+
+    private static Npgsql.NpgsqlParameter Small(string name, short? value)
+        => new(name, NpgsqlTypes.NpgsqlDbType.Smallint) { Value = (object?)value ?? DBNull.Value };
 
     private sealed class RecordRow
     {

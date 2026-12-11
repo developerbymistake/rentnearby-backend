@@ -111,9 +111,9 @@ public static class SocialRules
         return clean.All(catalog.Contains) ? clean : null;
     }
 
-    // A traveller's languages: 1..5 distinct catalog values; null = LanguagesRequired (empty, too many or outside the catalog).
+    // A traveller's languages: optional, at most 5 distinct catalog values; null = refused (too many or outside the catalog).
     public static string[]? LanguageList(IReadOnlyList<string>? values)
-        => CatalogList(values, SocialCatalog.Languages, SocialLimits.LanguagesMin, SocialLimits.LanguagesMax) is { Length: > 0 } list ? list : null;
+        => CatalogList(values ?? [], SocialCatalog.Languages, SocialLimits.LanguagesMin, SocialLimits.LanguagesMax);
 
     public static bool PlaceHasContact(string place) => ContactMask.HasDigitRun(place) || ContactMask.Apply(place).Masked;
 }

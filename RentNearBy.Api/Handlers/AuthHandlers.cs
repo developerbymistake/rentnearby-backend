@@ -12,6 +12,7 @@ using RentNearBy.Infrastructure.Services.Owner.Be4;
 using RentNearBy.Infrastructure.Services.Social;
 using RentNearBy.Api.Handlers.Social;
 using RentNearBy.Core.Models.Outings;
+using RentNearBy.Core.Models.Social;
 using static RentNearBy.Api.Extensions.ApiResults;
 
 namespace RentNearBy.Api.Handlers;
@@ -183,11 +184,18 @@ public static class AuthHandlers
         if (await unitOfWork.Users.IsPhoneVerifiedByAnyUserAsync(request.PhoneNumber))
             return ConflictResponse("This phone number is already registered. Please sign in.", "PhoneExists");
 
+        // 18+ for every role, before anything is written: no account, and the same proof works for a corrected retry.
+        if (!SocialRules.IsAdult(request.BirthYear!.Value, request.BirthMonth!.Value, IstTime.TodayIst(DateTime.UtcNow)))
+            return SocialHttp.Error(SocialErrorTypes.Under18);
+
         var newUser = new User
         {
             Id = Guid.NewGuid(),
             PhoneNumber = request.PhoneNumber,
             Name = request.Name,
+            Gender = request.Gender,
+            BirthMonth = (short)request.BirthMonth!.Value,
+            BirthYear = (short)request.BirthYear!.Value,
             IsPhoneVerified = true,
             IsContactVisible = false,
             CreatedAt = DateTime.UtcNow,
@@ -213,6 +221,8 @@ public static class AuthHandlers
                 await tx.RollbackAsync();
                 return RentNearBy.Api.Handlers.Social.SocialHttp.Error(refused.ErrorType!);
             }
+            // A returning phone's record may have replaced values on the row (gender, birth, hold).
+            await db!.Entry(newUser).ReloadAsync();
             await tx.CommitAsync();
         }
 

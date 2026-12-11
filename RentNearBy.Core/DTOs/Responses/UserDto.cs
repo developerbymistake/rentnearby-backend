@@ -32,7 +32,7 @@ public class UserDto
     // Users.FaceStatus (FaceStatuses); the tick is shown only for Verified.
     public string FaceStatus { get; set; } = FaceStatuses.None;
     public DateTime CreatedAt { get; set; }
-    // Bakhli social: the UserProfiles row exists (onboarding done) and its gender (own account only).
+    // Bakhli social: the UserProfiles row exists (onboarding done). Gender (own account only): the profile's, else the account's.
     public bool ProfileCompleted { get; set; }
     public string? Gender { get; set; }
 }

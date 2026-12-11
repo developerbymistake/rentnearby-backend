@@ -175,7 +175,7 @@ public class OutingDtoPrivacyGuardTests
             .Where(t => t.Namespace != null && t.Namespace.StartsWith("RentNearBy.Core.DTOs", StringComparison.Ordinal))
             .Where(t => t.GetProperty("BirthYear") != null)
             .Select(t => t.Name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
-        Assert.Equal(Sorted("MyProfileDto", "SocialOnboardingRequest", "UpdateSocialProfileRequest", "AdminIdentityRequest", "AdminIdentityDto"), holders);
+        Assert.Equal(Sorted("MyProfileDto", "PhoneOnboardingRequest", "SocialOnboardingRequest", "UpdateSocialProfileRequest", "AdminIdentityRequest", "AdminIdentityDto"), holders);
     }
 
     // Request bodies refuse unknown members: an immutable field in a body is a 400, never an ignored field.

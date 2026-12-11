@@ -67,9 +67,52 @@ public class OnboardingProofTests
 
     private static Task<IResult> Complete(UsernameWorld w, string? username = null, IRateLimitService? limiter = null,
         bool? allowWithoutProof = null, HttpContext? http = null)
-        => AuthHandlers.PhoneCompleteOnboarding(new PhoneOnboardingRequest { PhoneNumber = Phone, Name = "Asha", Username = username },
+        => AuthHandlers.PhoneCompleteOnboarding(new PhoneOnboardingRequest { PhoneNumber = Phone, Name = "Asha", Gender = "Female", BirthMonth = 5, BirthYear = 1995, Username = username },
             new PhoneOnboardingRequestValidator(), w.Uow, new Jwt(), Cache(), w.Service("Bakhli#11111111"),
             limiter ?? new AllowAll(), http ?? new DefaultHttpContext(), Config(allowWithoutProof));
+
+    private static Task<IResult> CompleteBorn(UsernameWorld w, int? month, int? year)
+        => AuthHandlers.PhoneCompleteOnboarding(
+            new PhoneOnboardingRequest { PhoneNumber = Phone, Name = "Asha", Gender = "Female", BirthMonth = month, BirthYear = year, Username = Held },
+            new PhoneOnboardingRequestValidator(), w.Uow, new Jwt(), Cache(), w.Service("Bakhli#11111111"),
+            new AllowAll(), new DefaultHttpContext(), Config(false));
+
+    [Fact]
+    public async Task Under_18_makes_no_account_and_the_same_proof_works_for_a_corrected_birth()
+    {
+        var w = new UsernameWorld();
+        await Verify(w);
+        var today = RentNearBy.Core.Models.IstTime.TodayIst(DateTime.UtcNow);
+
+        var refused = await CompleteBorn(w, today.Month, today.Year - 17);
+
+        Assert.Equal(400, Status(refused));
+        Assert.Equal("Under18", Error(refused)!.Type);
+        Assert.Equal("Bakhli is for people who are 18 or over.", Error(refused)!.Message);
+        Assert.Empty(w.Repo.Added);
+
+        Assert.Equal(200, Status(await CompleteBorn(w, 5, 1995)));
+        var user = Assert.Single(w.Repo.Added);
+        Assert.Equal(((short?)5, (short?)1995), (user.BirthMonth, user.BirthYear));
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData(null, 1995)]
+    [InlineData(5, null)]
+    [InlineData(0, 1995)]
+    [InlineData(13, 1995)]
+    [InlineData(5, 1899)]
+    public async Task A_missing_or_impossible_birth_is_refused_and_no_user_is_made(int? month, int? year)
+    {
+        var w = new UsernameWorld();
+        await Verify(w);
+
+        var result = await CompleteBorn(w, month, year);
+
+        Assert.Equal(400, Status(result));
+        Assert.Empty(w.Repo.Added);
+    }
 
     [Fact]
     public async Task A_wrong_username_proof_is_refused_and_no_user_is_made()
@@ -208,7 +251,7 @@ public class OnboardingProofTests
         var w = new UsernameWorld();
         var limiter = new InMemoryRateLimitService();
         for (var i = 0; i < AuthHandlers.OnboardIpMax; i++)
-            await AuthHandlers.PhoneCompleteOnboarding(new PhoneOnboardingRequest { PhoneNumber = $"98{i:D8}", Name = "Bot" },
+            await AuthHandlers.PhoneCompleteOnboarding(new PhoneOnboardingRequest { PhoneNumber = $"98{i:D8}", Name = "Bot", Gender = "Male", BirthMonth = 5, BirthYear = 1995 },
                 new PhoneOnboardingRequestValidator(), w.Uow, new Jwt(), Cache(), w.Service("Bakhli#11111111"), limiter, From("203.0.113.9"), Config());
         Assert.Equal(429, Status(await Complete(w, limiter: limiter, http: From("203.0.113.9"))));
         await Verify(w);

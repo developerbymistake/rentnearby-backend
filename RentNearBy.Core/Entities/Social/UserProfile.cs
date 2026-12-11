@@ -13,7 +13,7 @@ public class UserProfile
     public string About { get; set; } = string.Empty;
     public string[] Interests { get; set; } = [];
     public string[] Skills { get; set; } = [];
-    // Traveller languages, 1..5 values of SocialCatalog.Languages (the profile rules refuse an empty or unknown list).
+    // Traveller languages, 0..5 values of SocialCatalog.Languages (the profile rules refuse an unknown or longer list).
     public string[] Languages { get; set; } = [];
     public string? HomeCityName { get; set; }
     public string? HomeStateName { get; set; }

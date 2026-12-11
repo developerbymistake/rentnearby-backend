@@ -157,8 +157,15 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
              .Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
             e.Property(u => u.FaceVerifiedAt)
              .Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Ignore);
+            e.Property(u => u.Gender).HasMaxLength(6);
+            e.Property(u => u.BirthMonth).HasColumnType("smallint");
+            e.Property(u => u.BirthYear).HasColumnType("smallint");
             e.ToTable(t =>
             {
+                t.HasCheckConstraint("ck_users_gender", $"\"Gender\" IN ({RentNearBy.Core.Models.Social.SocialGenders.SqlList})");
+                t.HasCheckConstraint("ck_users_birthmonth", "\"BirthMonth\" BETWEEN 1 AND 12");
+                t.HasCheckConstraint("ck_users_birthyear", $"\"BirthYear\" BETWEEN {RentNearBy.Core.Models.Social.SocialLimits.BirthYearMin} AND {RentNearBy.Core.Models.Social.SocialLimits.BirthYearMax}");
+                t.HasCheckConstraint("ck_users_birthpair", "(\"BirthMonth\" IS NULL) = (\"BirthYear\" IS NULL)");
                 t.HasCheckConstraint("ck_users_completedtrips_nonneg", "\"CompletedTripsCount\" >= 0");
                 t.HasCheckConstraint("ck_users_completedbookings_nonneg", "\"CompletedBookingsCount\" >= 0");
                 t.HasCheckConstraint("ck_users_profilephoto_pair", "(\"ProfilePhotoUrl\" IS NULL) = (\"ProfilePhotoPath\" IS NULL)");

@@ -952,6 +952,9 @@ namespace RentNearBy.Infrastructure.Migrations
                     PhoneNumber = table.Column<string>(type: "text", nullable: false),
                     Name = table.Column<string>(type: "text", nullable: true),
                     Username = table.Column<string>(type: "character varying(24)", maxLength: 24, nullable: true),
+                    Gender = table.Column<string>(type: "character varying(6)", maxLength: 6, nullable: true),
+                    BirthMonth = table.Column<short>(type: "smallint", nullable: true),
+                    BirthYear = table.Column<short>(type: "smallint", nullable: true),
                     IsActive = table.Column<bool>(type: "boolean", nullable: false),
                     IsPhoneVerified = table.Column<bool>(type: "boolean", nullable: false),
                     LastFeedbackAt = table.Column<DateTime>(type: "timestamp with time zone", nullable: true),
@@ -976,9 +979,13 @@ namespace RentNearBy.Infrastructure.Migrations
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_Users", x => x.Id);
+                    table.CheckConstraint("ck_users_birthmonth", "\"BirthMonth\" BETWEEN 1 AND 12");
+                    table.CheckConstraint("ck_users_birthpair", "(\"BirthMonth\" IS NULL) = (\"BirthYear\" IS NULL)");
+                    table.CheckConstraint("ck_users_birthyear", "\"BirthYear\" BETWEEN 1900 AND 2100");
                     table.CheckConstraint("ck_users_completedbookings_nonneg", "\"CompletedBookingsCount\" >= 0");
                     table.CheckConstraint("ck_users_completedtrips_nonneg", "\"CompletedTripsCount\" >= 0");
                     table.CheckConstraint("ck_users_facestatus", "\"FaceStatus\" IN ('None', 'Checking', 'Review', 'Verified', 'Rejected')");
+                    table.CheckConstraint("ck_users_gender", "\"Gender\" IN ('Male', 'Female', 'Other')");
                     table.CheckConstraint("ck_users_profilephoto_pair", "(\"ProfilePhotoUrl\" IS NULL) = (\"ProfilePhotoPath\" IS NULL)");
                     table.ForeignKey(
                         name: "FK_Users_Roles_RoleId",

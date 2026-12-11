@@ -72,6 +72,34 @@ public class ProfileIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
         Assert.Equal((SocialGenders.Female, (short)5, (short)1995), (row.Gender, row.BirthMonth, row.BirthYear));
     }
 
+    // A phone change to a number with a deletion record: ReturningAccount never ran for it, so onboarding takes its identity.
+    [IntegrationFact]
+    public async Task An_account_that_moved_to_a_returning_phone_gets_the_records_identity_and_is_not_stuck()
+    {
+        var me = await AccountAsync();
+        await using (var seed = CreateContext())
+        {
+            await seed.Users.Where(u => u.Id == me).ExecuteUpdateAsync(s => s.SetProperty(u => u.Gender, SocialGenders.Male)
+                .SetProperty(u => u.BirthMonth, (short?)1).SetProperty(u => u.BirthYear, (short?)1990));
+            var phone = await seed.Users.Where(u => u.Id == me).Select(u => u.PhoneNumber).SingleAsync();
+            seed.Set<RentNearBy.Core.Entities.DeletedAccountRecord>().Add(new()
+            {
+                Id = Guid.NewGuid(), OriginalUserId = Guid.NewGuid(), PhoneNumber = phone, AccountCreatedAt = DateTime.UtcNow.AddDays(-90),
+                DeletedAt = DateTime.UtcNow.AddDays(-2), Gender = SocialGenders.Female, BirthMonth = 5, BirthYear = 1995,
+            });
+            await seed.SaveChangesAsync();
+        }
+        await using (var ctx = CreateContext())
+        {
+            var done = await Profiles(ctx).OnboardAsync(me, Onboarding());
+            Assert.True(done.Ok, done.ErrorType);
+        }
+        await using var check = CreateContext();
+        var row = await check.Set<UserProfile>().AsNoTracking().SingleAsync(p => p.UserId == me);
+        Assert.Equal((SocialGenders.Female, (short)5, (short)1995), (row.Gender, row.BirthMonth, row.BirthYear));
+        Assert.Equal(SocialGenders.Female, await check.Users.Where(u => u.Id == me).Select(u => u.Gender).SingleAsync());
+    }
+
     [IntegrationFact]
     public async Task A_traveller_with_fewer_than_two_photos_is_refused_PhotosRequired_and_stores_nothing()
     {
@@ -87,7 +115,7 @@ public class ProfileIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
     }
 
     [IntegrationFact]
-    public async Task A_traveller_without_a_language_is_refused_LanguagesRequired_and_an_owner_needs_neither_languages_nor_photos()
+    public async Task A_traveller_and_an_owner_may_leave_languages_out_and_an_owner_needs_no_photos()
     {
         var traveller = await AccountAsync();
         var owner = await AccountAsync();
@@ -97,24 +125,29 @@ public class ProfileIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
             await ctx.Database.ExecuteSqlRawAsync("""UPDATE "Users" SET "RoleId" = {1} WHERE "Id" = {0}""", owner, RentNearBy.Core.Models.UserRoles.StayOwnerId);
             var noLanguage = Onboarding();
             noLanguage.Languages = null;
-            Assert.Equal(SocialErrorTypes.LanguagesRequired, (await Profiles(ctx).OnboardAsync(traveller, noLanguage)).ErrorType);
+            var travelled = await Profiles(ctx).OnboardAsync(traveller, noLanguage);
+            Assert.True(travelled.Ok, travelled.ErrorType);
+            Assert.Empty(travelled.Value!.Languages);
             var done = await Profiles(ctx).OnboardAsync(owner, noLanguage);
             Assert.True(done.Ok, done.ErrorType);
             Assert.Empty(done.Value!.Languages);
         }
         await using var check = CreateContext();
-        Assert.False(await check.Set<UserProfile>().AnyAsync(p => p.UserId == traveller));
+        Assert.True(await check.Set<UserProfile>().AnyAsync(p => p.UserId == traveller));
     }
 
     [IntegrationFact]
-    public async Task Profile_edit_keeps_languages_when_left_out_and_never_lets_them_end_empty()
+    public async Task Profile_edit_keeps_languages_when_left_out_and_an_empty_list_clears_them()
     {
         var me = await AccountAsync();
         await using var ctx = CreateContext();
         Assert.Equal(["Hindi", "English"], (await Profiles(ctx).OnboardAsync(me, Onboarding())).Value!.Languages);
         var kept = await Profiles(ctx).UpdateProfileAsync(me, new UpdateSocialProfileRequest { About = "Hills over beaches. Chai at every stop!" });
         Assert.Equal(["Hindi", "English"], kept.Value!.Languages);
-        Assert.Equal(SocialErrorTypes.LanguagesRequired, (await Profiles(ctx).UpdateProfileAsync(me, new UpdateSocialProfileRequest { Languages = [] })).ErrorType);
+        var emptied = await Profiles(ctx).UpdateProfileAsync(me, new UpdateSocialProfileRequest { About = "" });
+        Assert.True(emptied.Ok, emptied.ErrorType);
+        Assert.Equal(string.Empty, emptied.Value!.About);
+        Assert.Empty((await Profiles(ctx).UpdateProfileAsync(me, new UpdateSocialProfileRequest { Languages = [] })).Value!.Languages);
         Assert.Equal(SocialErrorTypes.LanguagesRequired, (await Profiles(ctx).UpdateProfileAsync(me, new UpdateSocialProfileRequest { Languages = ["Klingon"] })).ErrorType);
         var changed = await Profiles(ctx).UpdateProfileAsync(me, new UpdateSocialProfileRequest { Languages = ["Tamil"] });
         Assert.Equal(["Tamil"], changed.Value!.Languages);
@@ -164,6 +197,8 @@ public class ProfileIntegrationTests(TestDatabase db) : IntegrationTestBase(db)
         var audit = await check.Set<ProfileIdentityAudit>().AsNoTracking().SingleAsync(a => a.UserId == me);
         Assert.Equal((SocialGenders.Female, SocialGenders.Male), (audit.OldGender, audit.NewGender));
         Assert.Equal(((short)1995, (short)1993), (audit.OldBirthYear, audit.NewBirthYear));
+        var account = await check.Set<RentNearBy.Core.Entities.User>().AsNoTracking().SingleAsync(u => u.Id == me);
+        Assert.Equal((SocialGenders.Male, (short?)5, (short?)1993), (account.Gender, account.BirthMonth, account.BirthYear));
         Assert.Equal(admin, audit.AdminId);
         Assert.Equal(SocialGenders.Male, (await check.Set<UserProfile>().AsNoTracking().SingleAsync(p => p.UserId == me)).Gender);
     }
