@@ -216,6 +216,7 @@ using (var scope = app.Services.CreateScope())
 }
 
 app.UseForwardedHeaders();
+app.UseCloudflareClientIp(app.Configuration);
 app.UseResponseCompression();
 app.UseMiddleware<ErrorHandlingMiddleware>();
 app.UseEdge();

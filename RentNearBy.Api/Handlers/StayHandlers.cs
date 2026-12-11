@@ -1,3 +1,4 @@
+using RentNearBy.Api.Handlers.Social;
 using System.Globalization;
 using System.Security.Claims;
 using System.Text.Json;
@@ -233,7 +234,7 @@ public static class StayHandlers
 
     internal static async Task<IResult?> RateLimited(IRateLimitService rateLimiter, HttpContext httpContext, string prefix, int max)
     {
-        var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var ip = SocialHttp.ClientIpKey(httpContext);
         var rl = await rateLimiter.CheckAsync($"{prefix}:{ip}", max, NearestRateLimitWindow);
         if (rl.IsAllowed) return null;
         httpContext.Response.Headers["Retry-After"] = ((int)rl.RetryAfter!.Value.TotalSeconds).ToString();

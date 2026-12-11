@@ -64,10 +64,6 @@ public class NearbyWireContractTests
         => Assert.Equal(JobBase.Concat(["stateName", "cityKey", "distanceKm", "labelKey", "isNear"]).ToHashSet(), Keys(new StayJobFeedItemDto()));
 
     [Fact]
-    public void Home_keys_are_a_superset_of_the_old_feed()
-        => Assert.Equal(new[] { "tabs", "header", "stays", "taxis", "recentStays" }.ToHashSet(), Keys(new HomeNearbyFeedDto()));
-
-    [Fact]
     public void Home_tabs_keys()
         => Assert.Equal(new[] { "stays", "jobs", "taxi" }.ToHashSet(), Keys(new HomeFeedTabsDto()));
 

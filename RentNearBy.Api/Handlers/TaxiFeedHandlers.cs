@@ -1,3 +1,4 @@
+using RentNearBy.Api.Handlers.Social;
 using System.Globalization;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
@@ -285,7 +286,7 @@ public static class TaxiFeedHandlers
     }
 
     private static string Caller(ClaimsPrincipal principal, HttpContext http) =>
-        UsersHandlers.TryGetUserId(principal, out var id) ? id.ToString() : http.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        UsersHandlers.TryGetUserId(principal, out var id) ? id.ToString() : SocialHttp.ClientIpKey(http);
 
     public const string SortNearest = "nearest";
     public const string SortCheapest = "cheapest";

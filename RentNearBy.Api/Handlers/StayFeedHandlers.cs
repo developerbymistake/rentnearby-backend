@@ -1,3 +1,4 @@
+using RentNearBy.Api.Handlers.Social;
 using System.Globalization;
 using Microsoft.AspNetCore.Mvc;
 using RentNearBy.Core.DTOs.Responses;
@@ -20,7 +21,7 @@ public static class StayFeedHandlers
     {
         if (districtId != null && limiter != null && http != null)
         {
-            var caller = UsersHandlers.TryGetUserId(http.User, out var id) ? id.ToString() : http.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            var caller = UsersHandlers.TryGetUserId(http.User, out var id) ? id.ToString() : SocialHttp.ClientIpKey(http);
             var rl = await limiter.CheckAsync($"stays:feed:district:{caller}", DistrictPerMinute, DistrictWindow);
             if (!rl.IsAllowed)
             {

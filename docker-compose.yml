@@ -34,6 +34,14 @@ services:
       TRIP_PLANNER_ENABLED: ${TRIP_PLANNER_ENABLED}
       # The proxy network(s) whose X-Forwarded-For is believed (CIDR, comma separated). Production does not start without it.
       Proxy__TrustedNetworks: ${PROXY_TRUSTED_NETWORKS}
+      # CF-Connecting-IP is believed only from these hops (CIDR, comma separated). Empty = Cloudflare's published ranges.
+      Proxy__CloudflareNetworks: ${PROXY_CLOUDFLARE_NETWORKS:-}
+      # Login codes to numbers with no account, per 24 h. Empty = 500.
+      Otp__NewNumberDailyCap: ${OTP_NEW_NUMBER_DAILY_CAP:-}
+      # Login codes one IP address may ask for per hour. Empty = 10.
+      Otp__IpHourlyMax: ${OTP_IP_HOURLY_MAX:-}
+      # Empty = https://nominatim.developerbymistake.tech/ ; the internal service URL on the server.
+      Nominatim__BaseUrl: ${NOMINATIM_BASE_URL:-}
       # Two listen ports = two Traefik server URLs (one socket per user, 20,000 sockets).
       Edge__Ports: "5000,5001"
       <<: *face-env

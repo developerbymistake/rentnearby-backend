@@ -10,7 +10,7 @@ public static class TripExecutionValidation
     public const int MaxDay = OutingLimits.MaxDayNumber;
     // A stay ask covers at most the nights of one plan (07 D2: 5).
     public const int MaxNights = OutingLimits.MaxNights;
-    public const string PhonePattern = @"^[6-9]\d{9}$";
+    public const string PhonePattern = @"^[6-9][0-9]{9}\z";
     public const string PhoneMessage = "Enter a 10 digit phone";
 
     // Owner 2026-11-28 (I-7): adults + kids together at most 12 (the biggest taxi), at least 1 adult.

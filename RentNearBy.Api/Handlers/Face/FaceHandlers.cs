@@ -31,7 +31,7 @@ public static class FaceHandlers
     {
         if (!BuddyHttp.TryCaller(principal, out var me)) return UnauthorizedResponse();
         if (await SocialHttp.AttemptAsync(limiter, http, me) is { } tooMany) return tooMany;
-        return Respond(http, await face.StartSessionAsync(me, request?.DeviceId, SocialHttp.ClientIp(http)));
+        return Respond(http, await face.StartSessionAsync(me, request?.DeviceId, SocialHttp.ClientIpKey(http)));
     }
 
     public static async Task<IResult> SubmitFrames(

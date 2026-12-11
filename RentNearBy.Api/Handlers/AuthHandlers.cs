@@ -10,6 +10,8 @@ using RentNearBy.Core.Models;
 using RentNearBy.Infrastructure.Services;
 using RentNearBy.Infrastructure.Services.Owner.Be4;
 using RentNearBy.Infrastructure.Services.Social;
+using RentNearBy.Api.Handlers.Social;
+using RentNearBy.Core.Models.Outings;
 using static RentNearBy.Api.Extensions.ApiResults;
 
 namespace RentNearBy.Api.Handlers;
@@ -34,7 +36,9 @@ public static class AuthHandlers
         IValidator<PhoneLoginSendOtpRequest> validator,
         IRateLimitService rateLimiter,
         IOtpService otpService,
-        HttpContext httpContext)
+        HttpContext httpContext,
+        IUnitOfWork unitOfWork,
+        OtpNewNumberCap newNumberCap)
     {
         var validation = await validator.ValidateAsync(request);
         if (!validation.IsValid)
@@ -58,10 +62,33 @@ public static class AuthHandlers
             return TooManyRequestsResponse(httpContext);
         }
 
+        // Per-IP limit (10 per hour unless configured), whatever the numbers and for existing accounts too. Its own lease:
+        // a refusal by the daily cap must not give it back, or numbers could be probed without limit.
+        var address = new RateLimitPermits(rateLimiter);
+        var ipRl = await address.TakeAsync($"otp:send:ip:{SocialHttp.ClientIpKey(httpContext)}", newNumberCap.IpMax, OtpWindow);
+        if (!ipRl.IsAllowed)
+        {
+            await sends.ReleaseAllAsync();
+            httpContext.Response.Headers["Retry-After"] = ((int)ipRl.RetryAfter!.Value.TotalSeconds).ToString();
+            return TooManyRequestsResponse(httpContext);
+        }
+
+        // Daily cap for numbers with no account only (the same test as the login): it never stops an existing user.
+        if (!await unitOfWork.Users.IsPhoneVerifiedByAnyUserAsync(request.PhoneNumber))
+        {
+            var capRl = await newNumberCap.TakeAsync(sends);
+            if (!capRl.IsAllowed)
+            {
+                httpContext.Response.Headers["Retry-After"] = ((int)capRl.RetryAfter!.Value.TotalSeconds).ToString();
+                return TooManyRequestsResponse(httpContext);
+            }
+        }
+
         var sent = await otpService.SendOtpAsync(request.PhoneNumber, PhoneLoginNamespace);
         if (!sent)
         {
             await sends.ReleaseAllAsync();
+            await address.ReleaseAllAsync();
             return Results.Problem("Could not send OTP. Please try again.", statusCode: 503);
         }
 
@@ -137,7 +164,7 @@ public static class AuthHandlers
         // Limits apply to calls without the bound proof.
         if (proof != SignupProof.Bound)
         {
-            var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            var ip = SocialHttp.ClientIpKey(httpContext);
             foreach (var (key, max) in new[] { ($"onboard:{request.PhoneNumber}", OnboardPhoneMax), ($"onboard:ip:{ip}", OnboardIpMax) })
             {
                 var limit = await rateLimiter.CheckAsync(key, max, OnboardWindow);

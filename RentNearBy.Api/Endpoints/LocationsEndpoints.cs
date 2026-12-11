@@ -7,7 +7,9 @@ public static class LocationsEndpoints
 {
     public static RouteGroupBuilder MapLocationsEndpoints(this RouteGroupBuilder group)
     {
-        group.MapGet("/context", LocationsHandlers.GetContext);
+        group.MapGet("/context", LocationsHandlers.GetContext)
+            .RequireAuthorization()
+            .AddEndpointFilter<RentNearBy.Api.Filters.LocationContextLimitFilter>();
         group.MapGet("/districts", AdminHandlers.GetDistricts);
         group.MapGet("/districts/{id:guid}/boundary", AdminHandlers.GetDistrictBoundary);
         group.MapGet("/cities", AdminHandlers.GetCities);

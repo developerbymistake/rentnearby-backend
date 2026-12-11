@@ -7,7 +7,7 @@ namespace RentNearBy.Api.Validators;
 
 public class UpsertTaxiBasicRequestValidator : AbstractValidator<UpsertTaxiBasicRequest>
 {
-    private static readonly Regex Mobile = new(@"^[6-9]\d{9}$");
+    private static readonly Regex Mobile = new(@"^[6-9][0-9]{9}\z");
 
     public UpsertTaxiBasicRequestValidator()
     {

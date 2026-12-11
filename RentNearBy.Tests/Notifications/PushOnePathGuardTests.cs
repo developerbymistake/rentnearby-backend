@@ -36,6 +36,7 @@ public class PushOnePathGuardTests
         [
             "FcmService.cs", "ReportFiledWorkerService.cs", "GoLiveRequestedWorkerService.cs", "RoleRequestedWorkerService.cs",
             "StayJobPostedAdminWorkerService.cs", "PlanPurchaseAdminWorkerService.cs", "FeedbackAdminWorkerService.cs", "FaceReviewAdminPush.cs",
+            "OtpCapAdminPush.cs",
         ];
         var direct = new Regex(@"(?i)fcm(Service)?\??\.(SendAsync|SendToTopicAsync|DirectMessage)\(|FirebaseMessaging\.DefaultInstance");
         foreach (var (name, text) in Sources())

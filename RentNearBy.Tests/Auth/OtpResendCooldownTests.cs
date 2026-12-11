@@ -18,7 +18,8 @@ public class OtpResendCooldownTests
     }
 
     private static Task<IResult> Send(InMemoryRateLimitService limiter, Otp otp, HttpContext ctx)
-        => AuthHandlers.PhoneSendOtp(new PhoneLoginSendOtpRequest { PhoneNumber = "9876543210" }, new PhoneLoginSendOtpRequestValidator(), limiter, otp, ctx);
+        => AuthHandlers.PhoneSendOtp(new PhoneLoginSendOtpRequest { PhoneNumber = "9876543210" }, new PhoneLoginSendOtpRequestValidator(), limiter, otp, ctx,
+            OtpFakes.Uow(registered: true), OtpFakes.Cap(limiter));
 
     private static int Status(IResult r) => ((IStatusCodeHttpResult)r).StatusCode ?? 200;
 

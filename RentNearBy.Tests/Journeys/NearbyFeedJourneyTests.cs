@@ -293,27 +293,4 @@ public class NearbyFeedJourneyTests
         Assert.Equal("near", items[0].GetProperty("LabelKey").GetString());
         Assert.Equal("far", items[1].GetProperty("LabelKey").GetString());
     }
-
-    [Fact]
-    public async Task Home_feed_returns_stays_and_taxis_near_the_user_and_an_empty_system_is_not_an_error()
-    {
-        var memory = new MemoryCache(new MemoryCacheOptions());
-        memory.Set(AppTabCache.Key, new List<AppTabDto>());
-        HomeNearbyHandlers.Loaders Loaders() => new(
-            page => Task.FromResult(page.ToDictionary(r => r.Id, r => new StayFeedItemDto { Id = r.Id, Name = "Stay", DistanceKm = NearbyRules.StayKm(r.DistanceMeters) })),
-            page => Task.FromResult(page.ToDictionary(r => r.Id, r => new TaxiFeedItemDto { Id = r.Id, DriverName = "D", DistanceKm = NearbyRules.TaxiKm(r.DistanceMeters) })),
-            take => Task.FromResult(new List<StayBrowseDto>()));
-        var some = Enumerable.Range(1, 8).Select(i => new NearbyRow(Guid.NewGuid(), i * 1000.0)).ToList();
-
-        var full = CityFixture.Read(await HomeNearbyHandlers.BuildAsync(29.2, 79.5, null, null, null, CityFixture.Uow().Uow, memory,
-            new FakeNearbyQuery(some), new FakeNearbyContext(), Loaders()));
-        var empty = CityFixture.Read(await HomeNearbyHandlers.BuildAsync(29.2, 79.5, null, null, null, CityFixture.Uow().Uow, memory,
-            new FakeNearbyQuery([]), new FakeNearbyContext(), Loaders()));
-
-        Assert.Equal(200, full.Status);
-        Assert.Equal(5, full.Data.GetProperty("Stays").GetArrayLength());
-        Assert.Equal(5, full.Data.GetProperty("Taxis").GetArrayLength());
-        Assert.Equal(200, empty.Status);
-        Assert.Equal(0, empty.Data.GetProperty("Stays").GetArrayLength());
-    }
 }

@@ -9,6 +9,6 @@ public class PhoneLoginSendOtpRequestValidator : AbstractValidator<PhoneLoginSen
     {
         RuleFor(x => x.PhoneNumber)
             .NotEmpty().WithMessage("Phone number is required")
-            .Matches(@"^[6-9]\d{9}$").WithMessage("Phone number must be a valid 10-digit Indian mobile number");
+            .Matches(@"^[6-9][0-9]{9}\z").WithMessage("Phone number must be a valid 10-digit Indian mobile number");
     }
 }

@@ -1,3 +1,4 @@
+using RentNearBy.Api.Handlers.Social;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using NpgsqlTypes;
@@ -105,7 +106,7 @@ public static class TaxiAckHandlers
         TaxiRequestStore store, IRateLimitService rateLimiter, TaxiRequestMetrics metrics, CancellationToken ct)
     {
         var valid = body is not null && tokens.IsValid(offerId, body.AckToken);
-        var (key, perMinute) = LimitFor(offerId, http.Connection.RemoteIpAddress?.ToString() ?? "unknown", valid);
+        var (key, perMinute) = LimitFor(offerId, SocialHttp.ClientIpKey(http), valid);
         var limit = await rateLimiter.CheckAsync(key, perMinute, Minute);
         if (!limit.IsAllowed)
         {

@@ -147,9 +147,11 @@ public static class ServiceCollectionExtensions
 
         services.AddHttpClient<IRazorpayService, RazorpayService>();
 
+        // Read once here, so a mistyped address stops the start instead of failing the first lookup.
+        var nominatimAddress = NominatimGeocodingService.BaseAddress(configuration[NominatimGeocodingService.BaseUrlKey]);
         services.AddHttpClient<IGeocodingService, NominatimGeocodingService>(client =>
         {
-            client.BaseAddress = new Uri("https://nominatim.developerbymistake.tech/");
+            client.BaseAddress = nominatimAddress;
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Bakhli/1.0 (support@bakhli.in)");
             client.Timeout = TimeSpan.FromSeconds(10);
         });
@@ -185,6 +187,8 @@ public static class ServiceCollectionExtensions
         }
 
         services.AddHttpClient<IOtpService, WhatsAppOtpService>();
+        services.AddSingleton<IOtpCapAlert, AdminPushOtpCapAlert>();
+        services.AddSingleton<OtpNewNumberCap>();
         services.AddHttpClient<IOtpOnceService, WhatsAppOtpService>();
 
         // FCM — Singleton: FirebaseApp.Create() must be called only once

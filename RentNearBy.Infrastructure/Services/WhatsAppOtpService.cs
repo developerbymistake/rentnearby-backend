@@ -47,7 +47,21 @@ public sealed class WhatsAppOtpService : IOtpService, IOtpOnceService
         await StoreOtpAsync(phoneNumber, otp, keyNamespace);
 
         using var request = BuildRequest(phoneNumber, otp);
-        var response = await _http.SendAsync(request);
+        HttpResponseMessage response;
+        try
+        {
+            response = await _http.SendAsync(request);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            // A timeout or a lost answer does not prove the message was not accepted: it counts as sent, so the limits
+            // keep counting. Only a request that never reached WhatsApp gives the caller its send permits back.
+            var mayBeSent = ex is TaskCanceledException
+                || ex is HttpRequestException { HttpRequestError: HttpRequestError.ResponseEnded };
+            _logger.LogError("WhatsApp OTP delivery {Outcome} for {PhonePrefix}: {Kind}",
+                mayBeSent ? "unconfirmed" : "failed", phoneNumber[..4] + "xxxxxx", ex.GetType().Name);
+            return mayBeSent;
+        }
 
         if (!response.IsSuccessStatusCode)
         {

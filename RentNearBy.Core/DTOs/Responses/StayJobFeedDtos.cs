@@ -9,13 +9,3 @@ public class StayJobFeedItemDto : StayJobSummaryDto
     public string LabelKey { get; set; } = "far";
     public bool IsNear { get; set; }
 }
-
-// GET /home/nearby-feed: a superset of HomeFeedDto (extra Header, richer stay and taxi items). Null section = off or not asked.
-public class HomeNearbyFeedDto
-{
-    public HomeFeedTabsDto Tabs { get; set; } = new();
-    public NearbyHeaderDto? Header { get; set; }
-    public List<StayFeedItemDto>? Stays { get; set; }
-    public List<TaxiFeedItemDto>? Taxis { get; set; }
-    public List<StayBrowseDto>? RecentStays { get; set; }
-}

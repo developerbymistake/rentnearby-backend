@@ -21,7 +21,7 @@ public static class StayJobRules
     public const int MaxExperienceYears = 20;
     public const int LookupNameMax = 80;
     public const int PhoneLength = 10;
-    public const string PhonePattern = @"^[6-9]\d{9}$";
+    public const string PhonePattern = @"^[6-9][0-9]{9}\z";
 
     // The cap comes from the owner's plan (PlanFeatureKeys.JobsPosts); the two lines of doc 8.8 (upgrade possible or not).
     public static string LimitMessage(int maxActive, bool canUpgrade)

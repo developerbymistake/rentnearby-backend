@@ -12,7 +12,20 @@ public class NominatimGeocodingService : IGeocodingService, IAreaGeocoder
     private readonly HttpClient _http;
     private static readonly WKTReader WktReader = new();
 
+    public const string BaseUrlKey = "Nominatim:BaseUrl";
+    public const string DefaultBaseUrl = "https://nominatim.developerbymistake.tech/";
+
     public NominatimGeocodingService(HttpClient http) => _http = http;
+
+    // Blank = the default. The trailing slash keeps a path prefix when the relative "search"/"reverse" are appended.
+    public static Uri BaseAddress(string? configured)
+    {
+        if (string.IsNullOrWhiteSpace(configured)) return new Uri(DefaultBaseUrl);
+        return Uri.TryCreate(configured.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var uri)
+               && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+            ? uri
+            : throw new InvalidOperationException($"{BaseUrlKey} is not an http or https address.");
+    }
 
     // Used for city geocoding — returns centroid lat/lng
     public async Task<GeoPoint?> GeocodeAsync(string query)

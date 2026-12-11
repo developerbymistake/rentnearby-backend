@@ -1,3 +1,4 @@
+using RentNearBy.Api.Handlers.Social;
 using System.Globalization;
 using System.Security.Claims;
 using RentNearBy.Core.Interfaces;
@@ -15,7 +16,7 @@ public static class PopularRouteHandlers
     public static async Task<IResult> Get(
         PopularRouteReader reader, IRateLimitService limiter, ClaimsPrincipal principal, HttpContext http, CancellationToken ct)
     {
-        var caller = UsersHandlers.TryGetUserId(principal, out var id) ? id.ToString() : http.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var caller = UsersHandlers.TryGetUserId(principal, out var id) ? id.ToString() : SocialHttp.ClientIpKey(http);
         var rl = await limiter.CheckAsync($"taxi:feed:{caller}", PerMinute, Window);
         if (!rl.IsAllowed)
         {

@@ -121,6 +121,9 @@ public static class SocialHttp
     // The address after the trusted proxy hop (ForwardedHeaders with Proxy:TrustedNetworks, ForwardLimit 1).
     public static string ClientIp(HttpContext http) => http.Connection.RemoteIpAddress?.ToString() ?? "unknown";
 
+    // For limits: one IPv6 /64 is one caller, as a host can change the rest of its address at will.
+    public static string ClientIpKey(HttpContext http) => OutingRateLimits.IpKey(ClientIp(http));
+
     public static IResult Invalid(FluentValidation.Results.ValidationResult validation)
         => BadRequestResponse(validation.Errors.FirstOrDefault()?.ErrorMessage ?? "Invalid request.");
 

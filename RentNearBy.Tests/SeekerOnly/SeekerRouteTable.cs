@@ -263,9 +263,10 @@ public static class SeekerRouteTable
         "GET /api/v1/home/seeker-feed",
     ];
 
-    // 75 routes
+    // 76 routes
     public static readonly string[] OpenUser =
     [
+        "GET /api/v1/locations/context",
         "POST /api/v1/trips/cities/nearest",
         "GET /api/v1/report-reasons",
         "POST /api/v1/auth/send-otp",
@@ -602,7 +603,7 @@ public static class SeekerRouteTable
         "PUT /api/v1/admin/official-chat/welcome",
     ];
 
-    // 45 routes
+    // 43 routes
     public static readonly string[] Anonymous =
     [
         "POST /api/v1/admin-auth/login/otp",
@@ -612,7 +613,6 @@ public static class SeekerRouteTable
         "POST /api/v1/admin-auth/login",
         "POST /api/v1/admin-auth/send-reset-otp",
         "POST /api/v1/admin-auth/reset-password",
-        "GET /api/v1/locations/context",
         "GET /api/v1/locations/districts",
         "GET /api/v1/locations/districts/{id:guid}/boundary",
         "GET /api/v1/locations/cities",
@@ -643,7 +643,6 @@ public static class SeekerRouteTable
         "POST /api/v1/payments/webhook",
         "POST /api/v1/payments/play/rtdn",
         "GET /api/v1/home/feed",
-        "GET /api/v1/home/nearby-feed",
         "GET /api/v1/config/payment-feature",
         "GET /api/v1/config/app-tabs",
         "GET /api/v1/config/app-version",

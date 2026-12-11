@@ -27,7 +27,7 @@ public class CityResolutionService : ICityResolutionService
     public async Task<(string? Address, City? City, bool Resolved)> ResolveAddressAndCityAsync(
         District district, List<City> existingCities, City? existingNearestCity, double lat, double lng)
     {
-        var reverse = await _geocoding.ReverseGeocodeAsync(lat, lng);
+        var reverse = await ReverseCachedAsync(district.Id, lat, lng);
         if (reverse is null) return (null, existingNearestCity, false);
 
         if (string.IsNullOrWhiteSpace(reverse.PlaceName)) return (reverse.DisplayName, existingNearestCity, false);
@@ -68,6 +68,16 @@ public class CityResolutionService : ICityResolutionService
 
         await BustCachesAsync(district.Id);
         return (reverse.DisplayName, city, true);
+    }
+
+    private Task<ReverseGeocodeResult?> ReverseCachedAsync(Guid districtId, double lat, double lng)
+    {
+        if (_redis is null) return _geocoding.ReverseGeocodeAsync(lat, lng);
+        var key = ReverseGeocodeCache.Key(districtId, lat, lng);
+        return ReverseGeocodeCache.ReadThroughAsync(
+            () => _redis.GetDatabase().StringGetAsync(key),
+            json => _redis.GetDatabase().StringSetAsync(key, json, ReverseGeocodeCache.Ttl),
+            () => _geocoding.ReverseGeocodeAsync(lat, lng));
     }
 
     // Same folded name (nearest of equals), else same compact name ("Bhim Tal" = "Bhimtal") within
